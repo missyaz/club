@@ -1,0 +1,3671 @@
+{
+  "schema_version": "1.1.0",
+  "game_title": "足球总监模拟器",
+  "description": "100% 纯离线动态随机事件池：覆盖 T1–T12 全部 12 个赛季节点，每节点 10 个独立事件（共 120 个），支持动态变量插槽、权重条件、冷却回合、制服组检定与延迟伏笔链。",
+  "variables_guide": {
+    "{clubName}": "当前执掌俱乐部名称",
+    "{coachName}": "当前现任主教练名称",
+    "{starPlayer}": "队内能力值最高的核心球员名",
+    "{contractPlayer}": "队内合同剩 1 年的球员名（无则取核心球员）",
+    "{newSigning}": "最近签入的新援名（无则取队内高薪引援）",
+    "{rivalClub}": "同联赛主要竞争对手/死敌俱乐部名"
+  },
+  "director_rules": {
+    "events_per_turn_range": [
+      0,
+      2
+    ],
+    "calm_state_probs": {
+      "0": 0.35,
+      "1": 0.5,
+      "2": 0.15
+    },
+    "crisis_state_probs": {
+      "0": 0.05,
+      "1": 0.45,
+      "2": 0.5
+    },
+    "condition_boost_multiplier": 2.2
+  },
+  "total_events": 120,
+  "events_per_phase": {
+    "T1": 10,
+    "T2": 10,
+    "T3": 10,
+    "T4": 10,
+    "T5": 10,
+    "T6": 10,
+    "T7": 10,
+    "T8": 10,
+    "T9": 10,
+    "T10": 10,
+    "T11": 10,
+    "T12": 10
+  },
+  "events": [
+    {
+      "id": "t1_01",
+      "phase": "T1",
+      "title": "加密货币天价胸前赞助",
+      "sender": "财务与商业主管",
+      "description": "一家新兴海外加密交易所愿为{clubName}开出高出市场价 40% 的胸前广告费，但背景资料极其神秘。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "签约拿大钱（预算大涨，埋暴雷伏笔）",
+          "effects": {
+            "budget": 28,
+            "ffp_margin": 20,
+            "board_trust": 4
+          },
+          "delayed_flag": {
+            "id": "sponsor_crash",
+            "after": 5,
+            "prob": 0.45
+          }
+        },
+        {
+          "label": "稳妥拒绝，签本地传统企业",
+          "effects": {
+            "budget": 14,
+            "ffp_margin": 12,
+            "board_trust": 2
+          }
+        },
+        {
+          "label": "派财务主管深挖背景后再定",
+          "effects": {
+            "budget": 18,
+            "ffp_margin": 15
+          },
+          "staff_check": "cfo >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t1_02",
+      "phase": "T1",
+      "title": "球衣袖标赞助竞价战",
+      "sender": "财务与商业主管",
+      "description": "本地啤酒品牌和国际航空公司同时竞标球衣袖标，啤酒商给钱痛快但主帅嫌影响健康形象。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "签啤酒商，现金落袋为安",
+          "effects": {
+            "budget": 10,
+            "coach_relation": -5,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "签航空公司，提升豪门格调",
+          "effects": {
+            "budget": 7,
+            "board_trust": 5,
+            "coach_relation": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_03",
+      "phase": "T1",
+      "title": "季前海外商业巡回赛",
+      "sender": "董事会秘书",
+      "description": "商业团队敲定了横跨三大洲的 12 天热身巡演，能净赚 1200 万，但{coachName}怒斥这会毁掉季前体能储备。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "钱必须赚，强行安排巡回赛",
+          "effects": {
+            "budget": 12,
+            "board_trust": 6,
+            "coach_relation": -12,
+            "locker_room": -6
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 4,
+            "prob": 0.35
+          }
+        },
+        {
+          "label": "缩减赛程只打两场折中处理",
+          "effects": {
+            "budget": 6,
+            "coach_relation": -2
+          }
+        },
+        {
+          "label": "力挺主帅留在基地封闭拉练",
+          "effects": {
+            "budget": -2,
+            "coach_relation": 10,
+            "squad_fit": 5,
+            "board_trust": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_04",
+      "phase": "T1",
+      "title": "主场草皮与排水系统老化",
+      "sender": "球场管理员",
+      "description": "主场草皮底层排水管严重老化，彻底翻新需 400 万；不修的话雨季比赛随时变泥塘。",
+      "base_weight": 10,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻拨款彻底翻新",
+          "effects": {
+            "budget": -4,
+            "squad_fit": 4,
+            "coach_relation": 5
+          }
+        },
+        {
+          "label": "简单修补撑过本赛季",
+          "effects": {
+            "budget": -1
+          },
+          "delayed_flag": {
+            "id": "pitch_mud_disaster",
+            "after": 6,
+            "prob": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_05",
+      "phase": "T1",
+      "title": "季票涨价风波",
+      "sender": "媒体公关官",
+      "description": "财务部门提议新赛季季票普涨 12% 以缓解 FFP 压力，但死忠球迷协会已威胁在揭幕战静坐抗议。",
+      "base_weight": 12,
+      "condition_hint": "ffp_tight",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "坚持涨价，优先保住账本",
+          "effects": {
+            "budget": 9,
+            "ffp_margin": 9,
+            "locker_room": -6,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "宣布冻涨季票，赢回球迷口碑",
+          "effects": {
+            "board_trust": -3,
+            "locker_room": 8
+          }
+        },
+        {
+          "label": "仅对 VIP 包厢涨价，普通看台不变",
+          "effects": {
+            "budget": 4,
+            "ffp_margin": 4,
+            "locker_room": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_06",
+      "phase": "T1",
+      "title": "老板酒后加码赛季目标",
+      "sender": "董事会办公室",
+      "description": "老板在赞助商晚宴上兴致大发，当众承诺{clubName}本赛季不仅要达成联赛目标，还要冲击国内杯赛冠军。",
+      "base_weight": 10,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "顺势向老板要 1000 万追加引援费",
+          "effects": {
+            "budget": 10,
+            "board_trust": -4,
+            "coach_relation": 4
+          }
+        },
+        {
+          "label": "低调降温，私下安抚老板回归现实",
+          "effects": {
+            "board_trust": 5,
+            "coach_relation": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_07",
+      "phase": "T1",
+      "title": "新赛季球衣谍照遭群嘲",
+      "sender": "媒体公关官",
+      "description": "新赛季客场球衣谍照提前泄露，奇葩配色被球迷戏称为“荧光斑马”，预售惨淡。",
+      "base_weight": 9,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "花钱紧急微调设计重新打样",
+          "effects": {
+            "budget": -3,
+            "locker_room": 4,
+            "board_trust": 2
+          }
+        },
+        {
+          "label": "找公关强行包装成“先锋复古艺术”",
+          "effects": {
+            "budget": 2,
+            "board_trust": -2
+          },
+          "staff_check": "pr >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t1_08",
+      "phase": "T1",
+      "title": "恢复中心设备升级申请",
+      "sender": "医疗与体能主管",
+      "description": "医疗主管递交报告，申请 600 万引进新型低温恢复舱以降低本赛季肌肉伤病率，财务主管嫌太贵。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "批钱升级，保护核心资产",
+          "effects": {
+            "budget": -6,
+            "locker_room": 6,
+            "coach_relation": 6
+          }
+        },
+        {
+          "label": "只批一半预算买二手设备",
+          "effects": {
+            "budget": -3,
+            "locker_room": 2
+          }
+        },
+        {
+          "label": "驳回申请，省钱留给转会窗",
+          "effects": {
+            "board_trust": 3,
+            "locker_room": -4
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 5,
+            "prob": 0.35
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_09",
+      "phase": "T1",
+      "title": "同城慈善热身赛邀约",
+      "sender": "赛事组委会",
+      "description": "死敌{rivalClub}邀请我们在赛季前踢一场商业德比慈善赛，出场费丰厚但双方踢起来向来动作粗野。",
+      "base_weight": 10,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "派全主力应战，既赚票房又立威",
+          "effects": {
+            "budget": 5,
+            "locker_room": 5
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 2,
+            "prob": 0.3
+          }
+        },
+        {
+          "label": "派青训小将和替补上去练兵",
+          "effects": {
+            "budget": 3,
+            "squad_fit": 2,
+            "board_trust": -2
+          }
+        },
+        {
+          "label": "婉拒邀约，避免提前暴露战术",
+          "effects": {
+            "coach_relation": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t1_10",
+      "phase": "T1",
+      "title": "前任总监遗留“幽灵顾问费”",
+      "sender": "财务与商业主管",
+      "description": "审计翻出前任总监签下的一份诡异合同：每年向某前经纪人支付 300 万“南美球探顾问费”，但从未见过报告。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻单方面解约止损（需付违约金）",
+          "effects": {
+            "budget": -2,
+            "ffp_margin": 5,
+            "board_trust": 6
+          }
+        },
+        {
+          "label": "暂不打草惊蛇，利用其人脉打听夏窗消息",
+          "effects": {
+            "budget": -3,
+            "squad_fit": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_01",
+      "phase": "T2",
+      "title": "主帅要求自带 4 人亲信助教团",
+      "sender": "主教练私信",
+      "description": "{coachName}提出新赛季必须把自己以前的体能师、定位球教练等 4 名亲信招进一线队，挤占原制服组空间。",
+      "base_weight": 15,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "全盘批准，换取战术执行力",
+          "effects": {
+            "budget": -4,
+            "coach_relation": 12,
+            "coach_power": 12,
+            "squad_fit": 6
+          }
+        },
+        {
+          "label": "只准带 1 名核心助教，其余保留原班人马",
+          "effects": {
+            "budget": -1,
+            "coach_relation": -4,
+            "coach_power": -3
+          }
+        },
+        {
+          "label": "明确拒绝，坚持俱乐部统一架构",
+          "effects": {
+            "coach_relation": -12,
+            "coach_power": -8,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_02",
+      "phase": "T2",
+      "title": "主帅试探“引援一票否决权”",
+      "sender": "战术沟通会",
+      "description": "赛季前闭门会上，{coachName}隐晦表示：“如果不合我战术的人被塞进来，成绩我可没法保证。”",
+      "base_weight": 16,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "口头承诺充分尊重其建议，但不写进合同",
+          "effects": {
+            "coach_relation": 6,
+            "coach_power": 4
+          }
+        },
+        {
+          "label": "强硬划清界限：现代俱乐部由总监定阵容",
+          "effects": {
+            "coach_relation": -10,
+            "coach_power": -10,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "顺水推舟让出部分话语权换其签战绩对赌",
+          "effects": {
+            "coach_relation": 10,
+            "coach_power": 14,
+            "board_trust": 3
+          },
+          "delayed_flag": {
+            "id": "coach_gamble",
+            "after": 4,
+            "prob": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_03",
+      "phase": "T2",
+      "title": "国家队秘密接触主教练",
+      "sender": "媒体公关官",
+      "description": "权威记者爆料，某传统强队国家队正在秘密接触{coachName}，对方经纪人借机来试探俱乐部的诚意。",
+      "base_weight": 12,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻加薪续约锁死主帅",
+          "effects": {
+            "budget": -5,
+            "coach_relation": 14,
+            "coach_power": 10
+          }
+        },
+        {
+          "label": "公开声明违约金一分不少，强硬留人",
+          "effects": {
+            "coach_relation": -5,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "暗中联系自由身名帅做备胎预案",
+          "effects": {
+            "coach_relation": -8,
+            "coach_power": -6
+          },
+          "delayed_flag": {
+            "id": "media_leak_backfire",
+            "after": 3,
+            "prob": 0.35
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_04",
+      "phase": "T2",
+      "title": "季前战术理念碰撞",
+      "sender": "首席球探",
+      "description": "首席球探拿着一整套高阶数据模型建议打快速反击，但{coachName}坚持要彻底改造球队打传控。",
+      "base_weight": 13,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "支持主帅的战术改造方向",
+          "effects": {
+            "coach_relation": 10,
+            "coach_power": 6,
+            "squad_fit": -3
+          }
+        },
+        {
+          "label": "要求主帅结合现有阵容务实微调",
+          "effects": {
+            "coach_relation": -6,
+            "squad_fit": 6,
+            "board_trust": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_05",
+      "phase": "T2",
+      "title": "俱乐部名宿公开炮轰主帅",
+      "sender": "体育频道访谈",
+      "description": "队史传奇名宿在电视节目里直言{coachName}“资历太浅，镇不住{clubName}的更衣室”，引发球迷热议。",
+      "base_weight": 11,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "官方发文力挺主帅，稳住军心",
+          "effects": {
+            "coach_relation": 10,
+            "coach_power": 5,
+            "locker_room": 5
+          }
+        },
+        {
+          "label": "冷处理不回应，借舆论敲打主帅别太飘",
+          "effects": {
+            "coach_relation": -8,
+            "coach_power": -7
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_06",
+      "phase": "T2",
+      "title": "青训阵型统一之争",
+      "sender": "青训主管",
+      "description": "{coachName}要求 U21 和 U19 梯队全部改踢他的一线队阵型，但青训主管认为教练流动性大，不该伤筋动骨。",
+      "base_weight": 10,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "力挺青训主管，保持俱乐部长期哲学",
+          "effects": {
+            "coach_relation": -6,
+            "coach_power": -6,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "同意梯队向一线队战术靠拢",
+          "effects": {
+            "coach_relation": 8,
+            "coach_power": 8,
+            "squad_fit": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_07",
+      "phase": "T2",
+      "title": "热身赛爆冷惨败低级别队",
+      "sender": "赛后简报",
+      "description": "季前封闭热身赛中，主力尽出的{clubName}竟然 0-3 输给了一支第三级别球队，场边记者拍下了全过程。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "内部召开紧急复盘会敲打主帅与队长",
+          "effects": {
+            "coach_relation": -5,
+            "locker_room": 4,
+            "squad_fit": 4
+          }
+        },
+        {
+          "label": "对外笑称“只是体能拉练”，保护球队心态",
+          "effects": {
+            "coach_relation": 6,
+            "board_trust": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_08",
+      "phase": "T2",
+      "title": "更衣室队长袖标易主风波",
+      "sender": "主教练私信",
+      "description": "{coachName}认为老队长场上覆盖面积不够，打算剥夺其袖标交给自己信任的嫡系中场。",
+      "base_weight": 13,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "尊重主帅在更衣室的用人决定",
+          "effects": {
+            "coach_relation": 10,
+            "coach_power": 10,
+            "locker_room": -12
+          },
+          "delayed_flag": {
+            "id": "unhappy_star",
+            "after": 3,
+            "prob": 0.45
+          }
+        },
+        {
+          "label": "出面劝阻，维持原有队长序列保稳定",
+          "effects": {
+            "coach_relation": -8,
+            "coach_power": -6,
+            "locker_room": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_09",
+      "phase": "T2",
+      "title": "经纪人密荐“低薪战术鬼才”",
+      "sender": "神秘邮件",
+      "description": "一位超级经纪人私下发来资料，称某位欧洲新锐战术少帅愿降薪来投，违约金极低，暗示你随时可以换人。",
+      "base_weight": 10,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "礼貌存档备选，先观察现任主帅开局",
+          "effects": {
+            "board_trust": 2
+          }
+        },
+        {
+          "label": "立刻约见少帅吃饭试探口风",
+          "effects": {
+            "coach_power": -8,
+            "coach_relation": -10
+          },
+          "delayed_flag": {
+            "id": "media_leak_backfire",
+            "after": 2,
+            "prob": 0.45
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2_10",
+      "phase": "T2",
+      "title": "主帅续约暗藏扩权附加条款",
+      "sender": "法务部审阅",
+      "description": "法务部提醒：{coachName}团队在工作备忘录里悄悄加了一条——只要进联赛前四，下季自动获得 50% 引援主导权。",
+      "base_weight": 13,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "当场划掉该条款，守死总监底线",
+          "effects": {
+            "coach_relation": -8,
+            "coach_power": -10,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "改成纯金钱夺冠奖金，用钱换权",
+          "effects": {
+            "budget": -4,
+            "coach_relation": 6,
+            "coach_power": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_01",
+      "phase": "T3",
+      "title": "嫡系溢价疑云（回扣陷阱）",
+      "sender": "首席球探 · 密报",
+      "description": "{coachName}力荐自己前东家旧部（要价 4200 万），但球探核查后发现真实身价不足 1800 万，经纪人与主帅往来异常密切。",
+      "base_weight": 18,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "咬牙批钱买下，换取主帅全力支持",
+          "effects": {
+            "budget": -42,
+            "coach_relation": 16,
+            "coach_power": 18,
+            "squad_fit": 4
+          },
+          "delayed_flag": {
+            "id": "kickback_audit",
+            "after": 3,
+            "prob": 0.55
+          }
+        },
+        {
+          "label": "甩出球探报告拒绝，守住俱乐部钱袋",
+          "effects": {
+            "board_trust": 6,
+            "coach_relation": -18,
+            "coach_power": -8
+          }
+        },
+        {
+          "label": "花 200 万公关费暗中查证回扣证据",
+          "effects": {
+            "budget": -2,
+            "coach_power": -20,
+            "board_trust": 10
+          },
+          "staff_check": "scout >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t3_02",
+      "phase": "T3",
+      "title": "数据派 vs 眼缘派拍桌子",
+      "sender": "引援会议室",
+      "description": "引援会上首席球探坚持花 1600 万买南美 19 岁数据怪，{coachName}拍桌子只要 31 岁老油条即战力。",
+      "base_weight": 16,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "力挺球探押注未来小妖",
+          "effects": {
+            "budget": -16,
+            "coach_relation": -10,
+            "coach_power": -6,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "力挺主帅买即战力老将",
+          "effects": {
+            "budget": -18,
+            "coach_relation": 12,
+            "coach_power": 10,
+            "squad_fit": 6
+          }
+        },
+        {
+          "label": "两个都别买了，先留着钱等大鱼",
+          "effects": {
+            "coach_relation": -6,
+            "board_trust": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_03",
+      "phase": "T3",
+      "title": "沙特金元天价求购老将",
+      "sender": "转会传真",
+      "description": "沙特联赛豪门突然为队内高薪老将开出 2500 万现金报价，周薪负担能瞬间大降，但他在更衣室人缘极好。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "果断套现，腾出巨额薪资与预算",
+          "effects": {
+            "budget": 25,
+            "ffp_margin": 25,
+            "locker_room": -8,
+            "board_trust": 6
+          }
+        },
+        {
+          "label": "留队当更衣室领袖，拒绝报价",
+          "effects": {
+            "locker_room": 8,
+            "coach_relation": 5,
+            "board_trust": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_04",
+      "phase": "T3",
+      "title": "死敌截胡与假抬价陷阱",
+      "sender": "经纪人私信",
+      "description": "你谈妥的引援目标临近签约，经纪人深夜发信称{rivalClub}刚开出高 30% 的报价，逼你 24 小时内加薪。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "咬牙加薪匹配，绝不让给死敌",
+          "effects": {
+            "budget": -8,
+            "ffp_margin": -8,
+            "locker_room": -4
+          }
+        },
+        {
+          "label": "果断退出谈判，绝不当冤大头",
+          "effects": {
+            "board_trust": 5,
+            "squad_fit": -3
+          }
+        },
+        {
+          "label": "让公关官打听内幕识破假报价",
+          "effects": {
+            "budget": 4,
+            "board_trust": 6
+          },
+          "staff_check": "pr >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t3_05",
+      "phase": "T3",
+      "title": "合同年“儿皇梦”核心逼宫",
+      "sender": "经纪人办公室",
+      "description": "{contractPlayer}合同只剩最后 1 年，经纪人买通媒体大肆渲染“欧洲豪门明年免签”，借此索要顶薪翻倍。",
+      "base_weight": 17,
+      "condition_hint": "contract_year",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "打破薪资结构咬牙顶薪续约",
+          "effects": {
+            "budget": -12,
+            "ffp_margin": -12,
+            "locker_room": -5,
+            "board_trust": -4
+          }
+        },
+        {
+          "label": "趁今夏还能卖钱直接挂牌套现",
+          "effects": {
+            "budget": 38,
+            "ffp_margin": 30,
+            "coach_relation": -10
+          }
+        },
+        {
+          "label": "强硬施压：不续约就坐一年看台",
+          "effects": {
+            "board_trust": 4,
+            "locker_room": -10
+          },
+          "delayed_flag": {
+            "id": "unhappy_star",
+            "after": 3,
+            "prob": 0.65
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_06",
+      "phase": "T3",
+      "title": "17 岁青训神童遭豪门挖角",
+      "sender": "青训主管",
+      "description": "自家 17 岁青训天才被欧洲顶级豪门私下接触，对方开出诱人签字费，青训主管求你立刻表态。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "破格提拔一线队并签高薪长约",
+          "effects": {
+            "budget": -5,
+            "board_trust": 5,
+            "coach_relation": -4
+          }
+        },
+        {
+          "label": "顺势 1200 万卖出 + 锁死 45% 二转分成",
+          "effects": {
+            "budget": 12,
+            "ffp_margin": 12,
+            "board_trust": 6
+          }
+        },
+        {
+          "label": "向国际足联举报对方违规接触",
+          "effects": {
+            "budget": -1,
+            "board_trust": 3
+          },
+          "staff_check": "pr >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t3_07",
+      "phase": "T3",
+      "title": "超级经纪人的“捆绑推销”",
+      "sender": "经纪人私信",
+      "description": "某大牌经纪人表示可以帮我们低价搞定一名强力中场，但条件是必须顺便签下他旗下另一名默默无闻的替补门将。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "接受捆绑交易，先拿到核心中场再说",
+          "effects": {
+            "budget": -18,
+            "squad_fit": 6,
+            "board_trust": -4
+          }
+        },
+        {
+          "label": "拒绝潜规则，只按正常流程谈判",
+          "effects": {
+            "board_trust": 5,
+            "coach_relation": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_08",
+      "phase": "T3",
+      "title": "目标新星强求低违约金条款",
+      "sender": "谈判室",
+      "description": "心仪的 21 岁天才愿意加盟，但坚持合同必须写入“6000 万欧冠球队解约金条款”，明显把我们当跳板。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "同意条款先签下来用两年再赚差价",
+          "effects": {
+            "budget": -22,
+            "squad_fit": 5,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "加周薪 25% 换取彻底取消解约金",
+          "effects": {
+            "budget": -26,
+            "ffp_margin": -6,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "放弃交易，只要真心想留队的人",
+          "effects": {
+            "locker_room": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_09",
+      "phase": "T3",
+      "title": "竞争对手求租我方天才替补",
+      "sender": "转会邮箱",
+      "description": "同联赛一支中游队想纯租借我方年轻潜力股并承诺给主力位置，但对方本赛季可能和我们争欧战席位。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "同意租借并加上“回避条款”",
+          "effects": {
+            "budget": 3,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "拒绝资敌，只考虑租去海外联赛",
+          "effects": {
+            "locker_room": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3_10",
+      "phase": "T3",
+      "title": "高薪钉子户拒不离队",
+      "sender": "财务与商业主管",
+      "description": "你极力想清洗的一名高薪边缘人明确表态：“合同还有两年，哪怕去预备队跑步我也不会降薪转会。”",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "俱乐部贴 50% 工资强行外租止损",
+          "effects": {
+            "budget": -3,
+            "ffp_margin": 6,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "彻底下放预备队冷处理立威",
+          "effects": {
+            "locker_room": -6,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "请主帅再给一次季前考察机会",
+          "effects": {
+            "coach_relation": 5,
+            "squad_fit": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_01",
+      "phase": "T4",
+      "title": "截止日压哨体检翻车",
+      "sender": "医疗与体能主管",
+      "description": "关窗前 2 小时压哨签下的强援体检亮红灯：膝盖存在陈旧性撕裂隐患，随时可能赛季报销。",
+      "base_weight": 18,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻叫停交易，绝不花冤枉钱",
+          "effects": {
+            "board_trust": 6,
+            "coach_relation": -14
+          }
+        },
+        {
+          "label": "借伤病强行压价 40% 赌一把刮彩票",
+          "effects": {
+            "budget": -15,
+            "squad_fit": 6
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 3,
+            "prob": 0.6
+          }
+        },
+        {
+          "label": "隐瞒体检细节按原价硬签稳住舆论",
+          "effects": {
+            "budget": -25,
+            "locker_room": 4,
+            "board_trust": -6
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 2,
+            "prob": 0.7
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_02",
+      "phase": "T4",
+      "title": "压哨注册传真机乌龙",
+      "sender": "俱乐部法务",
+      "description": "距离转会窗关闭只剩 18 分钟，对方俱乐部发来的转会文件签字页模糊不清，系统随时可能驳回注册！",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "砸 200 万加急律师费与联盟沟通延时",
+          "effects": {
+            "budget": -2,
+            "squad_fit": 5,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "放弃强推，公开把锅甩给对方俱乐部",
+          "effects": {
+            "coach_relation": -8,
+            "board_trust": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_03",
+      "phase": "T4",
+      "title": "豪门压哨砸违约金强挖主力",
+      "sender": "紧急电话",
+      "description": "关窗前 6 小时，欧洲豪门直接激活了{starPlayer}的解约金条款！现金瞬间到账，但阵容出现巨大窟窿。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "拿着现金立刻溢价 30% 恐慌性买替代者",
+          "effects": {
+            "budget": 10,
+            "squad_fit": -2,
+            "coach_relation": 4
+          }
+        },
+        {
+          "label": "按兵不动，把钱留到冬窗并提拔青训顶上",
+          "effects": {
+            "budget": 45,
+            "ffp_margin": 35,
+            "coach_relation": -12,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_04",
+      "phase": "T4",
+      "title": "经纪人关窗前坐地起价",
+      "sender": "谈判室",
+      "description": "球员已经拍完官宣定妆照，经纪人却在关窗前 3 小时突然要求把佣金翻倍，赌你没时间找替代者。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "捏着鼻子多给 300 万佣金先完成签约",
+          "effects": {
+            "budget": -3,
+            "squad_fit": 4,
+            "board_trust": -4
+          }
+        },
+        {
+          "label": "当场掀桌取消签约并向媒体曝光其贪婪",
+          "effects": {
+            "board_trust": 7,
+            "coach_relation": -10,
+            "locker_room": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_05",
+      "phase": "T4",
+      "title": "意甲球队屈辱压哨租借报价",
+      "sender": "转会传真",
+      "description": "一家意甲劲旅在关窗前发来求购我方替补的报价：零租借费、非强制买断，还要求我们承担 60% 工资。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "太离谱，直接已读不回",
+          "effects": {
+            "board_trust": 2
+          }
+        },
+        {
+          "label": "为了清掉更衣室冗余人手忍痛放行",
+          "effects": {
+            "ffp_margin": 4,
+            "locker_room": 3,
+            "board_trust": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_06",
+      "phase": "T4",
+      "title": "主帅关窗夜深夜语音逼宫",
+      "sender": "主教练私信",
+      "description": "关窗当晚 11 点，{coachName}连发三条 60 秒语音：“中卫替补还是不够，今晚不买人，赛季崩了我可不背锅！”",
+      "base_weight": 15,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "紧急租借一名实用老将应急",
+          "effects": {
+            "budget": -5,
+            "coach_relation": 8,
+            "coach_power": 5,
+            "squad_fit": 3
+          }
+        },
+        {
+          "label": "冷静安抚并承诺冬窗优先补强中卫",
+          "effects": {
+            "coach_relation": -4,
+            "coach_power": -2
+          }
+        },
+        {
+          "label": "强硬回复：预算已用完，请用现有阵容踢",
+          "effects": {
+            "coach_relation": -12,
+            "coach_power": -6,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_07",
+      "phase": "T4",
+      "title": "免签救火老将体检超重",
+      "sender": "医疗与体能主管",
+      "description": "打算压哨免签的一名昔日国脚前锋刚到基地，体脂率严重超标，至少需要 6 周才能恢复比赛状态。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "改签“按出场次数发工资”的绩效合同",
+          "effects": {
+            "budget": -1,
+            "board_trust": 5,
+            "squad_fit": 2
+          }
+        },
+        {
+          "label": "立刻退货，宁缺毋滥",
+          "effects": {
+            "coach_relation": -3,
+            "board_trust": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_08",
+      "phase": "T4",
+      "title": "神秘“集锦球王”压哨推荐",
+      "sender": "球探邮箱",
+      "description": "关窗前夕头号备胎被截胡，一名低级球探匆忙发来一段 3 分钟高光剪辑视频，极力推荐一名东欧边锋。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "赌一把 800 万刮彩票",
+          "effects": {
+            "budget": -8,
+            "squad_fit": 3
+          },
+          "delayed_flag": {
+            "id": "kickback_audit",
+            "after": 3,
+            "prob": 0.35
+          }
+        },
+        {
+          "label": "绝不靠集锦买人，保持冷静关窗",
+          "effects": {
+            "board_trust": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_09",
+      "phase": "T4",
+      "title": "基地门口球迷直播抗议",
+      "sender": "媒体公关官",
+      "description": "由于夏窗净投入低于死敌{rivalClub}，数十名球迷堵在训练基地门口举牌直播高喊“总监下课”。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "出面接受专访，公开解释长远建队与 FFP 规划",
+          "effects": {
+            "board_trust": 5,
+            "locker_room": 4
+          },
+          "staff_check": "pr >= 2"
+        },
+        {
+          "label": "闭门谢客，一切等联赛赢球说话",
+          "effects": {
+            "board_trust": -2,
+            "locker_room": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t4_10",
+      "phase": "T4",
+      "title": "联盟 FFP 实时红线预警",
+      "sender": "财务与商业主管",
+      "description": "财务主管火速冲进办公室：“关窗前只要再多花 500 万，我们的三年亏损额就会突破联盟红线！”",
+      "base_weight": 13,
+      "condition_hint": "ffp_tight",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻冻结剩余一切买人审批",
+          "effects": {
+            "ffp_margin": 8,
+            "board_trust": 6,
+            "coach_relation": -6
+          }
+        },
+        {
+          "label": "紧急卖掉一名青训替补换取纯利润缓冲",
+          "effects": {
+            "budget": 10,
+            "ffp_margin": 14,
+            "locker_room": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_01",
+      "phase": "T5",
+      "title": "标王新援连续哑火遭群嘲",
+      "sender": "体育头条",
+      "description": "{newSigning}加盟后连续多轮零球零助攻，小报直接打出“夏窗最大水货”的刺眼标题。",
+      "base_weight": 16,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "公开接受采访力挺新援，称适应期很正常",
+          "effects": {
+            "locker_room": 6,
+            "board_trust": -2
+          }
+        },
+        {
+          "label": "私下建议{coachName}微调战术给他喂球",
+          "effects": {
+            "coach_relation": -8,
+            "squad_fit": 4
+          }
+        },
+        {
+          "label": "花公关费引导舆论聚焦其防守跑动数据",
+          "effects": {
+            "budget": -2,
+            "board_trust": 4
+          },
+          "staff_check": "pr >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t5_02",
+      "phase": "T5",
+      "title": "主帅雪藏你买来的数据小妖",
+      "sender": "首席球探",
+      "description": "你力排众议签下的潜力新星连续 5 轮连替补名单都进不去，首席球探愤怒表示{coachName}在故意针对总监引援。",
+      "base_weight": 16,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "直接找主帅摊牌，要求给年轻人出场机会",
+          "effects": {
+            "coach_relation": -12,
+            "coach_power": -6,
+            "squad_fit": 3
+          }
+        },
+        {
+          "label": "暂不插手排兵布阵，保持职业界限",
+          "effects": {
+            "coach_relation": 6,
+            "coach_power": 6,
+            "board_trust": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_03",
+      "phase": "T5",
+      "title": "FIFA 病毒袭击主力阵容",
+      "sender": "医疗与体能主管",
+      "description": "国际比赛日刚结束，队内主力中场在国家队热身赛中大腿拉伤，预计缺阵数周。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "重金请欧洲顶级康复专家加速恢复",
+          "effects": {
+            "budget": -3,
+            "locker_room": 5,
+            "squad_fit": 3
+          }
+        },
+        {
+          "label": "常规康复治疗，顺便给青训小将机会",
+          "effects": {
+            "squad_fit": -3,
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_04",
+      "phase": "T5",
+      "title": "开局火热，主帅采访飘了",
+      "sender": "媒体简报",
+      "description": "开局抢眼后，{coachName}在专访中大谈“一切归功于我的铁腕管理”，对俱乐部引援和制服组只字未提。",
+      "base_weight": 13,
+      "condition_hint": "winning",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "大度点赞，先趁连胜多拿分",
+          "effects": {
+            "coach_relation": 6,
+            "coach_power": 10,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "让公关安排专访，强调这是团队与球探的功劳",
+          "effects": {
+            "coach_relation": -6,
+            "coach_power": -8,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_05",
+      "phase": "T5",
+      "title": "替补球员社媒点赞风波",
+      "sender": "媒体公关官",
+      "description": "一名坐板凳的边锋被眼尖球迷抓包，深夜点赞了一条吐槽{coachName}战术保守的网红动态。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "支持主帅对球员处以一周周薪罚款",
+          "effects": {
+            "coach_relation": 8,
+            "coach_power": 5,
+            "locker_room": -5
+          }
+        },
+        {
+          "label": "私下要求球员删赞道歉，大事化小",
+          "effects": {
+            "locker_room": 4,
+            "coach_relation": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_06",
+      "phase": "T5",
+      "title": "主帅炮轰裁判面临禁赛",
+      "sender": "联盟纪律委员会",
+      "description": "因不满关键点球漏判，{coachName}赛后怒斥主裁“眼科该挂号了”，联盟发来追加停赛与罚款通知。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "俱乐部代缴罚款并上诉，做主帅后盾",
+          "effects": {
+            "budget": -1,
+            "coach_relation": 10,
+            "locker_room": 5,
+            "board_trust": -2
+          }
+        },
+        {
+          "label": "要求主帅自行缴罚款并提醒其注意言行",
+          "effects": {
+            "coach_relation": -8,
+            "board_trust": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_07",
+      "phase": "T5",
+      "title": "赞助商强求赛前商业拍摄",
+      "sender": "财务与商业主管",
+      "description": "胸前赞助商要求{starPlayer}在大战前两天飞往邻国拍 12 小时广告，主帅暴跳如雷。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "强行拒绝赞助商，保障球队备战",
+          "effects": {
+            "budget": -3,
+            "coach_relation": 8,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "妥协安排私人飞机当天往返拍完",
+          "effects": {
+            "budget": 4,
+            "coach_relation": -6,
+            "squad_fit": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_08",
+      "phase": "T5",
+      "title": "年轻小将一战成名索要涨薪",
+      "sender": "经纪人私信",
+      "description": "队内一名低薪新星连续两轮轰出世界波，经纪人立刻上门：“现在全欧洲都在看他，周薪必须立刻翻倍。”",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "趁身价还没彻底起飞，立刻加薪续长约",
+          "effects": {
+            "budget": -4,
+            "locker_room": 6,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "冷处理，等踢满半个赛季再谈",
+          "effects": {
+            "board_trust": 2
+          },
+          "delayed_flag": {
+            "id": "unhappy_star",
+            "after": 3,
+            "prob": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_09",
+      "phase": "T5",
+      "title": "主场顶棚漏雨冲上热搜",
+      "sender": "媒体公关官",
+      "description": "大雨中主场看台顶棚化身“水帘洞”，现场视频播放量破千万，死敌球迷集体狂欢嘲讽。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "火速拨款维修并向受影响球迷送球衣致歉",
+          "effects": {
+            "budget": -4,
+            "board_trust": 5,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "发文甩锅给市政承建商拖延工期",
+          "effects": {
+            "board_trust": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t5_10",
+      "phase": "T5",
+      "title": "死敌总监公开嘲讽我方运作",
+      "sender": "体育头条",
+      "description": "{rivalClub}体育总监在播客中笑称：“某些俱乐部买人只看流量，完全没有战术逻辑。”",
+      "base_weight": 10,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "犀利回怼对方“先管好自己的 FFP 账本”",
+          "effects": {
+            "locker_room": 6,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "一笑置之，德比战场上见真章",
+          "effects": {
+            "coach_relation": 4,
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_01",
+      "phase": "T6",
+      "title": "发布会公开甩锅总监",
+      "sender": "赛后新闻发布会",
+      "description": "战绩低迷后，{coachName}在发布会上当众冷笑：“我只是负责带队训练的，买什么人你们该去问总监。”",
+      "base_weight": 18,
+      "condition_hint": "losing",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "公开发声维护管理层权威，硬刚到底",
+          "effects": {
+            "coach_relation": -20,
+            "coach_power": -8,
+            "locker_room": -8
+          }
+        },
+        {
+          "label": "私下请客安抚并承诺冬窗优先满足其引援",
+          "effects": {
+            "coach_relation": 10,
+            "coach_power": 12
+          }
+        },
+        {
+          "label": "向老板密报主帅“公然破坏俱乐部团结”",
+          "effects": {
+            "board_trust": -4,
+            "coach_power": -14,
+            "coach_relation": -12
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_02",
+      "phase": "T6",
+      "title": "董事会警告：移交转会权风险",
+      "sender": "董事会密函",
+      "description": "老板发来措辞严厉的邮件：“你买的几名球员表现不及预期，如果下阶段排名不回升，冬窗买人直接听主教练的。”",
+      "base_weight": 17,
+      "condition_hint": "losing",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立下军令状：下阶段必回目标区，保住全权",
+          "effects": {
+            "board_trust": 4,
+            "coach_power": -4
+          }
+        },
+        {
+          "label": "联合首席球探提交数据复盘，证明是主帅用人问题",
+          "effects": {
+            "board_trust": 8,
+            "coach_power": -10,
+            "coach_relation": -10
+          },
+          "staff_check": "scout >= 2"
+        },
+        {
+          "label": "暂时妥协，同意冬窗与主帅共同拍板",
+          "effects": {
+            "board_trust": 6,
+            "coach_power": 18,
+            "coach_relation": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_03",
+      "phase": "T6",
+      "title": "更衣室“内鬼”泄密风暴",
+      "sender": "媒体公关官",
+      "description": "连续两场大战前，球队首发阵容和更衣室吵架录音被完整泄露给知名小报，对手提前针对性布防。",
+      "base_weight": 16,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "放不同假消息钓鱼抓内鬼",
+          "effects": {
+            "locker_room": 8,
+            "coach_power": -10
+          },
+          "staff_check": "pr >= 2"
+        },
+        {
+          "label": "全队通报批评并重罚纪律金",
+          "effects": {
+            "locker_room": -10,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "低调压下去，避免引发更衣室人人自危",
+          "effects": {
+            "squad_fit": -4,
+            "locker_room": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_04",
+      "phase": "T6",
+      "title": "替补边锋罢训闹转会",
+      "sender": "训练基地报告",
+      "description": "一名未能拿到承诺出场时间的高薪边锋拒绝参加合练，并在社媒发出“自由的鸟”配图逼宫冬窗离队。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "铁腕停薪罚款并勒令归队训练",
+          "effects": {
+            "board_trust": 4,
+            "locker_room": -6
+          }
+        },
+        {
+          "label": "承诺冬窗放人，先稳住更衣室别扩散",
+          "effects": {
+            "locker_room": 5,
+            "squad_fit": -2
+          }
+        },
+        {
+          "label": "居中施压{coachName}给他几场替补时间",
+          "effects": {
+            "coach_relation": -10,
+            "locker_room": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_05",
+      "phase": "T6",
+      "title": "顶薪功勋队长状态断崖",
+      "sender": "首席球探",
+      "description": "拿着高薪长约的老队长近期转身慢如卡车、频频送礼，但他在更衣室资历极深，年轻球员不敢多言。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "悄悄联系沙特/美职联球队冬窗体面送走",
+          "effects": {
+            "ffp_margin": 10,
+            "locker_room": -6,
+            "squad_fit": 5
+          }
+        },
+        {
+          "label": "私下劝其考虑赛季末转型进入制服组",
+          "effects": {
+            "budget": -3,
+            "locker_room": 8,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "把是否弃用的皮球踢给主帅自己决定",
+          "effects": {
+            "coach_relation": -6,
+            "coach_power": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_06",
+      "phase": "T6",
+      "title": "助教私收家长好处传闻",
+      "sender": "匿名举报信",
+      "description": "一封匿名信直指{coachName}带来的一名亲信助教私下向青训家长收取“一线队推荐费”。",
+      "base_weight": 12,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻立案彻查，绝不姑息",
+          "effects": {
+            "board_trust": 8,
+            "coach_power": -12,
+            "coach_relation": -14
+          }
+        },
+        {
+          "label": "私下把信交给主帅让他自己清理门户",
+          "effects": {
+            "coach_relation": 6,
+            "coach_power": 5,
+            "board_trust": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_07",
+      "phase": "T6",
+      "title": "客场球迷冲突面临重罚",
+      "sender": "联盟纪律委员会",
+      "description": "客场输球后，部分极端球迷与球场保安发生冲突，联盟拟对我们处以 200 万罚款或主场部分看台关闭。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "主动认罚并配合排查涉事人员，保住主场满座",
+          "effects": {
+            "budget": -2,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "强硬申诉指责主队安保挑衅",
+          "effects": {
+            "locker_room": 5,
+            "board_trust": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_08",
+      "phase": "T6",
+      "title": "医疗组与体能组爆发内斗",
+      "sender": "人力资源部",
+      "description": "球队连续出现 3 例腿筋拉伤，队医指责主帅体能训练量过度，体能教练反骂医疗组康复水平业余。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "支持医疗主管，强制削减高强度对抗课",
+          "effects": {
+            "coach_relation": -8,
+            "locker_room": 6,
+            "squad_fit": -2
+          }
+        },
+        {
+          "label": "支持主帅的魔鬼体能训练标准",
+          "effects": {
+            "coach_relation": 8,
+            "squad_fit": 4
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 2,
+            "prob": 0.55
+          }
+        },
+        {
+          "label": "花钱请第三方运动科学团队做中立评估",
+          "effects": {
+            "budget": -3,
+            "locker_room": 5,
+            "coach_relation": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_09",
+      "phase": "T6",
+      "title": "冷板凳球员杯赛戴帽逆袭",
+      "sender": "赛后头条",
+      "description": "长期被主帅弃用的一名边缘前锋在杯赛上演帽子戏法，球迷和媒体齐声高呼让他进联赛首发。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "顺势在市场抬价，准备冬窗高价套现",
+          "effects": {
+            "budget": 4,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "给主帅发消息委婉建议多给他机会",
+          "effects": {
+            "coach_relation": -3,
+            "locker_room": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t6_10",
+      "phase": "T6",
+      "title": "老板带神秘“外部顾问”视察",
+      "sender": "行政前台",
+      "description": "老板今天突然带着一位曾执掌过意甲豪门的著名足球总监参观基地，气氛微妙，全场都在窃窃私语。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "主动出面大方接待并展示详尽的财务与球探报告",
+          "effects": {
+            "board_trust": 8,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "暗中托人打听对方来意，提前拉拢制服组站队",
+          "effects": {
+            "budget": -1,
+            "board_trust": -2,
+            "locker_room": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_01",
+      "phase": "T7",
+      "title": "10 天 4 赛体能红灯",
+      "sender": "医疗与体能主管",
+      "description": "圣诞快车赛程密集到令人发指，医疗主管递交红色预警：主力框架已到疲劳极限，必须轮换。",
+      "base_weight": 16,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "建议主帅战略性放弃一场杯赛保联赛",
+          "effects": {
+            "squad_fit": 5,
+            "locker_room": 5,
+            "board_trust": -3
+          }
+        },
+        {
+          "label": "咬牙全主力硬撑，靠奖金提振士气",
+          "effects": {
+            "budget": -3,
+            "squad_fit": 4
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 2,
+            "prob": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_02",
+      "phase": "T7",
+      "title": "胸前赞助商突发暴雷跑路",
+      "sender": "财务与商业主管",
+      "description": "此前签约的高价新兴赞助商突然被曝资金链断裂、高管失联，下半程赞助尾款直接归零！",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "紧急低价签一家本地老牌企业止血",
+          "effects": {
+            "budget": -10,
+            "ffp_margin": -8,
+            "board_trust": -3
+          }
+        },
+        {
+          "label": "准备冬窗忍痛卖掉一名主力填平窟窿",
+          "effects": {
+            "ffp_margin": 5,
+            "coach_relation": -8
+          }
+        },
+        {
+          "label": "硬着头皮向老板申请紧急股东注资",
+          "effects": {
+            "budget": 10,
+            "board_trust": -14,
+            "coach_power": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_03",
+      "phase": "T7",
+      "title": "圣诞派对泄密门",
+      "sender": "八卦小报",
+      "description": "三名一线队主力在圣诞赛前两晚被拍到在夜店开香槟狂欢，照片已登上头版头条。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "联合主帅开出顶格罚单并队内停赛一场",
+          "effects": {
+            "board_trust": 6,
+            "coach_relation": 6,
+            "squad_fit": -4
+          }
+        },
+        {
+          "label": "私下训诫罚款但不停赛，先保圣诞拿分",
+          "effects": {
+            "squad_fit": 2,
+            "board_trust": -4,
+            "locker_room": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_04",
+      "phase": "T7",
+      "title": "极寒暴雪袭击主场",
+      "sender": "赛事组委会",
+      "description": "百年一遇暴雪突袭，草皮加热系统吃紧，联盟询问我们是否申请延期（需承担转播违约补偿）还是硬踢。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "花钱连夜雇专业团队清雪加温保比赛",
+          "effects": {
+            "budget": -2,
+            "board_trust": 5,
+            "locker_room": 3
+          }
+        },
+        {
+          "label": "申请延期，趁机给疲惫的主力多喘一口气",
+          "effects": {
+            "budget": -4,
+            "locker_room": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_05",
+      "phase": "T7",
+      "title": "老板圣诞晚宴试探卖核心",
+      "sender": "董事会办公室",
+      "description": "圣诞晚宴上老板私下问你：“如果冬窗有豪门给{starPlayer}报价 8000 万，你觉得我们该不该卖？”",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "表态“只要价格合适谁都能谈”，顺应老板商业思维",
+          "effects": {
+            "board_trust": 8,
+            "coach_relation": -6
+          }
+        },
+        {
+          "label": "坚决回绝：卖了核心肯定完不成赛季目标",
+          "effects": {
+            "board_trust": -4,
+            "coach_relation": 8,
+            "locker_room": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_06",
+      "phase": "T7",
+      "title": "南美主力请假逾期未归",
+      "sender": "主教练私信",
+      "description": "队内一名南美核心借口“家里突发急事”回乡过节，结果航班一拖再拖，错过了节礼日合练。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "按队规重罚两周周薪，绝不惯毛病",
+          "effects": {
+            "coach_relation": 8,
+            "locker_room": -4
+          }
+        },
+        {
+          "label": "先让公关打圆场称“已获俱乐部批准”，归队再谈",
+          "effects": {
+            "locker_room": 4,
+            "coach_relation": -6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_07",
+      "phase": "T7",
+      "title": "青训营突发冬季流感",
+      "sender": "医疗与体能主管",
+      "description": "冬季流感席卷梯队，一线队也有两名替补发烧缺席，魔鬼赛程的替补席瞬间捉襟见肘。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻封控基地并花钱请私人医疗团队全面消杀",
+          "effects": {
+            "budget": -2,
+            "locker_room": 5
+          }
+        },
+        {
+          "label": "照常训练，让轻症替补自行居家隔离",
+          "effects": {
+            "squad_fit": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_08",
+      "phase": "T7",
+      "title": "财务主管亮起 FFP 黄灯",
+      "sender": "财务与商业主管",
+      "description": "半程财报核算完毕：如果不控制冬窗支出，赛季末极可能触碰 FFP 亏损红线。",
+      "base_weight": 13,
+      "condition_hint": "ffp_tight",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "制定“冬窗只出不进/先卖后买”铁律",
+          "effects": {
+            "ffp_margin": 10,
+            "board_trust": 6,
+            "coach_relation": -8
+          }
+        },
+        {
+          "label": "要求财务团队提前筹备商业赞助增收方案",
+          "effects": {
+            "budget": 4,
+            "ffp_margin": 6
+          },
+          "staff_check": "cfo >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t7_09",
+      "phase": "T7",
+      "title": "竞争对手冬窗前放出挖角风声",
+      "sender": "体育头条",
+      "description": "就在和{rivalClub}交手前夕，对方喉舌媒体大肆报道他们将在冬窗重金挖走我方半程表现最佳的中场。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻官方辟谣并启动提前续约谈判",
+          "effects": {
+            "locker_room": 6,
+            "board_trust": 3
+          }
+        },
+        {
+          "label": "反手向媒体放风我们也在考察对方的核心球员",
+          "effects": {
+            "locker_room": 4,
+            "coach_relation": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t7_10",
+      "phase": "T7",
+      "title": "球迷高呼冬窗必须买中锋",
+      "sender": "球迷协会公开信",
+      "description": "由于半程进球数偏低，球迷代表联名致信俱乐部，要求冬窗无论如何必须签下一名顶级中锋。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "公开回应正在积极运作，顺便向老板申请预算",
+          "effects": {
+            "budget": 8,
+            "board_trust": -3,
+            "locker_room": 5
+          }
+        },
+        {
+          "label": "呼吁球迷保持理性，强调冬窗好货稀缺且溢价严重",
+          "effects": {
+            "board_trust": 5,
+            "locker_room": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_01",
+      "phase": "T8",
+      "title": "FFP 财政公平审查突袭",
+      "sender": "联盟财务委员会",
+      "description": "联盟发来红牌警告：必须在冬窗关闭前实现 2500 万净转会盈余，否则联赛直接扣除 6 分！",
+      "base_weight": 16,
+      "condition_hint": "ffp_tight",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "忍痛甩卖一名自家高潜青训（100% 纯利完美过关）",
+          "effects": {
+            "budget": 26,
+            "ffp_margin": 30,
+            "locker_room": -6,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "让财务主管用“关联赞助/球员互换”合规做账",
+          "effects": {
+            "ffp_margin": 25,
+            "board_trust": 6
+          },
+          "staff_check": "cfo >= 3"
+        },
+        {
+          "label": "硬扛不卖人，做好被扣 6 分拼球场的准备",
+          "effects": {
+            "locker_room": 8,
+            "coach_relation": 8,
+            "board_trust": -12
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_02",
+      "phase": "T8",
+      "title": "合同剩半年免签危机爆发",
+      "sender": "经纪人私信",
+      "description": "进入 1 月后，合同仅剩半年的{contractPlayer}已可合法与海外球队签预协议，两家豪门已经递上报价。",
+      "base_weight": 17,
+      "condition_hint": "contract_year",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻给出诚意顶薪全力挽留",
+          "effects": {
+            "budget": -10,
+            "ffp_margin": -10,
+            "locker_room": 6
+          }
+        },
+        {
+          "label": "趁冬窗还能收回 1000 万残值果断立刻卖掉",
+          "effects": {
+            "budget": 10,
+            "ffp_margin": 10,
+            "coach_relation": -8
+          }
+        },
+        {
+          "label": "接受其夏天自由离队，至少再用完最后半个赛季",
+          "effects": {
+            "squad_fit": 3,
+            "board_trust": -5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_03",
+      "phase": "T8",
+      "title": "主帅冬窗强要高价救急老将",
+      "sender": "主教练私信",
+      "description": "{coachName}列出一名 32 岁即战力中场（要价 2800 万），直言：“冬窗不买他，下半程崩盘别怪我。”",
+      "base_weight": 16,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "批钱买下救急，保住下半程战绩",
+          "effects": {
+            "budget": -28,
+            "coach_relation": 12,
+            "coach_power": 12,
+            "squad_fit": 7
+          }
+        },
+        {
+          "label": "改为先租后买，把风险压到最低",
+          "effects": {
+            "budget": -5,
+            "coach_relation": 3,
+            "board_trust": 6
+          }
+        },
+        {
+          "label": "拒绝溢价买老将，坚持按长期规划运作",
+          "effects": {
+            "coach_relation": -14,
+            "coach_power": -6,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_04",
+      "phase": "T8",
+      "title": "土超/沙特关窗前突袭主力",
+      "sender": "转会传真",
+      "description": "海外联赛冬窗比我们晚关，对方突然开出高于市价 30% 的现金强挖我方主力，但我们已没时间买替代者。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "价格实在无法拒绝，咬牙卖人赚钱",
+          "effects": {
+            "budget": 32,
+            "ffp_margin": 30,
+            "squad_fit": -8,
+            "coach_relation": -14
+          }
+        },
+        {
+          "label": "坚决不卖，赛季成绩高于一切",
+          "effects": {
+            "coach_relation": 10,
+            "locker_room": 6,
+            "board_trust": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_05",
+      "phase": "T8",
+      "title": "夏窗水货外租无人接盘",
+      "sender": "转会经纪人",
+      "description": "夏窗花大价钱买来的水货边锋彻底踢不上球，唯一愿意租借的球队要求我们继续承担 70% 薪水。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "认栽贴工资送走，眼不见心不烦",
+          "effects": {
+            "budget": -2,
+            "ffp_margin": 4,
+            "locker_room": 5
+          }
+        },
+        {
+          "label": "留在队内打替补，拒绝做冤大头",
+          "effects": {
+            "locker_room": -4,
+            "coach_relation": -3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_06",
+      "phase": "T8",
+      "title": "降级区球队甩卖当家球星",
+      "sender": "首席球探",
+      "description": "一支濒临破产的保级队正在低价甩卖队内头号射手（仅 2000 万），但他以性格孤傲著称。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "果断抄底签下，极大补强火力",
+          "effects": {
+            "budget": -20,
+            "squad_fit": 8,
+            "locker_room": -6
+          },
+          "delayed_flag": {
+            "id": "unhappy_star",
+            "after": 3,
+            "prob": 0.4
+          }
+        },
+        {
+          "label": "怕破坏更衣室氛围，放弃抄底",
+          "effects": {
+            "locker_room": 4,
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_07",
+      "phase": "T8",
+      "title": "青训小将收到次级联赛主力租约",
+      "sender": "青训主管",
+      "description": "英冠冲超队想租借我方 19 岁青训中场并保证首发，但主帅希望留他在一线队板凳席防伤病。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "放去踢主力练级，加速涨球涨身价",
+          "effects": {
+            "budget": 2,
+            "board_trust": 5,
+            "coach_relation": -5
+          }
+        },
+        {
+          "label": "听主帅的留队当轮换保险",
+          "effects": {
+            "coach_relation": 6,
+            "squad_fit": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_08",
+      "phase": "T8",
+      "title": "“互换青训做账”灰色提案",
+      "sender": "财务与商业主管",
+      "description": "财务主管悄悄提议：与一家意甲友好俱乐部互相高价交换两名普通青训，账面立增 1500 万当季利润。",
+      "base_weight": 13,
+      "condition_hint": "ffp_tight",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "采纳方案美化 FFP 账本（有被审计风险）",
+          "effects": {
+            "ffp_margin": 18,
+            "board_trust": 6
+          },
+          "delayed_flag": {
+            "id": "kickback_audit",
+            "after": 3,
+            "prob": 0.45
+          }
+        },
+        {
+          "label": "坚决拒绝做假账，走合规路线",
+          "effects": {
+            "board_trust": 2,
+            "ffp_margin": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_09",
+      "phase": "T8",
+      "title": "昔日巨星自由身愿低薪来投",
+      "sender": "经纪人电话",
+      "description": "一名 35 岁的前金球级老巨星刚解约恢复自由身，愿意只拿底薪加盟{clubName}，但要求保证出场时间。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "签下半年短约，球衣销量和关注度拉满",
+          "effects": {
+            "budget": 6,
+            "locker_room": 4,
+            "coach_relation": -5
+          }
+        },
+        {
+          "label": "婉拒好意，球队战术节奏带不动老巨星",
+          "effects": {
+            "coach_relation": 6,
+            "squad_fit": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t8_10",
+      "phase": "T8",
+      "title": "董事会冬窗追加预算评估",
+      "sender": "董事会办公室",
+      "description": "鉴于上半程表现，老板召开视频会讨论是否给你额外批一笔 1500 万的冬窗救火资金。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "承诺拿下更高排名，全力争取 1500 万到手",
+          "effects": {
+            "budget": 15,
+            "board_trust": -4
+          }
+        },
+        {
+          "label": "展现精打细算的专业形象，只要 500 万稳扎稳打",
+          "effects": {
+            "budget": 5,
+            "board_trust": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_01",
+      "phase": "T9",
+      "title": "冬窗新援首秀红牌送点",
+      "sender": "体育头条",
+      "description": "你刚签下的冬窗救火新援首秀 25 分钟就鲁莽铲球染红送点，球迷论坛瞬间炸锅。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "第一时间发声保护新援，承担引援压力",
+          "effects": {
+            "locker_room": 6,
+            "board_trust": -4
+          }
+        },
+        {
+          "label": "内部约谈新援严肃批评，要求其专注适应节奏",
+          "effects": {
+            "squad_fit": 3,
+            "locker_room": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_02",
+      "phase": "T9",
+      "title": "功勋老将萌生退意",
+      "sender": "更衣室私聊",
+      "description": "效力多年的功勋老将私下告诉你，打算赛季末退役，希望能进俱乐部青训或制服组继续效力。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "欣然答应，提前预留制服组助教席位",
+          "effects": {
+            "budget": -2,
+            "locker_room": 10,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "礼貌婉拒，只办一场体面的告别赛",
+          "effects": {
+            "locker_room": 2,
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_03",
+      "phase": "T9",
+      "title": "球探数据库疑遭对手窃取",
+      "sender": "首席球探",
+      "description": "我们秘密跟踪了半年的南美小妖清单竟然全被{rivalClub}精准截胡，球探怀疑内部数据账号泄露。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻花钱升级数据加密并排查离职员工",
+          "effects": {
+            "budget": -3,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "顺势放出几份假球探报告反向钓鱼坑死敌",
+          "effects": {
+            "board_trust": 6
+          },
+          "staff_check": "scout >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t9_04",
+      "phase": "T9",
+      "title": "训练场双核大打出手",
+      "sender": "训练基地报告",
+      "description": "分组对抗中，两名主力因为一次恶狠狠的铲球扭打在一起，现场差点被无人机偷拍。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "联合主帅紧急封口并各罚一周工资",
+          "effects": {
+            "coach_relation": 6,
+            "locker_room": -4
+          }
+        },
+        {
+          "label": "把两人叫进总监办公室喝茶调解，化解心结",
+          "effects": {
+            "locker_room": 8,
+            "coach_power": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_05",
+      "phase": "T9",
+      "title": "名宿呼吁给主帅“Manager 全权”",
+      "sender": "电视评论节目",
+      "description": "随着球队下半程走高，多名电视台名宿公开喊话：“{coachName}已经证明了自己，俱乐部该撤掉总监放权给他！”",
+      "base_weight": 16,
+      "condition_hint": "winning",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "低调隐身，把聚光灯让给主帅继续赢球",
+          "effects": {
+            "coach_relation": 8,
+            "coach_power": 14,
+            "board_trust": -2
+          }
+        },
+        {
+          "label": "通过友好记者发文，科普现代双轨制俱乐部的成功案例",
+          "effects": {
+            "budget": -2,
+            "coach_power": -10,
+            "board_trust": 5
+          },
+          "staff_check": "pr >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t9_06",
+      "phase": "T9",
+      "title": "税务局突击核查肖像权合同",
+      "sender": "法务部急电",
+      "description": "地方税务稽查部门发来函件，质疑俱乐部过去两年支付给球员的海外肖像权费用涉嫌避税。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻花重金聘请顶级税务律所打官司",
+          "effects": {
+            "budget": -4,
+            "board_trust": 5
+          }
+        },
+        {
+          "label": "主动补缴 800 万税款息事宁人，避免形象受损",
+          "effects": {
+            "budget": -8,
+            "ffp_margin": -8,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_07",
+      "phase": "T9",
+      "title": "争议品牌高价买场边广告",
+      "sender": "财务与商业主管",
+      "description": "一家口碑极具争议的线上博彩公司愿出 800 万买断下半程场边 LED 广告位，但媒体可能会猛批俱乐部唯利是图。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "钱难挣，签下广告补充现金流",
+          "effects": {
+            "budget": 8,
+            "ffp_margin": 8,
+            "board_trust": 3,
+            "locker_room": -4
+          }
+        },
+        {
+          "label": "爱惜羽毛，果断拒绝争议金主",
+          "effects": {
+            "board_trust": 4,
+            "locker_room": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_08",
+      "phase": "T9",
+      "title": "外租小妖在外大杀四方",
+      "sender": "体育头条",
+      "description": "被你外租的年轻前锋在租借球队连续 5 场破门，球迷纷纷质问当初为什么放走他而留下高薪替补。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "公开表扬外租计划大获成功，宣布下季召回重用",
+          "effects": {
+            "board_trust": 6,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "顺势放出高价标牌，准备夏窗狠赚一笔",
+          "effects": {
+            "board_trust": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_09",
+      "phase": "T9",
+      "title": "重大误判丢分，要不要硬刚联盟",
+      "sender": "赛后更衣室",
+      "description": "VAR 出现离谱划线失误吹掉我方绝杀球，全队义愤填膺，主帅要求俱乐部立刻发官方声明硬刚裁判委员会。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "发布措辞强硬的官方声明抗议",
+          "effects": {
+            "coach_relation": 8,
+            "locker_room": 8,
+            "board_trust": -3
+          }
+        },
+        {
+          "label": "私下走正规渠道向裁判公司施压，不公开树敌",
+          "effects": {
+            "board_trust": 5,
+            "coach_relation": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t9_10",
+      "phase": "T9",
+      "title": "主力门将隐瞒旧伤曝光",
+      "sender": "医疗与体能主管",
+      "description": "医疗主管例行检查发现主力门将手腕一直带着骨裂隐患打比赛，现在必须决定立刻手术还是拖到夏天。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻安排手术，保护核心长期职业生涯",
+          "effects": {
+            "locker_room": 7,
+            "squad_fit": -6,
+            "coach_relation": -8
+          }
+        },
+        {
+          "label": "保守理疗拖到赛季末再手术",
+          "effects": {
+            "squad_fit": 2
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 2,
+            "prob": 0.55
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_01",
+      "phase": "T10",
+      "title": "生死战逼核心“打封闭”硬上",
+      "sender": "医疗与体能主管",
+      "description": "冲刺关键战前夕，队内核心中场脚踝拉伤。{coachName}坚持要他打封闭强行首发，医疗主管以辞职相逼强烈反对！",
+      "base_weight": 18,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "支持主帅打封闭硬上，先赢下这场生死战",
+          "effects": {
+            "coach_relation": 12,
+            "coach_power": 8,
+            "squad_fit": 6,
+            "locker_room": -8
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 1,
+            "prob": 0.65
+          }
+        },
+        {
+          "label": "力挺医疗主管强制休战，保住球星资产",
+          "effects": {
+            "coach_relation": -14,
+            "coach_power": -6,
+            "locker_room": 8,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_02",
+      "phase": "T10",
+      "title": "主帅越级向老板密谈夺权",
+      "sender": "董事会线人",
+      "description": "老板秘书私下透风：{coachName}昨晚绕过你直接约老板共进晚餐，力主夏窗由他全权接管引援和续约。",
+      "base_weight": 18,
+      "condition_hint": "high_coach_power",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻准备详尽的赛季投资回报报告找老板正面汇报",
+          "effects": {
+            "board_trust": 8,
+            "coach_power": -14,
+            "coach_relation": -10
+          }
+        },
+        {
+          "label": "通过媒体放风曝光主帅越权野心，借舆论施压",
+          "effects": {
+            "budget": -2,
+            "coach_power": -16,
+            "coach_relation": -18
+          },
+          "delayed_flag": {
+            "id": "media_leak_backfire",
+            "after": 1,
+            "prob": 0.4
+          }
+        },
+        {
+          "label": "先按兵不动，等他冲刺期一旦失分再反杀",
+          "effects": {
+            "coach_power": 8,
+            "board_trust": -4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_03",
+      "phase": "T10",
+      "title": "德比前夜头牌夜店冲突",
+      "sender": "媒体公关官",
+      "description": "德比大战前 12 小时，{starPlayer}被狗仔拍到在夜店与球迷推搡，赞助商来电施压要求立刻停赛处罚！",
+      "base_weight": 17,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "铁腕停赛一场 + 公开道歉，保住赞助与声誉",
+          "effects": {
+            "board_trust": 8,
+            "squad_fit": -8,
+            "coach_relation": -10
+          }
+        },
+        {
+          "label": "花 400 万公关费买断照片压热搜，照常首发",
+          "effects": {
+            "budget": -4,
+            "squad_fit": 4
+          },
+          "staff_check": "pr >= 2"
+        },
+        {
+          "label": "冷处理先踢完德比赛后再罚",
+          "effects": {
+            "board_trust": -8,
+            "budget": -5,
+            "coach_relation": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_04",
+      "phase": "T10",
+      "title": "对手主帅大打心理口水战",
+      "sender": "赛前发布会",
+      "description": "直接竞争对手主帅在赛前公开讽刺{clubName}“更衣室太脆弱，冲刺期必掉链子”。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "联合公关剪辑激励短片给全队播放激将",
+          "effects": {
+            "locker_room": 8,
+            "squad_fit": 4
+          }
+        },
+        {
+          "label": "不理会口水战，保持冷静备战",
+          "effects": {
+            "board_trust": 2,
+            "locker_room": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_05",
+      "phase": "T10",
+      "title": "累计黄牌停赛引发阵容危机",
+      "sender": "主教练私信",
+      "description": "两名后防主力同时累计黄牌停赛，{coachName}抱怨替补席无人可用，质问你之前为什么不买够轮换。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "迅速协调青训主管抽调状态最好的 U21 后卫顶上",
+          "effects": {
+            "squad_fit": 2,
+            "board_trust": 4
+          }
+        },
+        {
+          "label": "拿出账本反驳：预算早已按你的要求花在锋线了",
+          "effects": {
+            "coach_relation": -8,
+            "coach_power": -5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_06",
+      "phase": "T10",
+      "title": "老板提议设立巨额冲刺赢球奖",
+      "sender": "董事会办公室",
+      "description": "老板见形势紧迫，提出如果接下来 6 轮拿到 15 分就给全队发 500 万额外奖金，但钱要从你下季转会预算里扣。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "同意发重奖！先把本赛季目标死死保住",
+          "effects": {
+            "budget": -5,
+            "locker_room": 12,
+            "squad_fit": 6
+          }
+        },
+        {
+          "label": "说服老板改用“达标后再从欧战分红里出”",
+          "effects": {
+            "locker_room": 8,
+            "board_trust": 6
+          },
+          "staff_check": "cfo >= 2"
+        }
+      ]
+    },
+    {
+      "id": "t10_07",
+      "phase": "T10",
+      "title": "更衣室老将组织秘密团建",
+      "sender": "队长来电",
+      "description": "队长想自发组织全队烧烤聚餐缓解冲刺压力，希望俱乐部报销场地费并暂停本周所有续约拉锯。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "大方报销并全力支持，凝聚更衣室",
+          "effects": {
+            "budget": -1,
+            "locker_room": 10,
+            "squad_fit": 3
+          }
+        },
+        {
+          "label": "要求必须备战优先，聚餐留到赛季结束",
+          "effects": {
+            "locker_room": -5,
+            "coach_relation": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_08",
+      "phase": "T10",
+      "title": "豪门球探团高调现身看台",
+      "sender": "球场安保",
+      "description": "两家顶级豪门的首席球探高调坐在主席台考察我方年轻核心，导致球员场上疯狂浪射想刷数据。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "赛后立刻约谈球员，帮其稳住心态别被经纪人忽悠",
+          "effects": {
+            "locker_room": 6,
+            "squad_fit": 4
+          }
+        },
+        {
+          "label": "暗喜身价暴涨，顺便给对方球探送上高价心理预期",
+          "effects": {
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_09",
+      "phase": "T10",
+      "title": "“名帅秘密飞抵本市”谣言四起",
+      "sender": "媒体公关官",
+      "description": "社交媒体突然疯传某赋闲大牌名帅昨晚现身本地机场，球迷纷纷猜测你准备在冲刺期临阵换帅。",
+      "base_weight": 14,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "1 小时内官方辟谣，给{coachName}吃定心丸",
+          "effects": {
+            "coach_relation": 8,
+            "locker_room": 6,
+            "coach_power": 4
+          }
+        },
+        {
+          "label": "故意延迟半天再轻描淡写回应，顺便敲打主帅",
+          "effects": {
+            "coach_relation": -6,
+            "coach_power": -8
+          }
+        }
+      ]
+    },
+    {
+      "id": "t10_10",
+      "phase": "T10",
+      "title": "直接对手爆冷输球送大礼",
+      "sender": "联赛快讯",
+      "description": "争四/争冠最大对手意外输给副班长！我们迎来一举反超的绝佳契机，是否立刻全队加练封训？",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "配合主帅安排全队集中封闭备战",
+          "effects": {
+            "squad_fit": 6,
+            "coach_relation": 5,
+            "locker_room": -2
+          }
+        },
+        {
+          "label": "保持平常心正常备战，防止压力过大崩盘",
+          "effects": {
+            "locker_room": 5,
+            "squad_fit": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_01",
+      "phase": "T11",
+      "title": "末轮对手疑收第三方“阻击奖”",
+      "sender": "匿名线报",
+      "description": "收官战对手早已无欲无求，但线报称{rivalClub}私下向他们许诺了丰厚的“阻击平局/胜球奖金”。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "向媒体放风曝光，倒逼联盟派专员现场督战",
+          "effects": {
+            "budget": -1,
+            "board_trust": 4,
+            "squad_fit": 3
+          }
+        },
+        {
+          "label": "不理会盘外招，给自家球员开出同等赢球激励",
+          "effects": {
+            "budget": -3,
+            "locker_room": 8,
+            "squad_fit": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_02",
+      "phase": "T11",
+      "title": "合同年球星收官战出工不出力",
+      "sender": "主教练私信",
+      "description": "即将自由身离队的{contractPlayer}在训练中明显收脚怕受伤，主帅问你收官生死战还用不用他。",
+      "base_weight": 15,
+      "condition_hint": "contract_year",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "果断拿下首发，宁用拼命的青训小将",
+          "effects": {
+            "locker_room": 8,
+            "coach_relation": 5,
+            "squad_fit": -2
+          }
+        },
+        {
+          "label": "许诺给他一笔丰厚末轮出场进球奖金激发斗志",
+          "effects": {
+            "budget": -2,
+            "squad_fit": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_03",
+      "phase": "T11",
+      "title": "伤愈核心主动请缨生死战",
+      "sender": "医疗与体能主管",
+      "description": "休战多周的{starPlayer}主动请战收官决战，但医疗组评估他目前只恢复了 75%，首发有复发风险。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "安排替补待命，最后 25 分钟局势不利再上",
+          "effects": {
+            "squad_fit": 4,
+            "locker_room": 5,
+            "coach_relation": 3
+          }
+        },
+        {
+          "label": "批准其直接首发拼死一搏",
+          "effects": {
+            "squad_fit": 7,
+            "locker_room": 6
+          },
+          "delayed_flag": {
+            "id": "injury_bomb",
+            "after": 1,
+            "prob": 0.45
+          }
+        },
+        {
+          "label": "坚决不冒风险，留着健康身体迎接下赛季",
+          "effects": {
+            "board_trust": 4,
+            "coach_relation": -6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_04",
+      "phase": "T11",
+      "title": "球迷基地外燃放烟火助威",
+      "sender": "安保主管",
+      "description": "数千名死忠球迷在生死战前夜把训练基地外围成红海、通宵燃放烟火助威，气氛燃爆但市政开出环保罚单。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "俱乐部爽快代缴罚款，并请球员出来合影致谢",
+          "effects": {
+            "budget": -1,
+            "locker_room": 10,
+            "squad_fit": 4
+          }
+        },
+        {
+          "label": "发公告呼吁球迷文明助威、注意安全",
+          "effects": {
+            "board_trust": 3,
+            "locker_room": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_05",
+      "phase": "T11",
+      "title": "收官战抽中“宿敌黑哨”",
+      "sender": "联盟裁判公告",
+      "description": "末轮主裁名单公布，竟是此前多次对我们做出争议判罚的著名严厉裁判，更衣室一片哀嚎。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "赛前通过公关温和提醒“希望裁判保证公平尺度”",
+          "effects": {
+            "budget": -1,
+            "locker_room": 4
+          },
+          "staff_check": "pr >= 2"
+        },
+        {
+          "label": "专门提醒全队严控动作，绝不给对方掏牌借口",
+          "effects": {
+            "squad_fit": 3,
+            "locker_room": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_06",
+      "phase": "T11",
+      "title": "名宿团赛前演讲顺便指手画脚",
+      "sender": "公关接待",
+      "description": "老板请来 3 位队史名宿进更衣室鼓舞士气，但其中一位在镜头前顺便点评你的引援“缺少血性”。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "微笑鼓掌配合宣传，把重心全放在末轮赢球",
+          "effects": {
+            "board_trust": 5,
+            "locker_room": 5
+          }
+        },
+        {
+          "label": "礼貌打断其媒体采访，把话题拉回比赛本身",
+          "effects": {
+            "board_trust": 2,
+            "coach_relation": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_07",
+      "phase": "T11",
+      "title": "18 岁青训神童临危受命",
+      "sender": "青训主管",
+      "description": "收官战前主力边锋突感不适，青训主管力荐 18 岁梯队头牌直接进大名单：“大场面先生就是这么踢出来的！”",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "力挺提拔进大名单，赌一把青春风暴",
+          "effects": {
+            "board_trust": 5,
+            "locker_room": 6,
+            "squad_fit": 3
+          }
+        },
+        {
+          "label": "求稳让经验丰富的老将客串顶上",
+          "effects": {
+            "coach_relation": 4,
+            "squad_fit": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_08",
+      "phase": "T11",
+      "title": "赞助商阶梯奖金只差一胜",
+      "sender": "财务与商业主管",
+      "description": "财务主管提醒：只要收官战再拿 3 分，就能触发胸前赞助商的 1000 万排名达标浮动奖金！",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "承诺拿出其中 200 万分给全队当赢球奖",
+          "effects": {
+            "budget": 6,
+            "locker_room": 10,
+            "squad_fit": 5
+          }
+        },
+        {
+          "label": "不额外画饼，避免球员背上心理包袱",
+          "effects": {
+            "budget": 4,
+            "board_trust": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_09",
+      "phase": "T11",
+      "title": "主帅末轮前公开摊牌“二选一”",
+      "sender": "独家专访",
+      "description": "矛盾积怨已深的{coachName}在末轮前放话：“赛季结束后，董事会必须在我的建队理念和管理层之间二选一。”",
+      "base_weight": 17,
+      "condition_hint": "high_coach_power",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "冷血备战：立刻拟定好 3 名新帅人选和违约金方案呈交老板",
+          "effects": {
+            "board_trust": 6,
+            "coach_power": -12,
+            "coach_relation": -15
+          }
+        },
+        {
+          "label": "赛前发声明呼吁全队团结，一切矛盾踢完收官战再说",
+          "effects": {
+            "locker_room": 6,
+            "board_trust": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "t11_10",
+      "phase": "T11",
+      "title": "收官日暴雨倾盆",
+      "sender": "赛场天气预警",
+      "description": "收官日突降特大暴雨，场地积水严重，传控打法极易失误，对手却擅长高举高打。",
+      "base_weight": 10,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "加派人手全力抽水并临时调整草皮长度",
+          "effects": {
+            "budget": -1,
+            "squad_fit": 4
+          }
+        },
+        {
+          "label": "顺其自然，相信球队的临场应变能力",
+          "effects": {
+            "locker_room": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_01",
+      "phase": "T12",
+      "title": "老板年终述职逐笔拷问引援",
+      "sender": "董事会会议室",
+      "description": "赛季结束，老板摊开本赛季转会账本，重点质问你花大钱买来但表现一般的球员性价比何在。",
+      "base_weight": 16,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "拿出球探长期资产估值报告，证明其保值与升值空间",
+          "effects": {
+            "board_trust": 8
+          },
+          "staff_check": "scout >= 2"
+        },
+        {
+          "label": "坦承部分引援看走眼，主动提出下季优化方案",
+          "effects": {
+            "board_trust": 5,
+            "coach_relation": 3
+          }
+        },
+        {
+          "label": "把部分引援失误归咎于主帅战术未能发挥其特点",
+          "effects": {
+            "board_trust": 2,
+            "coach_relation": -12,
+            "coach_power": -8
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_02",
+      "phase": "T12",
+      "title": "FFP 年度终审大考",
+      "sender": "财务与商业主管",
+      "description": "联盟会计师事务所进驻俱乐部进行年度 FFP 终审，决定我们下赛季是否面临转会限制或罚款。",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "提前结算一笔青训二转分成入账，顺利压线过关",
+          "effects": {
+            "ffp_margin": 12,
+            "board_trust": 8
+          }
+        },
+        {
+          "label": "如实申报微幅亏损并接受小额和解罚款",
+          "effects": {
+            "budget": -5,
+            "ffp_margin": 8,
+            "board_trust": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_03",
+      "phase": "T12",
+      "title": "欧洲豪门高薪挖角你当总监",
+      "sender": "猎头密电",
+      "description": "凭借本赛季的操盘表现，一家财力雄厚的欧洲豪门秘密联系猎头，开出双倍年薪邀请你下季跳槽。",
+      "base_weight": 13,
+      "condition_hint": "winning",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "婉拒邀约并向老板表忠心，顺便争取更大转会实权",
+          "effects": {
+            "board_trust": 12,
+            "coach_power": -10,
+            "budget": 10
+          }
+        },
+        {
+          "label": "借豪门邀约要求给自己和制服组集体涨薪",
+          "effects": {
+            "budget": -3,
+            "locker_room": 6,
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_04",
+      "phase": "T12",
+      "title": "主帅年终会索要双倍预算",
+      "sender": "赛季复盘会",
+      "description": "{coachName}在复盘会上拍出 6 人引援大名单，宣称下赛季要想更进一步，预算必须翻倍且要换掉不听话的球探。",
+      "base_weight": 16,
+      "condition_hint": "has_coach",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "坚决拒绝换制服组，但承诺夏窗重点补强 2 个核心位",
+          "effects": {
+            "coach_relation": -4,
+            "coach_power": -6,
+            "board_trust": 6
+          }
+        },
+        {
+          "label": "全力配合主帅要求，换取其签下长约稳定执教",
+          "effects": {
+            "budget": -15,
+            "coach_relation": 14,
+            "coach_power": 15
+          }
+        },
+        {
+          "label": "认为其胃口过大，向老板建议借机和平分手换帅",
+          "effects": {
+            "board_trust": 3,
+            "coach_power": -20,
+            "coach_relation": -20
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_05",
+      "phase": "T12",
+      "title": "赛季 MVP 经纪人趁热索顶薪",
+      "sender": "颁奖典礼后台",
+      "description": "{starPlayer}刚捧起队内赛季最佳球员奖杯，经纪人立刻凑上来：“下赛季必须按联盟顶薪重签一份！”",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "当场答应加薪奖励功臣，稳定军心",
+          "effects": {
+            "budget": -8,
+            "locker_room": 10,
+            "board_trust": -2
+          }
+        },
+        {
+          "label": "微笑表示“先把荣誉庆祝完，夏窗回办公室慢慢谈”",
+          "effects": {
+            "board_trust": 4,
+            "locker_room": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_06",
+      "phase": "T12",
+      "title": "球迷年度满意度调研出炉",
+      "sender": "媒体公关官",
+      "description": "两万名会员参与的年度调查结果公布：球迷对球队拼搏精神满意，但对俱乐部高层的沟通透明度打分偏低。",
+      "base_weight": 11,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "宣布下赛季每季度举办一次总监球迷开放日",
+          "effects": {
+            "board_trust": 5,
+            "locker_room": 6
+          }
+        },
+        {
+          "label": "保持神秘感，足球世界终究靠成绩说话",
+          "effects": {
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_07",
+      "phase": "T12",
+      "title": "制服组核心被英超豪门挖角",
+      "sender": "人力资源部",
+      "description": "我们表现最亮眼的首席球探收到一家英超豪门的双倍薪水挖角，必须立刻决定是否加薪留人。",
+      "base_weight": 14,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "立刻匹配涨薪留住核心人才",
+          "effects": {
+            "budget": -3,
+            "board_trust": 4,
+            "locker_room": 4
+          }
+        },
+        {
+          "label": "收取对方一笔挖角赔偿金，提拔内部副手接班",
+          "effects": {
+            "budget": 4,
+            "board_trust": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_08",
+      "phase": "T12",
+      "title": "商业赞助年度分红结算",
+      "sender": "财务与商业主管",
+      "description": "各大赞助商按最终联赛排名与曝光度完成年度结算，商业主管汇报了一笔可观的额外激励分红方案。",
+      "base_weight": 12,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "全部注入下赛季转会预算池",
+          "effects": {
+            "budget": 12,
+            "coach_relation": 6
+          }
+        },
+        {
+          "label": "一半注入转会预算，一半改善 FFP 与基地设施",
+          "effects": {
+            "budget": 6,
+            "ffp_margin": 10,
+            "board_trust": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_09",
+      "phase": "T12",
+      "title": "青训年度毕业盛典",
+      "sender": "青训主管",
+      "description": "新一届 U19 毕业报告送达案头：其中一名 18 岁边锋潜力极高，另外两名中规中矩但有低级别队愿出钱买。",
+      "base_weight": 13,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "提拔头号天才进一线队，其余两人附带二转分成卖出",
+          "effects": {
+            "budget": 6,
+            "ffp_margin": 6,
+            "board_trust": 6
+          }
+        },
+        {
+          "label": "三人全部留队观察半季，宁可慢一点不看走眼",
+          "effects": {
+            "locker_room": 4,
+            "budget": -1
+          }
+        }
+      ]
+    },
+    {
+      "id": "t12_10",
+      "phase": "T12",
+      "title": "老板定调下赛季俱乐部战略",
+      "sender": "董事会年度决议",
+      "description": "赛季落幕，老板问你对下赛季建队大方向的建议：是继续重金砸即战力，还是推行年轻化自我造血？",
+      "base_weight": 15,
+      "condition_hint": "any",
+      "cooldown_turns": 8,
+      "choices": [
+        {
+          "label": "建议“重金冲刺”，争取更高转会预算与更大野心",
+          "effects": {
+            "budget": 15,
+            "board_trust": -2,
+            "coach_relation": 8
+          }
+        },
+        {
+          "label": "建议“青春风暴 + 数据流”，降低薪资压力稳健发展",
+          "effects": {
+            "ffp_margin": 15,
+            "board_trust": 8,
+            "coach_relation": -4
+          }
+        }
+      ]
+    }
+  ]
+}
