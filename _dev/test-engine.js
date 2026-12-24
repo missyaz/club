@@ -250,38 +250,60 @@ async function test(name, fn) {
     }
   });
 
-  await test('Real-player pools are finite, unique, and trace every call-up to the database', () => {
+  await test('Real-player pools are unique, newgen scouting alternates, and scouting continues after exhaustion', () => {
     const db = Engine.CLUBS_DB;
     for (const regionId of Object.keys(db.prospect_pool)) {
       const s = Engine.newGame('eng_man_red');
       const expected = db.prospect_pool[regionId].length;
       assert.strictEqual(Engine.scoutRegionRemaining(s, regionId), expected, `${regionId} starts with its full real pool`);
-      for (let i = 0; i < expected; i += 2) {
-        s.inboxEvents = [];
-        assert(Engine.apScoutRegion(s, regionId).ok, `${regionId} trip ${i + 1} scheduled`);
-        if (i === 0) assert(!Engine.apScoutRegion(s, regionId).ok, `${regionId} allows only one trip per round`);
-        // 该测试直接模拟连续耗尽；正常玩法中同一区域每回合只能派一次，跨赛季仍共用同一真实池。
-        s.apUsesThisRound = {};
-        assert(Engine.apScoutRegion(s, regionId).ok, `${regionId} trip ${i + 2} scheduled`);
-        s.inboxEvents = [];
-        assert(Engine.advanceRound(s).ok, `${regionId} scouting round advances`);
-      }
-      assert.strictEqual(s.dynamicTargets.length, expected, `${regionId} discovers every real candidate exactly once`);
-      assert.strictEqual(new Set(s.dynamicTargets.map(t => t.source_uid)).size, expected, `${regionId} source UIDs are unique`);
-      assert.strictEqual(new Set(s.dynamicTargets.map(t => t.name)).size, expected, `${regionId} names are unique`);
+      s.inboxEvents = [];
+      assert(Engine.apScoutRegion(s, regionId).ok, `${regionId} newgen scouting can start`);
+      assert.strictEqual(Engine.scoutRegionRemaining(s, regionId), expected, `${regionId} pending newgen trip does not reserve a real candidate`);
+      assert(!Engine.apScoutRegion(s, regionId).ok, `${regionId} allows only one trip per round`);
+      s.inboxEvents = [];
+      assert(Engine.advanceRound(s).ok, `${regionId} newgen trip resolves next round`);
+      assert.strictEqual(s.dynamicTargets.length, 1, `${regionId} returns one scouting target`);
+      const newgen = s.dynamicTargets[0];
+      assert(newgen.is_newgen && String(newgen.source_uid).startsWith('ng_p_'), `${regionId} first trip returns a fresh generated prospect`);
+      assert.strictEqual(newgen.player_id, newgen.source_uid, `${regionId} scouted newgen keeps its ng_p player id`);
+      assert(newgen.potential_range && newgen.potential_range.lo <= newgen.potential && newgen.potential <= newgen.potential_range.hi, 'newgen prospect has a talent estimate around hidden true potential');
+      assert(/^\d+–\d+$/.test(newgen.scouted_ability_range), 'generated scout target keeps a fuzzy ability range');
+      assert.strictEqual(Engine.prospectPotentialText(newgen), `${newgen.potential_range.lo}–${newgen.potential_range.hi}`, 'newgen potential renders as a range');
+      assert.strictEqual(Engine.scoutRegionRemaining(s, regionId), expected, `${regionId} newgen trip does not consume a real pool row`);
+
+      s.inboxEvents = [];
+      assert(Engine.apScoutRegion(s, regionId).ok, `${regionId} real trip can be scheduled next`);
+      assert.strictEqual(Engine.scoutRegionRemaining(s, regionId), expected - 1, `${regionId} pending trip reserves one real name`);
+      s.inboxEvents = [];
+      assert(Engine.advanceRound(s).ok, `${regionId} real trip resolves`);
+      const real = s.dynamicTargets.find(t => !t.is_newgen);
+      assert(real, `${regionId} second trip alternates back to the real pool`);
       const poolByUid = new Map(db.prospect_pool[regionId].map(p => [String(p.source_uid), p]));
-      for (const target of s.dynamicTargets) {
-        const source = poolByUid.get(String(target.source_uid));
-        assert(source, `${target.name} comes from the real ${regionId} pool`);
-        assert.strictEqual(target.name, source.name);
-        assert.strictEqual(target.true_ability, source.ability);
-        assert.strictEqual(target.desired_wage_k, source.wage_k);
-        assert(target.asking_fee_m > 0);
-      }
-      assert.strictEqual(Engine.scoutRegionRemaining(s, regionId), 0, `${regionId} pool drains`);
-      s.ap = 2;
-      assert(!Engine.apScoutRegion(s, regionId).ok, `${regionId} cannot be scouted after exhaustion`);
+      const source = poolByUid.get(String(real.source_uid));
+      assert(source, `${real.name} comes from the real ${regionId} pool`);
+      assert.strictEqual(real.name, source.name);
+      assert.strictEqual(real.true_ability, source.ability);
+      assert.strictEqual(real.desired_wage_k, source.wage_k);
+      assert(real.asking_fee_m > 0);
+      assert.strictEqual(real.potential_range, null, 'real target keeps its original reveal rules');
+      assert.strictEqual(Engine.scoutRegionRemaining(s, regionId), expected - 1, `${regionId} real target leaves the pool once`);
+      assert.strictEqual(new Set(s.dynamicTargets.map(t => t.source_uid)).size, s.dynamicTargets.length, `${regionId} target UIDs are unique`);
+      assert.strictEqual(new Set(s.dynamicTargets.map(t => t.name)).size, s.dynamicTargets.length, `${regionId} target names are unique`);
     }
+
+    const exhausted = Engine.newGame('eng_man_red');
+    const exhaustedRegion = 'championship';
+    const realUids = db.prospect_pool[exhaustedRegion].map(p => String(p.source_uid));
+    exhausted.usedSourceUids = Array.from(new Set(exhausted.usedSourceUids.concat(realUids)));
+    assert.strictEqual(Engine.scoutRegionRemaining(exhausted, exhaustedRegion), 0, 'real pool can be exhausted');
+    assert.strictEqual(Engine.availableScoutProspects(exhausted, exhaustedRegion).length, 0, 'no real candidate remains');
+    exhausted.ap = 2; exhausted.apUsesThisRound = {}; exhausted.inboxEvents = [];
+    assert(Engine.apScoutRegion(exhausted, exhaustedRegion).ok, 'scouting is never blocked after real pool exhaustion');
+    exhausted.inboxEvents = [];
+    assert(Engine.advanceRound(exhausted).ok, 'newgen scouting resolves after real pool exhaustion');
+    assert.strictEqual(exhausted.dynamicTargets.length, 1, 'exhausted real pool still yields a target');
+    assert(exhausted.dynamicTargets[0].is_newgen && exhausted.dynamicTargets[0].potential_range, 'post-exhaustion target is a generated prospect');
+    assert(String(exhausted.dynamicTargets[0].player_id).startsWith('ng_p_'), 'post-exhaustion target keeps its generated player id');
 
     const s = Engine.newGame('eng_man_red');
     const youth = s.youthProspect;
@@ -339,6 +361,170 @@ async function test(name, fn) {
     assert(trialSource, 'trial event selects a real academy row');
     const trialResult = trialEvent.options[0].resolve(t, trialBuilt.args);
     assert(trialResult.text.includes(trialSource.name) && t.lastSigning.name === trialSource.name, 'trial signing keeps real identity');
+  });
+
+  await test('Newgen players are unique, range-valued and deterministic from the save seed', () => {
+    const s = Engine.newGame('eng_man_red');
+    const realYouth = s.youthProspect;
+    assert(realYouth && !realYouth.is_newgen, 'S1 initially still showcases a real academy prospect');
+    const generatedYouth = Engine.generateYouthProspect(s);
+    assert(generatedYouth && generatedYouth.is_newgen === true, 'next academy intake switches to a generated player');
+    assert.strictEqual(s.youthProspect, realYouth, 'generator returns a candidate without assigning it');
+    const nextRealYouth = Engine.generateYouthProspect(s);
+    assert(nextRealYouth && nextRealYouth.is_newgen !== true, 'following academy intake alternates back to the real pool');
+    assert.notStrictEqual(nextRealYouth.name, generatedYouth.name, 'consecutive academy intakes do not repeat a name');
+    assert(String(generatedYouth.player_id).startsWith('ng_p_') && String(generatedYouth.source_uid).startsWith('ng_p_'), 'newgen uses ng_p ids');
+    assert.strictEqual(generatedYouth.origin, 'youth');
+    assert.strictEqual(generatedYouth.isProspect, true);
+    assert.strictEqual(generatedYouth.contract_years, 1);
+    assert(generatedYouth.potential >= generatedYouth.ability && generatedYouth.ability >= 1, 'newgen ability never exceeds potential');
+    assert(generatedYouth.potential_range && generatedYouth.potential_range.lo <= generatedYouth.potential && generatedYouth.potential <= generatedYouth.potential_range.hi, 'newgen hidden potential sits inside its public range');
+    assert(generatedYouth.tactic_tags.length >= 2 && generatedYouth.traits.length >= 2, 'newgen carries tactical tags and traits');
+    const expectedValue = Math.round(Math.max(10, ((generatedYouth.potential_range.lo + generatedYouth.potential_range.hi) / 2) * 0.25) * 10) / 10;
+    assert.strictEqual(Engine.prospectSaleValue(generatedYouth), expectedValue, 'sale value uses the midpoint of the shown range');
+    assert.strictEqual(generatedYouth.market_value_m, Engine.calcMarketValue(generatedYouth), 'generated market value is derived from the public range midpoint');
+    const shiftedPotential = { ...generatedYouth, potential: generatedYouth.ability };
+    assert.strictEqual(Engine.calcMarketValue(shiftedPotential), Engine.calcMarketValue(generatedYouth), 'changing hidden potential does not change generated market value');
+    const beforeSale = s.cash;
+    s.youthProspect = generatedYouth;
+    assert(Engine.sellProspect(s).ok, 'generated youth can be cashed in');
+    assert.strictEqual(s.cash, Math.round((beforeSale + expectedValue) * 10) / 10, 'cashing in adds the disclosed range-based fee');
+
+    const promotedState = Engine.newGame('eng_man_red');
+    const promoted = Engine.generateYouthProspect(promotedState);
+    promotedState.youthProspect = promoted;
+    assert(Engine.promoteProspect(promotedState).ok, 'generated youth can be promoted');
+    const promotedPlayer = promotedState.squad.find(p => p.player_id === promoted.player_id);
+    assert(promotedPlayer && promotedPlayer.is_newgen && promotedPlayer.potential_range, 'promotion keeps newgen metadata and potential range');
+
+    const realNames = new Set();
+    for (const c of Engine.CLUBS_DB.clubs) {
+      for (const group of [c.core_squad, c.youth_candidates]) for (const p of group || []) realNames.add(p.name);
+    }
+    for (const group of [...Object.values(Engine.CLUBS_DB.prospect_pool), Engine.CLUBS_DB.transfer_market_pool,
+      Engine.CLUBS_DB.veteran_free_agents, Engine.CLUBS_DB.free_agent_coaches]) {
+      for (const p of group || []) realNames.add(p.name);
+    }
+    const generated = Array.from({ length: 24 }, (_, i) => Engine.NEWGEN.makeScoutProspect(s, Object.keys(Engine.CLUBS_DB.prospect_pool)[i % 4]));
+    assert.strictEqual(new Set(generated.map(p => p.player_id)).size, generated.length, 'generated player ids are unique');
+    assert.strictEqual(new Set(generated.map(p => p.name)).size, generated.length, 'generated player names are unique');
+    assert(generated.every(p => !realNames.has(p.name)), 'generated names do not duplicate real database names');
+    assert(generated.every(p => ['门将', '中卫', '边后卫', '后腰', '中场', '边锋', '前锋'].includes(p.position)), 'generated positions come from the known role set');
+    for (const p of generated) {
+      const publicBasis = (p.potential_range.lo + p.potential_range.hi) / 2;
+      assert.strictEqual(p.market_value_m, Engine.calcMarketValue(p), 'generated player market value follows its public talent band');
+      if (p.traits.includes('潜力新星')) assert(publicBasis >= 82 && p.age <= 21, 'potential-star tag only follows the public talent band');
+    }
+
+    Engine.setRng(makeRng(9001));
+    const a = Engine.newGame('fra_par_crown');
+    Engine.setRng(makeRng(9001));
+    const b = Engine.newGame('fra_par_crown');
+    assert.strictEqual(a.newgenSeed, b.newgenSeed, 'same game seed yields same newgen seed');
+    assert.strictEqual(JSON.stringify(a.staffMarket), JSON.stringify(b.staffMarket), 'same save seed yields same generated staff market');
+    assert.strictEqual(JSON.stringify(a.newgenCoaches), JSON.stringify(b.newgenCoaches), 'same save seed yields same generated coach market');
+    assert.strictEqual(JSON.stringify(Engine.generateYouthProspect(a)), JSON.stringify(Engine.generateYouthProspect(b)), 'academy newgen sequence is reproducible');
+
+    const legacy = Engine.newGame('eng_man_red');
+    delete legacy.newgenSeed; delete legacy.newgenSeq; delete legacy.newgenNames;
+    delete legacy.staffMarket; delete legacy.newgenCoaches;
+    Engine.ensureStateV11(legacy);
+    assert(Number.isFinite(legacy.newgenSeed) && legacy.newgenSeed > 0, 'old saves receive a stable newgen seed');
+    assert.strictEqual(legacy.staffMarket.length, 10, 'old saves receive the current ten-person staff market');
+    assert.strictEqual(legacy.newgenCoaches.length, 2, 'old saves receive two current newgen coaches');
+  });
+
+  await test('Newgen staff and coaches can be hired, are budget-checked, and refresh with each season', () => {
+    const s = Engine.newGame('eng_man_red');
+    assert.strictEqual(s.staffMarket.length, 10, 'five roles x two candidates open the staff market');
+    for (const role of Object.keys(Engine.CLUBS_DB.clubs[0].staff)) {
+      assert.strictEqual(s.staffMarket.filter(c => c.role === role).length, 2, `${role} has two fresh candidates`);
+    }
+    assert.strictEqual(new Set(s.staffMarket.map(c => c.id)).size, 10, 'staff market ids are unique');
+    assert(s.staffMarket.every(c => String(c.id).startsWith('ng_s_') && c.level >= 1 && c.level <= 3 && c.signing_fee_m > 0 && c.name && c.trait), 'staff candidates carry complete generated attributes');
+    const coachMarket = Engine.coachMarket(s);
+    assert.strictEqual(coachMarket.length, 6, 'coach market combines four real names and two newgens');
+    assert.strictEqual(coachMarket.filter(c => c.is_newgen).length, 2, 'exactly two newgen coaches per market');
+    const newgenCoach = coachMarket.find(c => c.is_newgen);
+    assert(String(newgenCoach.coach_id).startsWith('ng_c_') && newgenCoach.ability >= 63 && newgenCoach.ability <= 88, 'newgen coach has a bounded ability and ng_c id');
+    assert(newgenCoach.kickback_risk >= 0.05 && newgenCoach.kickback_risk <= 0.2, 'newgen coach has a bounded backhander tendency');
+
+    s.cash = 200;
+    const beforeCash = s.cash;
+    const candidate = s.staffMarket.find(c => c.role === 'pr');
+    const otherStaff = s.staff.cfo.name;
+    const hire = Engine.hireStaffCandidate(s, candidate.id);
+    assert(hire.ok, hire.message);
+    assert.strictEqual(s.staff.pr.name, candidate.name, 'hired staff replaces the incumbent role');
+    assert.strictEqual(s.staff.pr.level, candidate.level);
+    assert.strictEqual(s.staff.pr.source_uid, candidate.id);
+    assert.strictEqual(s.staff.pr.is_newgen, true);
+    assert.strictEqual(s.staff.cfo.name, otherStaff, 'hiring only changes the chosen role');
+    assert.strictEqual(s.cash, Math.round((beforeCash - candidate.signing_fee_m) * 10) / 10, 'hiring deducts the disclosed signing fee');
+    assert(!s.staffMarket.some(c => c.role === 'pr'), 'signed role closes for the rest of the window');
+    assert(!Engine.hireStaffCandidate(s, candidate.id).ok, 'same staff candidate cannot be hired twice');
+
+    const poor = Engine.newGame('eng_man_red');
+    poor.cash = 0;
+    const poorCandidate = poor.staffMarket.find(c => c.role === 'cfo');
+    const poorResult = Engine.hireStaffCandidate(poor, poorCandidate.id);
+    assert(!poorResult.ok, 'unaffordable staff hire is rejected');
+    assert(!poor.staff.cfo.is_newgen && poor.staffMarket.some(c => c.id === poorCandidate.id), 'failed staff hire leaves money, staff and market untouched');
+
+    s.cash = 200;
+    assert(Engine.fireCoach(s).ok, 'incumbent can be fired before hiring a newgen coach');
+    const cashBeforeCoach = s.cash;
+    const coachHire = Engine.hireCoach(s, newgenCoach.coach_id);
+    assert(coachHire.ok, coachHire.message);
+    assert.strictEqual(s.coach.coach_id, newgenCoach.coach_id);
+    assert.strictEqual(s.coach.is_newgen, true);
+    assert.strictEqual(s.coach.power, newgenCoach.initial_power);
+    assert.strictEqual(s.coach.contract_years, 2);
+    assert.strictEqual(s.cash, Math.round((cashBeforeCoach - newgenCoach.asking_wage_m_year) * 10) / 10, 'coach hire deducts first-year salary');
+
+    const roll = Engine.newGame('eng_man_red');
+    const oldStaffIds = new Set(roll.staffMarket.map(c => c.id));
+    const oldCoachIds = new Set(roll.newgenCoaches.map(c => c.coach_id));
+    const oldStaffJson = JSON.stringify(roll.staffMarket);
+    roll.round = 12;
+    roll.audit = { finalRank: 1, met: true, newTrust: 78, grade: 'A', budgetNext: 30, eliteOffer: null };
+    const next = Engine.nextSeason(roll);
+    assert(next.ok, next.message);
+    assert.strictEqual(roll.season, 2);
+    assert.strictEqual(roll.staffMarket.length, 10, 'new season refreshes the staff market');
+    assert.strictEqual(roll.newgenCoaches.length, 2, 'new season refreshes the newgen coaches');
+    assert.notStrictEqual(JSON.stringify(roll.staffMarket), oldStaffJson, 'new season does not reuse the previous market list');
+    assert(!roll.staffMarket.some(c => oldStaffIds.has(c.id)), 'new staff market uses new sequence ids');
+    assert(!roll.newgenCoaches.some(c => oldCoachIds.has(c.coach_id)), 'new coach market uses new sequence ids');
+    assert(roll.newgenCoaches.every(c => c.is_newgen), 'refreshed coaches keep newgen metadata');
+  });
+
+  await test('A scouted newgen prospect can be negotiated, signed, and keeps its range metadata', () => {
+    Engine.setRng(makeRng(818181));
+    const s = Engine.newGame('eng_man_red');
+    s.round = 3; s.ap = 2; s.apUsesThisRound = {}; s.inboxEvents = []; s.cash = 200;
+    assert(Engine.apScoutRegion(s, 'south_america').ok, 'newgen scouting trip can be scheduled in the window');
+    s.inboxEvents = [];
+    assert(Engine.advanceRound(s).ok, 'trip resolves');
+    assert.strictEqual(s.round, 4);
+    const target = s.dynamicTargets[0];
+    assert(target && target.is_newgen, 'trip delivers a generated prospect');
+    const rangeBefore = JSON.stringify(target.potential_range);
+    const started = Engine.startNegotiation(s, target.player_id);
+    assert(started.ok, started.message);
+    assert(Engine.setNegotiationField(s, 'fixedFee', Engine.effectiveAskingFee(s, target)).ok, 'fixed fee can be entered');
+    const clubAccepted = Engine.submitClubOffer(s);
+    assert(clubAccepted.ok, clubAccepted.message);
+    assert.strictEqual(s.negotiation.field, 'contract', 'successful club offer moves to contract stage');
+    assert(Engine.setNegotiationField(s, 'wage', 600).ok, 'wage can be entered');
+    s.staff.medical.level = 1; // deterministic test path: avoid an unrelated medical detour
+    const signed = Engine.submitContractOffer(s);
+    assert(signed.ok, signed.message);
+    const player = s.squad.find(p => p.player_id === target.player_id);
+    assert(player && player.is_newgen, 'signed generated prospect joins the squad');
+    assert.strictEqual(player.ability, target.true_ability);
+    assert.strictEqual(player.potential, target.potential);
+    assert.strictEqual(JSON.stringify(player.potential_range), rangeBefore, 'range metadata survives negotiation and signing');
   });
 
   await test('Squad cap, fractional wages and contract renewal remain consistent', () => {

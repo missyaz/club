@@ -506,6 +506,29 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .staff-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-subtle); }
 .staff-row:last-child { border-bottom: none; padding-bottom: 2px; }
 .stars { color: var(--amber); letter-spacing: 1px; font-size: 12px; }
+.staff-market-list { display: flex; flex-direction: column; gap: 6px; }
+.staff-market-group {
+  background: var(--bg-inset); border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm); overflow: hidden;
+}
+.staff-market-group[open] { border-color: var(--line-strong); }
+.staff-market-group > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 10px; cursor: pointer; list-style: none;
+}
+.staff-market-group > summary::-webkit-details-marker { display: none; }
+.staff-market-group > summary:hover { background: rgba(255, 255, 255, 0.035); }
+.staff-market-summary { min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.staff-market-summary strong { font-size: 12.5px; }
+.staff-market-summary > span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 170px; font-size: 10.5px; color: var(--ink-muted);
+}
+.staff-market-group > summary > .pill { flex-shrink: 0; }
+.staff-market-arrow { display: inline-block; transition: transform 0.18s ease; }
+.staff-market-group[open] .staff-market-arrow { transform: rotate(180deg); }
+.staff-market-candidate { border-top: 1px solid var(--line-subtle); padding: 10px 11px; }
+.staff-market-empty { border-top: 1px solid var(--line-subtle); padding: 9px 11px; font-size: 11.5px; color: var(--ink-muted); line-height: 1.5; }
 
 /* 积分榜表格与分区图例 */
 .standings-table { width: 100%; border-collapse: collapse; font-size: 12px; }

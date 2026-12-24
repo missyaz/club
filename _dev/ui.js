@@ -382,19 +382,20 @@ function renderApPanel(s) {
     let content = '';
     if (App.apSub === 'scout') {
       content = `
-        <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:8px;">消耗 1 AP + €2M 派球探前往海外大区，<strong>下回合</strong>从真实球员库带回 1 名可谈判的新目标（每名球员每局只出现一次，候选发掘完即止）。</div>
+        <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:8px;">消耗 1 AP + €2M 派球探前往海外大区，<strong>下回合</strong>带回 1 名可谈判的新目标。每次考察会在真实候选与随机新生代之间交替；真实池发掘完后仍可继续派员，青训网络会一直产出新星。</div>
         <div class="ap-grid">
           ${SCOUT_REGIONS.map(r => {
             const used = !!s.apUsesThisRound['scout_' + r.id];
             const poor = Engine.usableCash(s) + 0.001 < r.cost;
             const remaining = Engine.scoutRegionRemaining(s, r.id);
-            const drained = remaining <= 0;
-            const dis = noAp || used || poor || drained;
-            const why = noAp ? '本回合 AP 已用完' : used ? '本回合已派员前往' : poor ? `可用现金不足 €${r.cost}M` : drained ? '该区真实球员候选已发掘完' : '';
+            const dis = noAp || used || poor;
+            const why = noAp ? '本回合 AP 已用完' : used ? '本回合已派员前往' : poor ? `可用现金不足 €${r.cost}M` : '';
+            const supplyLabel = remaining > 0 ? `真实余 ${remaining} 人 · 新星常驻` : '真实池已尽 · 新星常驻';
             return `
               <button class="ap-act-btn" ${dis ? 'disabled' : ''} data-act="ap-scout" data-id="${r.id}">
-                <span class="ap-act-title"><span>${esc(r.name)}</span><span class="pill pill-ok mono">€${r.cost}M · 余 ${remaining} 人</span></span>
+                <span class="ap-act-title"><span>${esc(r.name)}</span><span class="pill pill-ok mono">€${r.cost}M</span></span>
                 <span class="ap-act-sub">${esc(why || r.desc)}</span>
+                <span class="ap-act-sub mono">${supplyLabel}</span>
               </button>`;
           }).join('')}
         </div>`;
@@ -732,6 +733,7 @@ function renderTransferTab(s) {
       const fits = s.coach ? p.tactic_tags.includes(s.coach.tactic) : true;
       const rejected = Engine.coachRejectsPlayer(s, p);
       const injured = (p.injuredRounds || 0) > 0;
+      const potentialText = Engine.prospectPotentialText(p);
       const lockedTrustee = stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT);
       const saleBlocked = !!s.saleBlocked[p.player_id];
       const canSell = open && s.squad.length > 4 && !lockedTrustee && !saleBlocked;
@@ -751,7 +753,7 @@ function renderTransferTab(s) {
             </div>
             <div class="ovr-badge mono">
               <div class="ovr-num">${p.ability}</div>
-              <div class="ovr-pot">潜 ${p.potential}</div>
+              <div class="ovr-pot">潜 ${potentialText}</div>
             </div>
           </div>
           <div class="traits-row">
@@ -793,6 +795,7 @@ function renderTransferTab(s) {
       const blacklisted = m.blacklistWindow === Engine.currentWindowKey(s);
       const disabled = !open || stage >= 3 || m.signed || m.gone || blacklisted;
       const statusLabel = m.signed ? '已签入' : m.gone ? '加盟他队' : blacklisted ? '本窗已拉黑' : stage >= 3 ? '主帅夺权禁用' : !open ? '仅转会窗开放' : '发起谈判';
+      const potentialText = Engine.prospectPotentialText(t);
 
       return `
         <div class="player-card ${isPinned ? 'pinned' : ''} ${showTrap ? 'trap' : ''}" style="${m.signed || m.gone ? 'opacity:0.52' : ''}">
@@ -807,12 +810,13 @@ function renderTransferTab(s) {
             </div>
             <div class="ovr-badge mono">
               ${scoutLv >= 2
-                ? `<div class="ovr-num">${t.true_ability}</div><div class="ovr-pot">潜 ${t.potential}</div>`
-                : `<div class="ovr-num" style="font-size:14px;color:var(--amber)">${esc(t.scouted_ability_range)}</div><div class="ovr-pot">Lv.2球探解锁</div>`}
+                ? `<div class="ovr-num">${t.true_ability}</div><div class="ovr-pot">潜 ${potentialText}</div>`
+                : `<div class="ovr-num" style="font-size:14px;color:var(--amber)">${esc(t.scouted_ability_range)}</div><div class="ovr-pot">${t.potential_range ? `潜 ${potentialText}` : 'Lv.2球探解锁'}</div>`}
             </div>
           </div>
           <div class="traits-row">
             ${t.scoutRegion ? `<span class="pill pill-ice">${esc(t.scoutRegion)}挖宝</span>` : ''}
+            ${t.is_newgen ? '<span class="pill pill-ice">随机新生代</span>' : ''}
             <span class="pill ${fits ? 'pill-ok' : ''}">${fits ? '契合主帅' : esc(t.tactic_tags.join('/'))}</span>
             <span class="pill">${esc(t.desired_role)}</span>
             ${isPinned ? `<span class="pill pill-warn">主帅钦点目标</span>` : ''}
@@ -892,20 +896,21 @@ function renderStaffTab(s) {
       <div class="card card-warn">
         <div class="card-head"><span class="card-title">${icon('users')} 帅位空缺 · 请任命新帅</span></div>
         <p class="card-desc">当前阵容最契合的战术流派为 <strong>「${esc(bestFitTactic(s))}」</strong>。</p>
-        <button class="btn btn-amber btn-block" data-act="open-modal" data-modal="hire">打开自由身名帅候选库</button>
+        <button class="btn btn-amber btn-block" data-act="open-modal" data-modal="hire">打开自由身教练市场</button>
       </div>`;
   }
 
   let youthCard = '';
   if (s.youthProspect) {
     const y = s.youthProspect;
-    const sellEst = round1(Math.max(10, y.potential * 0.25));
+    const sellEst = Engine.prospectSaleValue(y);
+    const potentialText = Engine.prospectPotentialText(y);
     const fullSquad = s.squad.length >= 30;
     youthCard = `
       <div class="card">
         <div class="card-head">
           <span class="card-title">${icon('sprout')} 本季青训产出 · ${esc(y.name)}</span>
-          <span class="pill pill-ok mono">潜力 ${y.potential}</span>
+          <span class="pill pill-ok mono">潜力评估 ${potentialText}</span>
         </div>
         <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:9px;">
           ${y.age}岁 · ${esc(y.position)} · 能力 <strong class="mono">${y.ability}</strong> · 青训合同周薪 <strong class="mono">€${y.wage_k}K</strong> · ${esc(y.tactic_tags.join(' / '))}
@@ -937,6 +942,52 @@ function renderStaffTab(s) {
       </div>`;
   }).join('');
 
+  const staffMarket = Array.isArray(s.staffMarket) ? s.staffMarket : [];
+  const marketGroups = STAFF_KEYS.map(k => {
+    const meta = STAFF_META[k], incumbent = s.staff[k];
+    const list = staffMarket.filter(c => c.role === k);
+    const candidates = list.length ? list.map(c => {
+      const affordable = Engine.usableCash(s) + 0.001 >= c.signing_fee_m;
+      const change = c.level > incumbent.level
+        ? `<span class="pill pill-ok">Lv.+${c.level - incumbent.level}</span>`
+        : c.level < incumbent.level ? '<span class="pill pill-warn">降档</span>' : '';
+      return `
+        <div class="staff-market-candidate">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+            <div style="min-width:0;">
+              <strong>${esc(c.name)}</strong> <span class="stars">${'★'.repeat(c.level)}${'☆'.repeat(3 - c.level)}</span> ${change}
+              <div class="mono" style="font-size:11px;color:var(--ink-secondary);margin-top:2px;">Lv.${c.level} · ${esc(c.trait)}</div>
+            </div>
+            <strong class="mono" style="color:var(--amber);white-space:nowrap;">€${c.signing_fee_m}M</strong>
+          </div>
+          <div style="font-size:11.5px;color:var(--ink-muted);margin:5px 0 7px;">${esc(c.flavor || '履历扎实的制服组候选人。')}</div>
+          <button class="btn btn-primary btn-xs btn-block" ${affordable ? '' : 'disabled'} data-act="hire-staff-candidate" data-id="${esc(c.id)}">
+            ${affordable ? `聘任并接替 ${esc(incumbent.name)}（−€${c.signing_fee_m}M）` : `可用现金不足（需 €${c.signing_fee_m}M）`}
+          </button>
+        </div>`;
+    }).join('') : '<div class="staff-market-empty">本岗位本期已完成换血，下赛季刷新新的候选人。</div>';
+    return `
+      <details class="staff-market-group">
+        <summary>
+          <span class="staff-market-summary">
+            <strong>${esc(meta.label)}</strong>
+            <span>现任 ${esc(incumbent.name)} · Lv.${incumbent.level}</span>
+          </span>
+          <span class="pill ${list.length ? 'pill-ice' : ''}">${list.length ? `${list.length} 位候选` : '已换血'} <span class="staff-market-arrow">▾</span></span>
+        </summary>
+        ${candidates}
+      </details>`;
+  }).join('');
+  const staffMarketCard = `
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">${icon('briefcase')} 制服组人才市场</span>
+        <span class="pill">每季刷新</span>
+      </div>
+      <p class="card-desc">每赛季更新一批自由身制服组人选；聘任会直接接替现任并花费签约费，每岗本期只能签下一人。点击岗位展开候选人，新生代教练则会在选帅中心与真实名帅同场竞争。</p>
+      <div class="staff-market-list">${marketGroups}</div>
+    </div>`;
+
   return `
     ${coachCard}
     ${youthCard}
@@ -946,7 +997,8 @@ function renderStaffTab(s) {
         <span class="mono" style="font-size:11.5px;color:var(--ink-muted);">可用 €${Engine.usableCash(s)}M</span>
       </div>
       ${staffRows}
-    </div>`;
+    </div>
+    ${staffMarketCard}`;
 }
 
 /* ============================================================
@@ -1249,13 +1301,13 @@ function renderListingModal(s) {
 
 function renderHireModal(s) {
   const fitBest = bestFitTactic(s);
-  const cards = CLUBS_DB.free_agent_coaches.map(c => {
+  const cards = Engine.coachMarket(s).map(c => {
     const canAfford = s.cash + 0.001 >= c.asking_wage_m_year;
     return `
       <div class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">${esc(c.name)} ${c.tactic === fitBest ? '<span class="pill pill-ok">最契合现阵</span>' : ''}</div>
+            <div class="card-title">${esc(c.name)} ${c.is_newgen ? '<span class="pill pill-ice">新生代少帅</span>' : ''} ${c.tactic === fitBest ? '<span class="pill pill-ok">最契合现阵</span>' : ''}</div>
             <div style="font-size:11.5px;color:var(--ink-muted);">战术「${esc(c.tactic)}」</div>
           </div>
           <strong class="mono" style="color:var(--amber)">年薪 €${c.asking_wage_m_year}M</strong>
@@ -1277,7 +1329,7 @@ function renderHireModal(s) {
     <div class="modal-backdrop">
       <div class="modal-sheet">
         <div class="modal-head">
-          <div class="modal-title">${icon('users')} 选帅中心 · 自由身名帅库</div>
+          <div class="modal-title">${icon('users')} 选帅中心 · 自由身教练市场</div>
           <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon('close')}</button>
         </div>
         <div class="modal-body scroll-thin">
@@ -1670,6 +1722,7 @@ function bindEvents() {
     if (act === 'hire-interim') { const r = runAction(() => Engine.hireInterim(s)); if (r && r.ok) { App.modal = null; render(); } return; }
     if (act === 'counter') { const k = el.dataset.kind; const r = runAction(() => Engine.doCounter(s, k)); if (k === 'fire' && r && r.ok) { App.modal = 'hire'; render(); } return; }
     if (act === 'upgrade-staff') { runAction(() => Engine.upgradeStaff(s, el.dataset.key)); return; }
+    if (act === 'hire-staff-candidate') { runAction(() => Engine.hireStaffCandidate(s, el.dataset.id)); return; }
     if (act === 'promote-youth') { runAction(() => Engine.promoteProspect(s)); return; }
     if (act === 'sell-youth') { runAction(() => Engine.sellProspect(s)); return; }
 

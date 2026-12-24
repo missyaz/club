@@ -457,8 +457,8 @@ const EVENTS_DATA = [
     when(s) { return !!s.youthProspect; },
     build(s) {
       const p = s.youthProspect;
-      const sellFee = round1(Math.max(10, p.potential * 0.24));
-      const ctx = buildTemplateCtx(s, { kidName: p.name, kidPos: p.position, kidPot: p.potential, sellFee });
+      const sellFee = round1(prospectSaleValue(p) * 0.96);
+      const ctx = buildTemplateCtx(s, { kidName: p.name, kidPos: p.position, kidPot: prospectPotentialText(p), sellFee });
       return { title: `${p.age} 岁青训天才被豪门挖角`, text: fillTemplate('青训主管 {youthName} 焦急来报：自家天才 {kidName}（{kidPos}，潜力 {kidPot}）遭 {rivalClub} 私下重金接触，报价 €{sellFee}M 挖角！', ctx), args: { sellFee, sellOnBonus: round1(sellFee * 0.75) } };
     },
     options: [

@@ -96,7 +96,7 @@ function analyzeState(s) {
   } else if (s.round === 1 && !s.sponsor) {
     tips.push(s.ffpMargin <= 15 ? 'FFP 偏紧，建议优先签「稳健」或「均衡」赞助，切忌贪高价暴雷导致下半程崩盘。' : '财务健康，可根据风格博弈「均衡」或「高价」胸前赞助。');
   } else if (s.ap > 0 && s.round <= 11) {
-    tips.push(`本回合还有 ${s.ap} 点行动精力（AP），可展开「定向球探挖宝」从真实球员库发掘新目标，或主动约谈/媒体造势。`);
+    tips.push(`本回合还有 ${s.ap} 点行动精力（AP），可展开「定向球探挖宝」发掘真实候选或随机新生代，或主动约谈/媒体造势。`);
   }
 
   return {
@@ -207,7 +207,7 @@ function offlinePersonaReply(s, personaId, userText) {
         effectText: ''
       };
     }
-    const best = Engine.availableTargets(s).sort((a, b) => b.potential - a.potential)[0] || TARGET_BY_ID.mkt_02;
+    const best = Engine.availableTargets(s).sort((a, b) => Engine.prospectPotentialBasis(b) - Engine.prospectPotentialBasis(a))[0] || TARGET_BY_ID.mkt_02;
     return {
       speaker: `${sc.name}（${sc.trait}）`,
       text: `按当前球探雷达，我强烈推荐关注 ${best.name}（${best.position}，${best.age}岁，标价 €${effectiveAskingFee(s, best)}M）。${best.note}。`,

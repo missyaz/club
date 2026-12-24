@@ -13,6 +13,7 @@ JSON.parse(clubsJson); // 校验 JSON 合法性
 
 const css = read('_dev/styles.css');
 const dataJs = read('_dev/data-base.js').replace('/*__CLUBS_DB__*/ null', clubsJson);
+const newgenJs = read('_dev/newgen.js');
 const eventsJs = read('_dev/events.js');
 const engineJs = read('_dev/engine.js');
 const aiJs = read('_dev/ai.js');
@@ -42,6 +43,9 @@ ${css}
 
   // === 1. DATA ===
 ${safeScript(dataJs)}
+
+  // === 1.2 NEWGEN ===
+${safeScript(newgenJs)}
 
   // === 1.5 EVENTS ===
 ${safeScript(eventsJs)}
