@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>《足球总监模拟器》v2.0 完整需求与玩法扩展思维导图</title>
+<title>《足球总监模拟器》v2.0 全量产品架构思维导图</title>
 <style>
   :root {
     --bg: #efece4;
@@ -62,13 +62,14 @@
   .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .search-wrap { position: relative; display: flex; align-items: center; }
   .search-wrap input {
-    width: 185px; padding: 5px 10px 5px 26px;
+    width: 195px; padding: 5px 10px 5px 26px;
     border-radius: 8px; border: 1px solid var(--line-strong);
     background: var(--surface); color: var(--text); font-size: 12px; outline: none;
   }
   .search-wrap input:focus { border-color: var(--navy); }
   .search-icon {
-    position: absolute; left: 8px; font-size: 12px; color: var(--muted); pointer-events: none;
+    position: absolute; left: 8px; width: 13px; height: 13px; color: var(--muted); pointer-events: none;
+    display: inline-flex; align-items: center; justify-content: center;
   }
 
   .btn {
@@ -82,6 +83,7 @@
   .btn.active { background: var(--navy); border-color: var(--navy); color: #fff; }
   .btn.amber.active { background: var(--amber); border-color: var(--amber); color: #fff; }
   .btn.violet.active { background: var(--violet); border-color: var(--violet); color: #fff; }
+  .btn.rose.active { background: var(--rose); border-color: var(--rose); color: #fff; }
 
   /* Subbar: legend & stats */
   .subbar {
@@ -109,12 +111,8 @@
     user-select: none;
   }
   .canvas-viewport.dragging { cursor: grabbing; }
-  .stage {
-    position: absolute; top: 0; left: 0; transform-origin: 0 0;
-  }
-  svg.links-layer {
-    position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none;
-  }
+  .stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  svg.links-layer { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
   .nodes-layer { position: absolute; top: 0; left: 0; }
 
   /* Node cards */
@@ -124,14 +122,14 @@
     background: var(--surface); border: 1.5px solid var(--line);
     box-shadow: 0 3px 10px rgba(42, 48, 45, 0.06);
     cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
-    max-width: 280px;
+    max-width: 295px;
   }
   .node:hover { border-color: var(--navy-soft); box-shadow: 0 6px 16px rgba(42, 48, 45, 0.11); }
   .node.selected {
     border-color: var(--navy);
     box-shadow: 0 0 0 3px rgba(45, 76, 65, 0.2), 0 8px 20px rgba(42, 48, 45, 0.12);
   }
-  .node.dimmed { opacity: 0.24; }
+  .node.dimmed { opacity: 0.22; }
   .node.matched {
     border-color: var(--amber);
     box-shadow: 0 0 0 3px rgba(157, 107, 45, 0.28);
@@ -139,20 +137,17 @@
 
   .node.depth-0 {
     background: var(--navy); color: #fff; border-color: var(--navy);
-    padding: 13px 18px; border-radius: 14px; max-width: 310px;
+    padding: 13px 18px; border-radius: 14px; max-width: 315px;
     box-shadow: 0 12px 28px rgba(45, 76, 65, 0.26);
   }
   .node.depth-0 .node-title { color: #fff; font-size: 15px; }
   .node.depth-0 .node-sub { color: rgba(255,255,255,0.78); }
 
-  .node.depth-1 {
-    border-left-width: 4px; padding: 9px 13px; border-radius: 11px;
-  }
-  .node.depth-1 .node-title { font-size: 13px; font-weight: 800; color: var(--navy); }
-
-  .node.depth-2 .node-title { font-size: 12px; font-weight: 700; color: var(--text); }
+  .node.depth-1 { border-left-width: 4px; padding: 9px 13px; border-radius: 11px; }
+  .node.depth-1 .node-title { font-size: 12.8px; font-weight: 800; color: var(--navy); }
+  .node.depth-2 .node-title { font-size: 11.8px; font-weight: 700; color: var(--text); }
   .node.depth-3 { padding: 6px 10px; border-radius: 8px; background: #fbf9f4; }
-  .node.depth-3 .node-title { font-size: 11.5px; font-weight: 600; color: #363e3a; }
+  .node.depth-3 .node-title { font-size: 11.2px; font-weight: 600; color: #363e3a; }
 
   .node-content { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .node-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
@@ -164,9 +159,9 @@
     padding: 1px 5px; border-radius: 4px; white-space: nowrap; flex-shrink: 0;
   }
   .tag.v2 { background: var(--amber-bg); color: var(--amber); border: 1px solid #e6cb9c; }
-  .tag.ext { background: var(--violet-bg); color: var(--violet); border: 1px solid #cfc5e2; }
+  .tag.plus { background: var(--violet-bg); color: var(--violet); border: 1px solid #cfc5e2; }
   .tag.core { background: var(--emerald-bg); color: var(--emerald); }
-  .tag.risk { background: var(--rose-bg); color: var(--rose); }
+  .tag.risk { background: var(--rose-bg); color: var(--rose); border: 1px solid #dfc0c0; }
 
   .toggle-btn {
     position: absolute; right: -11px; top: 50%; transform: translateY(-50%);
@@ -190,7 +185,7 @@
 
   /* Detail drawer */
   .drawer {
-    width: 340px; max-width: 40vw; background: var(--surface);
+    width: 350px; max-width: 42vw; background: var(--surface);
     border-left: 1px solid var(--line); display: flex; flex-direction: column;
     z-index: 25; box-shadow: -6px 0 24px rgba(42, 48, 45, 0.06);
   }
@@ -205,7 +200,7 @@
   .d-section {
     background: #fbf9f4; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
   }
-  .d-section h3 { margin: 0 0 6px; font-size: 11.5px; font-weight: 800; color: var(--navy); text-transform: uppercase; letter-spacing: 0.3px; }
+  .d-section h3 { margin: 0 0 6px; font-size: 11.5px; font-weight: 800; color: var(--navy); letter-spacing: 0.3px; }
   .d-section p, .d-section li { margin: 0; font-size: 12px; line-height: 1.58; color: var(--text); }
   .d-section ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
   .d-path { font-size: 11px; color: var(--muted); }
@@ -225,8 +220,8 @@
   }
   .outline-view.active { display: block; }
   .outline-grid {
-    max-width: 1160px; margin: 0 auto;
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px;
+    max-width: 1200px; margin: 0 auto;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 16px;
   }
   .o-card {
     background: var(--surface); border: 1px solid var(--line);
@@ -234,13 +229,13 @@
     box-shadow: 0 4px 14px rgba(42, 48, 45, 0.05);
   }
   .o-card h3 { margin: 0 0 8px; font-size: 14px; color: var(--navy); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .o-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 7px; }
+  .o-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 8px; }
   .o-list li { font-size: 12px; line-height: 1.5; color: var(--text); }
   .o-sub { margin: 4px 0 0; padding-left: 14px; display: flex; flex-direction: column; gap: 3px; }
   .o-sub li { font-size: 11.5px; color: var(--muted); }
 
   @media (max-width: 820px) {
-    .drawer { position: absolute; right: 0; top: 0; bottom: 0; width: 88vw; max-width: 340px; }
+    .drawer { position: absolute; right: 0; top: 0; bottom: 0; width: 88vw; max-width: 350px; }
   }
 </style>
 </head>
@@ -250,18 +245,24 @@
     <div class="brand">
       <div class="brand-badge">FD</div>
       <div>
-        <h1>《足球总监模拟器》v2.0 需求与玩法扩展思维导图</h1>
-        <div class="brand-sub">纯 FM 存档数据 · 100% 离线可玩 · 含全部新增玩法与推荐扩展</div>
+        <h1>《足球总监模拟器》v2.0 全量产品架构思维导图</h1>
+        <div class="brand-sub">纯 FM27 存档数据 · 100% 纯离线 · 已整合全部 P0/P1/P2 可玩性深化模块</div>
       </div>
     </div>
     <div class="controls">
       <div class="search-wrap">
-        <span class="search-icon">⌕</span>
-        <input type="text" id="searchInput" placeholder="搜索需求/机制（如：备胎、租借）" />
+        <span class="search-icon" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="7" cy="7" r="4.6"></circle>
+            <path d="M10.8 10.8L14 14" stroke-linecap="round"></path>
+          </svg>
+        </span>
+        <input type="text" id="searchInput" placeholder="搜索机制（如：钓鱼、博斯曼、包厢）" />
       </div>
       <button type="button" class="btn active" data-filter="all">全部</button>
-      <button type="button" class="btn amber" data-filter="v2">v2.0 新增</button>
-      <button type="button" class="btn violet" data-filter="ext">推荐扩展</button>
+      <button type="button" class="btn amber" data-filter="v2">v2.0 核心</button>
+      <button type="button" class="btn violet" data-filter="plus">v2.0 深化新增</button>
+      <button type="button" class="btn rose" data-filter="risk">隐性伏笔/高危</button>
       <button type="button" class="btn" id="btnExpandAll">全部展开</button>
       <button type="button" class="btn" id="btnCollapseL2">收起至二级</button>
       <button type="button" class="btn" id="btnViewToggle">切换大纲视图</button>
@@ -271,11 +272,11 @@
   <div class="subbar">
     <div class="legend">
       <span class="legend-item"><span class="dot" style="background:#3a6b55;"></span>核心底座</span>
-      <span class="legend-item"><span class="dot" style="background:#9d6b2d;"></span>v2.0 明确新增需求</span>
-      <span class="legend-item"><span class="dot" style="background:#62547c;"></span>AI 策划推荐扩展（提升可玩性）</span>
-      <span class="legend-item"><span class="dot" style="background:#9a4a4a;"></span>高危博弈 / 隐性伏笔</span>
+      <span class="legend-item"><span class="dot" style="background:#9d6b2d;"></span>v2.0 核心玩法</span>
+      <span class="legend-item"><span class="dot" style="background:#62547c;"></span>v2.0 深化新增（已并入全部提议）</span>
+      <span class="legend-item"><span class="dot" style="background:#9a4a4a;"></span>隐性伏笔 / 高危博弈</span>
     </div>
-    <div class="stats" id="statsBar">共 0 个节点 · 点击任意节点查看详细机制与数值规则</div>
+    <div class="stats" id="statsBar">加载中...</div>
   </div>
 
   <div class="workspace">
@@ -286,7 +287,7 @@
       </div>
       <div class="zoom-controls">
         <button type="button" class="btn" id="zoomOut">−</button>
-        <span class="zoom-val" id="zoomVal">85%</span>
+        <span class="zoom-val" id="zoomVal">78%</span>
         <button type="button" class="btn" id="zoomIn">+</button>
         <button type="button" class="btn" id="btnFit">居中适配</button>
       </div>
@@ -311,112 +312,137 @@
 (function () {
   const TREE = {
     id: "root",
-    title: "《足球总监模拟器》v2.0 完整需求架构",
-    sub: "纯 FM 存档数据 · 竖屏轻量化 · 纯离线策略模拟",
+    title: "《足球总监模拟器》v2.0 全量完整架构",
+    sub: "纯 FM27 存档驱动 · 纯离线竖屏策略 · 全 9 大核心支柱",
     tag: "core",
-    detail: "以现代足球总监（Sporting Director）为核心视角，不操控场上换人，专注选帅、季前巡回、转会租借博弈、合同条款、制服组防内鬼、更衣室权斗、舆论公关与跨俱乐部生涯升迁。",
+    detail: "以现代足球总监（Sporting Director）为核心视角，不操控场上阵型与换人，专注建队体系适配、老板博弈、多线截止日、活外交生态、青训开盲盒、去明牌谍战抓内鬼、三层舆论公关与跨队专精生涯。",
     rules: [
-      "底层 100% 读取本地 FM 存档导出数据（clubs / players / staff / fixtures），不依赖任何外部 AI API。",
-      "隐藏伏笔机制：所有埋雷（unhappy_star、回扣、内鬼泄密等）不在界面直接暴露，统一通过高优先级随机事件自然爆发。",
-      "兼顾轻量竖屏节奏（12 回合/赛季）与硬核足坛生态深度。"
+      "底层 100% 读取本地 FM27 存档导出 JSON（clubs / players / staff），零外部 AI API 依赖。",
+      "去明牌原则：内鬼、隐性伏笔、暗伤隐患均不在界面直接剧透，仅通过模糊状态与弱信号线索引导推理。",
+      "12 回合全赛季无冷场：夏冬窗之外嵌入 T8 博斯曼免签、T9 青训开盲盒、欧战奖金树与 T10–T11 VIP 包厢督战。"
     ],
     children: [
       {
         id: "b1",
-        title: "1. 纯 FM 存档数据底座",
-        sub: "fmsave 离线导入 · 全真实世界结构",
+        title: "1. FM 底座、老板原型与双模式开局",
+        sub: "fmsave 离线导入 · 4 类老板 · 迷雾 · 剧本模式",
         color: "#2d4c41",
         tag: "v2",
-        detail: "全面采用 FM27 存档导出的真实 JSON 数据（俱乐部、球员、职员、联赛架构），告别手写假数据模板，保证极高的代入感与扩展性。",
+        detail: "建立纯 FM27 真实数据底座，并从开局就用「老板性格原型」「球探情报迷雾」和「剧本挑战模式」拉开每局体验差异。",
         rules: [
-          "通过 fmsave 本地提取 clubs.json、players.json、staff.json，静态打包或本地读取。",
-          "字段清洗映射：当前能力(CA)、潜力(PA)、年龄、合同到期日、周薪、声望、性格倾向、主帅战术风格与野心值。"
+          "通过离线脚本裁剪 FM27 存档适配微信小游戏主包 ≤4MB、总包 ≤30MB 限制，并支持自定义存档 MOD。",
+          "四大老板原型正式纳入 v2.0 核心，直接决定每家俱乐部的转会偏好、分期容忍度与炒帅红线。"
         ],
         children: [
           {
             id: "b1_1",
-            title: "核心 3 张主表映射",
-            sub: "clubs / players / staff 全量驱动",
-            tag: "v2",
-            detail: "选队、转会市场、自由身名帅池、制服组更换市场、青训与外租名单全部直接从 FM 导出表动态读取。",
+            title: "核心 3 张主表与小游戏裁剪",
+            sub: "clubs / players / staff.json",
+            tag: "core",
+            detail: "选队、转会市场、自由身名帅池、5 大制服组候选与青训名单全部由 FM 导出表动态驱动。",
             rules: [
-              "clubs.json：联赛、财政预算、FFP红线、董事会目标、现任主帅ID。",
-              "players.json：CA/PA、身价、周薪、合同年限、位置、伤病倾向、野心/职业素养。",
-              "staff.json：主帅 + 5 大制服组岗位（球探/财务/医疗/青训/公关），用于招聘与更换。"
+              "clubs.json：联赛、预算、FFP 红线、老板性格原型、董事会目标、青训底蕴。",
+              "players.json：CA/PA、风格特质、年龄、周薪、合同期、伤病倾向、职业素养/野心。",
+              "staff.json：主帅战术流派与野心 + 5 大制服组星级与隐藏忠诚度。"
             ]
           },
           {
             id: "b1_2",
-            title: "数据清洗与轻量化裁剪",
-            sub: "适配 H5 / 微信小游戏包体",
-            tag: "core",
-            detail: "针对小游戏主包 ≤4MB、总包 ≤30MB 限制，构建离线预处理脚本对 FM 原始导出做字段瘦身与分联赛按需加载。",
+            title: "四大老板性格原型（入驻 v2.0）",
+            sub: "石油土豪 / 精明美资 / 会员制 / 急躁家族",
+            tag: "plus",
+            detail: "每支俱乐部绑定鲜明的老板人格，让每次换队或跨俱乐部跳槽都面临截然不同的职场生存法则。",
             rules: [
-              "仅保留五大联赛 + 热门次级/沙特/葡荷联赛俱乐部及关键球员，体积可压至 1~2MB。",
-              "支持玩家后续自行替换自定义 FM 存档包（MOD 扩展口）。"
+              "石油土豪：预算豪爽、容忍高分期、爱流量巨星，但连败 2~3 轮立刻催促炒帅。",
+              "精明美资：紧盯 FFP 与净投入、爱低买高卖，严厉反感给 30+ 老将长约高薪。",
+              "传统会员制：极度看重球迷满意度与本土青训提拔，舆论崩盘可触发弹劾。",
+              "急躁家族老板：偶发越级干预引援或安插亲信，抗命扣信任、顺从伤体系。"
             ]
           },
           {
             id: "b1_3",
             title: "球探情报迷雾（盲盒误差）",
-            sub: "低星球探存在能力/潜力误差区间",
-            tag: "ext",
-            detail: "【推荐扩展】为避免玩家直接看穿 FM 原始 CA/PA 变成纯比大小，引入球探情报迷雾：未深入考察的海外妖星只显示能力区间（如 72~84）。",
+            sub: "区间估算 + 隐藏玻璃/刺头暗雷",
+            tag: "plus",
+            detail: "避免玩家直接读穿 FM 原始 CA/PA 退化成比大小，未考察海外妖星仅显示能力区间（如 73~84）。",
             rules: [
-              "首席球探评能/评潜越高，区间越精确；低星球探容易把「集锦战神」吹成真神。",
-              "可消耗 AP 派球探实地考察，锁定真实面板并提前识别隐藏伤病/刺头属性。"
+              "首席球探星级决定基础误差宽度，低星球探容易把集锦战神吹成超巨。",
+              "消耗 1 AP【实地球探考察】锁定精确能力并排雷隐藏伤病/刺头属性（设置支持新手开关）。"
+            ]
+          },
+          {
+            id: "b1_4",
+            title: "双模式开局：自由生涯 & 剧本挑战",
+            sub: "1~2 季短平快名场面剧本",
+            tag: "plus",
+            detail: "除无限赛季自由选队外，新增 4~6 个短平快「足坛名场面·剧本挑战」，极度适合微信小游戏高频重开。",
+            rules: [
+              "《杠杆求生》：巴萨式高薪负资产开局，1 季清钉子户并守住前二。",
+              "《保级奇迹 12 周》：冬窗空降垫底队，€15M 靠免签租借绝境保级。",
+              "《黑店三年计划》：零净投入前提下 3 季净赚 €1.5 亿且不降级。",
+              "《拆弹专家》：开局主帅话语权 80 + 更衣室分裂 + 双内鬼活过一季。"
             ]
           }
         ]
       },
       {
         id: "b2",
-        title: "2. 季前筹备与商业巡回赛",
-        sub: "选帅后触发 · 经费与备战二选一",
+        title: "2. 建队基因、战术适配与季前巡回",
+        sub: "选帅与买人深度咬合 · 商业巡回联动",
         color: "#3e6b6e",
         tag: "v2",
-        detail: "在 T2 确认/聘任主教练之后，新增「季前赛商业巡回赛」选择界面，把现实足坛“老板要赚钱、主帅要拉练”的经典矛盾搬进开局决策。",
+        detail: "以「主帅战术体系 × 球员风格特质」的适配度机制作为建队核心，并在 T2 选帅后接入季前商业巡回抉择。",
         rules: [
-          "越远的地方商业赞助费越多，但舟车劳顿导致备战度越差、开局前 2~3 回合体能/伤病风险上升。",
-          "不同主帅对远途巡回有不同态度（铁腕/战术派主帅极度反感远征，会直接扣主帅关系）。"
+          "总监不排阵型，但必须为选定的主帅搭建风格匹配的阵容拼图，实现战略层面的真实建队体验。"
         ],
         children: [
           {
             id: "b2_1",
-            title: "4 档巡回目的地梯度",
-            sub: "本国基地 → 欧洲 → 北美 → 东亚/中东",
-            tag: "v2",
-            detail: "提供 3~4 个差异化目的地卡片，直观展示经费收益、备战磨合度、体能损耗与商业曝光。",
+            title: "建队基因 × 战术适配度",
+            sub: "Moneyball 捡漏红利 vs 换帅阵痛",
+            tag: "plus",
+            detail: "主帅分 4 大流派（高位逼抢 / 传控渗透 / 铁桶防反 / 边路冲击），与球员特质动态计算全队战术适配度。",
             rules: [
-              "本国封闭拉练：经费 €1M，备战度 +20，伤病率 -5%，主帅满意度 +10。",
-              "欧洲热身赛：经费 €4M，备战度 +10，商业曝光微涨，稳健平衡之选。",
-              "北美商业杯：经费 €10M，备战度 -5，开局体能 88%，商业曝光 +12。",
-              "东亚/中东极限吸金行：经费 €18M，备战度 -18，开局体能 75% 且易触发肌肉拉伤，主帅关系 -8。"
+              "体系红利：77 分但极度契合体系的拼图实战可发挥 83 分战力；90 分不兼容巨星效率折损变水货。",
+              "换帅阵痛：赛季中由传控老帅改聘逼抢狂人，适配度可能由 88% 骤降至 61%，倒逼冬窗换血或按阵选帅。"
             ]
           },
           {
             id: "b2_2",
-            title: "商业巡回专属随机事件",
-            sub: "热身赛惨案 / 球星商业站台 / 球衣大卖",
-            tag: "ext",
-            detail: "【推荐扩展】巡回途中穿插 1 个轻量抉择：例如赞助商要求刚复出的核心必须踢满 60 分钟，答应拿额外 €3M 奖金，拒绝则得罪金主。",
+            title: "T2 季前商业巡回 4 档梯度",
+            sub: "本国拉练 → 欧洲 → 北美 → 东亚/中东",
+            tag: "v2",
+            detail: "选帅确认后在「资本捞钱」与「主帅拉练」间拍板，直接影响赛季初体能、磨合度与主帅关系。",
             rules: [
-              "强化「资本诉求 vs 竞技规律」的总监核心困境。",
-              "为后续赛季的「球迷好感」和「商业收入」埋下初始差异。"
+              "本国封闭拉练：+€1M，备战 +20，开局体能 100%，主帅关系 +10。",
+              "欧洲热身赛：+€4M，备战 +10，开局体能 95%，稳健平衡。",
+              "北美商业杯：+€10M，备战 -5，体能 88%，战术派主帅 -4。",
+              "东亚/中东吸金行：+€18M，备战 -18，体能 75%（易肌肉拉伤），主帅关系 -8。"
+            ]
+          },
+          {
+            id: "b2_3",
+            title: "球星国籍商业溢价 & 巡回突发事件",
+            sub: "日韩/北美收益翻倍 + 4 类热身抉择",
+            tag: "plus",
+            detail: "将巡回赛从静态选卡升级为与阵容构成强联动的动态事件阶段。",
+            rules: [
+              "国籍联动：队内拥有日韩/北美/南美头部国脚时，赴对应大区巡回收益翻倍并激活本季球衣收入持续加成。",
+              "巡回随机 1 抉择：金主强制站台 / 热身 0–4 惨案舆论 / 烂草皮轻伤违约抉择 / 偶遇对方草根妖星低价抢签。"
             ]
           }
         ]
       },
       {
         id: "b3",
-        title: "3. 深度转会、租借与截止日博弈",
-        sub: "先租后买 · 分期 · 6小时实时竞价 · 清洗博弈",
+        title: "3. 深度转会、多线截止日与免签暗战",
+        sub: "租借 · 互换分期 · 体检排雷 · 6小时多线 · 博斯曼",
         color: "#9d6b2d",
         tag: "v2",
-        detail: "将原版买卖全面升级为具备现实足坛金融操作与心理拉锯的转会系统，涵盖租借体系、分期杠杆、截止日压哨竞价及卖人二次博弈。",
+        detail: "完整还原现代足坛的金融交易手段与心理博弈，覆盖租借、互换、浮动条款、体检排雷、多线截止日与博斯曼免签。",
         rules: [
-          "保留「对方底价大致区间」与「经纪人模糊反馈」，不剧透精确底价。",
-          "每一笔买断、分期、二转分成与回购条款都进入跨赛季账本持续追踪。"
+          "默认保留球探心理区间与经纪人模糊反馈，支持设置开启新手精确底价。",
+          "每笔分期、浮动条款、二转分成与优先回购均写入跨赛季账本持续追踪。"
         ],
         children: [
           {
@@ -424,332 +450,438 @@
             title: "完整租借体系",
             sub: "先租后买 / 纯租借练级 / 应急召回",
             tag: "v2",
-            detail: "打破只能一次性买断的局限，支持灵活使用租借工具调节阵容厚度与工资帽。",
+            detail: "灵活调节阵容厚度与工资帽，支持出场率监控与危急时刻召回救火。",
             rules: [
-              "先租后买（强制买断 / 非强制买断）：强制买断可绑定「出场≥15次」或「保级成功」触发，先享即战力、明年再算 FFP。",
-              "纯租借练级：外租高潜小将，设定对方承诺「主力/轮换」并承担部分周薪，若出场不达标会收到球探预警。",
-              "应急召回：主力重伤/冬窗告急时，可按条款或付小额违约金立刻召回外租球员救急（可能降低与对方俱乐部好感）。"
+              "先租后买（强制/非强制）：强制买断可绑定出场 ≥15 次或保级成功，买断费计入下季 FFP。",
+              "纯租借练级：外租 U22 妖星监控出场率，坐板凳触发预警。",
+              "应急召回：主力伤停一键召回，按条款免费或付违约金（扣减对方外交好感）。"
             ]
           },
           {
             id: "b3_2",
-            title: "分期付款金融杠杆",
-            sub: "缓解当季 FFP，占用下季预算",
-            tag: "v2",
-            detail: "转会谈判新增「分期比例 / 分期年数（2~3年）」滑块，用未来现金流换取当下豪购空间。",
+            title: "金融交易箱：分期 / 互换 / 浮动条款",
+            sub: "多维压低当季现金与 FFP 压力",
+            tag: "plus",
+            detail: "除 2~3 年分期付款滑块外，新增球员互换冲抵与业绩浮动条款（Add-ons）。",
             rules: [
-              "当季仅扣除首付 + 首年分期，有效帮玩家绕开本赛季 FFP 红线。",
-              "下赛季自动从转会预算中预先划扣「历史分期应付款」，过度透支会酿成「巴萨式财政杠杆危机」。"
+              "分期滑块：缓解当季 FFP，自动锁定下 2~3 季转会预算扣款。",
+              "球员互换 + 现金（Swap Deal）：用队内高薪边缘人折抵转会费，同步甩包袱。",
+              "浮动条款（Add-ons）：绑定夺冠 +€6M / 出场达标 +€4M，压低当下现金首付。"
             ]
           },
           {
             id: "b3_3",
-            title: "截止日「倒计时 6 小时实时竞价」",
-            sub: "Deadline Day 压哨竞价与体检窗口",
-            tag: "v2",
-            detail: "夏窗/冬窗最后节点进入专属「截止日倒计时」模式（剩余 6 小时），每一次出价/加价/体检均消耗倒计时。",
+            title: "签约体检排雷突发抉择",
+            sub: "查出膝盖隐患 → 4 选 1 博弈",
+            tag: "risk",
+            detail: "达成转会协议进入体检后，偶发体检亮红灯查出旧伤隐患，考验总监风控决断。",
             rules: [
-              "多支 AI 竞争对手同步竞价（如切尔西/巴黎半路截胡），倒计时内需在「溢价秒锁」和「赌对方放弃」间做高压抉择。",
-              "最后 1 小时提交报价存在「体检来不及 / 传真机故障」风险，极度刺激。"
+              "4 选 1：① 中止交易止损；② 借机砍价 30%；③ 改签先租后买转移风险；④ 强签并静默埋入 injury_bomb。"
             ]
           },
           {
             id: "b3_4",
-            title: "卖人二次博弈：球员拒绝下家",
-            sub: "拒去沙特/次级联赛的清洗拉锯",
-            tag: "v2",
-            detail: "即使俱乐部之间谈妥了转会费，高薪老将或自视甚高的边缘人也可能拒绝前往沙特或次级联赛，触发二次谈判。",
+            title: "T4/T8 截止日「6 小时多线情报板」",
+            sub: "3 线压哨危机同步抢时间",
+            tag: "plus",
+            detail: "从单目标竞价升级为 6 小时 3 线并行高压情报板，每次操作耗倒计时，最后 1 小时含传真机/体检超时风险。",
             rules: [
-              "破局手段 4 选 1：① 补贴部分薪水差额；② 支付一次性忠诚解约金；③ 下放预备队剥夺号码施压（伤更衣室）；④ 媒体放风逼宫。",
-              "若强留不走，球员可能烂在手里白吃高薪，完美还原现实「钉子户」难题。"
+              "战线 A：主目标遭巴黎/切尔西抬价截胡（加价 / 改租借 / 止损）。",
+              "战线 B：豪门压哨半价甩卖“盲盒大牌”（无暇细查体检与迷雾，赌一把）。",
+              "战线 C：沙特/豪门溢价 40% 猛砸自家主力（血赚但只剩 2 小时紧急寻替身）。"
             ]
           },
           {
             id: "b3_5",
-            title: "已售青训追踪：二转分成 & 回购提醒",
-            sub: "跨赛季长线收益与低价回购",
-            tag: "v2",
-            detail: "后台持续追踪卖出的青训/妖星在新东家的出场与身价走势，形成极具爽感的长线回报。",
+            title: "T8 博斯曼免签暗战（Bosman Window）",
+            sub: "1 月提前免签合同剩半年大牌",
+            tag: "plus",
+            detail: "冬窗期开放博斯曼免签渠道，消耗 AP 与豪门拼签字费与地位承诺，下季零转会费加盟。",
             rules: [
-              "二转分成：当年卖人加了 20%~30% 二转条款，若该球员 2 季后被豪门 €80M 买走，系统自动弹窗「天降横财 €20M」。",
-              "优先回购提醒：当旧将踢出身价且有其他豪门报价时，弹出提醒「是否激活 €25M 回购条款（当前市价 €55M）」。"
+              "打造“马洛塔式免签教父”流派，显著增强非现金预算俱乐部的破局空间。"
             ]
           },
           {
             id: "b3_6",
-            title: "超级经纪人关系网",
-            sub: "独家免签红利 vs 打包塞关系户",
-            tag: "ext",
-            detail: "【推荐扩展】引入 3~4 位手握大量 FM 球星的「超级经纪人」，维系高好感可获免签内幕与降佣金优惠。",
+            title: "卖人二次博弈：按 3 类拒签动机破局",
+            sub: "贪财躺平 / 恋家挑城 / 傲气不服",
+            tag: "v2",
+            detail: "谈妥转会费后高薪边缘人可能拒绝下家，依据隐藏拒签动机匹配最优劝退手段。",
             rules: [
-              "高好感福利：提前锁定合同年大牌免签、截止日紧急推荐救火中锋。",
-              "灰色代价：经纪人偶尔会要求你顺手签下他旗下高薪低能的「关系户」，考验总监取舍。"
+              "贪财躺平型 → 补贴 30% 薪水差额最有效。",
+              "恋家挑城型 → 只肯去五大联赛，换下家或付一次性忠诚解约金。",
+              "傲气不服型 → 下放预备队剥夺号码施压或媒体放风逼宫（伴随士气折损）。"
+            ]
+          },
+          {
+            id: "b3_7",
+            title: "已售青训追踪：二转分成 & 优先回购",
+            sub: "跨赛季长线横财与低价接回",
+            tag: "v2",
+            detail: "后台持续追踪卖出的青训妖星走势，被第三方高价转卖自动进账二转分成，触发回购期弹窗抉择。",
+            rules: [
+              "二转分成：20%~30% 二转条款触发「天降横财」瞬间充盈 FFP。",
+              "优先回购：旧将身价暴涨遇豪门报价时，抉择低价激活回购或坐收二转。"
             ]
           }
         ]
       },
       {
         id: "b4",
-        title: "4. 进阶合同条款与出场承诺伏笔",
-        sub: "自动续约 · 欧冠降薪 · 违约触发隐性伏笔",
-        color: "#3a6b55",
-        tag: "v2",
-        detail: "续约与签人不再只是拉周薪和年限，新增现实足坛常用的保护性条款，并将「球队地位承诺」与隐性伏笔系统深度打通。",
+        title: "4. 活着的生态：外交、多米诺与经纪人",
+        sub: "让单机足坛充满竞争记忆与外部压力",
+        color: "#62547c",
+        tag: "plus",
+        detail: "打破静态 AI 沙盘感，让其他俱乐部与超级经纪人拥有长期记忆、连锁反应和主动进攻性。",
         rules: [
-          "条款与周薪存在博弈：加入对俱乐部有利的条款（如无欧冠降薪），经纪人会要求更高底薪或签字费作为补偿。"
+          "每一次转会、召回、抬价和合作都会沉淀为外部关系资产或历史恩怨。"
         ],
         children: [
           {
             id: "b4_1",
-            title: "进阶合同条款库",
-            sub: "出场自动续约 / 欧冠降薪 / 违约金",
-            tag: "v2",
-            detail: "在个人条款谈判阶段开放可勾选的附加条款，直接影响长期薪资健康度。",
+            title: "俱乐部外交与信誉标签",
+            sub: "友好卫星队 vs 转会世仇（+30% 溢价）",
+            tag: "plus",
+            detail: "与各俱乐部维护动态好感，长期行为塑造你的足坛声誉。",
             rules: [
-              "出场次数自动续约：单赛季出场 ≥ 25 次自动续约 1 年，防止主力自由身白嫖离队。",
-              "欧冠降薪条款：若球队无缘下季欧冠，自动降薪 20%，大幅降低掉出前四后的财政崩盘风险。",
-              "解约金条款：西甲/潜力妖星常要求低解约金，需权衡签字费抬高违约金门槛。"
+              "负面恶化：频繁提前召回外租、公开抬价恶心对手 → 对方挂上「死敌溢价 +30% / 拒绝往来」。",
+              "正面结盟：外租妖星助下游队保级成功 → 升级「友好卫星队」，外租稳保首发、买其青训享优先匹配。"
             ]
           },
           {
             id: "b4_2",
-            title: "违背「绝对核心」承诺 → unhappy_star",
-            sub: "隐藏挂载伏笔，不直接显示",
-            tag: "risk",
-            detail: "若签约/续约时承诺了「绝对核心」地位，但赛季中因引进同位置新援或主帅轮换导致出场率低于阈值，系统静默挂载 unhappy_star 伏笔。",
+            title: "转会多米诺骨牌（Domino Effect）",
+            sub: "豪门重磅交易引发恐慌溢价窗口",
+            tag: "plus",
+            detail: "窗口期系统播报 1~2 条豪门重磅连锁新闻（如皇马 €120M 签走阿森纳中锋），制造真实市场波动。",
             rules: [
-              "UI 严格隐藏伏笔列表，玩家只能从零星苗头感知风险。",
-              "后续以高优先级随机事件爆发：球星炮轰管理层骗人、更衣室拉帮结派、公开提交转会申请或身价暴跌。"
+              "敏锐总监可趁阿森纳手握现金急寻替身，把队内待售前锋加价 25% 推销赚取“恐慌溢价”，或抢先截胡其替身。"
             ]
           },
           {
             id: "b4_3",
-            title: "更衣室派系与队长袖标",
-            sub: "本土派 / 外援派 / 主帅嫡系",
-            tag: "ext",
-            detail: "【推荐扩展】结合球队阵容构成自动形成 2~3 个更衣室派系，任命队长可显著安抚对应派系并压制 unhappy_star 爆发概率。",
+            title: "AI 反向挖角“非球员资产”",
+            sub: "豪门砸违约金挖你的主帅与首席球探",
+            tag: "risk",
+            detail: "带队打出黑马奇迹后，豪门不仅挖你的当家球星，还会跨赛季高薪挖角你的功勋主帅和三星首席球探。",
             rules: [
-              "若在冬窗直接清洗现任队长，会立刻触发全队士气暴跌与媒体质疑。"
+              "面临涨薪挽留 vs 拿违约金放人的抉择，直接赋予“暗中建立名帅备胎池”极高的正向实战价值。"
+            ]
+          },
+          {
+            id: "b4_4",
+            title: "超级经纪人关系网",
+            sub: "免签内幕/降佣金 vs 打包塞关系户",
+            tag: "plus",
+            detail: "引入 3~4 位手握大批 FM 球星的超级经纪人，建立利益与人情互换机制。",
+            rules: [
+              "高好感福利：提前获得博斯曼免签内幕、降佣金、截止日急推救火外援。",
+              "灰色代价：埋下 agent_favor_due，冬窗可能被要求顺手高薪签下其旗下“关系户”。"
             ]
           }
         ]
       },
       {
         id: "b5",
-        title: "5. 精细化赛程、体能与战力结算",
-        sub: "主客场 · 一周双赛体能惩罚 · 伤停错位",
-        color: "#3e6b6e",
+        title: "5. 进阶合同、派系、T9 青训盲盒与 ROI",
+        sub: "条款保护 · 队长袖标 · 年度抽卡 · 引援复盘",
+        color: "#3a6b55",
         tag: "v2",
-        detail: "告别粗糙的“总战力比大小”，在单回合赛程结算中细化现实足球的核心变量，让阵容厚度、轮换深度和医疗投入产生真实回报。",
+        detail: "强化队内资产全周期运营：签人时用进阶条款兜底、季中管好派系与青训盲盒、赛后看清每一笔引援 ROI。",
         rules: [
-          "赛果公式透明化呈现于战报/财报页，让玩家清楚“为什么输球”以及“该补哪个短板”。"
+          "把“签人 → 磨合表现 → 舆论评价 → 留用或高位套现”连成闭环。"
         ],
         children: [
           {
             id: "b5_1",
-            title: "主客场优势模型",
-            sub: "魔鬼主场加成 vs 客场远征损耗",
+            title: "进阶合同条款库",
+            sub: "出场自动续约 / 欧冠降薪 / 解约金",
             tag: "v2",
-            detail: "根据赛程主客场自动施加战力修正，主场声望/球迷满意度高时可放大主场红利。",
+            detail: "个人条款谈判可勾选多项保护条款，与周薪/签字费形成策略博弈。",
             rules: [
-              "主场基础战力 +4%~6%；若球迷满意度 ≥ 80（魔鬼主场），额外 +2%。",
-              "客场面对争冠/保级死敌时承受客场抗压判定，年轻阵容波动更大。"
+              "出场 ≥25 次自动续约 1 年：防止核心免签白嫖离队。",
+              "无缘欧冠自动降薪 15%~25%：保护掉队后的薪资结构不崩盘。",
+              "解约金条款：用签字费拉高新星违约金门槛防豪门白捡。"
             ]
           },
           {
             id: "b5_2",
-            title: "连续一周双赛体能惩罚",
-            sub: "多线作战考验板凳厚度",
-            tag: "v2",
-            detail: "遇到「欧冠/欧联 + 联赛」或「杯赛 + 联赛」密集赛程节点，主力体能连续消耗。",
+            title: "违背「绝对核心」承诺 → unhappy_star",
+            sub: "后台静默挂载，不提前剧透",
+            tag: "risk",
+            detail: "承诺主力却因轮换或引援挤压出场率，系统静默挂载伏笔，后续爆发炮轰/罢训。",
             rules: [
-              "若替补席合格轮换人数不足，触发「体能透支惩罚」（单场战力 -6%~12%，下半场失球率暴增）。",
-              "同时伤病触发概率翻倍，倒逼总监在夏窗做好双线阵容搭建。"
+              "UI 绝不直接列出伏笔清单，仅在更衣室氛围与媒体传闻中隐约释放苗头。"
             ]
           },
           {
             id: "b5_3",
-            title: "伤停与位置缺口战力惩罚",
-            sub: "核心缺阵 & 无替补错位惩罚",
-            tag: "v2",
-            detail: "具体到门将/中卫/后腰/中锋关键位置，伤停直接核算对单场攻防的削弱。",
+            title: "更衣室派系与队长袖标",
+            sub: "本土青训派 / 外援派 / 主帅嫡系",
+            tag: "plus",
+            detail: "阵容自动形成 2~3 个派系，任命队长可显著安抚对应派系并压制 unhappy_star 爆发。",
             rules: [
-              "若核心位置无合格替补被迫客串，额外叠加「位置错位惩罚」，直接凸显「应急召回外租球员」与高星医疗主管的价值。"
+              "若在窗口期粗暴清洗现任功勋队长或剥夺袖标，将直接触发全队兵变（captain_mutiny）。"
             ]
           },
           {
             id: "b5_4",
-            title: "大赛年「FIFA 病毒」与身价波动",
-            sub: "国家队伤病 + 欧洲杯/世界杯溢价",
-            tag: "ext",
-            detail: "【推荐扩展】偶发国家队比赛日伤病损耗；每逢偶数大赛年，打出高光数据的国脚身价瞬涨 30%~45%，形成「大赛前抄底 / 大赛后高位套现」的投机玩法。",
+            title: "T9 青训开盲盒日（Youth Intake Day）",
+            sub: "每年一次抽卡级高光爽点",
+            tag: "plus",
+            detail: "填补关窗期空洞！T9 按青训主管星级 + 俱乐部青训底蕴开出 3 名 U18 梯队新星盲盒。",
             rules: [
-              "增加跨赛季经营的节奏起伏，避免每个赛季都完全同质化。"
+              "随机词条：本地太子（球迷大爱）/ 玻璃天才（高潜易伤）/ 傲慢刺头 / 体系遗珠。",
+              "总监拍板：提拔一线队长约锁死、外租练级，或趁早高价卖给豪门套现。"
+            ]
+          },
+          {
+            id: "b5_5",
+            title: "核心引援 ROI 自动追踪卡",
+            sub: "年度神签 / 磨合阵痛 / 高薪水货",
+            tag: "plus",
+            detail: "对玩家亲手签下的每一笔引援自动评估数据与身价涨跌，形成直观反馈标签。",
+            rules: [
+              "直接联动球迷热评（水货嘲讽 vs 回旋镖真香）、老板述职数据与赛季履历墙沉淀。"
             ]
           }
         ]
       },
       {
         id: "b6",
-        title: "6. 主帅权斗、备胎密谈与制服组内鬼",
-        sub: "分类型夺权剧本 · 备胎泄露 · 前任炮轰 · 员工忠诚",
-        color: "#9a4a4a",
+        title: "6. 六维赛程、欧战奖金与 VIP 包厢督战",
+        sub: "透明战力拆解 · 欧战救财政 · 3秒看台演出 · 大赛年",
+        color: "#3e6b6e",
         tag: "v2",
-        detail: "强化《足球总监模拟器》最具差异化的“宫斗与职场政治”体验：不同主帅有不同夺权路径，制服组不再只是纯数值工具人。",
+        detail: "让总监即使不排阵型，也能清晰看懂输球根源、享受杯赛爆冷拿奖金的快感，并体验关键战看台督战的肾上腺素。",
         rules: [
-          "保留主帅 4 档话语权（可控 / 试探 / 抗衡 / 夺权倒计时），新增主动反制与高风险暗箱操作。"
+          "六维有效战力 = 基础阵容 + 战术适配 + 主客场 + 双赛体能 + 伤停错位 + 士气备战。"
         ],
         children: [
           {
             id: "b6_1",
-            title: "分类型主帅专属夺权剧本",
-            sub: "流量名帅走舆论 · 青训教父走更衣室",
+            title: "六维单场有效战力结算公式",
+            sub: "战术适配 / 主客场 / 双赛体能 / 伤停错位",
             tag: "v2",
-            detail: "不同人设的主帅话语权失控后，触发完全不同的夺权路线与反制解法。",
+            detail: "赛果战报页清晰拆解 6 项增减分，让阵容深度、医疗投入与战术匹配度产生透明回报。",
             rules: [
-              "流量名帅 / 铁腕狂人（舆论路线）：发布会暗讽引援不力、名记写软文逼宫、煽动球迷高喊「总监下课」→ 需用公关发布会/媒体反制。",
-              "青训教父 / 功勋老帅（更衣室路线）：拉拢队长与青训嫡系、联合抵制新援、更衣室架空总监 → 需通过续约拉拢核心或果断换血破局。"
+              "战术适配修正：+6%（完美拼图）至 -8%（换帅阵痛）。",
+              "主客场：主场 +4%~6%（球迷 ≥80 魔鬼主场再 +2%）。",
+              "一周双赛体能惩罚：板凳薄触发 -6%~12% 战力损耗且拉伤率翻倍。",
+              "伤停错位：核心位无对位替补触发额外惩罚，放大应急召回价值。"
             ]
           },
           {
             id: "b6_2",
-            title: "高危行动：暗中联系自由身名帅备胎",
-            sub: "未雨绸缪 vs 泄露撕破脸 & 老板扣分",
-            tag: "risk",
-            detail: "在现任主帅战绩滑坡或即将夺权时，可消耗 1 AP 暗中接触赋闲名帅锁定备胎，降低后续换帅违约金或空窗期损失。",
+            title: "轻量欧战/杯赛晋级树与实时奖金",
+            sub: "不增回合 · 晋级即发 +€10M~€20M",
+            tag: "plus",
+            detail: "在 T6/T7（小组赛）→ T9（淘汰赛）→ T10（半决赛）→ T11（决赛）嵌入紧凑淘汰赛进度条。",
             rules: [
-              "成功保密：锁定名帅意向，解雇现任后可无缝衔接且新帅初始配合度 +15。",
-              "一旦被泄露（概率受制服组最低忠诚度与媒体公关能力影响）：与现任主帅彻底撕破脸皮（关系直降 0、更衣室士气暴跌），同时老板对你扣分（信任 -12，认为你制造内耗、不够职业）。"
+              "每晋级一轮立即发放真实欧战转播/赢球奖金，让杯赛爆冷具备“直接救活濒危 FFP”的策略价值。"
             ]
           },
           {
             id: "b6_3",
-            title: "「解雇后的前任炮轰」回响事件",
-            sub: "足坛恩怨戏码延续",
-            tag: "v2",
-            detail: "炒掉名帅不会一笔勾销，3~5 回合后或对方入主同联赛对手时，触发恩怨回响事件。",
+            title: "T10–T11 关键战「VIP 包厢督战」微演出",
+            sub: "3~5 秒关键节点快报 + 老板微表情",
+            tag: "plus",
+            detail: "欧冠生死战、德比、争冠天王山或保级 6 分战弹出轻量包厢文字直播，拉满观战悬念。",
             rules: [
-              "前任做客播客/专栏痛批「俱乐部外行总监乱插手转会」，造成媒体风评与球迷信任波动。",
-              "若在联赛中客场输给前任新东家，触发专属「打脸热搜」与球迷热评暴击。"
+              "3 条关键分钟事件 + 老板坐在身旁的反应台词（如：你 €70M 签下的前锋踢飞单刀，老板默默放下香槟杯）。"
             ]
           },
           {
             id: "b6_4",
-            title: "制服组忠诚度与「内鬼/眼线」机制",
-            sub: "低忠诚员工泄露机密或倒向主帅",
-            tag: "risk",
-            detail: "5 大制服组岗位（球探/财务/医疗/青训/公关）除星级能力外，新增「忠诚度」属性，从 FM 职员关系或入职经历初始化。",
+            title: "偶数大赛年「FIFA 病毒」与身价瞬涨",
+            sub: "国脚伤病损耗 + 大赛爆红套现窗口",
+            tag: "plus",
+            detail: "偶数大赛年带来周期性节奏变化，创造“大赛前抄底 → 大赛后高位套现”的金融博弈。",
             rules: [
-              "低忠诚员工（<40）有概率成为更衣室内鬼或主帅眼线：大幅提高「暗中联系备胎泄露」「转会底价走漏」「更衣室矛盾上热搜」的概率。",
-              "可通过加薪续约、支持其提案提升忠诚，或在发现泄密苗头后通过 staff.json 市场将其秘密替换。"
+              "高光国脚身价瞬涨 30%~45%，同时偶发国家队比赛日 FIFA 病毒拉伤核心。"
             ]
           }
         ]
       },
       {
         id: "b7",
-        title: "7. 事件优先级调度、舆论公关与球迷热评",
-        sub: "危机优先 · 主动公关修复 · 动态热评拼装",
-        color: "#62547c",
-        tag: "v2",
-        detail: "解决随机事件“跳戏”与舆论只能被动挨打的痛点，建立分层事件引擎与高娱乐性的本地球迷社区反馈。",
+        title: "7. 财政、赞助商对赌与绝境杠杆红线",
+        sub: "3 档招商对赌 · 冠名/转播权杠杆 · FFP 扣分红线",
+        color: "#9d6b2d",
+        tag: "plus",
+        detail: "让商业开发与 FFP 监管贯通全赛季，绝境下有高代价自救杠杆，违规也有真正致命的阶梯处罚。",
         rules: [
-          "100% 本地规则与语料模板组合，无网也能产出极强的临场感与幽默感。"
+          "现金流与 FFP 成为贯穿 12 回合的真实束缚，防止玩家无脑买光全欧。"
         ],
         children: [
           {
             id: "b7_1",
-            title: "事件连锁优先级调度器（P0→P3）",
-            sub: "危机期间绝不刷无关日常梗",
-            tag: "v2",
-            detail: "每回合抽取 0~2 个事件时严格按优先级队列过滤，保证叙事连贯性与紧张感。",
+            title: "T1 胸前赞助 3 档对赌机制",
+            sub: "稳健本土 / 绩效对赌 / 高危加密灰产",
+            tag: "plus",
+            detail: "3 类金主绑定不同的声誉属性与暴雷风险，不再只是纯金额高低。",
             rules: [
-              "P0 生存危机：FFP 扣分红线、夺权倒计时、连败保级警报、核心罢训。",
-              "P1 隐性伏笔爆发：unhappy_star、赞助商暴雷、回扣败露、备胎密谈泄露、前任炮轰。",
-              "P2 竞技与转会节点：豪门挖角、伤病潮、青训涌现。",
-              "P3 轻松日常梗：仅在无 P0/P1 危机时才允许抽取。"
+              "稳健本土：金额低、零风险，额外加球迷好感。",
+              "绩效对赌：底薪低，进欧冠/夺冠触发巨额阶梯奖金。",
+              "高危加密/博彩：现金最多，但暗藏 sponsor_default 跑路坏账或球迷强烈抵制。"
             ]
           },
           {
             id: "b7_2",
-            title: "主动舆论修复行动（消耗 AP）",
-            sub: "球迷开放日 / 公关危机发布会",
-            tag: "v2",
-            detail: "在工作台 2 点行动点（AP）中开放主动公关手段，让玩家面对舆论战时有牌可打。",
+            title: "绝境财政杠杆工具箱",
+            sub: "出售球场冠名权 / 质押未来转播分成",
+            tag: "risk",
+            detail: "濒临 FFP 暴雷时可向老板提议启用高代价应急杠杆，给绝境玩家留一线生机。",
             rules: [
-              "召开球迷开放日：花小钱拉近球迷距离，球迷好感 +8~12、缓解连败怒火。",
-              "公关危机发布会：由高星媒体公关操盘，直接对冲主帅舆论攻势、平息前任炮轰或水货质疑（公关能力低有翻车风险）。"
+              "出售球场冠名权：立得 €25M，大扣球迷好感 -18。",
+              "质押未来 2 季转播权：立得 €30M，持续扣减下两季基础收入并提高 tax_audit 风险。"
             ]
           },
           {
             id: "b7_3",
-            title: "动态拼装「球迷热评语料库」",
-            sub: "按战绩/水货/神操作自动生成毒舌热评",
-            tag: "v2",
-            detail: "构建模块化本地词库（人设ID + 情绪前缀 + 真实球员/教练名 + 梗后缀），每次赛果或转会后自动拼装 2~3 条热评。",
+            title: "FFP 阶梯处罚红线",
+            sub: "轻度限购罚款 → 重度联赛直接扣 6~10 分",
+            tag: "risk",
+            detail: "让财务红线具备真正威慑力，避免分期杠杆沦为无代价印钞机。",
             rules: [
-              "触发维度：5 连胜吹爆、3 连败开会、高价新援 0 球 0 助（水货预警）、免签神操作、炒帅恩怨。",
-              "示例拼装：「@北看台老炮：€75M 买来的{球员名}踢了 5 场 0 球，总监你查查首席球探是不是收对面回扣了？」"
+              "轻度超标：罚款 + 下转会窗净投入上限。",
+              "重度超标：当季联赛直接扣 6~10 分 + 禁止注册新援 1 窗。"
             ]
           }
         ]
       },
       {
         id: "b8",
-        title: "8. 总监长期生涯、跨队升迁与成就体系",
-        sub: "履历墙 · 传奇徽章 · 3选1跳槽 · 老板性格",
-        color: "#2d4c41",
+        title: "8. 主帅三线权斗、去明牌谍战与 12 伏笔",
+        sub: "3 线夺权 · 5 岗位闭环 · 金丝雀钓鱼 · 12 链蝴蝶效应",
+        color: "#9a4a4a",
         tag: "v2",
-        detail: "打通多赛季长线追求，让玩家真正体验“从小球会黑店总监一路升迁至欧洲顶级豪门掌舵人”的完整职业生涯。",
+        detail: "强化本作最具差异化的职场权谋与反内鬼谍战体验，彻底消除原型“明牌红点”问题。",
         rules: [
-          "跨赛季保留总监声望、人脉、履历与成就徽章，支持无限赛季循环或随时重开。"
+          "保留主帅 4 档话语权（可控 / 试探 / 抗衡 / 夺权倒计时），新增老板直通车线与钓鱼抓鬼。"
         ],
         children: [
           {
             id: "b8_1",
-            title: "3 选 1 豪门 / 黑马跳槽邀约",
-            sub: "真正体验跨俱乐部升迁",
-            tag: "v2",
-            detail: "T12 赛季结算声望达标（或中途表现炸裂）时，除留任外可触发 3 选 1 跨俱乐部邀约卡片。",
+            title: "主帅 3 类专属夺权剧本",
+            sub: "舆论线 / 更衣室线 / 老板直通车线",
+            tag: "plus",
+            detail: "不同人设主帅失控后走向完全不同的权力攻势与破局解法。",
             rules: [
-              "选项 A（顶级豪门）：预算 €150M+，但要求立夺联赛/欧冠，且更衣室大牌云集、主帅极具野心。",
-              "选项 B（潜力黑马）：预算中等但青训极佳、老板耐心足，适合走「造星黑店」路线。",
-              "选项 C（落魄老牌/石油重建）：资金充裕但处于 FFP 危机或保级烂摊子，挑战高难度翻盘。"
+              "流量名帅（舆论线）：发布会暗讽、名记带节奏 → 用公关危机发布会反击。",
+              "功勋老帅（更衣室线）：拉拢队长与嫡系架空新援 → 续约核心、调袖标或换血。",
+              "政治空降帅（老板直通车线）：绕过总监直接向老板告状抢预算权 → 携引援 ROI 与财报数据正面述职硬刚。"
             ]
           },
           {
             id: "b8_2",
-            title: "「总监生涯履历墙」",
-            sub: "按赛季沉淀高光与黑历史",
-            tag: "v2",
-            detail: "独立生涯档案页，完整记录玩家每一季的执掌轨迹，增强分享欲与复盘乐趣。",
+            title: "5 大制服组全闭环 & 去明牌模糊忠诚",
+            sub: "隐藏精确忠诚值 · 5 岗位各具内鬼破绽",
+            tag: "plus",
+            detail: "彻底隐藏 0~100 精确忠诚数字，界面仅显示模糊印象（稳固/疏离/难以捉摸），补齐财务与青训主管职能。",
             rules: [
-              "记录项：俱乐部、联赛排名、奖杯、净转会盈亏、当季最佳引援（身价涨幅最高）、最坑水货、离任方式。"
+              "首席球探（迷雾/挖宝 ↔ 吃回扣/泄底价）；财务主管（降分期息/FFP 容错 ↔ 打小报告/泄薪资）。",
+              "医疗主管（降伤病/体检排雷 ↔ 漏报暗伤）；青训主管（拉高 T9 盲盒 ↔ 放任挖走神童）。",
+              "媒体公关（压危机/保备胎密谈 ↔ 当名记独家线人）。"
             ]
           },
           {
             id: "b8_3",
-            title: "传奇成就徽章系统",
-            sub: "零回扣夺冠 / 黑店净赚 1 亿等",
-            tag: "v2",
-            detail: "设置 15~20 个兼具趣味与挑战的成就徽章，达成即点亮并赋予轻量被动头衔。",
+            title: "谍战 AP：金丝雀钓鱼执法抓内鬼",
+            sub: "分喂假目标 A/B → 看小报锁定真内鬼",
+            tag: "risk",
+            detail: "发现泄密范围线索后消耗 1 AP 发动钓鱼陷阱，将明牌清理升级为极具爽感的推理谍战。",
             rules: [
-              "「清流掌舵人」：全程零回扣、零违规夺得联赛冠军。",
-              "「欧洲第一黑店」：单俱乐部累计转会净盈利突破 €100M 且保持欧战席位。",
-              "「截止日之王」：在倒计时最后 1 小时压哨截胡并签下 85+ 球星。",
-              "「宫斗大师」：成功平息 2 次主帅夺权并揪出制服组内鬼。"
+              "向 2 名疑似内鬼员工分别透露不同假引援目标，下回合名记爆出哪一条即当场抓现行！",
+              "3 选 1 处置：① 公开开除免违约金；② 秘密架空保体面；③ 将计就计反间计坑死敌高价接盘水货。"
             ]
           },
           {
             id: "b8_4",
-            title: "老板性格原型差异化",
-            sub: "石油土豪 / 精明美资 / 会员制 / 急躁家族",
-            tag: "ext",
-            detail: "【推荐扩展】为不同俱乐部赋予差异化老板人格，让每次跨队跳槽都有截然不同的职场规则。",
+            title: "高危 AP：暗中联系自由身名帅备胎",
+            sub: "无缝换帅 vs 内鬼泄密撕破脸 + 老板扣分",
+            tag: "risk",
+            detail: "未雨绸缪提前锁定名帅意向，但若队内潜伏内鬼极易酿成灾难。",
             rules: [
-              "石油土豪：容忍高分期、爱流量巨星，但连败 2 场就催你炒帅。",
-              "精明美资：紧盯 FFP 与净投入、酷爱低买高卖，严禁给 30+ 老将长约。",
-              "传统会员制：极度看重球迷满意度与本土青训，舆论崩盘直接触发弹劾。"
+              "保密成功：换帅免空窗期且新帅初始配合度 +15。",
+              "一旦泄密：与现任主帅关系归零、更衣室暴跌，且老板信任 -12（认为你制造内耗、缺乏职业操守）。"
+            ]
+          },
+          {
+            id: "b8_5",
+            title: "12 条延迟伏笔链 & 前任主帅炮轰回响",
+            sub: "2~5 回合蝴蝶效应全面扩充",
+            tag: "risk",
+            detail: "将延迟伏笔库从 4 条扩充至 12 条，杜绝多赛季重复刷出相同剧情。",
+            rules: [
+              "覆盖：injury_bomb、unhappy_star、media_leak_backfire、kickback_audit、tour_burnout、wonderkid_head_turned、captain_mutiny、agent_favor_due、sponsor_default、tax_audit、backup_coach_leak、ex_coach_revenge。"
+            ]
+          }
+        ]
+      },
+      {
+        id: "b9",
+        title: "9. 三层媒体、专精生涯与头版分享",
+        sub: "优先级调度 · 回旋镖热评 · 3流派专精 · 报纸海报",
+        color: "#2d4c41",
+        tag: "v2",
+        detail: "打通信息包装层次、长线流派成长、跨队升迁与微信小游戏社群传播闭环。",
+        rules: [
+          "100% 本地规则与 Canvas 渲染，零网络依赖即可获得极高代入感与分享欲。"
+        ],
+        children: [
+          {
+            id: "b9_1",
+            title: "事件连锁优先级调度器（P0→P3）",
+            sub: "危机期严格屏蔽无关日常梗",
+            tag: "v2",
+            detail: "动态决定每回合 0~2 个事件，按严重度队列严格过滤，保证叙事连贯性。",
+            rules: [
+              "P0 生存危机 → P1 12 伏笔爆发/钓鱼收网 → P2 竞技外交转会 → P3 轻松日常梗（仅无 P0/P1 时允许刷新）。"
+            ]
+          },
+          {
+            id: "b9_2",
+            title: "三层媒体包装 & 球迷热评“回旋镖”",
+            sub: "名记快讯 / 论坛回旋镖热评 / 内部加密便签",
+            tag: "plus",
+            detail: "按信息来源做差异化视觉包装，缓解卡片阅读疲劳，并加入跨回合记忆反转梗。",
+            rules: [
+              "转会名记快讯（蓝 V 风格）：Here We Go / 截胡 / 多米诺 / 钓鱼收网。",
+              "论坛毒舌热评（含回旋镖）：上半季嘲讽买水货的 ID，下半季球员爆发后自动发帖真香道歉！",
+              "内部加密便签：承载内鬼范围线索、老板密令与经纪人暗盘；支持开放日与危机发布会主动反制。"
+            ]
+          },
+          {
+            id: "b9_3",
+            title: "总监 3 流派专精成长树",
+            sub: "黑店操盘手 / 舆论权谋家 / 金融杠杆大师",
+            tag: "plus",
+            detail: "跨赛季随声望解锁侧重型被动专精，让多周目构筑出完全不同的经营流派。",
+            rules: [
+              "黑店操盘手：妖星成长加速、二转谈判加成、卖人议价 +10%。",
+              "舆论权谋家：公关翻车率减半、钓鱼免额外费、反夺权成本减半。",
+              "金融杠杆大师：分期折现优化、博斯曼签字费减免、FFP 容错提升。"
+            ]
+          },
+          {
+            id: "b9_4",
+            title: "T12 3 选 1 跳槽、履历墙与 20 项徽章",
+            sub: "跨队升迁 + 完整引援 ROI 归档",
+            tag: "v2",
+            detail: "每季结算展示差异化豪门/黑马/重建邀约（含老板原型），沉淀生涯履历与传奇徽章。",
+            rules: [
+              "徽章扩充至 20 项：新增「钓鱼大师」「免签教父」「拆弹专家」「包厢锦鲤」「欧洲第一黑店」「清流掌舵人」。"
+            ]
+          },
+          {
+            id: "b9_5",
+            title: "《欧洲足球报》复古年度头版海报",
+            sub: "纯前端 Canvas 一键生成分享长图",
+            tag: "plus",
+            detail: "专为 H5 / 微信小游戏打造的社交传播钩子，将每季神操作与毒舌热评拼成复古体育报头版。",
+            rules: [
+              "自动汇总：年度最佳神签/最坑水货、本季最炸头条、热评 Top1 与总监花名（如《足坛甄嬛》《传真机受害者》）。"
             ]
           }
         ]
@@ -763,9 +895,9 @@
   let activeFilter = "all";
   let searchQuery = "";
   let isOutline = false;
-  let scale = 0.84;
-  let tx = 48;
-  let ty = 32;
+  let scale = 0.78;
+  let tx = 44;
+  let ty = 28;
 
   const viewport = document.getElementById("viewport");
   const stage = document.getElementById("stage");
@@ -795,15 +927,15 @@
   indexTree(TREE, null, "#2d4c41");
 
   function countNodes(n) {
-    let total = 1, v2 = n.tag === "v2" ? 1 : 0, ext = n.tag === "ext" ? 1 : 0;
+    let total = 1, v2 = n.tag === "v2" ? 1 : 0, plus = n.tag === "plus" ? 1 : 0, risk = n.tag === "risk" ? 1 : 0;
     (n.children || []).forEach(c => {
       const r = countNodes(c);
-      total += r.total; v2 += r.v2; ext += r.ext;
+      total += r.total; v2 += r.v2; plus += r.plus; risk += r.risk;
     });
-    return { total, v2, ext };
+    return { total, v2, plus, risk };
   }
   const counts = countNodes(TREE);
-  statsBar.textContent = `共 ${counts.total} 个节点（v2.0 新增 ${counts.v2} 项 · 推荐扩展 ${counts.ext} 项）· 拖拽空白处平移，滚轮缩放，点击节点看详细规则`;
+  statsBar.textContent = `共 ${counts.total} 个节点（v2.0 核心 ${counts.v2} · 深化新增 ${counts.plus} · 伏笔/高危 ${counts.risk}）· 拖拽平移，滚轮缩放，点击查看规则`;
 
   function getPath(id) {
     const arr = [];
@@ -828,14 +960,14 @@
   }
 
   // Layout engine (clean horizontal tidy tree)
-  const COL_X = [0, 340, 665, 985];
-  const NODE_W = [286, 260, 262, 245];
-  const V_GAP = 16;
+  const COL_X = [0, 345, 675, 1005];
+  const NODE_W = [292, 268, 276, 250];
+  const V_GAP = 14;
 
   function estimateHeight(node, depth) {
     const titleLines = Math.ceil(node.title.length / (depth === 0 ? 15 : 14));
-    const subLines = node.sub ? Math.ceil(node.sub.length / 19) : 0;
-    return Math.max(depth === 0 ? 70 : 52, 24 + titleLines * 18 + subLines * 15);
+    const subLines = node.sub ? Math.ceil(node.sub.length / 20) : 0;
+    return Math.max(depth === 0 ? 74 : 52, 24 + titleLines * 17 + subLines * 14);
   }
 
   function layoutTree(node, depth, yStart) {
@@ -880,10 +1012,10 @@
   }
 
   function tagBadgeHTML(tag) {
-    if (tag === "v2") return '<span class="tag v2">v2.0 新增</span>';
-    if (tag === "ext") return '<span class="tag ext">推荐扩展</span>';
-    if (tag === "risk") return '<span class="tag risk">隐性伏笔/高危</span>';
-    if (tag === "core") return '<span class="tag core">核心</span>';
+    if (tag === "v2") return '<span class="tag v2">v2.0 核心</span>';
+    if (tag === "plus") return '<span class="tag plus">深化新增</span>';
+    if (tag === "risk") return '<span class="tag risk">伏笔/高危</span>';
+    if (tag === "core") return '<span class="tag core">核心底座</span>';
     return "";
   }
 
@@ -1018,21 +1150,20 @@
     if (!lastLayout) return;
     const vw = viewport.clientWidth || 900;
     const vh = viewport.clientHeight || 620;
-    const contentW = 1020;
+    const contentW = 1040;
     const contentH = lastLayout.totalH + 60;
-    scale = Math.max(0.42, Math.min(0.95, Math.min((vw - 60) / contentW, (vh - 60) / contentH)));
-    tx = 34;
-    ty = Math.max(24, (vh - contentH * scale) / 2);
+    scale = Math.max(0.32, Math.min(0.92, Math.min((vw - 60) / contentW, (vh - 60) / contentH)));
+    tx = 32;
+    ty = Math.max(20, (vh - contentH * scale) / 2);
     applyTransform();
   }
 
   // Panning & zooming
-  let isPanning = false, panStartX = 0, panStartY = 0, origTx = 0, origTy = 0, didPan = false;
+  let isPanning = false, panStartX = 0, panStartY = 0, origTx = 0, origTy = 0;
   viewport.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     if (e.target.closest(".node, .zoom-controls, button")) return;
     isPanning = true;
-    didPan = false;
     panStartX = e.clientX;
     panStartY = e.clientY;
     origTx = tx;
@@ -1041,11 +1172,8 @@
   });
   window.addEventListener("mousemove", (e) => {
     if (!isPanning) return;
-    const dx = e.clientX - panStartX;
-    const dy = e.clientY - panStartY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) didPan = true;
-    tx = origTx + dx;
-    ty = origTy + dy;
+    tx = origTx + (e.clientX - panStartX);
+    ty = origTy + (e.clientY - panStartY);
     applyTransform();
   });
   window.addEventListener("mouseup", () => {
@@ -1060,7 +1188,7 @@
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const factor = e.deltaY < 0 ? 1.09 : 0.92;
-    const next = Math.max(0.35, Math.min(1.8, scale * factor));
+    const next = Math.max(0.28, Math.min(1.8, scale * factor));
     tx = mx - (mx - tx) * (next / scale);
     ty = my - (my - ty) * (next / scale);
     scale = next;
@@ -1089,7 +1217,6 @@
     const selBtn = e.target.closest("[data-select]");
     if (selBtn) {
       const id = selBtn.dataset.select;
-      // Ensure ancestors expanded
       let p = parentMap.get(id);
       while (p) { collapsed.delete(p.id); p = parentMap.get(p.id); }
       renderDrawer(id);
@@ -1109,13 +1236,14 @@
   });
 
   document.getElementById("zoomIn").addEventListener("click", () => { scale = Math.min(1.8, scale * 1.15); applyTransform(); });
-  document.getElementById("zoomOut").addEventListener("click", () => { scale = Math.max(0.35, scale / 1.15); applyTransform(); });
+  document.getElementById("zoomOut").addEventListener("click", () => { scale = Math.max(0.28, scale / 1.15); applyTransform(); });
   document.getElementById("btnFit").addEventListener("click", fitToScreen);
   document.getElementById("closeDrawer").addEventListener("click", () => drawer.classList.add("hidden"));
 
   document.getElementById("btnExpandAll").addEventListener("click", () => {
     collapsed.clear();
     renderCanvas();
+    fitToScreen();
   });
   document.getElementById("btnCollapseL2").addEventListener("click", () => {
     collapsed.clear();
@@ -1141,7 +1269,6 @@
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value.trim();
     if (searchQuery) {
-      // Auto expand ancestors of matching nodes
       nodeMap.forEach((n, id) => {
         if (matchesSearch(n)) {
           let p = parentMap.get(id);
@@ -1152,7 +1279,6 @@
     renderCanvas();
   });
 
-  // Initial render: keep L1 expanded, show full v2 overview comfortably
   renderCanvas();
   renderDrawer("root");
   setTimeout(fitToScreen, 40);
