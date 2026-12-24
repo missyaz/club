@@ -18,17 +18,22 @@ const GameStorage = {
           localStorage.getItem("fd_sim_save_v5"));
       if (!raw) return null;
       const obj = JSON.parse(raw);
-      return obj && obj.clubId && Array.isArray(obj.squad)
-        ? loadCareer(obj)
-        : null;
+      if (!obj?.clubId || !Array.isArray(obj.squad)) return null;
+      const old = !obj.world;
+      const state = loadCareer(obj);
+      if (old) GameStorage.save(state);
+      return state;
     } catch (e) {
       return null;
     }
   },
+  write(state) {
+    // 只提交一个键，写入失败时仍可读取旧版存档。清档时再标记禁止回退。
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  },
   save(state) {
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(state));
-      localStorage.setItem(SAVE_KEY + "_migrated", "1");
+      GameStorage.write(state);
       scheduleJournal(state);
     } catch (e) {
       showToast("游戏未保存：" + e.message, "bad");
@@ -1720,7 +1725,7 @@ function renderFinanceTab(s) {
         ${memoryPanel(s)}
         <p class="card-desc">存档自动保存于浏览器本地，支持导出备份、导入恢复或清空存档重开。</p>
         <div class="grid-2">
-          <button class="mini-btn" data-act="open-modal" data-modal="saveio">导出 / 导入存档</button>
+          <button class="mini-btn" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
           <button class="mini-btn" data-act="back-lobby">返回选队大厅</button>
         </div>
         <button class="mini-btn danger block" style="margin-top:6px;" data-act="reset-save">清空当前存档并重开</button>
@@ -2178,7 +2183,7 @@ function renderLobbySettingsModal() {
           <div class="card emerald-top">
             <div class="card-kicker"><span>存档管理</span><span class="tag emerald">FM27 JSON</span></div>
             <div style="display:flex;gap:6px;">
-              <button class="mini-btn" style="flex:1;" data-act="open-modal" data-modal="saveio">导入 / 导出存档</button>
+              <button class="mini-btn" style="flex:1;" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
               <button class="mini-btn danger" style="flex:1;" data-act="reset-save">清空本地存档</button>
             </div>
           </div>
@@ -2187,26 +2192,98 @@ function renderLobbySettingsModal() {
     </div>`;
 }
 
+// 大厅也能备份上次进度，下载始终使用实际存档，避免把粘贴的内容当成备份。
+function currentSave() {
+  return App.state ?? GameStorage.load();
+}
+
+function importSave(raw: string) {
+  const error = document.getElementById("save-error");
+  error.textContent = "";
+  let state;
+  try {
+    const data = JSON.parse(raw);
+    if (
+      !Object.hasOwn(CLUB_BY_ID, data?.clubId) ||
+      !Array.isArray(data.squad) ||
+      !Array.isArray(data.inboxEvents) ||
+      !data.board ||
+      !data.staff ||
+      !Number.isInteger(data.season) ||
+      data.season < 1 ||
+      !Number.isInteger(data.round) ||
+      !ROUND_INFO[data.round]
+    ) {
+      error.textContent = "存档无效，请选择本游戏的完整 JSON 存档。";
+      return;
+    }
+    state = loadCareer(data);
+  } catch (e) {
+    error.textContent = "无法解析存档，请检查 JSON 是否完整。";
+    return;
+  }
+
+  const name = clubDisplayName(state.clubId, state.clubName);
+  if (
+    currentSave() &&
+    !window.confirm(
+      `导入${name}第${state.season}季第${state.round}回合的存档？这会覆盖当前进度。`,
+    )
+  ) {
+    return;
+  }
+
+  // 先试生成游戏页面，存档损坏或本地空间不足时保留原进度和弹窗。
+  const previous = { ...App };
+  App.state = state;
+  App.screen = "game";
+  App.tab = "inbox";
+  App.modal = null;
+  App.apSub = null;
+  App.resetScroll = true;
+  let page: string;
+  try {
+    page = renderGame();
+    GameStorage.write(state);
+  } catch (e) {
+    Object.assign(App, previous);
+    error.textContent = "导入失败：" + e.message;
+    return;
+  }
+  scheduleJournal(state);
+  void reconnectJournal(state);
+  render(page);
+  showToast("存档导入成功！", "good");
+}
+
 function renderSaveIOModal() {
-  const raw = App.state
-    ? JSON.stringify(App.state)
-    : localStorage.getItem(SAVE_KEY) || "";
+  const saved = currentSave();
+  const raw = saved ? JSON.stringify(saved) : "";
   return `
     <div class="modal-backdrop">
       <div class="modal-sheet">
         <div class="modal-head">
-          <div class="modal-title">${icon("briefcase")} 存档导出与导入</div>
+          <div class="modal-title">${icon("briefcase")} 导入 / 下载存档</div>
           <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
         </div>
         <div class="modal-body scroll-thin">
           <div class="card navy-top">
             <div class="card-kicker"><span>JSON 存档快照</span><span class="tag royal">本地离线</span></div>
-            <p class="card-desc">复制下方 JSON 可备份当前进度；粘贴已有 JSON 后点击「导入并载入」即可恢复进度。</p>
+            <p class="card-desc">${saved ? "下载当前进度为 JSON 文件，或从备份文件恢复。" : "暂无本地存档，可从 JSON 文件恢复进度。"}</p>
+            <input hidden type="file" id="save-file" accept=".json,application/json">
+            <div class="grid-2">
+              <button class="mini-btn pri" data-act="choose-save">导入存档文件</button>
+              <button class="mini-btn" data-act="download-save" ${saved ? "" : "disabled"}>下载存档</button>
+            </div>
+            <div id="save-error" role="alert" style="color:var(--rose);"></div>
+            <details style="margin-top:12px;">
+            <summary>复制或粘贴 JSON 文本</summary>
             <textarea class="textarea-io mono" id="save-io-text" placeholder="粘贴存档 JSON...">${esc(raw)}</textarea>
             <div class="grid-2" style="margin-top:8px;">
-              <button class="mini-btn" data-act="copy-save">复制当前存档</button>
+              <button class="mini-btn" data-act="copy-save">复制文本</button>
               <button class="mini-btn pri" data-act="import-save">导入并载入</button>
             </div>
+            </details>
           </div>
         </div>
       </div>
@@ -2339,13 +2416,14 @@ function renderGame() {
     ${modalHtml}`;
 }
 
-function render() {
+function render(preparedPage?: string) {
   const root = document.getElementById("phone-frame");
   if (!root) return;
   const ws = document.getElementById("workspace");
   const prevScroll = App.resetScroll ? 0 : ws ? ws.scrollTop : 0;
 
-  let html = App.screen === "game" && App.state ? renderGame() : renderLobby();
+  let html = preparedPage ??
+    (App.screen === "game" && App.state ? renderGame() : renderLobby());
   if (App.screen === "lobby") {
     if (App.modal === "settings") html += renderLobbySettingsModal();
     else if (App.modal === "saveio") html += renderSaveIOModal();
@@ -2560,6 +2638,16 @@ function bindEvents() {
     }
 
     // 存档导出与导入
+    if (act === "choose-save") {
+      document.getElementById("save-file").click();
+      return;
+    }
+    if (act === "download-save") {
+      const saved = currentSave();
+      const name = `FM27-${saved.clubId}-S${saved.season}-T${saved.round}.json`;
+      downloadFile(name, JSON.stringify(saved), "application/json");
+      return;
+    }
     if (act === "copy-save") {
       const ta = document.getElementById("save-io-text") as HTMLTextAreaElement;
       if (ta) {
@@ -2577,30 +2665,7 @@ function bindEvents() {
     }
     if (act === "import-save") {
       const ta = document.getElementById("save-io-text") as HTMLTextAreaElement;
-      try {
-        const parsed = JSON.parse((ta && ta.value) || "");
-        if (
-          !parsed ||
-          !parsed.clubId ||
-          !Array.isArray(parsed.squad) ||
-          !CLUB_BY_ID[parsed.clubId]
-        ) {
-          showToast("无效的存档 JSON 格式", "bad");
-          return;
-        }
-        // 导入存档也经过生涯迁移，确保青训和历史状态齐全。
-        App.state = loadCareer(parsed);
-        void reconnectJournal(App.state);
-        GameStorage.save(App.state);
-        App.screen = "game";
-        App.tab = "inbox";
-        App.modal = null;
-        App.resetScroll = true;
-        render();
-        showToast("存档导入成功！", "good");
-      } catch (e) {
-        showToast("JSON 解析失败，请检查内容是否完整", "bad");
-      }
+      importSave(ta.value);
       return;
     }
 
@@ -3052,8 +3117,24 @@ function bindEvents() {
     }
   });
 
-  root.addEventListener("change", (ev) => {
+  root.addEventListener("change", async (ev) => {
     const el = ev.target as HTMLInputElement;
+    if (el.id === "save-file") {
+      const file = el.files[0];
+      if (!file) return;
+      // 允许再次选择同一文件，关闭弹窗后丢弃尚未读完的结果。
+      el.value = "";
+      let raw: string;
+      try {
+        raw = await file.text();
+      } catch (e) {
+        if (el.isConnected)
+          document.getElementById("save-error").textContent = "读取文件失败：" + e.message;
+        return;
+      }
+      if (el.isConnected) importSave(raw);
+      return;
+    }
     if (el && el.id === "ap-player-select") {
       App.talkPlayerId = el.value;
       return;

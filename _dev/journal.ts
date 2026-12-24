@@ -15,10 +15,8 @@ function journalState(s) {
 function loadCareer(obj) {
   const old = !obj.world;
   Engine.ensureStateV11(obj);
-  if (old) {
-    obj.world.legacy = !!obj.youthProspect;
-    GameStorage.save(obj);
-  }
+  // 迁移只处理传入的快照，由调用方决定何时写入本地。
+  if (old) obj.world.legacy = !!obj.youthProspect;
   return obj;
 }
 function factLine(f) {
@@ -125,13 +123,14 @@ function historyFor(s, pid = "") {
 }
 function exportMemory(s, content = null) {
   const [name, body] = [...memoryFiles(s, true)][0];
+  downloadFile(content ? "copy-" + name : name, content ?? body + notesBoundary, "text/markdown");
+}
+function downloadFile(name: string, body: string, mime: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(
-    new Blob([content ?? body + notesBoundary], {
-      type: "text/markdown;charset=utf-8",
-    }),
+    new Blob([body], { type: mime + ";charset=utf-8" }),
   );
-  link.download = content ? "copy-" + name : name;
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
@@ -149,7 +148,11 @@ async function flushJournal(s) {
   const w = s.world;
   const seq = w.seq;
   if (!/^[\w-]+$/.test(w.id)) throw Error("存档目录标识不合法");
-  const top = await j.root.getDirectoryHandle("club-memory", { create: true });
+  // 允许只授权记忆目录，避免重复创建 club-memory/club-memory。
+  const top =
+    j.root.name === "club-memory"
+      ? j.root
+      : await j.root.getDirectoryHandle("club-memory", { create: true });
   const dir = await top.getDirectoryHandle(w.id, { create: true });
   for (const [path, body] of memoryFiles(s)) {
     const parts = path.split("/");
@@ -232,7 +235,12 @@ async function journalControl(s, act) {
       return;
     }
     if (act === "connect") {
-      j.root = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+      // 首次从用户文档目录开始，重新连接时优先定位到原目录。
+      j.root = await (window as any).showDirectoryPicker({
+        id: "club-memory",
+        startIn: j.root ?? "documents",
+        mode: "readwrite",
+      });
       if (window.indexedDB) await directoryHandle(s.world.id, j.root);
     }
     if (

@@ -53,6 +53,7 @@ function memoryPanel(s) {
   const j = journalState(s);
   return `<div class="card career-panel"><strong>本地历史 · Markdown</strong>
  <p id="memory-status">${esc(journalStatus(s))}</p>
+ ${"showDirectoryPicker" in window ? `<p>${j.root ? "已连接 · " + esc(j.root.name) : "首次连接请选择「文档」里的 club-memory 文件夹。每个存档单独保存。"}</p>` : ""}
  <p>按存档保存。仅在启用 AI 时引用已核对的历史，手写笔记不会发送。</p>
  ${"showDirectoryPicker" in window ? careerButton("md-connect", "连接目录") : "本浏览器使用手动模式"}
  ${careerButton("md-export", "导出全档")}${careerButton("md-import", "导入历史")}
