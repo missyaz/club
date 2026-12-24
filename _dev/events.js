@@ -39,7 +39,7 @@ function fillTemplate(tpl, ctx) {
 const EVENTS_DATA = [
   /* ==================== A. 15 个经典事件 ==================== */
   {
-    id: 'kickback', no: 1, category: 'classic', tag: '回扣疑云', title: '嫡系溢价疑云（回扣事件）',
+    id: 'kickback', no: 1, category: 'classic', tag: '溢价争议', title: '高价引援的估值争议',
     rounds: [3, 4, 8], cooldown: 10,
     weight: s => (s.coach && s.coach.kickback_risk >= 0.3 ? 18 : 9),
     when(s) {
@@ -50,36 +50,39 @@ const EVENTS_DATA = [
       const t = TARGET_BY_ID.mkt_01;
       const ctx = buildTemplateCtx(s, { targetName: t.name, askFee: t.asking_fee_m, fairFee: t.fair_value_m });
       return {
-        text: fillTemplate('{coachName} 把引援单拍在桌上，力荐前东家旧部 {targetName}（要价 €{askFee}M）。但首席球探 {scoutName} 深夜私信：“公允身价仅 €{fairFee}M，经纪人与主帅私交极深！”', ctx),
+        text: fillTemplate('首席球探 {scoutName} 提交的交易评估显示：俱乐部正推进对 {targetName} 的引援，对方要价 €{askFee}M，但模型给出的公允估值仅 €{fairFee}M。有媒体把这笔交易和主帅 {coachName} 的引援偏好联系起来，管理层对这笔溢价的合理性争论不休。', ctx),
         args: { targetName: t.name }
       };
     },
     options: [
       {
-        label: '咬牙批钱买下（€55M）', hint: '现金 −55M、周薪 +180K；关系 +8、话语权 +10（暗藏审计伏笔）',
-        can: s => usableCash(s) >= 55 && !s.market.mkt_01.signed && !s.market.mkt_01.gone,
+        label: (s, a) => `咬牙批钱买下（€${TARGET_BY_ID.mkt_01.asking_fee_m}M）`,
+        hint: (s, a) => `现金 −${TARGET_BY_ID.mkt_01.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_01.desired_wage_k}K；关系 +8、话语权 +10（暗藏复核伏笔）`,
+        can: s => usableCash(s) >= TARGET_BY_ID.mkt_01.asking_fee_m && !s.market.mkt_01.signed && !s.market.mkt_01.gone,
         resolve(s, a) {
-          if (!signTargetDirect(s, 'mkt_01', { fee: 55, wage: 180, years: 4, role: '常规主力', skipRelation: true })) {
+          const t = TARGET_BY_ID.mkt_01;
+          if (!signTargetDirect(s, 'mkt_01', { fee: t.asking_fee_m, wage: t.desired_wage_k, years: 4, role: t.desired_role, skipRelation: true })) {
             return { text: '预算或市场状态变化，交易未成行。', tone: 'neutral' };
           }
           if (s.coach) {
             s.coach.relation = clamp(s.coach.relation + 8, 0, 100);
             s.coach.power = clamp(s.coach.power + 10, 0, 100);
           }
-          addDelayedFlag(s, 'kickback_audit', 2, 0.78, { signingName: a.targetName, fee: 55 });
-          return { text: `你顶着压力 €55M 签下 ${a.targetName}。主帅喜笑颜开，但财务室里已经有人默默记下了这笔溢价账。`, tone: 'bad' };
+          addDelayedFlag(s, 'kickback_audit', 2, 0.78, { signingName: a.targetName, fee: t.asking_fee_m });
+          return { text: `你顶着争议以 €${t.asking_fee_m}M 签下 ${a.targetName}。主帅表示满意，但财务部门已对这笔明显高于模型估值的交易启动复核。`, tone: 'warn' };
         }
       },
       {
-        label: '亮出球探报告当场拒绝', hint: '省下 €55M，老板信任 +4；主帅关系 −12',
+        label: '亮出球探报告当场拒绝',
+        hint: (s, a) => `省下 €${TARGET_BY_ID.mkt_01.asking_fee_m}M，老板信任 +4；主帅关系 −12`,
         resolve(s) {
           s.trust = clamp(s.trust + 4, 0, 100);
           if (s.coach) s.coach.relation = clamp(s.coach.relation - 12, 0, 100);
-          return { text: '你把球探数据摊在桌面上当场否决。老板赞赏你守住了底线，主帅摔门而去。', tone: 'warn' };
+          return { text: '你把球探评估摊在桌面上当场否决。老板赞赏你守住了预算纪律，主帅摔门而去。', tone: 'warn' };
         }
       },
       {
-        label: '花 €4M 公关费暗中调查取证', hint: '公关检定：查实拿捏主帅（话语权 −16、信任 +5）；失败关系 −14 且有泄密伏笔',
+        label: '花 €4M 委托公关团队调查传闻来源', hint: '公关检定：澄清传闻并拿回主动权（话语权 −16、信任 +5）；失败关系 −14 且有舆论反噬伏笔',
         can: s => usableCash(s) >= 4,
         resolve(s) {
           s.cash = round1(s.cash - 4);
@@ -87,11 +90,11 @@ const EVENTS_DATA = [
           if (rng() < p) {
             if (s.coach) { s.coach.power = clamp(s.coach.power - 16, 0, 100); s.coach.relation = clamp(s.coach.relation - 5, 0, 100); }
             s.trust = clamp(s.trust + 5, 0, 100);
-            return { text: `${s.staff.pr.name} 拿到佣金往来实锤！主帅见势立刻收敛：话语权 −16，信任 +5。`, tone: 'good' };
+            return { text: `${s.staff.pr.name} 查明传言源头是一个无法核实的匿名账号，发布澄清声明后风波暂歇。主帅仍对引援权限被收紧感到不满：话语权 −16，信任 +5。`, tone: 'good' };
           }
           if (s.coach) { s.coach.relation = clamp(s.coach.relation - 14, 0, 100); s.coach.power = clamp(s.coach.power + 6, 0, 100); }
-          if (s.staff.pr.level <= 2) addDelayedFlag(s, 'media_leak_backfire', 2, 0.68, { reason: '暗中调查主帅回扣' });
-          return { text: '调查走漏风声却没抓到铁证，主帅指控你背后搞小动作，气氛跌入冰点。', tone: 'bad' };
+          if (s.staff.pr.level <= 2) addDelayedFlag(s, 'media_leak_backfire', 2, 0.68, { reason: '公关回应引援传闻失当' });
+          return { text: '公关团队没能查清传闻源头，主帅认为你纵容针对他的舆论攻击，两人关系跌入冰点。', tone: 'bad' };
         }
       }
     ]
@@ -103,7 +106,7 @@ const EVENTS_DATA = [
     build(s) {
       const t = bestAvailableTarget(s);
       const fee = effectiveAskingFee(s, t);
-      const bumpWage = round5(t.desired_wage_k * 1.3);
+      const bumpWage = round1(t.desired_wage_k * 1.3);
       const ctx = buildTemplateCtx(s, { targetName: t.name, bumpWage });
       return {
         text: fillTemplate('头号目标 {targetName} 临近签约，经纪人突然发消息：“{rivalClub} 刚送来高薪报价，24 小时内周薪必须涨到 €{bumpWage}K（+30%），否则人就飞去体检！”', ctx),
@@ -156,7 +159,7 @@ const EVENTS_DATA = [
       const ctx = buildTemplateCtx(s, { targetName: t.name });
       return {
         text: fillTemplate('关窗前 2 小时，大牌前锋 {targetName} 正在体检。医疗主管 {medicalName} 紧急来电：“核磁显示他膝盖有隐蔽陈旧撕裂，随时可能赛季报销！”', ctx),
-        args: { discountFee: round1(t.asking_fee_m * 0.6), origFee: t.asking_fee_m, targetName: t.name }
+        args: { discountFee: round1(t.asking_fee_m * 0.6), origFee: t.asking_fee_m, targetName: t.name, wage: t.desired_wage_k, role: t.desired_role }
       };
     },
     options: [
@@ -165,19 +168,21 @@ const EVENTS_DATA = [
         resolve(s) { s.trust = clamp(s.trust + 2, 0, 100); if (s.coach) s.coach.relation = clamp(s.coach.relation - 6, 0, 100); return { text: '你果断撕毁草签协议。主帅气得直摇头，但医疗组称你躲过了一场大雷。', tone: 'neutral' }; }
       },
       {
-        label: '借伤病大幅压价 40% 赌一把', hint: '现金 −21M（原 35M）拿下强锋；但埋下「旧伤复发」延迟伏笔',
+        label: '借伤病大幅压价 40% 赌一把',
+        hint: (s, a) => `现金 −${a.discountFee}M（原 ${a.origFee}M）拿下强锋；但埋下「旧伤复发」延迟伏笔`,
         can: (s, a) => usableCash(s) >= a.discountFee && isTargetAvailable(s, 'mkt_07'),
         resolve(s, a) {
-          if (!signTargetDirect(s, 'mkt_07', { fee: a.discountFee, wage: 200, years: 3, role: '绝对核心', hiddenInjury: true })) return { text: '预算不足，交易未成行。', tone: 'bad' };
+          if (!signTargetDirect(s, 'mkt_07', { fee: a.discountFee, wage: a.wage, years: 3, role: a.role, hiddenInjury: true })) return { text: '预算不足，交易未成行。', tone: 'bad' };
           addDelayedFlag(s, 'injury_bomb', 2, clamp(0.82 - 0.14 * s.staff.medical.level, 0.35, 0.8), { pid: 'mkt_07', playerName: a.targetName });
           return { text: `你把核磁片拍在桌上砍价 40%，以 €${a.discountFee}M 抄底 ${a.targetName}。膝盖能不能撑过下半程，只有时间知道。`, tone: 'warn' };
         }
       },
       {
-        label: '压下报告按原价签约，先稳舆论', hint: '现金 −35M、短期关系 +5；埋下高概率「旧伤与瞒报」伏笔',
+        label: '压下报告按原价签约，先稳舆论',
+        hint: (s, a) => `现金 −${a.origFee}M、短期关系 +5；埋下高概率「旧伤与瞒报」伏笔`,
         can: (s, a) => usableCash(s) >= a.origFee && isTargetAvailable(s, 'mkt_07'),
         resolve(s, a) {
-          if (!signTargetDirect(s, 'mkt_07', { fee: a.origFee, wage: 210, years: 3, role: '绝对核心', hiddenInjury: true })) return { text: '现金不足。', tone: 'bad' };
+          if (!signTargetDirect(s, 'mkt_07', { fee: a.origFee, wage: a.wage, years: 3, role: a.role, hiddenInjury: true })) return { text: '现金不足。', tone: 'bad' };
           if (s.coach) s.coach.relation = clamp(s.coach.relation + 5, 0, 100);
           const p = findPlayer(s, 'mkt_07'); if (p) p.coverUpScandal = true;
           addDelayedFlag(s, 'injury_bomb', 2, 0.85, { pid: 'mkt_07', playerName: a.targetName, coverUp: true });
@@ -281,7 +286,7 @@ const EVENTS_DATA = [
     when(s) { return pickContractStar(s) !== null; },
     build(s) {
       const p = pickContractStar(s);
-      const askWage = round5(Math.max(p.wage_k * 1.65, p.wage_k + 75));
+      const askWage = round1(Math.max(p.wage_k * 1.65, p.wage_k + 75));
       const sellFee = round1(Math.max(12, p.market_value_m * 1.25));
       const ctx = buildTemplateCtx(s, { playerName: p.name, askWage, curWage: p.wage_k });
       return {
@@ -304,7 +309,7 @@ const EVENTS_DATA = [
         label: '强硬施压：不续约就坐看台一年', hint: '55% 逼其合理涨薪续约；45% 撕破脸且埋下「罢训/挖角」延迟伏笔',
         resolve(s, a) {
           const p = findPlayer(s, a.pid); if (!p) return { text: '该球员已离队，续约风波随之平息。', tone: 'neutral' };
-          if (rng() < 0.55) { p.wage_k = round5(p.wage_k * 1.18); p.contract_years = 3; s.trust = clamp(s.trust + 4, 0, 100); s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100); return { text: `硬腕见效！${p.name} 害怕落选国家队，以 €${p.wage_k}K 合理周薪签下 3 年新约。`, tone: 'good' }; }
+          if (rng() < 0.55) { p.wage_k = round1(p.wage_k * 1.18); p.contract_years = 3; s.trust = clamp(s.trust + 4, 0, 100); s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100); return { text: `硬腕见效！${p.name} 害怕落选国家队，以 €${p.wage_k}K 合理周薪签下 3 年新约。`, tone: 'good' }; }
           s.lockerRoom = clamp(s.lockerRoom - 5, 0, 100);
           addDelayedFlag(s, 'unhappy_star', 2, 0.85, { pid: p.player_id, playerName: p.name, reason: '合同年被威胁坐看台' });
           return { text: `${p.name} 宁死不低头，带着满腔怒火摔门离开。一场更大的风暴正在更衣室酝酿……`, tone: 'bad' };
@@ -362,7 +367,7 @@ const EVENTS_DATA = [
       {
         label: '付 €5M 补偿劝其降薪转型助教', hint: '现金 −5M、周薪减半、续约 2 年；更衣室 +8、信任 +4',
         can: (s, a) => !!findPlayer(s, a.pid) && usableCash(s) >= 5,
-        resolve(s, a) { const p = findPlayer(s, a.pid); if (!p) return { text: '球员已离队。', tone: 'neutral' }; s.cash = round1(s.cash - 5); p.wage_k = round5(p.wage_k * 0.5); p.contract_years = 2; p.role_promise = '轮换奇兵'; s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100); s.trust = clamp(s.trust + 4, 0, 100); return { text: `温情谢幕！${p.name} 降薪兼任球员助教，球迷与更衣室对你赞不绝口。`, tone: 'good' }; }
+        resolve(s, a) { const p = findPlayer(s, a.pid); if (!p) return { text: '球员已离队。', tone: 'neutral' }; s.cash = round1(s.cash - 5); p.wage_k = round1(p.wage_k * 0.5); p.contract_years = 2; p.role_promise = '轮换奇兵'; s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100); s.trust = clamp(s.trust + 4, 0, 100); return { text: `温情谢幕！${p.name} 降薪兼任球员助教，球迷与更衣室对你赞不绝口。`, tone: 'good' }; }
       },
       {
         label: '交给主帅自行决定是否弃用', hint: '巧妙甩锅：主帅话语权 −6、关系 −4，更衣室 −3',
@@ -373,26 +378,31 @@ const EVENTS_DATA = [
   {
     id: 'data_vs_eye', no: 10, category: 'classic', tag: '数据 vs 眼缘', title: '数据派 vs 眼缘派拍桌子',
     rounds: [3, 4, 8], cooldown: 10, weight: () => 12,
-    when(s) { return isWindowOpen(s) && !!s.coach && s.market.mkt_02 && isTargetAvailable(s, 'mkt_02') && usableCash(s) >= 20; },
+    when(s) { return isWindowOpen(s) && !!s.coach && isTargetAvailable(s, 'mkt_02') && isTargetAvailable(s, 'mkt_04') && usableCash(s) >= TARGET_BY_ID.mkt_04.asking_fee_m; },
     build(s) {
-      const ctx = buildTemplateCtx(s, { wonderkid: TARGET_BY_ID.mkt_02.name });
-      return { text: fillTemplate('引援会议火药味十足！首席球探 {scoutName} 坚持 €28M 签 19 岁数据怪 {wonderkid}（潜力 93），{coachName} 拍桌子只要 €18M 31岁老油条，逼你当场表态！', ctx), args: {} };
+      const a = TARGET_BY_ID.mkt_02, b = TARGET_BY_ID.mkt_04;
+      const ctx = buildTemplateCtx(s, {
+        wonderkid: a.name, wonderAge: a.age, wonderFee: a.asking_fee_m, wonderPotential: a.potential,
+        veteran: b.name, veteranAge: b.age, veteranFee: b.asking_fee_m, veteranPosition: b.position
+      });
+      return { text: fillTemplate('引援会议火药味十足！首席球探 {scoutName} 坚持 €{wonderFee}M 签下 {wonderAge} 岁新星 {wonderkid}（潜力 {wonderPotential}）；{coachName} 拍桌子只要 €{veteranFee}M 的 {veteranAge} 岁老将 {veteran}（{veteranPosition}），逼你当场表态！', ctx), args: {} };
     },
     options: [
       {
-        label: '力挺球探：€28M 签下 19 岁南美妖星', hint: '现金 −28M，未来资产飙升、话语权 −5；主帅关系 −8',
-        can: s => usableCash(s) >= 28 && isTargetAvailable(s, 'mkt_02'),
-        resolve(s) { if (!signTargetDirect(s, 'mkt_02', { fee: 28, wage: 55, years: 5, role: '未来之星', skipRelation: true })) return { text: '预算不足。', tone: 'bad' }; if (s.coach) { s.coach.relation = clamp(s.coach.relation - 8, 0, 100); s.coach.power = clamp(s.coach.power - 5, 0, 100); } s.trust = clamp(s.trust + 3, 0, 100); return { text: `你拍板签下 ${TARGET_BY_ID.mkt_02.name}！数据部门欢呼，主帅冷脸离席。`, tone: 'good' }; }
+        label: (s, a) => `力挺球探：€${TARGET_BY_ID.mkt_02.asking_fee_m}M 签下 ${TARGET_BY_ID.mkt_02.age} 岁新星`,
+        hint: (s, a) => `现金 −${TARGET_BY_ID.mkt_02.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_02.desired_wage_k}K，未来资产飙升、话语权 −5；主帅关系 −8`,
+        can: s => usableCash(s) >= TARGET_BY_ID.mkt_02.asking_fee_m && isTargetAvailable(s, 'mkt_02'),
+        resolve(s) { const t = TARGET_BY_ID.mkt_02; if (!signTargetDirect(s, 'mkt_02', { fee: t.asking_fee_m, wage: t.desired_wage_k, years: 5, role: t.desired_role, skipRelation: true })) return { text: '预算不足。', tone: 'bad' }; if (s.coach) { s.coach.relation = clamp(s.coach.relation - 8, 0, 100); s.coach.power = clamp(s.coach.power - 5, 0, 100); } s.trust = clamp(s.trust + 3, 0, 100); return { text: `你拍板签下 ${t.name}！数据部门欢呼，主帅冷脸离席。`, tone: 'good' }; }
       },
       {
-        label: '力挺主帅：€18M 签下 31 岁即战力老将', hint: '现金 −18M、周薪 +145K，立竿见影补强、关系 +10；话语权 +7',
-        can: s => usableCash(s) >= 18,
+        label: (s, a) => `力挺主帅：€${TARGET_BY_ID.mkt_04.asking_fee_m}M 签下 ${TARGET_BY_ID.mkt_04.age} 岁即战力老将`,
+        hint: (s, a) => `现金 −${TARGET_BY_ID.mkt_04.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_04.desired_wage_k}K，立竿见影补强、关系 +10；话语权 +7`,
+        can: s => usableCash(s) >= TARGET_BY_ID.mkt_04.asking_fee_m && isTargetAvailable(s, 'mkt_04'),
         resolve(s) {
-          s.cash = round1(s.cash - 18); s.ffpMargin = round1(s.ffpMargin - 18); s.seasonStats.bought = round1((s.seasonStats.bought || 0) + 18); s.betSeq = (s.betSeq || 0) + 1;
-          const p = { player_id: 'vet_' + s.season + '_' + s.betSeq, name: '迭戈·老油条', position: '中场', age: 31, ability: 83, potential: 83, market_value_m: 12, wage_k: 145, contract_years: 3, role_promise: '常规主力', tactic_tags: [s.coach.tactic], traits: ['主帅嫡系', '即战力老将'], origin: 'transfer', signedSeason: s.season, sellOnPercent: 0, releaseClause: false, bonusClause: false, bonusAmount: 0, hiddenInjury: false, injuryRevealed: false, injuredRounds: 0 };
-          s.squad.push(p); s.lastSigning = { name: p.name, fee: 18, pid: p.player_id };
+          const t = TARGET_BY_ID.mkt_04;
+          if (!signTargetDirect(s, 'mkt_04', { fee: t.asking_fee_m, wage: t.desired_wage_k, years: 3, role: t.desired_role, skipRelation: true })) return { text: '预算或市场状态变化，交易未成行。', tone: 'bad' };
           s.coach.relation = clamp(s.coach.relation + 10, 0, 100); s.coach.power = clamp(s.coach.power + 7, 0, 100);
-          return { text: '你签下 31 岁熟男中场（能力 83，完全契合战术），主帅笑开了花，球探默默合上了电脑。', tone: 'warn' };
+          return { text: `你签下 ${t.age} 岁老将 ${t.name}（能力 ${t.true_ability}），主帅笑开了花，球探默默合上了电脑。`, tone: 'warn' };
         }
       },
       {
@@ -442,19 +452,19 @@ const EVENTS_DATA = [
     ]
   },
   {
-    id: 'youth_poached', no: 12, category: 'classic', tag: '青训被挖', title: '17 岁青训神童被豪门挖角',
+    id: 'youth_poached', no: 12, category: 'classic', tag: '青训被挖', title: '青训天才被豪门挖角',
     rounds: [6, 8, 9, 10], cooldown: 10, weight: () => 13,
     when(s) { return !!s.youthProspect; },
     build(s) {
       const p = s.youthProspect;
       const sellFee = round1(Math.max(10, p.potential * 0.24));
       const ctx = buildTemplateCtx(s, { kidName: p.name, kidPos: p.position, kidPot: p.potential, sellFee });
-      return { text: fillTemplate('青训主管 {youthName} 焦急来报：自家天才 {kidName}（{kidPos}，潜力 {kidPot}）遭 {rivalClub} 私下重金接触，报价 €{sellFee}M 挖角！', ctx), args: { sellFee, sellOnBonus: round1(sellFee * 0.75) } };
+      return { title: `${p.age} 岁青训天才被豪门挖角`, text: fillTemplate('青训主管 {youthName} 焦急来报：自家天才 {kidName}（{kidPos}，潜力 {kidPot}）遭 {rivalClub} 私下重金接触，报价 €{sellFee}M 挖角！', ctx), args: { sellFee, sellOnBonus: round1(sellFee * 0.75) } };
     },
     options: [
       {
         label: '破格提拔进一线队并签 5 年长约', hint: '锁死摇钱树（周薪翻倍）；主帅嫌太嫩（关系 −3）',
-        can: s => !!s.youthProspect && s.squad.length < 12,
+        can: s => !!s.youthProspect && s.squad.length < 30,
         resolve(s) { if (!s.youthProspect) return { text: '青训小将已离队。', tone: 'neutral' }; const p = promoteYouthProspect(s, 5, true); s.lockerRoom = clamp(s.lockerRoom + 2, 0, 100); if (s.coach) s.coach.relation = clamp(s.coach.relation - 3, 0, 100); return { text: `你破格给 ${p.name} 送上 5 年一线队长约！青训营欢呼，主帅嘟囔“我不是幼儿园园长”。`, tone: 'good' }; }
       },
       {
@@ -702,16 +712,51 @@ const EVENTS_DATA = [
     ]
   },
   {
-    id: 'veteran_free_pitch', no: 25, category: 'random', tag: '老将自荐', title: '过气金球老将经纪人低薪自荐',
+    id: 'veteran_free_pitch', no: 25, category: 'random', tag: '老将自荐', title: '自由身老将经纪人自荐',
     rounds: [2, 3, 4, 8], cooldown: 12, weight: () => 8,
-    when(s) { return s.squad.length < 11; },
+    when(s) { return s.squad.length < 20 && availableVeteranFreeAgents(s).length > 0; },
     build(s) {
+      const pool = availableVeteranFreeAgents(s);
+      if (!pool.length) return null;
+      const veteran = pickOne(pool);
+      markSourceUidUsed(s, veteran.source_uid);
       const ctx = buildTemplateCtx(s);
-      return { text: fillTemplate('一名 35 岁的昔日欧冠功勋巨星托经纪人递话：愿 €0 转会费、周薪仅 €70K 免签 {clubName} 踢一年！球衣流量拉满，但体能只够替补 30 分钟。', ctx), args: {} };
+      return {
+        title: `自由身老将 ${veteran.name} 自荐加盟`,
+        text: fillTemplate(`真实自由身老将 ${veteran.name}（${veteran.age}岁，${veteran.position}，能力 ${veteran.ability}）托经纪人递话：愿 €0 转会费、以周薪 €${veteran.offer_wage_k}K 免签 {clubName} 踢一年！他的经验能稳住更衣室，但体能只适合轮换。`, ctx),
+        args: { source_uid: veteran.source_uid }
+      };
     },
     options: [
-      { label: '免签 1 年当更衣室导师兼流量担当', hint: '现金 +4M（球衣赞助分红）、周薪 +70K、更衣室 +5；主帅关系 −2', can: s => s.squad.length < 12, resolve(s) { s.cash = round1(s.cash + 4); s.ffpMargin = round1(s.ffpMargin + 3); s.betSeq = (s.betSeq || 0) + 1; const p = { player_id: 'freevet_' + s.season + '_' + s.betSeq, name: '卢卡·金球老妖', position: '中场', age: 35, ability: 80, potential: 80, market_value_m: 3, wage_k: 70, contract_years: 1, role_promise: '轮换奇兵', tactic_tags: [s.coach ? s.coach.tactic : '传控渗透'], traits: ['传奇流量', '更衣室导师'], origin: 'transfer', signedSeason: s.season, sellOnPercent: 0, releaseClause: false, bonusClause: false, bonusAmount: 0, hiddenInjury: false, injuryRevealed: false, injuredRounds: 0 }; s.squad.push(p); s.lastSigning = { name: p.name, fee: 0, pid: p.player_id }; s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100); if (s.coach) s.coach.relation = clamp(s.coach.relation - 2, 0, 100); return { text: '官宣当天球衣卖爆进账 €4M！传奇老将的经验也让年轻球员受益匪浅。', tone: 'good' }; } },
-      { label: '礼貌婉拒，坚持阵容年轻化路线', hint: '老板信任 +2、主帅关系 +3', resolve(s) { s.trust = clamp(s.trust + 2, 0, 100); if (s.coach) s.coach.relation = clamp(s.coach.relation + 3, 0, 100); return { text: '你拒绝了短线流量诱惑，专注构建长期健康的年龄结构。', tone: 'neutral' }; } }
+      {
+        label: (s, args) => {
+          const v = (CLUBS_DB.veteran_free_agents || []).find(p => String(p.source_uid) === String(args.source_uid));
+          return v ? `免签 1 年：${v.name}（周薪 €${v.offer_wage_k}K）` : '免签 1 年真实老将';
+        },
+        hint: (s, args) => {
+          const v = (CLUBS_DB.veteran_free_agents || []).find(p => String(p.source_uid) === String(args.source_uid));
+          return v ? `现金 +4M（球衣赞助分红）、周薪 +${v.offer_wage_k}K、更衣室 +5；主帅关系 −2` : '现金 +4M、更衣室 +5；主帅关系 −2';
+        },
+        can: (s, args) => s.squad.length < 30 && (CLUBS_DB.veteran_free_agents || []).some(p => String(p.source_uid) === String(args.source_uid)),
+        resolve(s, args) {
+          const v = (CLUBS_DB.veteran_free_agents || []).find(p => String(p.source_uid) === String(args.source_uid));
+          if (!v) return { text: '这位老将的团队已改变主意，免签未能完成。', tone: 'neutral' };
+          if (s.squad.length >= 30) return { text: '一线队核心池已满 30 人，免签未能完成。', tone: 'warn' };
+          s.cash = round1(s.cash + 4); s.ffpMargin = round1(s.ffpMargin + 3);
+          s.betSeq = (s.betSeq || 0) + 1;
+          const p = makeRealPlayer(s, v, {
+            player_id: 'freevet_' + s.season + '_' + s.betSeq, wage_k: v.offer_wage_k,
+            contract_years: 1, role_promise: '轮换奇兵', extraTraits: ['更衣室导师']
+          });
+          s.squad.push(p);
+          markSourceUidUsed(s, v.source_uid);
+          s.lastSigning = { name: p.name, fee: 0, pid: p.player_id };
+          s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
+          if (s.coach) s.coach.relation = clamp(s.coach.relation - 2, 0, 100);
+          return { text: `${v.name} 免签加盟，球衣赞助分红入账 €4M！真实老将的经验也让年轻球员受益匪浅。`, tone: 'good' };
+        }
+      },
+      { label: '礼貌婉拒，坚持阵容年轻化路线', hint: '老板信任 +2、主帅关系 +3', resolve(s, args) { releaseSourceUidUsed(s, args.source_uid); s.trust = clamp(s.trust + 2, 0, 100); if (s.coach) s.coach.relation = clamp(s.coach.relation + 3, 0, 100); return { text: '你拒绝了短线流量诱惑，专注构建长期健康的年龄结构。', tone: 'neutral' }; } }
     ]
   },
   {
@@ -728,16 +773,48 @@ const EVENTS_DATA = [
     ]
   },
   {
-    id: 'trial_gem', no: 27, category: 'random', tag: '试训遗珠', title: '神秘 18 岁速度奇才基地试训',
+    id: 'trial_gem', no: 27, category: 'random', tag: '试训遗珠', title: '青训基地试训遗珠',
     rounds: [2, 3, 4, 8, 9], cooldown: 12, weight: () => 8,
-    when(s) { return s.squad.length < 11; },
+    when(s) { return s.squad.length < 20 && availableYouthProspects(s).length > 0; },
     build(s) {
-      const ctx = buildTemplateCtx(s);
-      return { text: fillTemplate('首席球探 {scoutName} 从低级别联赛带来一名 18 岁边路奇才试训，实测百米冲刺惊艳全场！对方只需 €3M 培养补偿费即可签 4 年。', ctx), args: {} };
+      const pool = availableYouthProspects(s);
+      if (!pool.length) return null;
+      const youth = pickOne(pool);
+      markSourceUidUsed(s, youth.source_uid);
+      return {
+        title: `青训试训遗珠：${youth.name}`,
+        text: `首席球探 ${s.staff.chief_scout.name} 从${youth.source_club_name || '本队青训'}带来 ${youth.age} 岁 ${youth.position} ${youth.name} 试训（能力 ${youth.ability} / 潜力 ${youth.potential}）。对方只需 €3M 培养补偿费即可签 4 年，周薪 €${youth.wage_k}K。`,
+        args: { source_uid: youth.source_uid }
+      };
     },
     options: [
-      { label: '花 €3M 签下刮彩票（周薪仅 €18K）', hint: '现金 −3M，收获 18 岁高潜边锋进入一线队', can: s => usableCash(s) >= 3 && s.squad.length < 12, resolve(s) { s.cash = round1(s.cash - 3); s.ffpMargin = round1(s.ffpMargin - 3); s.youthSeq = (s.youthSeq || 0) + 1; const nm = pickOne(YOUTH_FIRST) + '·' + pickOne(YOUTH_LAST); const ab = 72 + s.staff.chief_scout.level * 2; const pot = clamp(ab + 13 + randi(0, 4), 84, 93); const p = { player_id: 'trial_' + s.season + '_' + s.youthSeq, name: nm, position: '边锋', age: 18, ability: ab, potential: pot, market_value_m: 12, wage_k: 18, contract_years: 4, role_promise: '未来之星', tactic_tags: [s.coach ? s.coach.tactic : '快速防反', '高位逼抢'], traits: ['草根遗珠', '极速边锋'], origin: 'transfer', signedSeason: s.season, sellOnPercent: 0, releaseClause: false, bonusClause: false, bonusAmount: 0, hiddenInjury: false, injuryRevealed: false, injuredRounds: 0 }; s.squad.push(p); s.lastSigning = { name: p.name, fee: 3, pid: p.player_id }; return { text: `仅花 €3M 签下 ${nm}（能力 ${ab} / 潜力 ${pot}），堪称年度捡漏佳作！`, tone: 'good' }; } },
-      { label: '放弃签约，不占用一线队名额', hint: '省下预算，无数值变动', resolve() { return { text: '你婉拒了试训签约，把名额留给更成熟的目标。', tone: 'neutral' }; } }
+      {
+        label: (s, args) => {
+          const y = (clubDef(s).youth_candidates || []).find(p => String(p.source_uid) === String(args.source_uid));
+          return y ? `花 €3M 签下 ${y.name}（周薪 €${y.wage_k}K）` : '花 €3M 签下试训小将';
+        },
+        hint: (s, args) => {
+          const y = (clubDef(s).youth_candidates || []).find(p => String(p.source_uid) === String(args.source_uid));
+          return y ? `现金 −3M；4年合同，${y.age}岁${y.position}，能力 ${y.ability} / 潜力 ${y.potential} 进入一线队` : '现金 −3M，收获一名真实青训小将进入一线队';
+        },
+        can: (s, args) => usableCash(s) >= 3 && s.squad.length < 30 && (clubDef(s).youth_candidates || []).some(p => String(p.source_uid) === String(args.source_uid)),
+        resolve(s, args) {
+          const y = (clubDef(s).youth_candidates || []).find(p => String(p.source_uid) === String(args.source_uid));
+          if (!y) return { text: '这次试训已没有可签的小将。', tone: 'neutral' };
+          if (usableCash(s) + 0.001 < 3 || s.squad.length >= 30) return { text: '预算或一线队名额不足，试训签约未能完成。', tone: 'warn' };
+          s.cash = round1(s.cash - 3); s.ffpMargin = round1(s.ffpMargin - 3);
+          s.youthSeq = (s.youthSeq || 0) + 1;
+          const p = makeRealPlayer(s, y, {
+            player_id: 'trial_' + s.season + '_' + s.youthSeq, origin: 'transfer',
+            contract_years: 4, wage_k: y.wage_k, role_promise: y.role_promise || '未来之星'
+          });
+          s.squad.push(p);
+          markSourceUidUsed(s, y.source_uid);
+          s.lastSigning = { name: p.name, fee: 3, pid: p.player_id };
+          return { text: `仅花 €3M 签下 ${y.name}（${y.age}岁 ${y.position}，能力 ${y.ability} / 潜力 ${y.potential}），堪称年度捡漏佳作！`, tone: 'good' };
+        }
+      },
+      { label: '放弃签约，不占用一线队名额', hint: '省下预算，无数值变动', resolve(s, args) { releaseSourceUidUsed(s, args.source_uid); return { text: '你婉拒了试训签约，把名额留给更成熟的目标。', tone: 'neutral' }; } }
     ]
   },
 
@@ -812,7 +889,7 @@ const EVENTS_DATA = [
         can: (s, a) => !!findPlayer(s, a.pid),
         resolve(s, a) {
           const p = findPlayer(s, a.pid); if (!p) return { text: '球员已离队。', tone: 'neutral' };
-          p.wage_k = round5(p.wage_k * 1.25); p.contract_years = Math.max(2, p.contract_years + 2);
+          p.wage_k = round1(p.wage_k * 1.25); p.contract_years = Math.max(2, p.contract_years + 2);
           s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100); s.trust = clamp(s.trust - 4, 0, 100);
           return { text: `你低头加薪至 €${p.wage_k}K 才把 ${p.name} 哄回训练场，威望有所折损。`, tone: 'warn' };
         }
@@ -856,27 +933,27 @@ const EVENTS_DATA = [
     ]
   },
   {
-    id: 'flag_kickback_audit', no: 31, category: 'flag', tag: '伏笔引爆', title: '回扣风波发酵：董事会专项审计！',
+    id: 'flag_kickback_audit', no: 31, category: 'flag', tag: '伏笔引爆', title: '溢价引援风波升级：董事会启动复盘！',
     rounds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], priority: 25, cooldown: 1, weight: () => 0,
     when() { return false; },
     build(s, payload) {
       const ctx = buildTemplateCtx(s, { signingName: (payload && payload.signingName) || '高价嫡系新援', fee: (payload && payload.fee) || 55 });
       return {
-        text: fillTemplate('回扣伏笔引爆！你批准 €{fee}M 签下的 {signingName} 场上表现堪称灾难，球迷在基地外拉起“彻查转会黑幕”横幅，董事会派审计专员进驻 {clubName}！', ctx),
+        text: fillTemplate('此前的高价引援争议持续发酵：你批准 €{fee}M 签下的 {signingName} 近期表现未能匹配身价，部分球迷和媒体要求复盘这笔交易，董事会派专员进驻 {clubName} 核查引援流程！', ctx),
         args: {}
       };
     },
     options: [
       {
-        label: '上交全部原始邮件，把责任锁定在主帅力荐上', hint: '保住信任（信任 −3）、重创主帅话语权 −18；主帅关系 −16',
+        label: '提交完整引援评估记录，按流程界定责任', hint: '保住信任（信任 −3）、重创主帅话语权 −18；主帅关系 −16',
         resolve(s) {
           s.trust = clamp(s.trust - 3, 0, 100);
           if (s.coach) { s.coach.power = clamp(s.coach.power - 18, 0, 100); s.coach.relation = clamp(s.coach.relation - 16, 0, 100); }
-          return { text: '你把主帅签字的引援推荐信原件交给审计组！董事会立刻收回了主帅大量话语权。', tone: 'good' };
+          return { text: '你把当时的球探评估与主帅的引援建议一并提交复盘。董事会收回了主帅部分转会话语权。', tone: 'good' };
         }
       },
       {
-        label: '自己扛下引援失误，花 €5M 公关平息舆论', hint: '现金 −5M、老板信任 −8；主帅感激你讲义气（关系 +10）',
+        label: '自己扛下引援判断失误，花 €5M 公关平息舆论', hint: '现金 −5M、老板信任 −8；主帅感激你讲义气（关系 +10）',
         can: s => usableCash(s) >= 5,
         resolve(s) {
           s.cash = round1(s.cash - 5); s.trust = clamp(s.trust - 8, 0, 100);

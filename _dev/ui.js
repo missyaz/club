@@ -4,14 +4,16 @@
  * - 总监主动行动（AP: 2/2）+ 球探定向挖宝 + 主动约谈 + 媒体操作 + 董事会汇报
  * - 全部 12 项实测 UI/交互/逻辑修复落地
  * ============================================================ */
-const SAVE_KEY = 'fd_sim_save_v3';
-const LEGACY_SAVE_KEY = 'fd_sim_save_v2';
+const SAVE_KEY = 'fd_sim_save_v5';
+const LEGACY_SAVE_KEYS = ['fd_sim_save_v4', 'fd_sim_save_v3', 'fd_sim_save_v2'];
 const PREF_KEY = 'fd_sim_pref_v2';
 
 const Storage = {
   load() {
     try {
-      const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(LEGACY_SAVE_KEY);
+      // 真实球员/职员数据与旧版虚构名单不兼容，清掉旧数据版本后重新开局。
+      for (const key of LEGACY_SAVE_KEYS) localStorage.removeItem(key);
+      const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return null;
       const obj = JSON.parse(raw);
       return obj && obj.clubId && Array.isArray(obj.squad) ? Engine.ensureStateV11(obj) : null;
@@ -21,13 +23,14 @@ const Storage = {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) {}
   },
   clear() {
-    try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(LEGACY_SAVE_KEY); } catch (e) {}
+    try { localStorage.removeItem(SAVE_KEY); for (const key of LEGACY_SAVE_KEYS) localStorage.removeItem(key); } catch (e) {}
   },
   loadPref() {
     try {
       const raw = localStorage.getItem(PREF_KEY);
-      return raw ? { safeAlias: false, showExactPrice: false, ...JSON.parse(raw) } : { safeAlias: false, showExactPrice: false };
-    } catch (e) { return { safeAlias: false, showExactPrice: false }; }
+      const saved = raw ? JSON.parse(raw) : {};
+      return { showExactPrice: !!saved.showExactPrice };
+    } catch (e) { return { showExactPrice: false }; }
   },
   savePref(p) {
     try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch (e) {}
@@ -98,7 +101,6 @@ function esc(str) {
   return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 function clubDisplayName(clubId, fallback) {
-  if (App.pref.safeAlias && SAFE_ALIAS_CLUBS[clubId]) return SAFE_ALIAS_CLUBS[clubId];
   const c = CLUB_BY_ID[clubId];
   return c ? c.display_name : (fallback || '');
 }
@@ -240,7 +242,6 @@ function renderLobby() {
         <h1 class="lobby-title">足球总监模拟器</h1>
         <p class="lobby-sub">零外链纯离线畅玩：条件权重随机事件、2 点 AP 主动运营、延迟伏笔蝴蝶效应与 FM 式转会权谋博弈。</p>
         <div class="lobby-tools">
-          <button class="btn btn-ghost btn-xs" data-act="toggle-alias">${App.pref.safeAlias ? '名称包：极简合规代号' : '名称包：默认简称模板'}</button>
           <button class="btn btn-ghost btn-xs" data-act="open-modal" data-modal="settings">${icon('settings', 'ico-sm')} 设置与 AI 引擎</button>
         </div>
       </div>
@@ -381,16 +382,18 @@ function renderApPanel(s) {
     let content = '';
     if (App.apSub === 'scout') {
       content = `
-        <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:8px;">消耗 1 AP + €2M 派球探前往海外大区，<strong>下回合</strong>在转会市场生成 1 名全新本地小妖（每局不重样）。</div>
+        <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:8px;">消耗 1 AP + €2M 派球探前往海外大区，<strong>下回合</strong>从真实球员库带回 1 名可谈判的新目标（每名球员每局只出现一次，候选发掘完即止）。</div>
         <div class="ap-grid">
           ${SCOUT_REGIONS.map(r => {
             const used = !!s.apUsesThisRound['scout_' + r.id];
             const poor = Engine.usableCash(s) + 0.001 < r.cost;
-            const dis = noAp || used || poor;
-            const why = noAp ? '本回合 AP 已用完' : used ? '本回合已派员前往' : poor ? `可用现金不足 €${r.cost}M` : '';
+            const remaining = Engine.scoutRegionRemaining(s, r.id);
+            const drained = remaining <= 0;
+            const dis = noAp || used || poor || drained;
+            const why = noAp ? '本回合 AP 已用完' : used ? '本回合已派员前往' : poor ? `可用现金不足 €${r.cost}M` : drained ? '该区真实球员候选已发掘完' : '';
             return `
               <button class="ap-act-btn" ${dis ? 'disabled' : ''} data-act="ap-scout" data-id="${r.id}">
-                <span class="ap-act-title"><span>${esc(r.name)}</span><span class="pill pill-ok mono">€${r.cost}M</span></span>
+                <span class="ap-act-title"><span>${esc(r.name)}</span><span class="pill pill-ok mono">€${r.cost}M · 余 ${remaining} 人</span></span>
                 <span class="ap-act-sub">${esc(why || r.desc)}</span>
               </button>`;
           }).join('')}
@@ -689,7 +692,7 @@ function renderInlineSponsorCard(s, title) {
 }
 
 /* ============================================================
- * 4. Tab 2 — 阵容与转会（含周薪基础薪资口径说明 & 动态球探小妖）
+ * 4. Tab 2 — 阵容与转会（含周薪基础薪资口径说明 & 动态球探候选）
  * ============================================================ */
 function renderTransferTab(s) {
   const open = Engine.isWindowOpen(s);
@@ -813,7 +816,7 @@ function renderTransferTab(s) {
             <span class="pill ${fits ? 'pill-ok' : ''}">${fits ? '契合主帅' : esc(t.tactic_tags.join('/'))}</span>
             <span class="pill">${esc(t.desired_role)}</span>
             ${isPinned ? `<span class="pill pill-warn">主帅钦点目标</span>` : ''}
-            ${showTrap ? `<span class="pill pill-danger">球探预警：溢价回扣陷阱（公允€${t.fair_value_m}M）</span>` : ''}
+            ${showTrap ? `<span class="pill pill-danger">球探预警：报价高于模型估值（公允€${t.fair_value_m}M）</span>` : ''}
             ${showInjury ? `<span class="pill pill-danger">医疗预警：隐藏旧伤风险</span>` : ''}
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
@@ -897,7 +900,7 @@ function renderStaffTab(s) {
   if (s.youthProspect) {
     const y = s.youthProspect;
     const sellEst = round1(Math.max(10, y.potential * 0.25));
-    const fullSquad = s.squad.length >= 12;
+    const fullSquad = s.squad.length >= 30;
     youthCard = `
       <div class="card">
         <div class="card-head">
@@ -905,10 +908,10 @@ function renderStaffTab(s) {
           <span class="pill pill-ok mono">潜力 ${y.potential}</span>
         </div>
         <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:9px;">
-          ${y.age}岁 · ${esc(y.position)} · 能力 <strong class="mono">${y.ability}</strong> · 超低周薪 <strong class="mono">€${y.wage_k}K</strong> · ${esc(y.tactic_tags.join(' / '))}
+          ${y.age}岁 · ${esc(y.position)} · 能力 <strong class="mono">${y.ability}</strong> · 青训合同周薪 <strong class="mono">€${y.wage_k}K</strong> · ${esc(y.tactic_tags.join(' / '))}
         </div>
         <div style="display:flex;gap:7px;">
-          <button class="btn btn-primary btn-sm" style="flex:1;" ${fullSquad ? 'disabled' : ''} data-act="promote-youth">${fullSquad ? '一线队已满(12人)' : '破格提拔进一线队'}</button>
+          <button class="btn btn-primary btn-sm" style="flex:1;" ${fullSquad ? 'disabled' : ''} data-act="promote-youth">${fullSquad ? '一线队已满(30人)' : '破格提拔进一线队'}</button>
           <button class="btn btn-ghost btn-sm" style="flex:1;" data-act="sell-youth">套现 €${sellEst}M (100%纯利)</button>
         </div>
       </div>`;
@@ -1129,9 +1132,9 @@ function renderNegotiationModal(s) {
           <strong class="mono" data-live="wage" style="color:${wageColor}">€${neg.wage}K/周${showExact ? ` / 底线€${v.requiredWage}K` : ''}</strong>
         </div>
         <div class="stepper-row">
-          <button class="step-btn" data-act="neg-step" data-field="wage" data-delta="-10">−</button>
-          <input type="range" min="10" max="${v.maxWage}" step="5" value="${neg.wage}" data-act="neg-range" data-field="wage" />
-          <button class="step-btn" data-act="neg-step" data-field="wage" data-delta="10">+</button>
+          <button class="step-btn" data-act="neg-step" data-field="wage" data-delta="-1">−</button>
+          <input type="range" min="5" max="${v.maxWage}" step="0.1" value="${neg.wage}" data-act="neg-range" data-field="wage" />
+          <button class="step-btn" data-act="neg-step" data-field="wage" data-delta="1">+</button>
         </div>
       </div>
       <div class="field-block">
@@ -1361,19 +1364,12 @@ function renderSettingsModal() {
         <div class="modal-body scroll-thin">
           <div class="card">
             <div class="card-head"><span class="card-title">${icon('shield')} 玩法与显示偏好</span></div>
-            <div class="toggle-row" style="margin-bottom:10px;">
+            <div class="toggle-row">
               <div>
                 <div style="font-size:12.5px;font-weight:700;">显示谈判精确底价（新手模式）</div>
                 <div style="font-size:11px;color:var(--ink-muted);">关闭时仅给出模糊差距反馈，保留 FM 式拉扯博弈感</div>
               </div>
               <button class="switch-pill ${App.pref.showExactPrice ? 'on' : ''}" data-act="toggle-exact">${App.pref.showExactPrice ? '已开启' : '已关闭'}</button>
-            </div>
-            <div class="toggle-row">
-              <div>
-                <div style="font-size:12.5px;font-weight:700;">版权合规名称包</div>
-                <div style="font-size:11px;color:var(--ink-muted);">一键切换俱乐部显示名称，保留全部真实身价与数值</div>
-              </div>
-              <button class="switch-pill ${App.pref.safeAlias ? 'on' : ''}" data-act="toggle-alias">${App.pref.safeAlias ? '合规代号' : '默认简称'}</button>
             </div>
           </div>
 
@@ -1590,10 +1586,6 @@ function bindEvents() {
     }
     if (act === 'back-lobby') { App.screen = 'lobby'; App.modal = null; render(); return; }
     if (act === 'reset-save') { Storage.clear(); App.state = null; App.screen = 'lobby'; App.modal = null; render(); showToast('存档已清空'); return; }
-    if (act === 'toggle-alias') {
-      App.pref.safeAlias = !App.pref.safeAlias; Storage.savePref(App.pref); render();
-      showToast(App.pref.safeAlias ? '已切换至极简合规代号包' : '已切换至默认简称模板'); return;
-    }
     if (act === 'toggle-exact') {
       App.pref.showExactPrice = !App.pref.showExactPrice; Storage.savePref(App.pref); render();
       showToast(App.pref.showExactPrice ? '已开启谈判精确底价（新手模式）' : '已切换为模糊差距谈判模式'); return;

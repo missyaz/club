@@ -3,7 +3,7 @@
  * - 条件权重导演系统（每回合动态 0–2 个随机事件 + 冷却防重）
  * - 每回合 2 点 AP 总监主动行动（定向挖宝 / 主动约谈 / 媒体操作 / 董事会汇报）
  * - 延迟伏笔链（delayedFlags 蝴蝶效应）
- * - FM 两阶段转会/续约博弈（模糊底价反馈 + 动态可调话术 + 体检/回扣陷阱）
+ * - FM 两阶段转会/续约博弈（模糊底价反馈 + 动态可调话术 + 体检/溢价风险）
  * ============================================================ */
 let rng = Math.random;
 function setRng(fn) { rng = typeof fn === 'function' ? fn : Math.random; }
@@ -47,6 +47,7 @@ function ensureStateV11(s) {
   if (!s.eventCooldowns || typeof s.eventCooldowns !== 'object') s.eventCooldowns = {};
   if (!Array.isArray(s.dynamicTargets)) s.dynamicTargets = [];
   if (!Array.isArray(s.pendingScoutTrips)) s.pendingScoutTrips = [];
+  if (!Array.isArray(s.usedSourceUids)) s.usedSourceUids = [];
   if (!s.mediaBuffs || typeof s.mediaBuffs !== 'object') s.mediaBuffs = { saleBoost: 0, buyDiscount: 0 };
   if (!s.playerRenewalDiscount || typeof s.playerRenewalDiscount !== 'object') s.playerRenewalDiscount = {};
   if (!s.boardReportHalf || typeof s.boardReportHalf !== 'object') s.boardReportHalf = {};
@@ -276,7 +277,7 @@ function addNews(s, kind, tag, title, text, tone) {
   if (s.news.length > 260) s.news.splice(0, s.news.length - 260);
 }
 
-/* ---------- 转会市场、定向球探小妖与青训 ---------- */
+/* ---------- 转会市场、定向球探目标与青训 ---------- */
 function initMarketState() {
   const m = {};
   for (const t of CLUBS_DB.transfer_market_pool) {
@@ -302,60 +303,109 @@ function getSellablePlayers(s, ignoreWindow) {
   return s.squad.filter(p => !s.saleBlocked[p.player_id] && !(stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT)));
 }
 
-/* 本地定向球探挖宝生成器（绝不重样） */
+/* 真实球员池：每个数据库 UID 在同一存档内只可使用一次。 */
+function sourceUidOf(p) {
+  return p && p.source_uid != null ? String(p.source_uid) : null;
+}
+function ensureUsedSourceUids(s) {
+  if (!Array.isArray(s.usedSourceUids)) s.usedSourceUids = [];
+  return s.usedSourceUids;
+}
+function isSourceUidUsed(s, uid) {
+  return uid != null && ensureUsedSourceUids(s).includes(String(uid));
+}
+function markSourceUidUsed(s, uid) {
+  if (uid == null) return;
+  const used = ensureUsedSourceUids(s);
+  if (!used.includes(String(uid))) used.push(String(uid));
+}
+function releaseSourceUidUsed(s, uid) {
+  if (uid == null) return;
+  s.usedSourceUids = ensureUsedSourceUids(s).filter(id => id !== String(uid));
+}
+function availableScoutProspects(s, regionId) {
+  const pool = CLUBS_DB.prospect_pool && Array.isArray(CLUBS_DB.prospect_pool[regionId])
+    ? CLUBS_DB.prospect_pool[regionId] : [];
+  const squadUids = new Set((s.squad || []).map(sourceUidOf).filter(Boolean));
+  return pool.filter(p => !isSourceUidUsed(s, p.source_uid) && !squadUids.has(String(p.source_uid)));
+}
+function scoutRegionRemaining(s, regionId) {
+  const pending = (s.pendingScoutTrips || []).filter(tr => tr.regionId === regionId && tr.readyTurn > absTurn(s)).length;
+  return Math.max(0, availableScoutProspects(s, regionId).length - pending);
+}
+function availableYouthProspects(s) {
+  const club = clubDef(s);
+  const pool = club && Array.isArray(club.youth_candidates) ? club.youth_candidates : [];
+  const squadUids = new Set((s.squad || []).map(sourceUidOf).filter(Boolean));
+  return pool.filter(p => !isSourceUidUsed(s, p.source_uid) && !squadUids.has(String(p.source_uid)));
+}
+function availableVeteranFreeAgents(s) {
+  const pool = Array.isArray(CLUBS_DB.veteran_free_agents) ? CLUBS_DB.veteran_free_agents : [];
+  const squadUids = new Set((s.squad || []).map(sourceUidOf).filter(Boolean));
+  return pool.filter(p => !isSourceUidUsed(s, p.source_uid) && !squadUids.has(String(p.source_uid)));
+}
+function makeRealPlayer(s, src, opt) {
+  opt = opt || {};
+  const extraTraits = Array.isArray(opt.extraTraits) ? opt.extraTraits : [];
+  const traits = Array.from(new Set((src.traits || []).concat(extraTraits)));
+  const p = {
+    player_id: opt.player_id || ('real_' + src.source_uid),
+    source_uid: src.source_uid,
+    source_club_name: src.source_club_name || null,
+    name: src.name, position: src.position, age: src.age,
+    ability: src.ability, potential: src.potential,
+    market_value_m: src.market_value_m,
+    wage_k: round1(opt.wage_k == null ? src.wage_k : opt.wage_k),
+    contract_years: opt.contract_years == null ? (src.contract_years || 1) : opt.contract_years,
+    role_promise: opt.role_promise || src.role_promise || '轮换奇兵',
+    tactic_tags: (src.tactic_tags || []).slice(), traits, origin: opt.origin || 'transfer',
+    signedSeason: s.season, sellOnPercent: 0, releaseClause: false, bonusClause: false, bonusAmount: 0,
+    hiddenInjury: (src.traits || []).includes('伤病隐患'), injuryRevealed: false, injuredRounds: 0,
+    sourceId: opt.player_id || ('real_' + src.source_uid)
+  };
+  if (opt.isProspect) p.isProspect = true;
+  return p;
+}
+
+/* 定向球探：从真实球员库的对应区域挑选一名未发掘过的球员。 */
 function createScoutedWonderkid(s, regionId) {
   const reg = SCOUT_REGIONS.find(r => r.id === regionId) || SCOUT_REGIONS[0];
-  const scoutLv = s.staff.chief_scout.level;
-  const usedNames = new Set(allMarketTargets(s).map(t => t.name).concat(s.squad.map(p => p.name)));
-  let name = '';
-  for (let i = 0; i < 12; i++) {
-    const cand = pickOne(reg.first) + '·' + pickOne(reg.last);
-    if (!usedNames.has(cand)) { name = cand; break; }
-  }
-  if (!name) name = pickOne(reg.first) + '·' + pickOne(reg.last) + (s.dynamicTargets.length + 1);
-
-  const pos = pickOne(POSITIONS);
-  const age = randi(reg.ageRange[0], reg.ageRange[1]);
-  const isTrap = rng() < Math.max(0.04, reg.trapChance - 0.03 * (scoutLv - 1));
-  const hasInjury = rng() < reg.injuryChance;
-  const trueAb = isTrap
-    ? clamp(randi(reg.abilityRange[0] - 5, reg.abilityRange[0] - 1), 66, 76)
-    : clamp(randi(reg.abilityRange[0], reg.abilityRange[1]) + (scoutLv >= 3 ? 2 : 0), 70, 86);
-  const pot = isTrap
-    ? clamp(trueAb + randi(2, 5), 72, 81)
-    : clamp(randi(reg.potRange[0], reg.potRange[1]) + (scoutLv >= 3 ? 1 : 0), trueAb + 3, 95);
-  const fair = round1(Math.max(8, randi(reg.feeRange[0], reg.feeRange[1]) * (isTrap ? 0.55 : 1)));
-  const ask = isTrap ? round1(fair * 1.95) : round1(fair * randf(0.95, 1.15));
-  const wage = round5(randi(reg.wageRange[0], reg.wageRange[1]));
-  const lowEst = clamp(trueAb - randi(2, 4), 65, 86);
-  const hiEst = clamp(trueAb + randi(3, 6) + (isTrap ? 6 : 0), lowEst + 3, 92);
-  const t1 = pickOne(reg.tactics);
-  const t2 = s.coach && rng() < 0.55 ? s.coach.tactic : pickOne(reg.tactics);
-  const tags = t1 === t2 ? [t1] : [t1, t2];
-
+  const pool = availableScoutProspects(s, regionId);
+  if (!pool.length) return null;
+  const src = pickOne(pool);
   s.scoutSeq = (s.scoutSeq || 0) + 1;
   const pid = `dyn_${s.season}_${s.scoutSeq}`;
+  const scoutLv = clamp(Number(s.staff.chief_scout.level) || 1, 1, 3);
+  const spread = scoutLv >= 3 ? 1 : (scoutLv === 2 ? 3 : 7);
+  const trueAb = src.ability;
+  const lowEst = clamp(trueAb - randi(Math.max(1, spread - 2), spread), 1, 99);
+  const hiEst = clamp(trueAb + randi(Math.max(1, spread - 1), spread + 1), lowEst, 99);
+  const fair = round1(Math.max(0.3, Number(src.market_value_m) || 0));
+  const ask = round1(Math.max(2, fair * (reg.askMultiplier || 1.05)));
   const target = {
     player_id: pid,
-    name,
-    position: pos,
-    age,
+    source_uid: src.source_uid,
+    source_club_name: src.source_club_name || null,
+    name: src.name,
+    position: src.position,
+    age: src.age,
     scouted_ability_range: `${lowEst}–${hiEst}`,
     true_ability: trueAb,
-    potential: pot,
+    potential: src.potential,
     asking_fee_m: ask,
     fair_value_m: fair,
-    desired_wage_k: wage,
-    desired_role: age <= 20 ? '未来之星' : (trueAb >= 81 ? '常规主力' : '轮换奇兵'),
+    market_value_m: fair,
+    desired_wage_k: src.wage_k,
+    desired_role: src.role_promise || (src.age <= 22 ? '未来之星' : '轮换奇兵'),
     club_patience: reg.id === 'primeira' ? 2 : 3,
     agent_patience: 3,
-    tactic_tags: tags,
-    is_kickback_trap: isTrap,
-    hidden_injury_risk: hasInjury,
+    tactic_tags: (src.tactic_tags || []).slice(),
+    hidden_injury_risk: (src.traits || []).includes('伤病隐患'),
     scoutRegion: reg.name,
-    traits: [pickOne(reg.traits), `${reg.name}挖宝`],
-    note: `${reg.name}定向球探新发掘目标（${reg.tag}）`
+    traits: (src.traits || []).slice(),
+    note: `${reg.name}球探从真实球员库发掘的${src.age}岁${src.position}（${src.source_club_name || '自由球员'}）`
   };
+  markSourceUidUsed(s, src.source_uid);
   s.dynamicTargets.unshift(target);
   s.market[pid] = { clubPatience: target.club_patience, agentPatience: target.agent_patience, blacklistWindow: null, signed: false, gone: false };
   return target;
@@ -368,6 +418,10 @@ function resolveScoutTrips(s) {
   s.pendingScoutTrips = s.pendingScoutTrips.filter(tr => tr.readyTurn > cur);
   for (const tr of ready) {
     const gem = createScoutedWonderkid(s, tr.regionId);
+    if (!gem) {
+      addNews(s, 'transfer', '球探挖宝报告', `${tr.regionName || '目标大区'}候选已全部发掘`, '真实球员池中已没有可发掘的新目标，本次考察未能带回新球员。', 'warn');
+      continue;
+    }
     addNews(
       s, 'transfer', '球探挖宝报告',
       `球探在「${gem.scoutRegion}」发掘新目标：${gem.name}！`,
@@ -378,30 +432,22 @@ function resolveScoutTrips(s) {
 }
 
 function generateYouthProspect(s) {
-  const lv = s.staff.youth.level;
-  const ability = clamp(58 + lv * 5 + randi(0, 4), 50, 88);
-  const potential = clamp(ability + 12 + lv * 2 + randi(0, 5), 78, 95);
-  const age = 17 + randi(0, 2);
-  const position = pickOne(['边锋', '中场', '前锋', '中卫', '边后卫', '门将']);
-  const name = pickOne(YOUTH_FIRST) + '·' + pickOne(YOUTH_LAST);
-  const wage = 8 + lv * 3 + randi(0, 4);
+  const pool = availableYouthProspects(s);
+  if (!pool.length) return null;
+  const src = pickOne(pool);
   s.youthSeq = (s.youthSeq || 0) + 1;
-  const tags = [s.coach ? s.coach.tactic : pickOne(TACTICS)];
-  const t2 = pickOne(TACTICS); if (!tags.includes(t2)) tags.push(t2);
-  return {
-    player_id: 'youth_' + s.season + '_' + s.youthSeq, name, position, age, ability, potential,
-    market_value_m: round1(Math.max(8, (potential - 55) * 0.7 + lv * 2 + randf(0, 4))),
-    wage_k: wage, contract_years: 1, role_promise: '未来之星', tactic_tags: tags,
-    traits: ['自家青训', '青训新星'], origin: 'youth', signedSeason: s.season,
-    sellOnPercent: 0, releaseClause: false, bonusClause: false, bonusAmount: 0,
-    hiddenInjury: false, injuryRevealed: false, injuredRounds: 0, isProspect: true
-  };
+  const p = makeRealPlayer(s, src, {
+    player_id: 'youth_' + s.season + '_' + s.youthSeq, origin: 'youth', isProspect: true,
+    contract_years: 1, role_promise: '未来之星', extraTraits: ['自家青训', '青训新星']
+  });
+  markSourceUidUsed(s, src.source_uid);
+  return p;
 }
 function promoteYouthProspect(s, years, doubleWage) {
   if (!s.youthProspect) return null;
   const p = s.youthProspect;
   p.contract_years = years || 5;
-  if (doubleWage) p.wage_k = round5(p.wage_k * 2);
+  if (doubleWage) p.wage_k = round1(p.wage_k * 2);
   delete p.isProspect; p.origin = 'youth'; p.signedSeason = s.season; p.injuredRounds = 0;
   s.squad.push(p); s.youthProspect = null;
   return p;
@@ -423,8 +469,9 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
   const t = getTargetDef(s, targetId), m = s.market[targetId];
   if (!t || !m || m.signed || m.gone) return null;
   const p = {
-    player_id: t.player_id, name: t.name, position: t.position, age: t.age,
-    ability: t.true_ability, potential: t.potential, market_value_m: t.fair_value_m,
+    player_id: t.player_id, source_uid: t.source_uid == null ? null : t.source_uid,
+    source_club_name: t.source_club_name || null, name: t.name, position: t.position, age: t.age,
+    ability: t.true_ability, potential: t.potential, market_value_m: t.market_value_m ?? t.fair_value_m,
     wage_k: opt.wage, contract_years: opt.years, role_promise: opt.role,
     tactic_tags: t.tactic_tags.slice(), traits: (t.traits || []).slice(), origin: 'transfer', signedSeason: s.season,
     sellOnPercent: opt.sellOn || 0, releaseClause: !!opt.releaseClause,
@@ -435,6 +482,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
   if (t.is_kickback_trap && !p.traits.includes(COACH_TRUSTEE_TRAIT)) p.traits.push(COACH_TRUSTEE_TRAIT);
   if (p.hiddenInjury && !p.traits.includes('玻璃体质')) p.traits.push('玻璃体质');
   s.squad.push(p);
+  markSourceUidUsed(s, t.source_uid);
   m.signed = true; m.clubPatience = 0; m.agentPatience = 0;
   s.lastSigning = { name: p.name, fee: round1(opt.fee || t.asking_fee_m), pid: p.player_id };
   return p;
@@ -486,13 +534,13 @@ function newGame(clubId, career) {
     signedSeason: 1
   };
   const s = {
-    v: 3, clubId: c.club_id, clubName: c.display_name, league: c.league, difficulty: c.difficulty, archetype: c.archetype_hint,
+    v: 5, clubId: c.club_id, clubName: c.display_name, league: c.league, difficulty: c.difficulty, archetype: c.archetype_hint,
     season: 1, round: 1, ap: 2, maxAp: 2,
     trust: c.board.initial_trust, lockerRoom: c.locker_room_stability,
-    cash: c.finance.transfer_budget_m, wageBase: round1(c.finance.current_wage_k - coreWages),
+    cash: c.finance.transfer_budget_m, wageBase: Math.max(0, round1(c.finance.current_wage_k - coreWages)),
     wageCap: c.finance.wage_cap_k, ffpMargin: c.finance.ffp_margin_m,
     board: copy(c.board), coach: copy(c.current_coach), squad, staff: copy(c.staff),
-    sponsor: defaultSponsor, market: initMarketState(), dynamicTargets: [], pendingScoutTrips: [], scoutSeq: 0,
+    sponsor: defaultSponsor, market: initMarketState(), dynamicTargets: [], pendingScoutTrips: [], usedSourceUids: [], scoutSeq: 0,
     negotiation: null, listing: null, windowKey: null,
     inboxEvents: [], news: [], newsSeq: 0, eventSeq: 0,
     eventCooldowns: {}, delayedFlags: [], lastRoundEventCount: 0,
@@ -959,12 +1007,14 @@ function apScoutRegion(s, regionId) {
   const reg = SCOUT_REGIONS.find(r => r.id === regionId);
   if (!reg) return { ok: false, message: '未知球探大区。' };
   if (s.apUsesThisRound['scout_' + regionId]) return { ok: false, message: `本回合已派员前往${reg.name}。` };
+  const remaining = scoutRegionRemaining(s, regionId);
+  if (remaining <= 0) return { ok: false, message: `${reg.name}的真实球员候选已全部发掘或被预订。` };
   const pay = consumeAp(s, 1, reg.cost);
   if (!pay.ok) return pay;
   s.apUsesThisRound['scout_' + regionId] = true;
   s.pendingScoutTrips.push({ regionId: reg.id, regionName: reg.name, readyTurn: absTurn(s) + 1 });
-  addNews(s, 'transfer', '定向挖宝', `派出球探团奔赴「${reg.name}」`, `考察费 €${reg.cost}M，下回合将在转会市场带回 1 名新发掘的本地小妖！`, 'info');
-  return { ok: true, message: `球探已出发前往${reg.name}（−1 AP，−€${reg.cost}M），下回合新小妖上架！` };
+  addNews(s, 'transfer', '定向挖宝', `派出球探团奔赴「${reg.name}」`, `考察费 €${reg.cost}M，下回合将从真实球员库带回 1 名可谈判的新目标（该区尚余 ${remaining - 1} 人）！`, 'info');
+  return { ok: true, message: `球探已出发前往${reg.name}（−1 AP，−€${reg.cost}M），下回合真实球员新目标上架！` };
 }
 
 function apTalkCoach(s, mode) {
@@ -1260,7 +1310,7 @@ function contractBase(s, neg) {
   const disc = (s.playerRenewalDiscount && s.playerRenewalDiscount[p.player_id]) || 0;
   return {
     name: p.name, position: p.position, age: p.age, ability: p.ability,
-    desiredWage: round5(Math.max(p.wage_k + 5, p.wage_k * 1.15 * (1 - disc))),
+    desiredWage: round1(Math.max(p.wage_k + 5, p.wage_k * 1.15 * (1 - disc))),
     desiredRole: p.role_promise, askingFee: 0, fair: p.market_value_m, probeDiscount: disc
   };
 }
@@ -1275,7 +1325,7 @@ function demandedWage(s, neg) {
   w *= 1 + 0.05 * Math.max(0, 3 - years) - 0.015 * Math.max(0, years - 3);
   w *= neg.releaseClause ? 0.92 : 1.04;
   w *= 1 - Math.min(0.22, 0.03 * (neg.commission || 0));
-  return round5(Math.max(5, w));
+  return round1(Math.max(5, w));
 }
 function clubOfferValue(s, neg) {
   const t = getTargetDef(s, neg.targetId); if (!t) return 0;
@@ -1291,7 +1341,7 @@ function negotiationView(s) {
     requiredWage: demandedWage(s, neg),
     clubValue: neg.mode === 'buy' ? clubOfferValue(s, neg) : 0,
     askingFee: neg.mode === 'buy' ? base.askingFee : 0,
-    maxWage: Math.max(600, round5(base.desiredWage * 2.1)),
+    maxWage: Math.max(600, round1(base.desiredWage * 2.1)),
     agentFee: neg.commission || 0,
     totalCash: neg.mode === 'buy' ? round1(neg.fixedFee + (neg.commission || 0)) : round1(neg.commission || 0),
     usable: usableCash(s),
@@ -1328,7 +1378,7 @@ function startRenewal(s, playerId) {
   const hasProbe = !!(s.playerRenewalDiscount && s.playerRenewalDiscount[playerId]);
   s.negotiation = {
     mode: 'renew', playerId, field: 'contract', clubPatience: 0, agentPatience: 3,
-    wage: Math.max(5, round5(p.wage_k * 1.08)), years: 3, role: p.role_promise,
+    wage: Math.max(5, round1(p.wage_k * 1.08)), years: 3, role: p.role_promise,
     releaseClause: !!p.releaseClause, commission: 0, lastGapTier: null,
     lastQuote: `${p.name} 的经纪人坐下端起咖啡：“待遇必须配得上我客户的实力。${hasProbe ? '（此前约谈试探已软化其心理底线 −8%）' : ''}”`
   };
@@ -1339,7 +1389,7 @@ function setNegotiationField(s, field, value) {
   if (field === 'fixedFee' && neg.mode === 'buy') neg.fixedFee = round1(clamp(Number(value) || 0, 0, 140));
   else if (field === 'sellOn' && neg.mode === 'buy') neg.sellOn = Math.round(clamp(Number(value) || 0, 0, 20));
   else if (field === 'bonus' && neg.mode === 'buy') neg.bonus = !!value;
-  else if (field === 'wage') neg.wage = round5(clamp(Number(value) || 5, 5, 1500));
+  else if (field === 'wage') neg.wage = round1(clamp(Number(value) || 5, 5, 1500));
   else if (field === 'years') neg.years = Math.round(clamp(Number(value) || 1, 1, 5));
   else if (field === 'role') { if (ROLES.includes(value)) neg.role = value; }
   else if (field === 'releaseClause') neg.releaseClause = !!value;
@@ -1592,7 +1642,9 @@ function counterAvailability(s, kind) {
   if (kind === 'bet') {
     if (powerStage(s) < 1) return { ok: false, reason: '话语权 ≥ 50 时解锁对赌' };
     if (s.bet && s.bet.active) return { ok: false, reason: '对赌协议生效中' };
+    if (s.squad.length >= 30) return { ok: false, reason: '一线队核心池已满 30 人' };
     if (usableCash(s) + 0.001 < 12) return { ok: false, reason: '可用现金不足 €12M' };
+    if (!availableVeteranFreeAgents(s).length) return { ok: false, reason: '真实自由身老将池已用完' };
     return { ok: true, chance: null, label: '€12M 签嫡系 + 战绩对赌：下赛段未达标则免费解雇主帅' };
   }
   if (kind === 'fire') {
@@ -1632,13 +1684,20 @@ function doCounter(s, kind) {
     syncDominion(s); return { ok: false, message: '报告被主帅反驳，老板信任 −4。' };
   }
   if (kind === 'bet') {
+    const candidates = availableVeteranFreeAgents(s);
+    if (!candidates.length) return { ok: false, message: '真实自由身老将池已用完。' };
     s.counterUses.bet = true; s.cash = round1(s.cash - 12); s.ffpMargin = round1(s.ffpMargin - 12);
-    const name = '钦点旧部·' + pickOne(['马丁', '卢卡', '蒂亚戈', '布鲁诺', '拉斐尔']);
+    const src = pickOne(candidates);
     s.betSeq = (s.betSeq || 0) + 1;
-    s.squad.push({ player_id: 'bet_' + s.season + '_' + s.betSeq, name, position: '中场', age: 25 + randi(0, 3), ability: 73 + randi(0, 5), potential: 78 + randi(0, 6), market_value_m: 12, wage_k: 90, contract_years: 4, role_promise: '轮换奇兵', tactic_tags: [s.coach.tactic], traits: [COACH_TRUSTEE_TRAIT], origin: 'transfer', signedSeason: s.season, sellOnPercent: 0, releaseClause: false, bonusClause: false, bonusAmount: 0, hiddenInjury: false, injuryRevealed: false, injuredRounds: 0 });
+    const p = makeRealPlayer(s, src, {
+      player_id: 'bet_' + s.season + '_' + s.betSeq, wage_k: src.offer_wage_k,
+      contract_years: 1, role_promise: '轮换奇兵', extraTraits: [COACH_TRUSTEE_TRAIT]
+    });
+    s.squad.push(p);
+    markSourceUidUsed(s, src.source_uid);
     s.coach.relation = clamp(s.coach.relation + 8, 0, 100);
     s.bet = { active: true, createdRound: s.round };
-    addNews(s, 'coach', '捧杀对赌', '战绩对赌协议生效', `批准 €12M 签下嫡系 ${name}，下赛段未达标即可免费解雇主帅！`, 'warn');
+    addNews(s, 'coach', '捧杀对赌', '战绩对赌协议生效', `批准 €12M 签下主帅嫡系 ${src.name}（${src.position}，${src.age}岁，一年合同），下赛段未达标即可免费解雇主帅！`, 'warn');
     syncDominion(s); return { ok: true, message: '捧杀陷阱布下！下赛段战绩翻车即可零违约金换帅。' };
   }
   return { ok: false, message: '未知操作。' };
@@ -1700,7 +1759,7 @@ function hireInterim(s) {
 
 function promoteProspect(s) {
   if (!s.youthProspect) return { ok: false, message: '本赛季青训新星已处理。' };
-  if (s.squad.length >= 12) return { ok: false, message: '一线队核心池已满 12 人。' };
+  if (s.squad.length >= 30) return { ok: false, message: '一线队核心池已满 30 人。' };
   const p = promoteYouthProspect(s, 5, false);
   addNews(s, 'youth', '破格提拔', `青训新星 ${p.name} 升入一线队`, `${p.age}岁 ${p.position}，能力 ${p.ability}/潜力 ${p.potential}，周薪仅 €${p.wage_k}K！`, 'good');
   return { ok: true, message: `${p.name} 已升入一线队！` };
@@ -1755,6 +1814,7 @@ const Engine = {
   promoteProspect, sellProspect, standings, squadBase, tacticFit, teamPower, powerBreakdown, totalWage, wageRoom,
   isWindowOpen, currentWindowKey, getSellablePlayers, availableTargets, isTargetAvailable, bestAvailableTarget, hasContractYear,
   findPlayer, playerRank, effectiveSquad, contractBase, setRng, calcMarketValue, generateYouthProspect, addNews,
+  availableScoutProspects, scoutRegionRemaining, availableYouthProspects, availableVeteranFreeAgents, makeRealPlayer,
   finishGameOver, syncDominion, checkFailures, runAudit, beginRound, buildLeague, coachRejectsPlayer, isPlayerOut
 };
 if (typeof globalThis !== 'undefined') { globalThis.FD_ENGINE = Engine; }

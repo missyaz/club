@@ -1,7 +1,7 @@
 /* ============================================================
  * 足球总监模拟器 v1.1 · 1. DATA
  * 核心底库来自 clubs_database.json（构建时原样内嵌，不改动原数据）。
- * 补充 4 大球探区随机小妖模板、联赛分区常量、AP 行动元数据与名称包。
+ * 补充 4 大球探区元数据、联赛分区常量、AP 行动元数据。
  * ============================================================ */
 const CLUBS_DB = /*__CLUBS_DB__*/ null;
 
@@ -20,16 +20,6 @@ const CLUB_STYLE = {
   ita_mil_inter: { color: '#4f7cff', ink: '#f2f6ff', glyph: '蓝', short: '蓝黑', code: 'INT' },
   ger_dor_yellow: { color: '#f4c825', ink: '#231d03', glyph: '蜂', short: '黄蜂', code: 'BVB' },
   fra_par_crown: { color: '#818cf8', ink: '#121338', glyph: '塔', short: '铁塔', code: 'PSG' }
-};
-
-/* 合规代号包一键切换 */
-const SAFE_ALIAS_CLUBS = {
-  eng_man_red: '红魔 FC',
-  eng_south_gulls: '海鸥联',
-  esp_mad_white: '马德里皇家白',
-  ita_mil_inter: '米兰蛇精灵',
-  ger_dor_yellow: '鲁尔黄黑',
-  fra_par_crown: '塞纳皇冠'
 };
 
 /* 联赛初始战力基准 */
@@ -105,47 +95,27 @@ const RIVALS_BY_LEAGUE = {
   ]
 };
 
-/* 定向球探挖宝 4 大区域模板（每局动态生成全新本地小妖） */
+/* 定向球探挖宝 4 大区域：只从真实球员库的对应年龄/联赛球员中发掘。 */
 const SCOUT_REGIONS = [
   {
     id: 'south_america', name: '南美淘金', tag: '高潜刮彩', cost: 2,
-    desc: '低薪超高潜天才聚集地（18–21岁），但偶有适应期或水货陷阱。',
-    first: ['蒂亚戈', '恩德里', '马特乌斯', '加布里', '瓦伦丁', '卢西亚', '凯奥', '圣地亚', '佩德里', '布鲁诺'],
-    last: ['桑托斯', '阿尔瓦', '里贝罗', '莫拉莱', '卡斯特', '费雷拉', '戈麦斯', '门德斯', '奥利维', '罗德里'],
-    ageRange: [18, 21], abilityRange: [73, 80], potRange: [85, 94], feeRange: [14, 29], wageRange: [35, 65],
-    tactics: ['传控渗透', '快速防反', '高位逼抢'],
-    traits: ['盘带奇才', '南美妖星', '适应期波动', '高转售价值'],
-    trapChance: 0.14, injuryChance: 0.10
+    desc: '从真实球员库发掘南美年轻球员（18–24岁），每名球员每局只会被发现一次。',
+    askMultiplier: 1.05
   },
   {
     id: 'eredivisie', name: '荷甲练级场', tag: '技术体系', cost: 2,
-    desc: '传控与高位逼抢即战力稳定（20–24岁），偶尔伴随虚高溢价。',
-    first: ['尤里安', '科迪', '泰贾尼', '肯尼斯', '乔伊', '马茨', '诺阿', '昆廷', '布莱恩', '达安'],
-    last: ['范德文', '德容恩', '斯豪滕', '维弗尔', '哈托', '廷贝尔', '朗格', '博斯', '布罗比', '克鲁伊'],
-    ageRange: [20, 24], abilityRange: [77, 83], potRange: [84, 90], feeRange: [18, 36], wageRange: [55, 95],
-    tactics: ['传控渗透', '高位逼抢', '三中卫翼卫'],
-    traits: ['战术纪律强', '全能多面手', '荷甲出品', '出球稳健'],
-    trapChance: 0.18, injuryChance: 0.12
+    desc: '从真实球员库发掘荷甲年轻球员（18–24岁），每名球员每局只会被发现一次。',
+    askMultiplier: 1.08
   },
   {
     id: 'primeira', name: '葡超造星厂', tag: '豪门跳板', cost: 2,
-    desc: '欧战历练充足、爆发上限高（19–23岁），但卖方谈判强硬。',
-    first: ['若昂', '贡萨洛', '安东尼', '弗朗西', '迪奥戈', '佩德罗', '努诺', '蒂亚戈', '罗德里', '法比奥'],
-    last: ['内维斯', '伊纳西', '席尔瓦', '孔塞桑', '科斯塔', '贡萨尔', '门德斯', '阿劳霍', '维埃拉', '特林康'],
-    ageRange: [19, 23], abilityRange: [78, 84], potRange: [86, 93], feeRange: [24, 44], wageRange: [65, 115],
-    tactics: ['快速防反', '高位逼抢', '传控渗透'],
-    traits: ['欧战经验', '豪门跳板', '大场面属性', '违约金强硬'],
-    trapChance: 0.12, injuryChance: 0.10
+    desc: '从真实球员库发掘葡超年轻球员（18–24岁），每名球员每局只会被发现一次。',
+    askMultiplier: 1.15
   },
   {
     id: 'championship', name: '英冠刮彩票', tag: '性价比铁人', cost: 2,
-    desc: '价格低廉、对抗强悍即插即用（19–25岁），适合填补板凳深度。',
-    first: ['亚当', '阿奇', '利亚姆', '摩根', '乔布', '泰勒', '杰克', '科尔', '哈维', '奥利'],
-    last: ['沃顿', '格雷', '德拉普', '罗杰斯', '贝林', '迪布林', '克拉克', '帕尔默', '巴恩斯', '斯凯利'],
-    ageRange: [19, 25], abilityRange: [75, 81], potRange: [82, 89], feeRange: [11, 23], wageRange: [40, 75],
-    tactics: ['边路传中', '高位逼抢', '快速防反'],
-    traits: ['户口本红利', '铁血跑动', '性价比神器', '对抗强悍'],
-    trapChance: 0.08, injuryChance: 0.18
+    desc: '从真实球员库发掘英冠年轻球员（18–24岁），每名球员每局只会被发现一次。',
+    askMultiplier: 1.03
   }
 ];
 
@@ -153,7 +123,7 @@ const STAFF_KEYS = ['chief_scout', 'cfo', 'medical', 'youth', 'pr'];
 const STAFF_META = {
   chief_scout: {
     label: '首席球探', short: '球探',
-    desc: 'Lv.2 起揭露球员真实能力与主帅回扣陷阱；等级越高，定向挖宝品质与制衡报告胜率越高。'
+    desc: 'Lv.2 起揭露固定市场目标的真实能力与溢价风险；等级越高，球探评估越准、制衡报告胜率越高。'
   },
   cfo: {
     label: '财务与商业主管', short: '财务',
@@ -165,7 +135,7 @@ const STAFF_META = {
   },
   youth: {
     label: '青训主管', short: '青训',
-    desc: '每赛季固定产出低薪高潜青训小将，可供破格提拔进一线队或卖给豪门换取 100% 纯利。'
+    desc: '每赛季从本队真实男足青训中推荐一名小将，可供破格提拔进一线队或卖给豪门换取 100% 纯利。'
   },
   pr: {
     label: '媒体公关官', short: '公关',
@@ -190,7 +160,7 @@ const ROUND_INFO = [
   { n: 5, code: 'T05', phase: '联赛', title: '联赛前期（1–8 轮）', blurb: '新赛季揭幕，演算前 8 轮赛果。局势动荡时将动态触发更多突发危机事件。', window: null, matches: [1, 8] },
   { n: 6, code: 'T06', phase: '联赛', title: '联赛中前期（9–15 轮）', blurb: '新援磨合见分晓。若排名跌破换帅警戒线，可启动紧急解雇或死保主帅。', window: null, matches: [9, 15] },
   { n: 7, code: 'T07', phase: '魔鬼', title: '圣诞魔鬼赛程（16–20 轮）', blurb: '伤病与旧伤伏笔高发期，考验医疗主管与板凳深度。下半程董事会汇报额度刷新。', window: null, matches: [16, 20] },
-  { n: 8, code: 'T08', phase: '冬窗', title: '冬季转会窗', blurb: '仅此一轮的冬窗：高价救火、抄底半年合同目标、签下定向球探发现的新小妖。', window: 'winter', matches: null },
+  { n: 8, code: 'T08', phase: '冬窗', title: '冬季转会窗', blurb: '仅此一轮的冬窗：高价救火、抄底半年合同目标、签下定向球探从真实球员库发掘的新目标。', window: 'winter', matches: null },
   { n: 9, code: 'T09', phase: '联赛', title: '下半程开局（21–26 轮）', blurb: '赞助尾款结算点；续约逼宫、更衣室风暴与前期埋下的伏笔开始发酵。', window: null, matches: [21, 26] },
   { n: 10, code: 'T10', phase: '冲刺', title: '赛季冲刺（27–32 轮）', blurb: '争冠、欧战与保级白热化。若主帅话语权失控，摊牌近在眼前。', window: null, matches: [27, 32] },
   { n: 11, code: 'T11', phase: '收官', title: '收官生死战（33–38 轮）', blurb: '最后六轮决战：打封闭、德比丑闻与终极排名一锤定音。', window: null, matches: [33, 38] },
@@ -214,8 +184,6 @@ const SPONSOR_TIERS = [
 ];
 
 const BUYER_NAMES = ['沙特新月', '英超中游队', '意甲劲旅', '德甲新贵', '法甲欧战队', '美职联新军', '葡超造星厂', '土超豪门'];
-const YOUTH_FIRST = ['阿德里安', '马特奥', '卢卡', '伊万', '诺亚', '迪亚哥', '奥斯卡', '莱昂', '朱利安', '拉斐尔', '埃利亚斯', '马库斯', '达里奥', '费利克斯', '特奥'];
-const YOUTH_LAST = ['科斯塔', '席尔瓦', '莫雷诺', '诺瓦克', '费尔南', '罗西', '施密特', '杜邦', '范德梅尔', '安德森', '贝克尔', '门德斯', '伊涅斯', '兰道', '卡马乔'];
 
 const CONTRACT_YEAR_TRAIT = '合同年';
 const COACH_TRUSTEE_TRAIT = '主帅嫡系';

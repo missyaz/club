@@ -91,12 +91,12 @@ function analyzeState(s) {
       tips.push(`市场优选：${best.name}（${best.position}，要价 €${fee}M）完美匹配体系${best.player_id === 'mkt_04' && s.round === 8 ? '，冬窗 65 折抄底极香！' : '。'}`);
     }
     if (s.staff.chief_scout.level < 2) {
-      tips.push('首席球探目前仅 Lv.1，花 €8M 升至 Lv.2 即可看穿球员真实能力与主帅回扣陷阱。');
+      tips.push('首席球探目前仅 Lv.1，花 €8M 升至 Lv.2 即可看穿球员真实能力与报价溢价风险。');
     }
   } else if (s.round === 1 && !s.sponsor) {
     tips.push(s.ffpMargin <= 15 ? 'FFP 偏紧，建议优先签「稳健」或「均衡」赞助，切忌贪高价暴雷导致下半程崩盘。' : '财务健康，可根据风格博弈「均衡」或「高价」胸前赞助。');
   } else if (s.ap > 0 && s.round <= 11) {
-    tips.push(`本回合还有 ${s.ap} 点行动精力（AP），可展开「定向球探挖宝」发掘新小妖，或主动约谈/媒体造势。`);
+    tips.push(`本回合还有 ${s.ap} 点行动精力（AP），可展开「定向球探挖宝」从真实球员库发掘新目标，或主动约谈/媒体造势。`);
   }
 
   return {
@@ -185,17 +185,17 @@ function offlinePersonaReply(s, personaId, userText) {
   if (personaId === 'scout') {
     const sc = s.staff.chief_scout;
     const trap = TARGET_BY_ID.mkt_01;
-    if (/水分|回扣|主帅|陷阱|坑/.test(q)) {
+    if (/水分|回扣|溢价|主帅|陷阱|坑/.test(q)) {
       if (sc.level >= 2) {
         return {
           speaker: `${sc.name}（Lv.${sc.level} 首席球探）`,
-          text: `总监你问到点子上了！${trap.name} 对方叫价 €${trap.asking_fee_m}M，但我翻遍录像他真实能力只有 ${trap.true_ability}，公允身价才 €${trap.fair_value_m}M——典型溢价嫡系陷阱，千万别当冤大头！`,
+          text: `总监你问到点子上了！${trap.name} 对方叫价 €${trap.asking_fee_m}M，但我翻遍录像他真实能力只有 ${trap.true_ability}，模型公允估值才 €${trap.fair_value_m}M——这笔报价明显偏高，建议谨慎评估！`,
           effectText: ''
         };
       }
       return {
         speaker: `${sc.name}（Lv.1 首席球探）`,
-        text: `坦白说，我现在只有 1 星球探网络，只能看个集锦估区间。花 €8M 把球探部门升到 2 星，我就能帮你把真实能力和回扣猫腻查个底朝天！`,
+        text: `坦白说，我现在只有 1 星球探网络，只能看个集锦估区间。花 €8M 把球探部门升到 2 星，我就能帮你把真实能力和报价溢价风险查清楚！`,
         effectText: ''
       };
     }
