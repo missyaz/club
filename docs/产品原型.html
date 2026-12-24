@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>《足球总监模拟器》产品原型图 v2.0（全需求与全交互 · 暖砂森绿护眼风）</title>
+<style>
+  :root {
+    --canvas-bg: #e7e4dc;
+    --phone-bg: #f4f1ea;
+    --surface: #fcfaf6;
+    --surface-sub: #efece4;
+    --navy: #2d4c41;
+    --navy-soft: #3d6355;
+    --royal: #3e6b6e;
+    --royal-dim: #e3eded;
+    --emerald: #3a6b55;
+    --emerald-dim: #e5efe9;
+    --amber: #9d6b2d;
+    --amber-dim: #f5ebd8;
+    --rose: #9a4a4a;
+    --rose-dim: #f3e3e3;
+    --violet: #62547c;
+    --violet-dim: #ece8f3;
+    --line: #dbd6ca;
+    --line-strong: #c4bdb0;
+    --text: #2a302d;
+    --muted: #606964;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--canvas-bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 10px 16px;
+    background: rgba(252, 250, 246, 0.96);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(10px);
+    flex-wrap: wrap;
+    box-shadow: 0 2px 12px rgba(42, 48, 45, 0.06);
+  }
+  .tb-left { display: flex; align-items: center; gap: 10px; }
+  .tb-mark {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: var(--navy); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 800;
+  }
+  .tb-left h1 { font-size: 14px; margin: 0; font-weight: 800; color: var(--navy); }
+  .tb-left span { font-size: 11px; color: var(--muted); }
+
+  .tb-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .pill-btn {
+    padding: 5px 9px; border-radius: 8px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--navy);
+    font-size: 11px; font-weight: 600; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .pill-btn:hover { background: var(--surface-sub); }
+  .pill-btn.active { background: var(--navy); border-color: var(--navy); color: #fff; }
+  .pill-btn.amber.active { background: var(--amber); border-color: var(--amber); color: #fff; }
+  .jump-group { display: flex; gap: 3px; flex-wrap: wrap; }
+  .jump-group .pill-btn { padding: 5px 7px; font-size: 10.5px; }
+
+  .board {
+    padding: 18px 16px 42px;
+    background-image:
+      linear-gradient(rgba(45, 76, 65, 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(45, 76, 65, 0.04) 1px, transparent 1px);
+    background-size: 24px 24px;
+    min-height: calc(100vh - 54px);
+  }
+  .board-grid {
+    display: flex; gap: 20px; overflow-x: auto; overflow-y: visible;
+    padding: 4px 4px 20px; align-items: flex-start;
+    cursor: grab; -webkit-overflow-scrolling: touch;
+    scrollbar-width: auto; scrollbar-color: #9e9789 #ebe7de;
+  }
+  .board-grid.dragging { cursor: grabbing; user-select: none; }
+  .board-grid::-webkit-scrollbar { height: 10px; }
+  .board-grid::-webkit-scrollbar-track { background: #ebe7de; border-radius: 999px; }
+  .board-grid::-webkit-scrollbar-thumb { background: #a8a092; border-radius: 999px; border: 2px solid #ebe7de; }
+  .board-grid.single-mode { justify-content: center; overflow-x: visible; cursor: default; }
+
+  .nav-arrow {
+    position: fixed; top: 50%; transform: translateY(-50%); z-index: 55;
+    width: 36px; height: 36px; border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    background: rgba(252, 250, 246, 0.94); color: var(--navy);
+    font-size: 16px; font-weight: 800; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; box-shadow: 0 6px 18px rgba(42, 48, 45, 0.14);
+  }
+  .nav-arrow.prev { left: 10px; }
+  .nav-arrow.next { right: 10px; }
+  body.is-single .nav-arrow { display: none; }
+
+  .screen-col { flex: 0 0 332px; display: flex; flex-direction: column; gap: 8px; }
+  .screen-col.hidden { display: none; }
+  .screen-col.focus-pulse .phone {
+    box-shadow: 0 0 0 3px rgba(62, 107, 110, 0.45), 0 20px 44px rgba(42, 48, 45, 0.16);
+  }
+  .screen-label { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; gap: 6px; }
+  .screen-label .idx {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 6px;
+    background: var(--navy); color: #fff;
+    font-size: 10.5px; font-weight: 800; margin-right: 6px;
+  }
+  .screen-label strong { font-size: 12.5px; color: var(--navy); }
+  .screen-label small { font-size: 10px; color: var(--muted); white-space: nowrap; }
+
+  .phone {
+    position: relative; width: 332px; height: 716px; border-radius: 30px;
+    background: var(--phone-bg); border: 3px solid #3c4642;
+    box-shadow: 0 20px 44px rgba(42, 48, 45, 0.14), 0 4px 10px rgba(42, 48, 45, 0.06);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .status-bar {
+    height: 21px; padding: 0 16px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--navy); color: rgba(255,255,255,0.88);
+    font-size: 9.5px; font-weight: 600; flex-shrink: 0;
+  }
+  .status-bar .island { width: 64px; height: 10px; border-radius: 999px; background: #1c2623; }
+
+  .p-header { padding: 10px 12px; background: var(--navy); color: #fff; flex-shrink: 0; }
+  .p-header.light { background: var(--surface); color: var(--text); border-bottom: 1px solid var(--line); }
+  .p-header.urgent { background: #6f3535; color: #fff; }
+  .p-header-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+  .club-name { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+  .turn-pill {
+    font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 5px;
+    background: rgba(255,255,255,0.16); color: #fff;
+  }
+  .p-header.light .turn-pill { background: var(--royal-dim); color: var(--royal); }
+  .power-badge {
+    font-size: 9px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: rgba(116, 179, 150, 0.28); color: #e2f5eb; white-space: nowrap;
+  }
+  .power-badge.warn { background: var(--amber-dim); color: #7c5321; }
+  .power-badge.danger { background: var(--rose-dim); color: var(--rose); }
+
+  .p-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 6px; }
+  .m-box {
+    background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 7px; padding: 4px 6px;
+  }
+  .m-box span { display: block; font-size: 8px; color: rgba(255,255,255,0.74); }
+  .m-box strong { font-size: 10.5px; color: #fff; }
+
+  .bars-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .bar-item span { display: flex; justify-content: space-between; font-size: 8px; color: rgba(255,255,255,0.82); margin-bottom: 2px; }
+  .bar-track { height: 4px; border-radius: 999px; background: rgba(255,255,255,0.2); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; }
+
+  .p-body {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    scrollbar-width: thin; scrollbar-color: #b5ae9f transparent;
+  }
+  .p-body::-webkit-scrollbar { width: 4px; }
+  .p-body::-webkit-scrollbar-thumb { background: #c4bdb0; border-radius: 4px; }
+
+  .card {
+    position: relative; background: var(--surface);
+    border: 1px solid var(--line); border-radius: 11px; padding: 9px 10px;
+    box-shadow: 0 2px 6px rgba(42, 48, 45, 0.04);
+  }
+  .card.navy-top { border-top: 3px solid var(--navy); }
+  .card.amber-top { border-top: 3px solid var(--amber); }
+  .card.royal-top { border-top: 3px solid var(--royal); }
+  .card.rose-top { border-top: 3px solid var(--rose); }
+  .card.emerald-top { border-top: 3px solid var(--emerald); }
+  .card.violet-top { border-top: 3px solid var(--violet); }
+
+  .card-kicker { display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: var(--muted); margin-bottom: 4px; gap: 6px; }
+  .card h3 { font-size: 11.5px; margin: 0 0 4px; font-weight: 800; color: var(--navy); }
+  .card p { font-size: 9.8px; color: var(--muted); margin: 0; line-height: 1.45; }
+
+  .tag {
+    display: inline-block; font-size: 8.5px; font-weight: 700;
+    padding: 1px 5px; border-radius: 4px;
+    background: var(--surface-sub); color: var(--muted); white-space: nowrap;
+  }
+  .tag.royal { background: var(--royal-dim); color: var(--royal); }
+  .tag.emerald { background: var(--emerald-dim); color: var(--emerald); }
+  .tag.amber { background: var(--amber-dim); color: #7c5321; }
+  .tag.rose { background: var(--rose-dim); color: var(--rose); }
+  .tag.violet { background: var(--violet-dim); color: var(--violet); }
+  .tag.navy { background: var(--navy); color: #fff; }
+
+  .subtabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; background: #e6e2d8; padding: 3px; border-radius: 8px; }
+  .subtabs.cols-2 { grid-template-columns: repeat(2, 1fr); }
+  .subtabs.cols-4 { grid-template-columns: repeat(4, 1fr); }
+  .subtab {
+    text-align: center; padding: 5px 2px; font-size: 9px; font-weight: 700;
+    border-radius: 6px; color: var(--muted); cursor: pointer;
+    user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .subtab.active { background: var(--surface); color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .subpane { display: flex; flex-direction: column; gap: 7px; }
+  .subpane.hidden { display: none; }
+
+  .filter-strip { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .f-pill {
+    flex-shrink: 0; font-size: 9.5px; font-weight: 600;
+    padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer;
+  }
+  .f-pill.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+
+  .club-card, .tour-card {
+    padding: 8px 10px; border-radius: 10px;
+    background: var(--surface); border: 1.5px solid var(--line);
+    cursor: pointer; transition: all 0.15s;
+  }
+  .club-card.hidden { display: none; }
+  .club-card.active, .tour-card.active { border-color: var(--royal); background: #edf3f2; }
+  .club-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .club-stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line);
+    font-size: 8.8px; color: var(--muted);
+  }
+  .club-stats strong { display: block; color: var(--navy); font-size: 9.8px; }
+
+  .ap-box { background: #f6efe0; border: 1px solid #e0cba0; border-radius: 10px; padding: 8px 9px; }
+  .ap-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+  .ap-dots { display: flex; align-items: center; gap: 4px; }
+  .ap-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+  .ap-dot.used { background: #eadbb8; border: 1px solid var(--amber); }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .ap-btn {
+    padding: 6px 7px; border-radius: 7px; text-align: left;
+    border: 1px solid #e3d6b8; background: var(--surface); cursor: pointer;
+  }
+  .ap-btn.danger { border-color: #d9b1b1; background: #fbf4f4; }
+  .ap-btn strong { display: block; font-size: 9.8px; color: var(--navy); }
+  .ap-btn.danger strong { color: var(--rose); }
+  .ap-btn span { font-size: 8.3px; color: var(--muted); }
+
+  .choice-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+  .choice-btn {
+    width: 100%; text-align: left; padding: 6px 8px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--surface-sub); color: var(--text);
+    font-size: 9.5px; line-height: 1.38; cursor: pointer;
+  }
+  .choice-btn:hover { border-color: var(--royal); background: var(--royal-dim); }
+  .choice-btn small { display: block; color: var(--muted); font-size: 8.3px; margin-top: 2px; }
+
+  .row-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 7px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line);
+  }
+  .row-left { min-width: 0; }
+  .row-left strong { display: block; font-size: 10.2px; color: var(--navy); }
+  .row-left small { display: block; font-size: 8.8px; color: var(--muted); margin-top: 1px; }
+  .row-actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+  .mini-btn {
+    padding: 4px 7px; border-radius: 6px; font-size: 9px; font-weight: 700;
+    border: 1px solid var(--line-strong); background: var(--surface); color: var(--navy);
+    cursor: pointer; white-space: nowrap;
+  }
+  .mini-btn.pri { background: var(--royal); border-color: var(--royal); color: #fff; }
+  .mini-btn.warn { background: var(--amber-dim); border-color: #d6a65a; color: #7c5321; }
+  .mini-btn.danger { background: var(--rose-dim); border-color: #cfa0a0; color: var(--rose); }
+
+  .range-box {
+    background: var(--royal-dim); border: 1px solid #bdd1d1;
+    border-radius: 8px; padding: 6px 8px; margin: 4px 0 6px;
+  }
+  .range-head { display: flex; justify-content: space-between; font-size: 9px; color: var(--royal); font-weight: 700; margin-bottom: 4px; }
+  .range-track { position: relative; height: 8px; border-radius: 999px; background: #dce6e6; }
+  .range-band { position: absolute; top: 0; bottom: 0; left: 44%; width: 24%; border-radius: 999px; background: rgba(62, 107, 110, 0.28); border: 1px solid var(--royal); }
+  .range-marker { position: absolute; top: -3px; left: 42%; width: 4px; height: 14px; border-radius: 2px; background: var(--navy); }
+
+  .slider-row { margin: 5px 0; font-size: 9.2px; }
+  .slider-row label { display: flex; justify-content: space-between; margin-bottom: 2px; color: var(--navy); font-weight: 600; }
+  .slider-row input[type="range"] { width: 100%; accent-color: var(--royal); margin: 0; }
+
+  .check-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 5px 7px; border-radius: 7px; background: var(--surface-sub); font-size: 9.3px;
+  }
+  .check-row input { accent-color: var(--navy); }
+
+  .fan-box { background: #f8f5ed; border: 1px dashed var(--line-strong); border-radius: 9px; padding: 7px 9px; }
+  .fan-item { font-size: 9.2px; color: var(--text); line-height: 1.42; padding: 4px 0; border-bottom: 1px solid #eae4d6; }
+  .fan-item:last-child { border-bottom: none; padding-bottom: 0; }
+  .fan-item b { color: var(--royal); }
+
+  .loyalty-bar { height: 5px; border-radius: 999px; background: #e3ded3; overflow: hidden; margin-top: 3px; width: 110px; }
+  .loyalty-fill { height: 100%; border-radius: 999px; }
+
+  .kv-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .kv-box { background: var(--surface-sub); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+  .kv-box span { display: block; font-size: 8.3px; color: var(--muted); }
+  .kv-box strong { font-size: 11px; color: var(--navy); }
+
+  .table-row {
+    display: grid; grid-template-columns: 20px 1fr 30px 30px;
+    align-items: center; gap: 4px; padding: 4px 6px; font-size: 9.2px;
+    border-bottom: 1px solid #ece7dc; border-left: 3px solid transparent;
+  }
+  .table-row.head { font-weight: 700; color: var(--muted); font-size: 8.8px; background: var(--surface-sub); }
+  .table-row.ucl { border-left-color: #3a7a61; }
+  .table-row.rel { border-left-color: #ab5a5a; }
+  .table-row.me { background: var(--royal-dim); font-weight: 700; color: var(--navy); }
+
+  .badge-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .ach-card { padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+  .ach-card.unlocked { border-color: #b7d2c2; background: var(--emerald-dim); }
+  .ach-card strong { display: block; font-size: 10px; color: var(--navy); }
+  .ach-card span { font-size: 8.4px; color: var(--muted); }
+
+  .switch-row { display: flex; align-items: center; justify-content: space-between; font-size: 9.8px; padding: 5px 0; border-bottom: 1px solid #ece7dc; }
+  .sw-toggle { width: 30px; height: 16px; border-radius: 999px; background: #cdc8bc; position: relative; border: none; cursor: pointer; padding: 0; }
+  .sw-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform 0.16s; }
+  .sw-toggle.on { background: var(--royal); }
+  .sw-toggle.on::after { transform: translateX(14px); }
+
+  .p-cta { padding: 7px 10px 5px; background: var(--surface); border-top: 1px solid var(--line); flex-shrink: 0; }
+  .cta-btn { width: 100%; padding: 8px; border-radius: 8px; border: none; background: var(--navy); color: #fff; font-size: 11px; font-weight: 800; cursor: pointer; }
+  .cta-btn.royal { background: var(--royal); }
+  .cta-btn.urgent { background: var(--rose); }
+
+  .p-tabbar {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    background: var(--surface); border-top: 1px solid var(--line); padding: 6px 4px 8px; flex-shrink: 0;
+  }
+  .tab {
+    position: relative; display: flex; flex-direction: column; align-items: center;
+    font-size: 9.2px; color: var(--muted); background: none; border: none; cursor: pointer;
+  }
+  .tab.active { color: var(--royal); font-weight: 800; }
+
+  .anno-panel {
+    background: var(--surface); border: 1px solid #dfd1b2; border-left: 4px solid var(--amber);
+    border-radius: 9px; padding: 7px 10px; font-size: 10px; line-height: 1.45; color: #3d4642;
+  }
+  .anno-panel b { color: var(--amber); }
+  body.hide-anno .anno-panel { display: none; }
+
+  .hint-footer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .proto-toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%) translateY(14px);
+    padding: 9px 15px; border-radius: 10px; background: var(--navy); color: #fff;
+    font-size: 12px; font-weight: 600; box-shadow: 0 12px 28px rgba(42, 48, 45, 0.25);
+    opacity: 0; pointer-events: none; transition: all 0.2s ease; z-index: 99; max-width: 90vw; text-align: center;
+  }
+  .proto-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="tb-mark">FD</div>
+      <div>
+        <h1>《足球总监模拟器》产品原型图 v2.0（10 屏全需求交互版）</h1>
+        <span>纯 FM27 存档数据 · 暖砂森绿护眼风 · 全 Tab / 租借分期 / 6小时竞价 / 权斗内鬼 / 生涯履历</span>
+      </div>
+    </div>
+    <div class="tb-actions">
+      <button type="button" class="pill-btn active" id="modeBoard">全局板 (10屏)</button>
+      <button type="button" class="pill-btn" id="modeSingle">单屏聚焦</button>
+      <button type="button" class="pill-btn amber active" id="toggleAnno">标注：开</button>
+      <div class="jump-group">
+        <button type="button" class="pill-btn" data-jump="s1">01</button>
+        <button type="button" class="pill-btn" data-jump="s2">02</button>
+        <button type="button" class="pill-btn" data-jump="s3">03</button>
+        <button type="button" class="pill-btn" data-jump="s4">04</button>
+        <button type="button" class="pill-btn" data-jump="s5">05</button>
+        <button type="button" class="pill-btn" data-jump="s6">06</button>
+        <button type="button" class="pill-btn" data-jump="s7">07</button>
+        <button type="button" class="pill-btn" data-jump="s8">08</button>
+        <button type="button" class="pill-btn" data-jump="s9">09</button>
+        <button type="button" class="pill-btn" data-jump="s10">10</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="board">
+    <div class="board-grid" id="boardGrid">
+
+      <!-- 01: Club Selection -->
+      <section class="screen-col" id="s1">
+        <div class="screen-label"><div><span class="idx">01</span><strong>选队开局（FM 存档 + 老板性格）</strong></div><small>联赛筛选</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header">
+            <div class="p-header-top"><div class="club-name">足球总监模拟器 v2.0</div><span class="turn-pill">纯 FM 存档</span></div>
+            <p style="font-size:9.3px;color:rgba(255,255,255,0.78);margin:0;">100% 离线运行 · 读取 clubs / players / staff.json</p>
+          </div>
+          <div class="p-body">
+            <div class="filter-strip" id="leagueFilter">
+              <button type="button" class="f-pill active" data-league="all">全部联赛</button>
+              <button type="button" class="f-pill" data-league="epl">英超</button>
+              <button type="button" class="f-pill" data-league="laliga">西甲</button>
+              <button type="button" class="f-pill" data-league="seriea">意甲</button>
+              <button type="button" class="f-pill" data-league="buli">德甲</button>
+            </div>
+            <div class="club-card active" data-league="epl">
+              <div class="club-row"><strong>托特纳姆热刺 <span class="tag royal">英超</span></strong><span class="tag violet">精明美资</span></div>
+              <div class="club-stats"><div><span>预算</span><strong>€75M</strong></div><div><span>目标</span><strong>前四欧冠</strong></div><div><span>主帅</span><strong>现任在岗</strong></div></div>
+            </div>
+            <div class="club-card" data-league="laliga">
+              <div class="club-row"><strong>巴塞罗那 <span class="tag amber">西甲</span></strong><span class="tag amber">传统会员制</span></div>
+              <div class="club-stats"><div><span>预算</span><strong>€30M(杠杆)</strong></div><div><span>目标</span><strong>争冠</strong></div><div><span>主帅</span><strong>现任在岗</strong></div></div>
+            </div>
+            <div class="club-card" data-league="seriea">
+              <div class="club-row"><strong>AC 米兰 <span class="tag rose">意甲</span></strong><span class="tag violet">精明美资</span></div>
+              <div class="club-stats"><div><span>预算</span><strong>€55M</strong></div><div><span>目标</span><strong>前四+黑店</strong></div><div><span>主帅</span><strong>帅位空缺</strong></div></div>
+            </div>
+            <div class="club-card" data-league="buli">
+              <div class="club-row"><strong>多特蒙德 <span class="tag emerald">德甲</span></strong><span class="tag emerald">造星传统</span></div>
+              <div class="club-stats"><div><span>预算</span><strong>€60M</strong></div><div><span>目标</span><strong>前四+育星</strong></div><div><span>主帅</span><strong>现任在岗</strong></div></div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">确认执掌俱乐部 → T1 招商</button></div>
+        </div>
+        <div class="anno-panel"><b>① 纯 FM 数据 + 老板原型：</b>俱乐部名单与预算直接来自 FM 存档，不同老板性格决定分期容忍度与炒帅耐心。</div>
+      </section>
+
+      <!-- 02: Coach & Pre-season Commercial Tour -->
+      <section class="screen-col" id="s2">
+        <div class="screen-label"><div><span class="idx">02</span><strong>选帅 &amp; 季前商业巡回（2 子 Tab）</strong></div><small>T2 新增节点</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top"><div class="club-name">T2 季前筹备</div><span class="tag royal">选帅后触发</span></div>
+          </div>
+          <div class="p-body">
+            <div class="subtabs cols-2">
+              <div class="subtab active" data-pane="s2_tour">季前商业巡回</div>
+              <div class="subtab" data-pane="s2_coach">T2 选帅/留任</div>
+            </div>
+
+            <div class="subpane" id="s2_tour">
+              <div class="card amber-top">
+                <div class="card-kicker"><span>距离越远 = 经费越多 / 备战越差</span><span class="tag amber">4 选 1</span></div>
+                <p>已确认主帅人选，请拍板本季季前商业巡回方案：</p>
+              </div>
+              <div class="tour-card" data-tour="本国封闭拉练（+€1M / 备战+20）">
+                <div class="club-row"><strong>① 本国封闭基地拉练</strong><span class="tag emerald">+€1M</span></div>
+                <div class="club-stats"><div><span>备战度</span><strong style="color:var(--emerald);">+20</strong></div><div><span>开局体能</span><strong>100%</strong></div><div><span>主帅态度</span><strong>关系 +10</strong></div></div>
+              </div>
+              <div class="tour-card active" data-tour="北美商业冠军杯（+€10M / 备战-5）">
+                <div class="club-row"><strong>② 北美商业冠军杯</strong><span class="tag royal">+€10M</span></div>
+                <div class="club-stats"><div><span>备战度</span><strong style="color:var(--amber);">-5</strong></div><div><span>开局体能</span><strong>88%</strong></div><div><span>主帅态度</span><strong>微有不满</strong></div></div>
+              </div>
+              <div class="tour-card" data-tour="东亚/中东极限吸金行（+€18M / 备战-18）">
+                <div class="club-row"><strong>③ 东亚/中东极限吸金行</strong><span class="tag rose">+€18M</span></div>
+                <div class="club-stats"><div><span>备战度</span><strong style="color:var(--rose);">-18</strong></div><div><span>开局体能</span><strong>75%(易伤)</strong></div><div><span>主帅态度</span><strong>关系 -8</strong></div></div>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s2_coach">
+              <div class="card emerald-top"><div class="card-kicker"><span>staff.json 候选池</span><span class="tag">含夺权倾向</span></div><p>已有主帅可直接留任；换帅则 3 选 1，不同主帅拥有专属夺权剧本。</p></div>
+              <div class="card rose-top"><h3>铁腕流量名帅 · 防反</h3><p>能力 86 · 野心 95 · <b>夺权线：舆论/媒体逼宫</b></p><button type="button" class="mini-btn pri" style="margin-top:5px;width:100%;">聘为主帅</button></div>
+              <div class="card royal-top"><h3>青训教父 · 传控</h3><p>能力 83 · 野心 78 · <b>夺权线：更衣室嫡系架空</b></p><button type="button" class="mini-btn" style="margin-top:5px;width:100%;">聘为主帅</button></div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">拍板季前巡回并开启夏窗</button></div>
+        </div>
+        <div class="anno-panel"><b>② 选帅后商业巡回：</b>把“老板要捞钱 vs 主帅要拉练”前置到 T2，直接影响开局 2~3 轮战力与伤病。</div>
+      </section>
+
+      <!-- 03: Inbox Workspace + Priority Event + PR + Fan Comments -->
+      <section class="screen-col" id="s3">
+        <div class="screen-label"><div><span class="idx">03</span><strong>待办工作台（优先级/公关/热评）</strong></div><small>核心主屏</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header">
+            <div class="p-header-top"><div class="club-name">托特纳姆热刺 <span class="turn-pill">T6 秋季双赛</span></div><span class="power-badge warn">抗衡期 64</span></div>
+            <div class="p-metrics">
+              <div class="m-box"><span>可用预算</span><strong>€38.5M</strong></div>
+              <div class="m-box"><span>下季分期债</span><strong>-€14.0M</strong></div>
+              <div class="m-box"><span>当前排名</span><strong>第 6 名</strong></div>
+            </div>
+            <div class="bars-4">
+              <div class="bar-item"><span>老板 72</span><div class="bar-track"><div class="bar-fill" style="width:72%;background:#79b498;"></div></div></div>
+              <div class="bar-item"><span>更衣 58</span><div class="bar-track"><div class="bar-fill" style="width:58%;background:#d8a962;"></div></div></div>
+              <div class="bar-item"><span>球迷 61</span><div class="bar-track"><div class="bar-fill" style="width:61%;background:#6fa3a6;"></div></div></div>
+              <div class="bar-item"><span>主帅 44</span><div class="bar-track"><div class="bar-fill" style="width:44%;background:#c97b7b;"></div></div></div>
+            </div>
+          </div>
+          <div class="p-body">
+            <div class="ap-box">
+              <div class="ap-head">
+                <strong style="font-size:10px;color:#7c5321;">本回合行动点（AP <span id="apText">2</span>/2）</strong>
+                <div class="ap-dots"><span class="ap-dot" id="apDot1"></span><span class="ap-dot" id="apDot2"></span></div>
+              </div>
+              <div class="grid-2">
+                <button type="button" class="ap-btn"><strong>召开球迷开放日</strong><span>€1M · 修复球迷好感</span></button>
+                <button type="button" class="ap-btn"><strong>公关危机发布会</strong><span>对冲舆论/前任炮轰</span></button>
+                <button type="button" class="ap-btn danger"><strong>暗中联系名帅备胎</strong><span>高危：泄密撕破脸+老板扣分</span></button>
+                <button type="button" class="ap-btn"><strong>实地球探考察</strong><span>收窄海外妖星盲盒误差</span></button>
+              </div>
+            </div>
+
+            <div class="card rose-top">
+              <div class="card-kicker"><span>事件调度：P1 隐性伏笔爆发</span><span class="tag rose">已屏蔽日常梗</span></div>
+              <h3>核心中场炮轰：被骗了，根本没兑现主力承诺！</h3>
+              <p>因连续 3 场替补，他通过经纪人向媒体施压要求冬窗离队。（注：后台 unhappy_star 自然爆发，UI 从不提前暴露伏笔）</p>
+              <div class="choice-list">
+                <button type="button" class="choice-btn">安抚承诺下月首发<small>更衣室回暖 · 若再爽约将彻底罢训</small></button>
+                <button type="button" class="choice-btn">强硬表态：冬窗标价出售<small>立威 · 球员身价折损 15%</small></button>
+              </div>
+            </div>
+
+            <div class="fan-box">
+              <div class="card-kicker" style="margin-bottom:3px;">
+                <span>球迷热评（本地语料库动态拼装）</span>
+                <button type="button" class="mini-btn" id="fanMoodBtn">切换：连败/水货</button>
+              </div>
+              <div id="fanList">
+                <div class="fan-item"><b>@北看台老炮：</b>€65M 买来的前锋 5 场 0 球，总监你查查首席球探是不是收对面回扣了？</div>
+                <div class="fan-item"><b>@白鹿巷熬夜党：</b>连输两场还不召开危机发布会？再这么踢下去下周主场要挂横幅了！</div>
+              </div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">推进至下一回合（结算双赛）</button></div>
+          <nav class="p-tabbar">
+            <button type="button" class="tab active"><span>待办消息</span></button>
+            <button type="button" class="tab"><span>阵容租借</span></button>
+            <button type="button" class="tab"><span>制服权斗</span></button>
+            <button type="button" class="tab"><span>战报财报</span></button>
+          </nav>
+        </div>
+        <div class="anno-panel"><b>③ 事件优先级 + 公关 + 热评：</b>危机期自动压制无关日常梗；AP 栏集成球迷开放日、公关发布会与暗中联系备胎。</div>
+      </section>
+
+      <!-- 04: Squad, Loans, Recall, Refusal & Youth Tracking -->
+      <section class="screen-col" id="s4">
+        <div class="screen-label"><div><span class="idx">04</span><strong>阵容、租借与青训追踪（4 子 Tab）</strong></div><small>全周期管理</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top"><div class="club-name">阵容与外租追踪</div><span class="tag emerald">FM players.json</span></div>
+          </div>
+          <div class="p-body">
+            <div class="subtabs cols-4">
+              <div class="subtab active" data-pane="s4_loan">外租/召回</div>
+              <div class="subtab" data-pane="s4_refuse">清洗博弈</div>
+              <div class="subtab" data-pane="s4_youth">青训追踪</div>
+              <div class="subtab" data-pane="s4_squad">一线队</div>
+            </div>
+
+            <div class="subpane" id="s4_loan">
+              <div class="card royal-top">
+                <div class="card-kicker"><span>纯租借练级监控</span><span class="tag royal">可应急召回</span></div>
+                <p>主力伤停时可随时召回外租小将救火；若对方不给足出场时间将自动预警。</p>
+              </div>
+              <div class="row-item">
+                <div class="row-left"><strong>L. 贝里瓦尔 · 20岁 · 中场</strong><small>外租布莱顿 · 能力 74→78 · 出场率 85%</small></div>
+                <button type="button" class="mini-btn warn">应急召回</button>
+              </div>
+              <div class="row-item">
+                <div class="row-left"><strong>M. 摩尔 · 19岁 · 边锋</strong><small style="color:var(--rose);">外租莱斯特城 · 仅出场 2 次（坐板凳预警）</small></div>
+                <button type="button" class="mini-btn danger">立刻召回</button>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s4_refuse">
+              <div class="card rose-top">
+                <div class="card-kicker"><span>二次谈判博弈</span><span class="tag rose">球员拒绝下家</span></div>
+                <h3>高薪老将拒绝前往沙特联赛！</h3>
+                <p>对方俱乐部已同意 €18M 转会费，但球员（周薪 €180K）拒绝离队，要求留队躺平拿高薪。</p>
+                <div class="choice-list">
+                  <button type="button" class="choice-btn">补贴 30% 薪水差额（€2.8M）<small>大概率促成离队 · 甩掉剩余 2 年高薪包袱</small></button>
+                  <button type="button" class="choice-btn">支付 €4M 忠诚解约金劝退<small>体面分手 · 不伤更衣室</small></button>
+                  <button type="button" class="choice-btn">下放预备队 + 剥夺号码施压<small>零花费 · 更衣室士气 -10 · 恐上热搜</small></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s4_youth">
+              <div class="card emerald-top">
+                <div class="card-kicker"><span>已售青训追踪</span><span class="tag emerald">二转 &amp; 回购提醒</span></div>
+                <h3>旧将身价暴涨！触发优先回购窗口</h3>
+                <p>两年前 €12M 卖出的青训中卫在德甲大放异彩，现市价 €48M，拜仁已报价。你持有 <b>€24M 优先回购</b> 与 <b>25% 二转分成</b>。</p>
+                <div class="grid-2" style="margin-top:6px;">
+                  <button type="button" class="mini-btn pri">€24M 优先回购</button>
+                  <button type="button" class="mini-btn warn">坐收 €12M 二转</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s4_squad">
+              <div class="row-item">
+                <div class="row-left"><strong>C. 罗梅罗 · 28岁 · 中卫 85</strong><small>周薪 €165K · <span class="tag royal">欧冠降薪20%</span> <span class="tag emerald">出场续约</span></small></div>
+                <button type="button" class="mini-btn">续约</button>
+              </div>
+              <div class="row-item">
+                <div class="row-left"><strong>南美妖星（考察中）· 边锋</strong><small>球探盲盒区间：<b>73–84</b>（派球探可收窄）</small></div>
+                <button type="button" class="mini-btn pri">谈判</button>
+              </div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn royal">前往买人/租借谈判台</button></div>
+          <nav class="p-tabbar">
+            <button type="button" class="tab"><span>待办消息</span></button>
+            <button type="button" class="tab active"><span>阵容租借</span></button>
+            <button type="button" class="tab"><span>制服权斗</span></button>
+            <button type="button" class="tab"><span>战报财报</span></button>
+          </nav>
+        </div>
+        <div class="anno-panel"><b>④ 全生命周期阵容管理：</b>4 个子 Tab 完整覆盖外租应急召回、拒去沙特二次博弈、已售青训二转/回购提醒。</div>
+      </section>
+
+      <!-- 05: Transfer, Loan-to-Buy, Installments & Advanced Clauses -->
+      <section class="screen-col" id="s5">
+        <div class="screen-label"><div><span class="idx">05</span><strong>转会分期与进阶条款（2 子 Tab）</strong></div><small>杠杆 + 条款</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top"><div class="club-name">谈判：葡超主力后腰 (83)</div><span class="tag amber">底价区间模式</span></div>
+          </div>
+          <div class="p-body">
+            <div class="subtabs cols-2">
+              <div class="subtab active" data-pane="s5_club">俱乐部报价/分期</div>
+              <div class="subtab" data-pane="s5_clause">个人进阶条款</div>
+            </div>
+
+            <div class="subpane" id="s5_club">
+              <div class="filter-strip" id="dealTypeStrip">
+                <button type="button" class="f-pill active" data-deal="buy">永久买断</button>
+                <button type="button" class="f-pill" data-deal="obl">先租+强制买断</button>
+                <button type="button" class="f-pill" data-deal="opt">先租+非强制买断</button>
+              </div>
+              <div class="card royal-top">
+                <div class="range-box">
+                  <div class="range-head"><span>球探估算对方心理区间</span><span>€32M ~ €38M</span></div>
+                  <div class="range-track"><div class="range-band"></div><div class="range-marker" id="negoMarker"></div></div>
+                  <div style="display:flex;justify-content:space-between;font-size:8.3px;color:#4a6f72;margin-top:3px;"><span>€20M</span><span id="negoEffText">折算 €34.0M</span><span>€48M</span></div>
+                </div>
+                <div class="slider-row"><label><span>当季首付现金</span><strong id="vDown">€16M</strong></label><input type="range" min="4" max="40" value="16" id="sDown" /></div>
+                <div class="slider-row"><label><span>分期总额（占用下 2 季预算）</span><strong id="vInst">€18M</strong></label><input type="range" min="0" max="30" value="18" id="sInst" /></div>
+                <div class="kv-grid" style="margin-top:5px;">
+                  <div class="kv-box"><span>本季 FFP 仅扣</span><strong id="ffpNow" style="color:var(--emerald);">€22.0M</strong></div>
+                  <div class="kv-box"><span>下季锁定债务</span><strong id="ffpNext" style="color:var(--rose);">-€9.0M/季</strong></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s5_clause">
+              <div class="card emerald-top">
+                <div class="card-kicker"><span>个人合同与保护条款</span><span class="tag emerald">经纪人模糊反馈</span></div>
+                <div class="slider-row"><label><span>基础周薪 / 年限</span><strong id="vWage">€110K · 4年</strong></label><input type="range" min="50" max="220" value="110" id="sWage" /></div>
+                <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px;">
+                  <label class="check-row"><span>出场 ≥25 次自动续约 1 年</span><input type="checkbox" checked /></label>
+                  <label class="check-row"><span>无缘欧冠自动降薪 20%</span><input type="checkbox" checked /></label>
+                  <label class="check-row"><span>承诺「绝对核心」（违约暗埋伏笔）</span><input type="checkbox" /></label>
+                </div>
+                <p style="margin-top:6px;">经纪人回应：“加上无欧冠降薪可以谈，但需要提高一点签字费。”</p>
+              </div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">提交报价与合同条款</button></div>
+        </div>
+        <div class="anno-panel"><b>⑤ 分期杠杆 + 进阶条款：</b>拖动首付/分期滑块可实时看到本季 FFP 减压与下季债务占用；支持切换租借买断模式。</div>
+      </section>
+
+      <!-- 06: Deadline Day 6-Hour Live Bidding -->
+      <section class="screen-col" id="s6">
+        <div class="screen-label"><div><span class="idx">06</span><strong>截止日「6 小时实时竞价」</strong></div><small>T4 / T8 高压玩法</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header urgent">
+            <div class="p-header-top"><div class="club-name">夏窗截止日 · 实时竞价</div><span class="turn-pill" id="dlClock">剩余 05:40</span></div>
+            <p style="font-size:9.3px;color:rgba(255,255,255,0.85);margin:0;">每次加价或体检均消耗倒计时 · 压哨存在传真机超时风险</p>
+          </div>
+          <div class="p-body">
+            <div class="card rose-top">
+              <div class="card-kicker"><span>焦点争夺目标</span><span class="tag rose">3 家竞价中</span></div>
+              <h3>V. 奥斯梅恩 · 27岁 · 中锋 87</h3>
+              <p>当前最高出价：<b id="dlPrice" style="color:var(--rose);">€58M（巴黎刚加价 €3M！）</b></p>
+            </div>
+            <div class="card amber-top">
+              <div class="card-kicker"><span>实时动态流</span><span class="tag amber">滚动刷新</span></div>
+              <div id="dlFeed" style="display:flex;flex-direction:column;gap:4px;font-size:9.3px;color:var(--text);">
+                <div>• <b>18:20</b> 切尔西报价 €55M（含 €15M 分期）</div>
+                <div>• <b>18:45</b> 巴黎圣日耳曼加价至 €58M，要求 1 小时内回复</div>
+                <div>• <b>19:00</b> 经纪人来电：“再不加价我们直接飞巴黎体检了！”</div>
+              </div>
+            </div>
+            <div class="choice-list">
+              <button type="button" class="choice-btn" id="btnBidUp"><b>立刻加价 €4M 压哨抢人</b><small>消耗 1 小时 · 资金吃紧但大概率锁死目标</small></button>
+              <button type="button" class="choice-btn" id="btnBidLoan"><b>改报「先租后强制买断」方案</b><small>消耗 1.5 小时 · 赌对方急着出手</small></button>
+              <button type="button" class="choice-btn"><b>退出抬价，转攻 €22M 备选中锋</b><small>稳健止损 · 避免溢价变水货</small></button>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn urgent">锁定压哨交易并安排体检</button></div>
+        </div>
+        <div class="anno-panel"><b>⑥ 截止日 6 小时竞价：</b>可真实点击加价推进倒计时，感受 AI 豪门截胡与最后 1 小时体检窗口的紧迫感。</div>
+      </section>
+
+      <!-- 07: Match Formula Breakdown & Standings -->
+      <section class="screen-col" id="s7">
+        <div class="screen-label"><div><span class="idx">07</span><strong>精细化赛果结算 &amp; 积分榜</strong></div><small>主客场/双赛/伤停</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top"><div class="club-name">T6 赛程战报拆解</div><span class="tag royal">1胜 1平 1负</span></div>
+          </div>
+          <div class="p-body">
+            <div class="card navy-top">
+              <div class="card-kicker"><span>单场战力明细（客场 1–2 负阿斯顿维拉）</span><span class="tag rose">双赛崩盘</span></div>
+              <div class="kv-grid" style="margin-top:4px;">
+                <div class="kv-box"><span>基础阵容战力</span><strong>82.4</strong></div>
+                <div class="kv-box"><span>客场远征修正</span><strong style="color:var(--rose);">-3.0</strong></div>
+                <div class="kv-box"><span>一周双赛体能惩罚</span><strong style="color:var(--rose);">-6.5（板凳薄）</strong></div>
+                <div class="kv-box"><span>中锋伤停错位</span><strong style="color:var(--rose);">-4.2（缺替补）</strong></div>
+              </div>
+              <p style="margin-top:5px;">结论：欧冠周中主力未轮换 + 中锋伤缺导致下半场体能崩盘，建议召回外租前锋或补厚板凳。</p>
+            </div>
+            <div class="card" style="padding:0;overflow:hidden;">
+              <div class="table-row head"><span>#</span><span>球队</span><span>胜/平</span><span>积分</span></div>
+              <div class="table-row ucl"><span>1</span><span>曼城</span><span>11/2</span><span>35</span></div>
+              <div class="table-row ucl"><span>4</span><span>阿斯顿维拉</span><span>8/4</span><span>28</span></div>
+              <div class="table-row me"><span>6</span><span>托特纳姆热刺（我）</span><span>8/2</span><span>26</span></div>
+              <div class="table-row rel"><span>18</span><span>南安普顿（降级区）</span><span>2/4</span><span>10</span></div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">返回待办处理伤停危机</button></div>
+          <nav class="p-tabbar">
+            <button type="button" class="tab"><span>待办消息</span></button>
+            <button type="button" class="tab"><span>阵容租借</span></button>
+            <button type="button" class="tab"><span>制服权斗</span></button>
+            <button type="button" class="tab active"><span>战报财报</span></button>
+          </nav>
+        </div>
+        <div class="anno-panel"><b>⑦ 战力透明拆解：</b>明确量化主客场优势、一周双赛体能损耗与位置伤停错位，让阵容深度决策有据可依。</div>
+      </section>
+
+      <!-- 08: Power Struggle Archetypes & Staff Loyalty/Moles -->
+      <section class="screen-col" id="s8">
+        <div class="screen-label"><div><span class="idx">08</span><strong>主帅权斗 &amp; 制服组内鬼（2 子 Tab）</strong></div><small>忠诚度 + 备胎</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top"><div class="club-name">制服组与权力博弈</div><span class="tag rose">疑似泄密风险</span></div>
+          </div>
+          <div class="p-body">
+            <div class="subtabs cols-2">
+              <div class="subtab active" data-pane="s8_staff">制服组忠诚度</div>
+              <div class="subtab" data-pane="s8_coup">主帅夺权剧本</div>
+            </div>
+
+            <div class="subpane" id="s8_staff">
+              <div class="card rose-top">
+                <div class="card-kicker"><span>5 岗位状态（FM staff.json）</span><span class="tag rose">低忠诚 = 内鬼</span></div>
+                <p>低忠诚员工可能沦为主帅眼线，大幅提高「备胎密谈」与「转会底价」泄密概率。</p>
+              </div>
+              <div class="row-item">
+                <div class="row-left">
+                  <strong>首席球探 · ★★★ <span class="tag emerald">忠诚 84</span></strong>
+                  <div class="loyalty-bar"><div class="loyalty-fill" style="width:84%;background:var(--emerald);"></div></div>
+                </div>
+                <button type="button" class="mini-btn staff-swap" data-role="首席球探">更换</button>
+              </div>
+              <div class="row-item" style="border-color:#d8aaaa;background:#fdf6f6;">
+                <div class="row-left">
+                  <strong>媒体公关 · ★★☆ <span class="tag rose">忠诚 28（眼线预警）</span></strong>
+                  <div class="loyalty-bar"><div class="loyalty-fill" style="width:28%;background:var(--rose);"></div></div>
+                </div>
+                <button type="button" class="mini-btn danger staff-swap" data-role="媒体公关">撤换内鬼</button>
+              </div>
+              <div class="row-item">
+                <div class="row-left">
+                  <strong>医疗主管 · ★★☆ <span class="tag amber">忠诚 55</span></strong>
+                  <div class="loyalty-bar"><div class="loyalty-fill" style="width:55%;background:var(--amber);"></div></div>
+                </div>
+                <button type="button" class="mini-btn staff-swap" data-role="医疗主管">更换</button>
+              </div>
+              <div class="card royal-top">
+                <div class="card-kicker"><span id="candTitle">候选池（staff.json）· 媒体公关</span><span class="tag royal">可一键替换</span></div>
+                <div id="candBox" style="font-size:9.3px;color:var(--muted);">点击上方任意岗位「更换」查看对应 FM 职员候选。</div>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s8_coup">
+              <div class="card rose-top">
+                <div class="card-kicker"><span>当前剧本：流量名帅 · 舆论夺权线</span><span class="tag rose">话语权 64</span></div>
+                <p>主帅在赛后发布会暗讽“我想要的后腰没买来”，名记已开始带节奏攻击总监。</p>
+                <div class="choice-list">
+                  <button type="button" class="choice-btn">召开公关危机发布会反击<small>对冲舆论 · 需高星且高忠诚公关</small></button>
+                  <button type="button" class="choice-btn">暗中联系自由身名帅备胎<small>高危：若内鬼泄密 → 彻底撕破脸 + 老板信任 -12</small></button>
+                  <button type="button" class="choice-btn">支付违约金直接解雇<small>话语权归零 · 3 回合后恐触发「前任播客炮轰」</small></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">保存制服组调整</button></div>
+          <nav class="p-tabbar">
+            <button type="button" class="tab"><span>待办消息</span></button>
+            <button type="button" class="tab"><span>阵容租借</span></button>
+            <button type="button" class="tab active"><span>制服权斗</span></button>
+            <button type="button" class="tab"><span>战报财报</span></button>
+          </nav>
+        </div>
+        <div class="anno-panel"><b>⑧ 制服组内鬼 + 夺权剧本：</b>把员工忠诚度直接挂钩备胎泄密与媒体爆料，形成真实的办公室政治暗战。</div>
+      </section>
+
+      <!-- 09: Finance, Installment Debt & Settings -->
+      <section class="screen-col" id="s9">
+        <div class="screen-label"><div><span class="idx">09</span><strong>跨季分期财报 &amp; 设置（2 子 Tab）</strong></div><small>FFP 账本</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top"><div class="club-name">财务账本与系统设置</div><span class="tag emerald">FFP 安全</span></div>
+          </div>
+          <div class="p-body">
+            <div class="subtabs cols-2">
+              <div class="subtab active" data-pane="s9_fin">分期债务账本</div>
+              <div class="subtab" data-pane="s9_set">生涯设置</div>
+            </div>
+
+            <div class="subpane" id="s9_fin">
+              <div class="kv-grid">
+                <div class="kv-box"><span>本季总收入</span><strong style="color:var(--emerald);">+€248M</strong></div>
+                <div class="kv-box"><span>年度总周薪</span><strong>-€136M</strong></div>
+                <div class="kv-box"><span>本季现金首付</span><strong>-€42M</strong></div>
+                <div class="kv-box"><span>二转分成入账</span><strong style="color:var(--royal);">+€12M</strong></div>
+              </div>
+              <div class="card amber-top">
+                <div class="card-kicker"><span>跨赛季分期应付款明细</span><span class="tag amber">杠杆预警</span></div>
+                <div class="row-item" style="margin-top:4px;"><div class="row-left"><strong>第 2 赛季自动扣款</strong><small>2 笔分期 + 1 笔强制买断</small></div><strong style="font-size:10.5px;color:var(--rose);">-€34.0M</strong></div>
+                <div class="row-item" style="margin-top:4px;"><div class="row-left"><strong>第 3 赛季自动扣款</strong><small>2 笔分期尾款</small></div><strong style="font-size:10.5px;color:var(--amber);">-€14.0M</strong></div>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s9_set">
+              <div class="card navy-top">
+                <div class="switch-row"><span>球探情报迷雾（妖星盲盒）</span><button type="button" class="sw-toggle on" id="swFog"></button></div>
+                <div class="switch-row"><span>谈判显示精确底价（新手）</span><button type="button" class="sw-toggle" id="swPrice"></button></div>
+                <div class="switch-row" style="border-bottom:none;"><span>事件烈度</span><button type="button" class="mini-btn" id="intBtn">真实足坛</button></div>
+              </div>
+              <div class="card emerald-top">
+                <div class="card-kicker"><span>纯离线数据校验</span><span class="tag emerald">FM27 JSON</span></div>
+                <p>所有事件、球迷热评、转会与赛果 100% 本地运算，无需网络或 AI Key。</p>
+              </div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn">保存设置</button></div>
+        </div>
+        <div class="anno-panel"><b>⑨ 跨季分期账本：</b>清楚列出未来 2 季已锁定的分期尾款与强制买断支出，防止盲目加杠杆暴雷。</div>
+      </section>
+
+      <!-- 10: T12 Offers, Career Resume Wall & Badges -->
+      <section class="screen-col" id="s10">
+        <div class="screen-label"><div><span class="idx">10</span><strong>跨队跳槽、履历墙与成就（3 子 Tab）</strong></div><small>长线生涯</small></div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header">
+            <div class="p-header-top"><div class="club-name">总监生涯档案</div><span class="power-badge">声望 84 · 欧洲名宿</span></div>
+          </div>
+          <div class="p-body">
+            <div class="subtabs">
+              <div class="subtab active" data-pane="s10_offer">3选1跳槽</div>
+              <div class="subtab" data-pane="s10_wall">履历墙</div>
+              <div class="subtab" data-pane="s10_ach">传奇徽章</div>
+            </div>
+
+            <div class="subpane" id="s10_offer">
+              <div class="card emerald-top"><div class="card-kicker"><span>T12 跨俱乐部升迁邀约</span><span class="tag emerald">声望达标解锁</span></div><p>你带热刺重返欧冠并净赚 €45M，收到 3 份跨联赛跳槽邀约：</p></div>
+              <div class="card royal-top">
+                <div class="card-kicker"><span>① 顶级豪门 · 皇家马德里</span><span class="tag amber">传统会员制</span></div>
+                <p>预算 €180M · 目标：必须夺冠 · 巨星云集、媒体极严苛</p>
+                <button type="button" class="mini-btn pri" style="margin-top:5px;width:100%;">接受豪门邀约</button>
+              </div>
+              <div class="card violet-top">
+                <div class="card-kicker"><span>② 潜力黑马 · 勒沃库森</span><span class="tag emerald">造星沃土</span></div>
+                <p>预算 €70M · 目标：前四+青训盈利 · 老板耐心高</p>
+                <button type="button" class="mini-btn" style="margin-top:5px;width:100%;">加盟黑马重建</button>
+              </div>
+              <div class="card amber-top">
+                <div class="card-kicker"><span>③ 石油重建 · 纽卡斯尔联</span><span class="tag rose">石油土豪</span></div>
+                <p>预算 €140M · FFP 紧绷 · 老板没耐心但容忍高分期</p>
+                <button type="button" class="mini-btn warn" style="margin-top:5px;width:100%;">接手石油计划</button>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s10_wall">
+              <div class="card navy-top">
+                <div class="card-kicker"><span>第 1 赛季 · 托特纳姆热刺</span><span class="tag emerald">评级 A</span></div>
+                <p>联赛第 3（欧冠达标）· 转会净盈利 <b>+€45M</b> · 最佳引援：葡超后腰（+€28M）· 留任/跳槽可选</p>
+              </div>
+              <div class="card royal-top">
+                <div class="card-kicker"><span>第 2 赛季 · 皇家马德里</span><span class="tag amber">西甲冠军</span></div>
+                <p>联赛第 1 + 欧冠四强 · 零回扣夺冠 · 揪出 1 名更衣室内鬼</p>
+              </div>
+            </div>
+
+            <div class="subpane hidden" id="s10_ach">
+              <div class="badge-grid">
+                <div class="ach-card unlocked"><strong>清流掌舵人</strong><span>零回扣零违规夺冠（已解锁）</span></div>
+                <div class="ach-card unlocked"><strong>黑店净赚 1 亿</strong><span>单队净盈利破 €100M（已解锁）</span></div>
+                <div class="ach-card"><strong>截止日之王</strong><span>最后 1 小时压哨截胡 85+ 球星</span></div>
+                <div class="ach-card"><strong>宫斗大师</strong><span>平息 2 次夺权并清理内鬼</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="p-cta"><button type="button" class="cta-btn royal">开启新赛季 / 跨队履新</button></div>
+        </div>
+        <div class="anno-panel"><b>⑩ 跨队升迁 + 履历成就：</b>打通多赛季循环，跳槽后无缝继承声望、履历墙与传奇成就徽章。</div>
+      </section>
+
+    </div>
+    <p class="hint-footer">提示：按住空白处可左右拖拽画布，或用两侧 ‹ › 箭头 / 顶部 01–10 按钮跳转；所有子 Tab、滑块、倒计时竞价与热评均可点击交互。</p>
+    <button type="button" class="nav-arrow prev" id="scrollPrev" aria-label="向左滚动">‹</button>
+    <button type="button" class="nav-arrow next" id="scrollNext" aria-label="向右滚动">›</button>
+  </main>
+
+  <div class="proto-toast" id="protoToast"></div>
+
+<script>
+(function () {
+  function init() {
+    const boardGrid = document.getElementById("boardGrid");
+    const modeBoard = document.getElementById("modeBoard");
+    const modeSingle = document.getElementById("modeSingle");
+    const toggleAnno = document.getElementById("toggleAnno");
+    const cols = Array.from(document.querySelectorAll(".screen-col"));
+    const jumpBtns = Array.from(document.querySelectorAll("[data-jump]"));
+    const protoToast = document.getElementById("protoToast");
+
+    let singleMode = false;
+    let activeScreen = "s3";
+    let showAnno = true;
+    let toastTimer = null;
+    let pulseTimer = null;
+    let ap = 2;
+
+    function showToast(msg) {
+      if (!protoToast) return;
+      protoToast.textContent = msg;
+      protoToast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => protoToast.classList.remove("show"), 2400);
+    }
+
+    function pulseScreen(id) {
+      cols.forEach(c => c.classList.remove("focus-pulse"));
+      const t = document.getElementById(id);
+      if (!t) return;
+      t.classList.add("focus-pulse");
+      clearTimeout(pulseTimer);
+      pulseTimer = setTimeout(() => t.classList.remove("focus-pulse"), 1000);
+    }
+
+    function scrollBoardTo(id) {
+      const t = document.getElementById(id);
+      if (!t || !boardGrid) return;
+      const left = t.offsetLeft - Math.max(12, (boardGrid.clientWidth - t.offsetWidth) / 2);
+      boardGrid.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+      pulseScreen(id);
+    }
+
+    function renderMode() {
+      if (!boardGrid) return;
+      boardGrid.classList.toggle("single-mode", singleMode);
+      document.body.classList.toggle("is-single", singleMode);
+      if (modeBoard) modeBoard.classList.toggle("active", !singleMode);
+      if (modeSingle) modeSingle.classList.toggle("active", singleMode);
+      cols.forEach(c => c.classList.toggle("hidden", singleMode && c.id !== activeScreen));
+      jumpBtns.forEach(b => b.classList.toggle("active", b.dataset.jump === activeScreen));
+    }
+
+    function goToScreen(id, msg) {
+      activeScreen = id;
+      if (singleMode) renderMode();
+      else {
+        jumpBtns.forEach(b => b.classList.toggle("active", b.dataset.jump === activeScreen));
+        scrollBoardTo(id);
+      }
+      const body = document.querySelector("#" + id + " .p-body");
+      if (body) body.scrollTop = 0;
+      if (msg) showToast(msg);
+    }
+
+    if (modeBoard) modeBoard.addEventListener("click", () => { singleMode = false; renderMode(); showToast("已切换为全局 10 屏原型板"); });
+    if (modeSingle) modeSingle.addEventListener("click", () => { singleMode = true; renderMode(); showToast("已切换为单屏聚焦模式"); });
+    jumpBtns.forEach(b => b.addEventListener("click", () => goToScreen(b.dataset.jump, "定位至第 " + b.textContent.trim() + " 屏")));
+    document.getElementById("scrollPrev").addEventListener("click", () => boardGrid.scrollBy({ left: -352, behavior: "smooth" }));
+    document.getElementById("scrollNext").addEventListener("click", () => boardGrid.scrollBy({ left: 352, behavior: "smooth" }));
+    toggleAnno.addEventListener("click", () => {
+      showAnno = !showAnno;
+      document.body.classList.toggle("hide-anno", !showAnno);
+      toggleAnno.classList.toggle("active", showAnno);
+      toggleAnno.textContent = showAnno ? "标注：开" : "标注：关";
+    });
+
+    // Drag-to-scroll on boardGrid
+    let isDown = false, moved = false, startX = 0, startScroll = 0;
+    const interactiveSel = "button, input, select, textarea, a, label, .subtab, .f-pill, .choice-btn, .ap-btn, .club-card, .tour-card, .sw-toggle";
+    boardGrid.addEventListener("mousedown", (e) => {
+      if (singleMode || e.button !== 0 || e.target.closest(interactiveSel)) return;
+      isDown = true; moved = false; startX = e.pageX; startScroll = boardGrid.scrollLeft;
+      boardGrid.classList.add("dragging");
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!isDown) return;
+      const dx = e.pageX - startX;
+      if (Math.abs(dx) > 4) moved = true;
+      boardGrid.scrollLeft = startScroll - dx;
+    });
+    window.addEventListener("mouseup", () => { isDown = false; boardGrid.classList.remove("dragging"); });
+    boardGrid.addEventListener("wheel", (e) => {
+      if (singleMode || e.target.closest(".p-body")) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        const max = boardGrid.scrollWidth - boardGrid.clientWidth;
+        if (max > 0) { e.preventDefault(); boardGrid.scrollLeft += e.deltaY; }
+      }
+    }, { passive: false });
+    boardGrid.querySelectorAll('input[type="range"]').forEach(r => {
+      r.addEventListener("mousedown", e => e.stopPropagation());
+      r.addEventListener("touchstart", e => e.stopPropagation(), { passive: true });
+    });
+
+    // Dynamic fan comments mood cycler
+    const fanMoods = [
+      { label: "切换：连败/水货", items: [
+        "<b>@北看台老炮：</b>€65M 买来的前锋 5 场 0 球，总监你查查首席球探是不是收对面回扣了？",
+        "<b>@白鹿巷熬夜党：</b>连输两场还不召开危机发布会？再这么踢下去下周主场要挂横幅了！"
+      ]},
+      { label: "切换：5连胜吹爆", items: [
+        "<b>@数据流球迷：</b>这笔先租后买简直神来之笔！总监把欧冠降薪条款都签进去了，直接封神！",
+        "<b>@青训死忠：</b>把外租小将召回来立竿见影，给总监在球场外立铜像！"
+      ]},
+      { label: "切换：前任炮轰", items: [
+        "<b>@吃瓜看戏群众：</b>前任主帅上播客狂喷总监外行，这瓜保熟！坐等明天公关发布会怎么圆。"
+      ]}
+    ];
+    let moodIdx = 0;
+
+    // Deadline day interactive state
+    let dlMins = 340;
+    let dlPrice = 58;
+    function fmtClock(m) {
+      const h = Math.floor(Math.max(0, m) / 60);
+      const mm = Math.max(0, m) % 60;
+      return `剩余 ${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    }
+
+    // Staff swap pool
+    const staffPool = {
+      "首席球探": "候选：南美钻石眼专家（★★★ · 忠诚 88 · 签字费 €1.5M） / 欧洲数据球探（★★☆ · 忠诚 80）",
+      "媒体公关": "候选：顶级舆情总监（★★★ · 忠诚 90 · 泄密率 -60%） / 俱乐部新闻官（★★☆ · 忠诚 82）",
+      "医疗主管": "候选：前德甲名医（★★★ · 忠诚 85 · 伤病率 -35%） / 自由身理疗师（★★☆ · 免违约金）"
+    };
+
+    const tabTarget = { "待办消息": "s3", "阵容租借": "s4", "制服权斗": "s8", "战报财报": "s7" };
+    const intensities = ["平稳经营", "真实足坛", "抓马宫斗"];
+    let intIdx = 1;
+
+    // Single delegated click handler
+    document.addEventListener("click", (e) => {
+      if (moved) { moved = false; return; }
+
+      const subtab = e.target.closest(".subtab");
+      if (subtab) {
+        const group = subtab.closest(".subtabs");
+        const body = subtab.closest(".p-body");
+        if (group && body) {
+          group.querySelectorAll(".subtab").forEach(t => t.classList.remove("active"));
+          subtab.classList.add("active");
+          const pid = subtab.dataset.pane;
+          body.querySelectorAll(".subpane").forEach(p => p.classList.toggle("hidden", p.id !== pid));
+          body.scrollTop = 0;
+          showToast("切换至子页面：「" + subtab.textContent.trim() + "」");
+        }
+        return;
+      }
+
+      const tab = e.target.closest(".p-tabbar .tab");
+      if (tab) {
+        const txt = (tab.textContent || "").trim();
+        const key = Object.keys(tabTarget).find(k => txt.includes(k));
+        if (key) goToScreen(tabTarget[key], "跳转至「" + key + "」");
+        return;
+      }
+
+      const lp = e.target.closest("#leagueFilter .f-pill");
+      if (lp) {
+        document.querySelectorAll("#leagueFilter .f-pill").forEach(p => p.classList.remove("active"));
+        lp.classList.add("active");
+        const lg = lp.dataset.league;
+        document.querySelectorAll("#s1 .club-card").forEach(c => c.classList.toggle("hidden", lg !== "all" && c.dataset.league !== lg));
+        showToast("筛选联赛：" + lp.textContent.trim());
+        return;
+      }
+
+      const dp = e.target.closest("#dealTypeStrip .f-pill");
+      if (dp) {
+        document.querySelectorAll("#dealTypeStrip .f-pill").forEach(p => p.classList.remove("active"));
+        dp.classList.add("active");
+        showToast("报价模式已切换为：「" + dp.textContent.trim() + "」");
+        return;
+      }
+
+      const cc = e.target.closest(".club-card");
+      if (cc) {
+        document.querySelectorAll(".club-card").forEach(c => c.classList.remove("active"));
+        cc.classList.add("active");
+        return;
+      }
+
+      const tc = e.target.closest(".tour-card");
+      if (tc) {
+        document.querySelectorAll(".tour-card").forEach(c => c.classList.remove("active"));
+        tc.classList.add("active");
+        showToast("已选择巡回方案：" + tc.dataset.tour);
+        return;
+      }
+
+      const apBtn = e.target.closest(".ap-btn");
+      if (apBtn) {
+        if (ap <= 0) { showToast("本回合 2 点 AP 已耗尽，推进回合后恢复"); return; }
+        ap -= 1;
+        document.getElementById("apText").textContent = String(ap);
+        document.getElementById("apDot2").classList.toggle("used", ap < 2);
+        document.getElementById("apDot1").classList.toggle("used", ap < 1);
+        const name = apBtn.querySelector("strong").textContent;
+        if (name.includes("备胎")) showToast("已暗中联系名帅备胎（当前公关忠诚仅 28，泄密风险高！）");
+        else showToast("执行行动：" + name + "（剩余 AP：" + ap + "/2）");
+        return;
+      }
+
+      if (e.target.closest("#fanMoodBtn")) {
+        moodIdx = (moodIdx + 1) % fanMoods.length;
+        const m = fanMoods[moodIdx];
+        document.getElementById("fanMoodBtn").textContent = m.label;
+        document.getElementById("fanList").innerHTML = m.items.map(i => `<div class="fan-item">${i}</div>`).join("");
+        showToast("已刷新球迷热评语料库");
+        return;
+      }
+
+      if (e.target.closest("#btnBidUp")) {
+        dlMins = Math.max(15, dlMins - 60);
+        dlPrice += 4;
+        document.getElementById("dlClock").textContent = fmtClock(dlMins);
+        document.getElementById("dlPrice").textContent = `€${dlPrice}M（你当前领先！）`;
+        const row = document.createElement("div");
+        row.innerHTML = `• <b>压哨加价</b> 你报价 €${dlPrice}M，巴黎正在紧急评估是否跟进…`;
+        document.getElementById("dlFeed").prepend(row);
+        showToast(`已加价至 €${dlPrice}M（${fmtClock(dlMins)}）`);
+        return;
+      }
+
+      if (e.target.closest("#btnBidLoan")) {
+        dlMins = Math.max(10, dlMins - 90);
+        document.getElementById("dlClock").textContent = fmtClock(dlMins);
+        showToast("已提交「先租后强制买断」压哨方案，等待对方主席拍板");
+        return;
+      }
+
+      const swap = e.target.closest(".staff-swap");
+      if (swap) {
+        const r = swap.dataset.role;
+        document.getElementById("candTitle").textContent = "候选池（staff.json）· " + r;
+        document.getElementById("candBox").textContent = staffPool[r] || "";
+        showToast("已切换至「" + r + "」候选池");
+        return;
+      }
+
+      if (e.target.closest("#swFog")) {
+        const on = e.target.closest("#swFog").classList.toggle("on");
+        showToast(on ? "已开启球探情报迷雾（妖星盲盒）" : "已关闭迷雾，直接显示 FM 原始能力");
+        return;
+      }
+      if (e.target.closest("#swPrice")) {
+        const on = e.target.closest("#swPrice").classList.toggle("on");
+        showToast(on ? "已开启精确底价显示（新手模式）" : "已切换为默认大致底价区间");
+        return;
+      }
+      if (e.target.closest("#intBtn")) {
+        intIdx = (intIdx + 1) % intensities.length;
+        e.target.closest("#intBtn").textContent = intensities[intIdx];
+        showToast("事件烈度：" + intensities[intIdx]);
+        return;
+      }
+
+      const phoneBtn = e.target.closest(".phone button");
+      if (phoneBtn) {
+        const txt = (phoneBtn.textContent || "").trim().replace(/\s+/g, " ");
+        showToast("原型反馈：" + txt.slice(0, 26) + (txt.length > 26 ? "…" : ""));
+      }
+    });
+
+    // Installment & wage sliders
+    const sDown = document.getElementById("sDown");
+    const sInst = document.getElementById("sInst");
+    const sWage = document.getElementById("sWage");
+    function updateOffer() {
+      const d = Number(sDown.value), inst = Number(sInst.value);
+      const eff = d + inst * 0.92;
+      document.getElementById("vDown").textContent = `€${d}M`;
+      document.getElementById("vInst").textContent = `€${inst}M`;
+      document.getElementById("ffpNow").textContent = `€${(d + inst / 3).toFixed(1)}M`;
+      document.getElementById("ffpNext").textContent = `-€${(inst / 2).toFixed(1)}M/季`;
+      document.getElementById("negoEffText").textContent = `折算 €${eff.toFixed(1)}M`;
+      const pct = Math.max(4, Math.min(96, ((eff - 20) / (48 - 20)) * 100));
+      document.getElementById("negoMarker").style.left = pct + "%";
+    }
+    sDown.addEventListener("input", updateOffer);
+    sInst.addEventListener("input", updateOffer);
+    sWage.addEventListener("input", () => {
+      document.getElementById("vWage").textContent = `€${sWage.value}K · 4年`;
+    });
+    updateOffer();
+    renderMode();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+</script>
+</body>
+</html>
