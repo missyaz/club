@@ -4,20 +4,22 @@
  * - 总监主动行动（AP: 2/2）+ 球探定向挖宝 + 主动约谈 + 媒体操作 + 董事会汇报
  * - 全部 12 项实测 UI/交互/逻辑修复落地
  * ============================================================ */
-const SAVE_KEY = "fd_sim_save_v5";
-const LEGACY_SAVE_KEYS = ["fd_sim_save_v4", "fd_sim_save_v3", "fd_sim_save_v2"];
+const SAVE_KEY = "fd_sim_save_v6";
+// v5 保存为只读回退快照。
 const PREF_KEY = "fd_sim_pref_v2";
 
 const GameStorage = {
   load() {
     try {
-      // 真实球员/职员数据与旧版虚构名单不兼容，清掉旧数据版本后重新开局。
-      for (const key of LEGACY_SAVE_KEYS) localStorage.removeItem(key);
-      const raw = localStorage.getItem(SAVE_KEY);
+      // 旧键只读保留，首次迁移后不再重复导入。
+      const raw =
+        localStorage.getItem(SAVE_KEY) ??
+        (!localStorage.getItem(SAVE_KEY + "_migrated") &&
+          localStorage.getItem("fd_sim_save_v5"));
       if (!raw) return null;
       const obj = JSON.parse(raw);
       return obj && obj.clubId && Array.isArray(obj.squad)
-        ? Engine.ensureStateV11(obj)
+        ? loadCareer(obj)
         : null;
     } catch (e) {
       return null;
@@ -26,12 +28,16 @@ const GameStorage = {
   save(state) {
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(state));
-    } catch (e) {}
+      localStorage.setItem(SAVE_KEY + "_migrated", "1");
+      scheduleJournal(state);
+    } catch (e) {
+      showToast("游戏未保存：" + e.message, "bad");
+    }
   },
   clear() {
     try {
       localStorage.removeItem(SAVE_KEY);
-      for (const key of LEGACY_SAVE_KEYS) localStorage.removeItem(key);
+      localStorage.setItem(SAVE_KEY + "_migrated", "1");
     } catch (e) {}
   },
   loadPref() {
@@ -365,7 +371,7 @@ function renderLobby() {
       ${savedCard}
       <div class="section-heading">
         <span>选择接手俱乐部（6 支现实蓝本）</span>
-        <span class="mono">31 个本地随机事件</span>
+        <span class="mono">${Engine.EVENTS_DATA.length} 个本地随机事件</span>
       </div>
       ${clubCards}
     </div>`;
@@ -753,7 +759,7 @@ function renderInboxTab(s) {
   const eventCards = s.inboxEvents
     .map((ev) => {
       const evDef =
-        ev.eventId === "__custom__"
+        ev.eventId === "__custom__" || ev.eventId === "academy_trial"
           ? null
           : EVENTS_DATA.find((x) => x.id === ev.eventId);
       const isFocused = App.focusEventUid === ev.uid;
@@ -761,6 +767,8 @@ function renderInboxTab(s) {
         .map((o, idx) => {
           const defOpt = evDef ? evDef.options[idx] : null;
           let can = true;
+          if (ev.eventId === "academy_trial" && idx === 0)
+            can = usableCash(s) >= 2;
           if (defOpt && defOpt.can) {
             try {
               can = !!defOpt.can(s, ev.args || {});
@@ -896,6 +904,7 @@ function renderInboxTab(s) {
     ${eventCards}
     ${calmCard}
     ${matchCard}
+    ${careerPanel(s)}
     ${aiStrip}
     <div class="section-heading"><span>俱乐部动态与赛后新闻</span><span class="mono">${s.news.length} 条</span></div>
     ${newsHtml || '<div class="card" style="color:var(--ink-muted);text-align:center;">暂无新动态</div>'}`;
@@ -905,7 +914,12 @@ function renderInlineSponsorCard(s, title) {
   const c = CLUB_BY_ID[s.clubId];
   const cfoMult = 1 + 0.06 * (s.staff.cfo.level - 1);
   const opts = SPONSOR_TIERS.map((t) => {
-    const total = round1(c.finance.sponsor_deal_m * t.mult * cfoMult);
+    const total = round1(
+      c.finance.sponsor_deal_m *
+        t.mult *
+        cfoMult *
+        (s.world.theme === "财政寒冬" ? 0.85 : 1),
+    );
     const up = round1(total * 0.55),
       tail = round1(total - up);
     const toneCls =
@@ -1087,7 +1101,7 @@ function renderTransferTab(s) {
           </div>
           <div class="traits-row">
             ${t.scoutRegion ? `<span class="pill pill-ice">${esc(t.scoutRegion)}挖宝</span>` : ""}
-            ${t.is_newgen ? '<span class="pill pill-ice">随机新生代</span>' : ""}
+            ${esc(scoutReport(t))} ${t.is_newgen ? '<span class="pill pill-ice">随机新生代</span>' : ""}
             <span class="pill ${fits ? "pill-ok" : ""}">${fits ? "契合主帅" : esc(t.tactic_tags.join("/"))}</span>
             <span class="pill">${esc(t.desired_role)}</span>
             ${isPinned ? `<span class="pill pill-warn">主帅钦点目标</span>` : ""}
@@ -1179,7 +1193,7 @@ function renderStaffTab(s) {
   }
 
   let youthCard = "";
-  if (s.youthProspect) {
+  if (s.world.legacy && s.youthProspect) {
     const y = s.youthProspect;
     const sellEst = Engine.prospectSaleValue(y);
     const potentialText = Engine.prospectPotentialText(y);
@@ -1279,7 +1293,7 @@ function renderStaffTab(s) {
 
   return `
     ${coachCard}
-    ${youthCard}
+    ${s.world.legacy ? youthCard : ""}${academyPanel(s)}
     <div class="card">
       <div class="card-head">
         <span class="card-title">${icon("staff")} 俱乐部 5 大制服组</span>
@@ -1771,13 +1785,14 @@ function renderSettingsModal() {
               <span class="card-title">${icon("sparkle")} 大模型 AI 增强（完全可选）</span>
               <button class="switch-pill ${cfg.enabled ? "on" : ""}" data-act="ai-cfg-toggle">${cfg.enabled ? "已开启" : "离线模式"}</button>
             </div>
-            <p class="card-desc">不配置任何 Key 即可纯离线完整体验全部 31 个事件与 AP 玩法。填入兼容 OpenAI/DeepSeek 接口后，可解锁实时大模型对话与额外事件生成。</p>
+            <p class="card-desc">不配置任何 Key 即可纯离线完整体验全部 ${Engine.EVENTS_DATA.length} 个事件与 AP 玩法。填入兼容 OpenAI/DeepSeek 接口后，可解锁实时大模型对话与额外事件生成。</p>
             <div style="display:flex;gap:6px;margin-bottom:8px;">
               <button class="btn btn-ghost btn-xs" data-act="ai-preset" data-preset="deepseek">DeepSeek</button>
               <button class="btn btn-ghost btn-xs" data-act="ai-preset" data-preset="openai">OpenAI</button>
               <button class="btn btn-ghost btn-xs" data-act="ai-preset" data-preset="ollama">本地 Ollama</button>
             </div>
             <div style="display:flex;flex-direction:column;gap:7px;">
+              <select class="text-input" id="cfg-mode"><option value="offline" ${!cfg.enabled ? "selected" : ""}>纯离线</option><option value="mixed" ${cfg.enabled && cfg.mode !== "deep" ? "selected" : ""}>混合 · 25% 普通事件</option><option value="deep" ${cfg.enabled && cfg.mode === "deep" ? "selected" : ""}>深度 · 主线和新闻</option></select>
               <input class="text-input mono" id="cfg-url" value="${esc(cfg.baseUrl)}" placeholder="Base URL" />
               <input class="text-input mono" id="cfg-model" value="${esc(cfg.model)}" placeholder="Model" />
               <input class="text-input mono" id="cfg-key" type="password" value="${esc(cfg.apiKey)}" placeholder="API Key (sk-...)" />
@@ -1789,6 +1804,7 @@ function renderSettingsModal() {
             App.screen === "game"
               ? `
             <div class="card">
+              ${memoryPanel(App.state)}
               <div class="card-head"><span class="card-title">${icon("briefcase")} 存档管理</span></div>
               <div style="display:flex;gap:7px;">
                 <button class="btn btn-ghost btn-sm" style="flex:1;" data-act="back-lobby">返回选队大厅</button>
@@ -1957,6 +1973,8 @@ async function handleAIChat(text) {
   App.state.chatLog.push({ side: "user", text: msg });
   render();
   const before = Engine.metrics(App.state);
+  const chatState = App.state,
+    version = storyToken(chatState);
   const res = await FD_AI_API.chatWithPersona(
     App.state,
     App.aiPersona,
@@ -1964,6 +1982,10 @@ async function handleAIChat(text) {
     App.aiConfig,
   );
   App.aiBusy = false;
+  if (!stillCurrent(chatState, version)) {
+    render();
+    return;
+  }
   App.state.chatLog.push({
     side: "ai",
     speaker: res.speaker,
@@ -1985,7 +2007,13 @@ async function handleGenerateAIEvent() {
   if (!App.state || App.aiBusy) return;
   App.aiBusy = true;
   render();
-  const res = await FD_AI_API.generateDynamicEvent(App.state, App.aiConfig);
+  const current = App.state;
+  const res = await FD_AI_API.generateDynamicEvent(current, App.aiConfig);
+  if (App.state !== current) {
+    App.aiBusy = false;
+    render();
+    return;
+  }
   App.aiBusy = false;
   GameStorage.save(App.state);
   render();
@@ -2003,6 +2031,10 @@ function bindEvents() {
     const act = el.dataset.act;
     const s = App.state;
 
+    if (s && act.startsWith("career-")) {
+      void careerClick(s, act.slice(7), Number(el.dataset.index));
+      return;
+    }
     if (act === "start-club") {
       App.state = Engine.newGame(el.dataset.id);
       App.screen = "game";
@@ -2022,6 +2054,7 @@ function bindEvents() {
       const saved = GameStorage.load();
       if (saved) {
         App.state = saved;
+        void reconnectJournal(saved);
         App.screen = "game";
         App.tab = "inbox";
         App.modal = null;
@@ -2164,7 +2197,11 @@ function bindEvents() {
         baseUrl: url,
         model,
         apiKey: key,
-        enabled: !!key,
+        mode: (document.getElementById("cfg-mode") as HTMLSelectElement).value,
+        enabled:
+          !!key &&
+          (document.getElementById("cfg-mode") as HTMLSelectElement).value !==
+            "offline",
       });
       render();
       showToast(
@@ -2239,13 +2276,15 @@ function bindEvents() {
     if (act === "advance") {
       App.tab = "inbox";
       App.resetScroll = true;
-      runAction(() => Engine.advanceRound(s));
+      if (runAction(() => Engine.advanceRound(s)).ok)
+        void narrateRound(s, App.aiConfig);
       return;
     }
     if (act === "next-season") {
       App.tab = "inbox";
       App.resetScroll = true;
-      runAction(() => Engine.nextSeason(s));
+      if (runAction(() => Engine.nextSeason(s)).ok)
+        void narrateRound(s, App.aiConfig);
       return;
     }
     if (act === "accept-elite") {

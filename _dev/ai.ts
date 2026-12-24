@@ -2,13 +2,14 @@
  * 足球总监模拟器 · 3. AI LAYER
  * 1) 离线内置 AI 总监智囊（实时扫描阵容/战术/FFP/夺权风险）
  * 2) 离线内置角色面谈引擎（主帅 / 球探 / 财务 / 顶级经纪人）
- * 3) 离线动态黑天鹅事件池（8 套上下文参数化事件）
+ * 3) 固定目录驱动的动态事件
  * 4) 可选 BYOK 大模型模式（兼容 DeepSeek / OpenAI / 本地 Ollama，仅存浏览器本地）
  * ============================================================ */
 const AI_STORAGE_KEY = "fd_sim_ai_cfg_v1";
 
 const DEFAULT_AI_CFG = {
   enabled: false,
+  mode: "mixed",
   baseUrl: "https://api.deepseek.com/v1",
   model: "deepseek-chat",
   apiKey: "",
@@ -18,7 +19,13 @@ function loadAIConfig() {
   try {
     const raw = localStorage.getItem(AI_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_AI_CFG };
-    return { ...DEFAULT_AI_CFG, ...JSON.parse(raw) };
+    const saved = JSON.parse(raw);
+    // 旧接入配置未授权自动叙事，升级后仍须主动开启。
+    return {
+      ...DEFAULT_AI_CFG,
+      ...saved,
+      enabled: !!saved.mode && !!saved.enabled,
+    };
   } catch (e) {
     return { ...DEFAULT_AI_CFG };
   }
@@ -27,6 +34,7 @@ function loadAIConfig() {
 function saveAIConfig(cfg) {
   const clean = {
     enabled: !!cfg.enabled,
+    mode: cfg.mode === "deep" ? "deep" : "mixed",
     baseUrl: String(cfg.baseUrl || DEFAULT_AI_CFG.baseUrl)
       .trim()
       .replace(/\/+$/, ""),
@@ -215,7 +223,7 @@ const AI_PERSONAS = [
   },
 ];
 
-function stateSnapshotForLLM(s) {
+function stateSnapshotForLLM(s, pid = "") {
   const top3 = s.squad
     .slice()
     .sort((a, b) => b.ability - a.ability)
@@ -234,6 +242,7 @@ function stateSnapshotForLLM(s) {
       ? `主帅:${s.coach.name}(战术:${s.coach.tactic},能力:${s.coach.ability},关系:${Math.round(s.coach.relation)},话语权:${Math.round(s.coach.power)}/100[${stageMeta(s).name}])`
       : "主帅:空缺",
     `核心球员:${top3}`,
+    historyFor(s, pid),
     s.lastWindow
       ? `近期战绩:${s.lastWindow.w}胜${s.lastWindow.d}平${s.lastWindow.l}负`
       : "尚未开赛",
@@ -458,205 +467,244 @@ async function chatWithPersona(s, personaId, userText, cfg) {
   return { ...offlinePersonaReply(s, personaId, userText), viaLLM: false };
 }
 
-/* ---------- 4. 离线 + LLM 动态黑天鹅事件生成器 ---------- */
-function buildOfflineDynamicEvent(s) {
-  const star = pickBestStar(s);
-  const coachName = s.coach ? s.coach.name : "教练组";
-  const templates = [
-    {
-      tag: "AI 黑天鹅",
-      title: "沙特财团深夜密电挖角",
-      text: `沙特联赛高层越过俱乐部官方邮箱，直接发加密信息给你：愿意额外付 €12M 商业友情费，换取你放宽对 ${star ? star.name : "头牌"} 明年夏天的转会放行承诺。`,
-      options: [
-        {
-          label: "私下签优先议价备忘录，先拿 €10M",
-          hint: "现金 +10M、FFP +6M；更衣室担心人心浮动（更衣室 −5、关系 −4）",
-          outcome: "€10M 商业合作费悄然入账，但更衣室隐约听到了风声。",
-          tone: "warn",
-          effects: { cash: 10, ffp: 6, locker: -5, relation: -4 },
-        },
-        {
-          label: "严词拒绝并高调表忠心",
-          hint: "老板信任 +4、更衣室 +5、主帅关系 +3",
-          outcome: "你对外宣称非卖品绝不低头，球迷与更衣室士气大振！",
-          tone: "good",
-          effects: { trust: 4, locker: 5, relation: 3 },
-        },
-        {
-          label: "借沙特风声反手敲打经纪人压薪",
-          hint: "老板信任 +3、话语权 −4；更衣室 −2",
-          outcome: "你借力打力稳住了薪资谈判筹码，老板赞赏你的老辣手腕。",
-          tone: "good",
-          effects: { trust: 3, power: -4, locker: -2 },
-        },
-      ],
-    },
-    {
-      tag: "AI 舆情战",
-      title: "死敌名宿电视节目嘴炮挑衅",
-      text: `${s.league} 头号解说嘉宾在黄金档嘲讽 ${s.clubName}“花钱如流水、管理层一团糟，${coachName} 迟早带队翻车”，话题瞬间冲上热搜第一！`,
-      options: [
-        {
-          label: "花 €3M 买水军+名记专栏精准反击",
-          hint: "现金 −3M；老板信任 +4、更衣室 +4、话语权 −3",
-          outcome:
-            "公关矩阵火力全开，直接把对方黑历史翻上热搜，主场球迷大呼解气！",
-          tone: "good",
-          effects: { cash: -3, trust: 4, locker: 4, power: -3 },
-        },
-        {
-          label: "联合主帅拍团结宣传片回应",
-          hint: "主帅关系 +8、更衣室 +5；但主帅话语权 +5",
-          outcome: "你和主帅罕见并肩亮相训练场，外界猜忌一扫而空。",
-          tone: "good",
-          effects: { relation: 8, locker: 5, power: 5 },
-        },
-        {
-          label: "高冷无视：让球场表现说话",
-          hint: "下阶段战力 +2；老板觉得公关偏软（信任 −2）",
-          outcome: "更衣室把嘲讽截屏贴在了战术板上，全队憋着一股劲！",
-          tone: "neutral",
-          effects: { boost: 2, trust: -2 },
-        },
-      ],
-    },
-    {
-      tag: "AI 设施危",
-      title: "更衣室吐槽训练基地设施老化",
-      text: `几名主力向队长抱怨理疗室水疗池和草皮维护落后，称“这硬件怎么配得上 ${s.board.goal_label} 的野心？”，小报已经蠢蠢欲动。`,
-      options: [
-        {
-          label: "立批 €6M 紧急翻新理疗室",
-          hint: "现金 −6M；更衣室 +10、下阶段战力 +2、主帅关系 +5",
-          outcome: "顶级低温恢复舱连夜进驻基地，全队训练热情暴涨！",
-          tone: "good",
-          effects: { cash: -6, locker: 10, boost: 2, relation: 5 },
-        },
-        {
-          label: "压缩开支，只做表面维护（€1.5M）",
-          hint: "现金 −1.5M、老板信任 +3；更衣室 −3",
-          outcome: "老板满意你勤俭持家，球员们吐槽“刷层新漆就想糊弄我们”。",
-          tone: "warn",
-          effects: { cash: -1.5, trust: 3, locker: -3 },
-        },
-        {
-          label: "把锅推给前任管理层，承诺休赛期大改",
-          hint: "老板信任 −2、主帅话语权 +3；省下预算",
-          outcome: "你发表了滴水不漏的公关声明，大家半信半疑。",
-          tone: "neutral",
-          effects: { trust: -2, power: 3 },
-        },
-      ],
-    },
-    {
-      tag: "AI 球迷潮",
-      title: "球迷协会抗议季票涨价",
-      text: `商业部门原计划下月微调主场票价以补 FFP，死忠看台组织威胁在下一场主场比赛第 15 分钟集体举标语抗议管理层。`,
-      options: [
-        {
-          label: "立刻冻涨并赠送客场大巴补贴（€2M）",
-          hint: "现金 −2M；更衣室 +6、下阶段战力 +2、老板信任 −2",
-          outcome: "死忠看台全场高唱赞歌，主场氛围重回魔鬼主场！",
-          tone: "good",
-          effects: { cash: -2, locker: 6, boost: 2, trust: -2 },
-        },
-        {
-          label: "坚持涨价保财报（FFP +€8M）",
-          hint: "现金 +8M、FFP +8M、信任 +3；更衣室 −5、战力 −2",
-          outcome: "账面进账 €8M，但主场嘘声让年轻球员双腿发软。",
-          tone: "warn",
-          effects: { cash: 8, ffp: 8, trust: 3, locker: -5, boost: -2 },
-        },
-        {
-          label: "邀请球迷代表进董事会闭门听证",
-          hint: "老板信任 +4、更衣室 +3、现金 +3M（温和阶梯调价）",
-          outcome:
-            "坦诚沟通赢得尊重，高价 VIP 包厢涨价、普通看台冻涨，皆大欢喜！",
-          tone: "good",
-          effects: { trust: 4, locker: 3, cash: 3, ffp: 3 },
-        },
-      ],
-    },
-    {
-      tag: "AI 病毒期",
-      title: "国际比赛日“FIFA 病毒”突袭",
-      text: `国家队集训归来，多名国脚长途飞行体能透支。${coachName} 要求立刻包机接回主力，并加码高价恢复补剂。`,
-      options: [
-        {
-          label: "豪掷 €4M 包专机 + 定制恢复方案",
-          hint: "现金 −4M；下阶段战力 +3、更衣室 +5、主帅关系 +4",
-          outcome: "私人包机落地直达训练基地，主力满血复活！",
-          tone: "good",
-          effects: { cash: -4, boost: 3, locker: 5, relation: 4 },
-        },
-        {
-          label: "严格按预算坐常规航班，轮换替补",
-          hint: "老板信任 +2；下阶段战力 −2、更衣室 −2",
-          outcome: "省下了开支，但主力归队哈欠连天，开场节奏略显滞涩。",
-          tone: "warn",
-          effects: { trust: 2, boost: -2, locker: -2 },
-        },
-      ],
-    },
-    {
-      tag: "AI 商业局",
-      title: "亚洲/北美季前商业行邀约",
-      text: `国际赛事推广商抛来丰厚合同：利用间歇期拍一组海外商业推广并锁定休赛期热身赛，预付 €9M 商业定金！但主帅嫌折腾体能。`,
-      options: [
-        {
-          label: "果断签字落袋 €9M",
-          hint: "现金 +9M、FFP +7M、信任 +4；主帅关系 −6、更衣室 −3",
-          outcome:
-            "商业定金迅速到账，老板喜笑颜开，主帅在内部群连发三个省略号。",
-          tone: "warn",
-          effects: { cash: 9, ffp: 7, trust: 4, relation: -6, locker: -3 },
-        },
-        {
-          label: "尊重竞技规律，婉拒商业奔波",
-          hint: "主帅关系 +7、更衣室 +4、下阶段战力 +2；老板信任 −3",
-          outcome: "你力排众议守住备战节奏，全队体能储备远超同城对手！",
-          tone: "good",
-          effects: { relation: 7, locker: 4, boost: 2, trust: -3 },
-        },
-      ],
-    },
-  ];
-  return pickOne(templates);
+// 仅允许模型选择在本回合合法的本地剧本，选项、数值和后续由目录与引擎决定。
+const intentMap = {
+  属性: 63,
+  报价: 32,
+  续约: 39,
+  球探: 69,
+  冲突: 42,
+  承诺: 38,
+  延迟: 56,
+  关系: 46,
+  新人物: 62,
+  赞助: 52,
+  舆论: 61,
+  长期: 71,
+};
+function storyToken(s) {
+  return [
+    s.world.id,
+    absTurn(s),
+    s.world.seq,
+    s.eventSeq,
+    s.cash,
+    s.ap,
+    s.world.revision,
+  ].join("|");
 }
-
+function stillCurrent(s, token) {
+  return (
+    storyToken(s) === token &&
+    (typeof document === "undefined" ||
+      (App.state === s && App.screen === "game"))
+  );
+}
+function offlineCards(s) {
+  return EVENTS_DATA.filter(
+    (e) =>
+      [17, 18, 19, 20, 21, 22, ...Object.values(intentMap)].includes(e.no) &&
+      e.rounds.includes(s.round) &&
+      eligibleStory(s, e) &&
+      e.when(s),
+  );
+}
 async function generateDynamicEvent(s, cfg) {
-  if (cfg && cfg.enabled && cfg.apiKey) {
+  const fail = (message) => ({ ok: false, message, viaLLM: false });
+  if (
+    s.gameOver ||
+    s.round < 3 ||
+    s.round > 11 ||
+    s.aiBonusUsedRound === s.round
+  )
+    return fail("本轮不能加戏");
+  const pool = offlineCards(s).filter(
+    (e) =>
+      e.no > 31 ||
+      !s.eventCooldowns[e.id] ||
+      absTurn(s) >= s.eventCooldowns[e.id],
+  );
+  if (!pool.length) return fail("暂无新故事");
+  const token = storyToken(s);
+  let ev = pickOne(pool);
+  let intro = "";
+  let fallbackNote = "";
+  if (cfg.enabled && cfg.apiKey) {
+    const actions = Object.entries(intentMap)
+      .filter(([, no]) => pool.some((e) => e.no === no))
+      .map(([action]) => action);
     try {
       const raw = await callOpenAICompat(
         cfg,
         [
           {
             role: "system",
-            content: `你是《足球总监模拟器》的事件编剧。根据当前俱乐部实时局面，创作 1 个极具欧洲足坛权谋/转会/更衣室张力的游戏事件，严格返回 JSON，格式如下：
-{"tag":"4字标签","title":"12字内标题","text":"80字内事件描述，只可点名当前存档中已有的人物","options":[{"label":"选项1","hint":"简短后果提示","outcome":"40字结果播报","tone":"good|warn|bad|neutral","effects":{"trust":0,"relation":0,"power":0,"locker":0,"cash":0,"ffp":0,"boost":0}}]}
-要求：人物姓名沿用当前存档或角色设定中的游戏化称谓，不得编造现实球星、教练或经纪人的言论；options 固定 3 个，数值幅度克制（单属性绝对值 ≤ 12，cash 绝对值 ≤ 12），体现真实权衡。`,
+            content:
+              "选择一个行动 " +
+              actions.join("/") +
+              "，只返回 JSON {action, intro}。intro 为气氛描写，不写姓名、数值、承诺或结果。",
           },
           { role: "user", content: stateSnapshotForLLM(s) },
         ],
         true,
       );
-      const match = raw.match(/\{[\s\S]*\}/);
-      const spec = JSON.parse(match ? match[0] : raw);
-      const r = Engine.injectCustomEvent(s, spec);
-      if (r.ok) return { ...r, viaLLM: true };
+      const proposal = JSON.parse(raw);
+      const allowed = pool.find((e) => e.no === intentMap[proposal.action]);
+      if (
+        !allowed ||
+        Object.keys(proposal).some((k) => !["action", "intro"].includes(k)) ||
+        typeof proposal.intro !== "string" ||
+        /[0-9€]/.test(proposal.intro)
+      )
+        throw Error("提议超出当前局面");
+      ev = allowed;
+      intro = proposal.intro.slice(0, 90);
     } catch (e) {
-      const fb = Engine.injectCustomEvent(s, buildOfflineDynamicEvent(s));
-      return {
-        ...fb,
-        viaLLM: false,
-        fallbackNote: `LLM 生成失败（${e.message}），已派发离线动态黑天鹅事件`,
-      };
+      fallbackNote = "已使用本地剧情 · " + e.message;
     }
   }
-  const r = Engine.injectCustomEvent(s, buildOfflineDynamicEvent(s));
-  return { ...r, viaLLM: false };
+  if (!stillCurrent(s, token)) return fail("局面已变化");
+  const out = ev.build(s);
+  if (!eligibleStory(s, ev, out.args?.pid)) return fail("暂无新故事");
+  pushEventInstance(s, ev, out, false);
+  const card = s.inboxEvents.pop();
+  card.isAI = true;
+  card.text = intro + card.text;
+  s.inboxEvents.unshift(card);
+  s.aiBonusUsedRound = s.round;
+  return {
+    ok: true,
+    message: "额外事件已送达",
+    viaLLM: !!intro,
+    ...(fallbackNote ? { fallbackNote } : {}),
+  };
 }
-
+// 自动叙事只增加导语，沿用原始事件正文、条件和后果。
+async function narrateRound(s, cfg) {
+  if (!cfg.enabled || !cfg.apiKey || s.gameOver) return;
+  const w = s.world;
+  const deep = cfg.mode === "deep";
+  const cards = s.inboxEvents.filter(
+    (c) =>
+      !c.isAI &&
+      !c.narrated &&
+      (deep ||
+        (!c.isFlag &&
+          ![13, 14].includes(c.no) &&
+          seasonRandom(s, "ai" + c.uid)() < 0.25)),
+  );
+  const headline = deep && w.headlineTurn !== absTurn(s);
+  if (!cards.length && !headline) return;
+  const token = storyToken(s);
+  const targets = cards.map((e) => e.title + " " + e.text);
+  if (headline)
+    targets.push(
+      w.theme + " · " + w.goal + " · " + (s.news.at(-1)?.title || ""),
+    );
+  try {
+    const raw = await callOpenAICompat(
+      cfg,
+      [
+        {
+          role: "system",
+          content:
+            "为每条新闻或连续剧情各写一句不超过40字的现场导语，不新增事实、姓名和数值。返回 JSON {lines:字符串数组}",
+        },
+        {
+          role: "user",
+          content:
+            stateSnapshotForLLM(s, cards[0]?.args.pid) +
+            "\n" +
+            targets.join("\n"),
+        },
+      ],
+      true,
+    );
+    if (!stillCurrent(s, token)) return;
+    const lines = JSON.parse(raw).lines;
+    if (
+      !Array.isArray(lines) ||
+      lines.length !== targets.length ||
+      lines.some((l) => typeof l !== "string" || !l || /[0-9€]/.test(l))
+    )
+      throw Error("导语格式不符");
+    cards.forEach((c, i) => {
+      c.text = lines[i].slice(0, 60) + " " + c.text;
+      c.narrated = true;
+    });
+    if (headline) {
+      w.headlineTurn = absTurn(s);
+      addNews(
+        s,
+        "event",
+        "赛季观察",
+        w.theme,
+        lines.at(-1).slice(0, 90),
+        "info",
+      );
+    }
+    GameStorage.save(s);
+    render();
+  } catch (e) {
+    if (stillCurrent(s, token)) showToast("保留原剧情 · " + e.message, "warn");
+  }
+}
+const talkTerms = ["夺冠降价", "出场", "放行"];
+function offerTalk(s, p, term) {
+  if (!talkTerms.includes(term) || !p || s.round === 12 || s.gameOver)
+    return null;
+  const delay = term === "出场" ? 5 : 16 - s.round;
+  const details =
+    term === "夺冠降价"
+      ? "本季联赛夺冠后，下季 T04 解约价降至届时估值的 80%"
+      : term === "出场"
+        ? "未来五回合至少参加一个比赛阶段"
+        : "下季 T04 前有报价时放行";
+  return { pid: p.player_id, term, delay, details, token: storyToken(s) };
+}
+async function parseTalk(s, p, input, cfg) {
+  const known = {
+    夺冠后明夏降低解约金: "夺冠降价",
+    承诺出场: "出场",
+    明夏放行: "放行",
+  };
+  if (known[input]) return offerTalk(s, p, known[input]);
+  if (!cfg.enabled || !cfg.apiKey) return null;
+  const token = storyToken(s);
+  const raw = await callOpenAICompat(
+    cfg,
+    [
+      {
+        role: "system",
+        content:
+          "将原话完整映射到以下一项：夺冠降价（本季夺冠后明夏降解约金到估值八折）、出场（五回合内）、放行（明夏有报价时）。返回 JSON {term,unsupported}，不支持的部分原样写在 unsupported，完全匹配才填空字符串。不得忽略前提。",
+      },
+      { role: "user", content: input },
+    ],
+    true,
+  );
+  const result = JSON.parse(raw);
+  if (
+    !stillCurrent(s, token) ||
+    result.unsupported !== "" ||
+    /\d|薪|奖金|免费/.test(input) ||
+    (input.includes("夺冠") && result.term !== "夺冠降价")
+  )
+    return null;
+  return offerTalk(s, p, result.term);
+}
+function confirmTalk(s, t) {
+  if (!t || t.token !== storyToken(s))
+    return { ok: false, message: "局面已变化，请重新预览" };
+  const p = findPlayer(s, t.pid);
+  const a = profileOf(s, p);
+  const score = a.loyalty + a.bond - a.ambition + (t.term === "放行" ? 6 : 0);
+  const decision =
+    score >= 0 ? "接受" : score >= -5 ? "还价，希望先安排出场" : "拒绝";
+  if (score >= 0) pledgeCareer(s, p, t.term, t.delay);
+  remember(s, t.details + " · " + decision, p, "谈判");
+  return { ok: true, message: decision };
+}
 const FD_AI_API = {
   AI_PERSONAS,
   DEFAULT_AI_CFG,

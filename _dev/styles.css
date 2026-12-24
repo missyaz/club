@@ -6,6 +6,12 @@
  * - 积分榜分区色条、换帅警戒虚线与图例
  * - 统一中立弹窗边框（无误导性默认高亮）
  * ============================================================ */
+.career-panel {font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.career-panel p {color:var(--ink-secondary);margin:5px 0}
+.career-panel summary {cursor:pointer;padding:8px 0;color:var(--ice)}
+.career-panel details details {padding-left:10px}
+.career-panel .btn {margin:3px 5px 3px 0}
+.career-row {border-top:1px solid rgba(155,192,190,.18);padding:10px 0}
 :root {
   --bg-void: #070b0d;
   --bg-surface: #10171a;

@@ -256,8 +256,9 @@ async function test(name, fn) {
     );
   });
 
-  await test("All 31 pure-offline events build without placeholders and resolve every option", () => {
-    const events = Engine.EVENTS_DATA;
+  await test("All 31 legacy events build without placeholders and resolve every option", () => {
+    assert.strictEqual(Engine.EVENTS_DATA.length, 100);
+    const events = Engine.EVENTS_DATA.slice(0, 31);
     assert.strictEqual(
       events.length,
       31,

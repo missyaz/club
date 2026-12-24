@@ -3,11 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleDetection": "legacy",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": [],
     "noEmit": true,
     "strict": false,
@@ -18,6 +14,11 @@
   "include": [
     "_dev/data-base.ts",
     "_dev/newgen.ts",
+    "_dev/world.ts",
+    "_dev/academy.ts",
+    "_dev/director.ts",
+    "_dev/journal.ts",
+    "_dev/career-ui.ts",
     "_dev/events.ts",
     "_dev/engine.ts",
     "_dev/ai.ts",

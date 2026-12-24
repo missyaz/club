@@ -1174,18 +1174,9 @@ const NEWGEN = (() => {
     if (ability >= 64) return "轮换奇兵";
     return "未来之星";
   }
-  function rollTier(r, kind) {
-    const x = r();
-    if (kind === "youth") {
-      if (x < 0.06) return { pa: [88, 96], ca: [53, 63] };
-      if (x < 0.26) return { pa: [80, 90], ca: [50, 63] };
-      if (x < 0.68) return { pa: [70, 84], ca: [48, 61] };
-      return { pa: [60, 78], ca: [46, 59] };
-    }
-    if (x < 0.07) return { pa: [88, 96], ca: [58, 70] };
-    if (x < 0.27) return { pa: [80, 90], ca: [57, 71] };
-    if (x < 0.7) return { pa: [71, 84], ca: [54, 68] };
-    return { pa: [62, 78], ca: [50, 65] };
+  function rollTier(r, kind, s) {
+    const band = talentBand(r, kind === "youth" ? facilityWeight(s) : 1);
+    return { pa: band, ca: kind === "youth" ? [46, 63] : [50, 70] };
   }
   function makePlayer(
     s,
@@ -1196,7 +1187,7 @@ const NEWGEN = (() => {
     const id = "ng_p_" + s.newgenSeq;
     const r = rngFor(s, "player|" + id);
     const position = pickWeighted(r, POS_WEIGHTS);
-    const tier = rollTier(r, kind);
+    const tier = rollTier(r, kind, s);
     const potential = randInt(r, tier.pa[0], tier.pa[1]);
     const ability = Math.min(potential, randInt(r, tier.ca[0], tier.ca[1]));
     const age = kind === "youth" ? randInt(r, 15, 18) : randInt(r, 18, 23);
@@ -1422,6 +1413,7 @@ const NEWGEN = (() => {
   }
   return {
     ensureState,
+    stream: (key: string) => mulberry32(hashString(key)),
     initNewGame,
     refreshMarkets,
     makeYouthProspect,

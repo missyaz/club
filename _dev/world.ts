@@ -1,0 +1,285 @@
+// 转会市场、青训和旧将共用来源身份，展示名不参与关联。
+function personKey(p) {
+  return !p.is_newgen && p.source_uid != null
+    ? "real_" + p.source_uid
+    : p.player_id;
+}
+function seasonRandom(s, tag) {
+  return NEWGEN.stream([s.newgenSeed, s.season, tag].join("|"));
+}
+function remember(s, text, p = null, kind = "俱乐部") {
+  const w = s.world;
+  const entry = {
+    id: ++w.seq,
+    turn: absTurn(s),
+    season: s.season,
+    kind,
+    person: p ? personKey(p) : "",
+    text: (p ? p.name + " · " : "") + text,
+  };
+  w.facts.push(entry);
+  return entry;
+}
+function ensureWorld(s, fresh = false) {
+  if (s.world) return s.world;
+  // 档案目录采用独立 UUID，不消耗比赛随机数。
+  s.v = 6;
+  s.world = {
+    legacy: !fresh && !!s.youthProspect,
+    version: 1,
+    id:
+      globalThis.crypto?.randomUUID?.() ||
+      "save-" + s.newgenSeed + "-" + Date.now(),
+    seq: 0,
+    facts: [],
+    promises: [],
+    former: [],
+    hall: [],
+    history: {},
+    queue: [],
+    started: 0,
+    closed: 0,
+    level: 1,
+    youth: [],
+    batch: [],
+    contracts: {},
+    theme: "",
+    synced: 0,
+  };
+  for (const h of s.history || [])
+    remember(
+      s,
+      "S" +
+        h.season +
+        " " +
+        h.club +
+        " 第" +
+        h.finalRank +
+        "名" +
+        (h.champion ? " 冠军" : ""),
+    );
+  for (const p of [...s.squad, ...academyList(s)]) {
+    profileOf(s, p);
+    remember(s, "在册 · " + p.position, p);
+  }
+  startTheme(s, fresh);
+  return s.world;
+}
+function joinClub(s, p, reason) {
+  const w = ensureWorld(s);
+  const i = w.former.findIndex((old) => personKey(old) === personKey(p));
+  if (i >= 0) {
+    const old = w.former.splice(i, 1)[0];
+    p.profile = old.profile;
+    p.ability = old.ability;
+    p.age = old.age;
+    p.potential = old.potential;
+    reason = "重返球队 · " + reason;
+  }
+  profileOf(s, p);
+  remember(s, reason, p);
+}
+function depart(s, p, reason) {
+  profileOf(s, p);
+  s.world.former.push(p);
+  p.departed = s.season;
+  remember(s, reason, p, "离队");
+}
+function pledgeCareer(s, p, condition, delay) {
+  const w = s.world;
+  const due = absTurn(s) + delay;
+  const id = personKey(p);
+  if (
+    w.promises.some(
+      (q) => q.id === id && q.condition === condition && q.status === "进行中",
+    )
+  )
+    return;
+  w.promises.push({
+    id,
+    name: p.name,
+    condition,
+    due,
+    status: "进行中",
+    start: profileOf(s, p).played,
+    season: s.season,
+  });
+  remember(
+    s,
+    condition + " · 到期 T" + due + "，兑现关系 +4，违约 −12",
+    p,
+    "承诺",
+  );
+}
+function settlePromises(s) {
+  for (const q of s.world.promises) {
+    if (q.status !== "进行中" || absTurn(s) < q.due) continue;
+    const p = [...s.squad, ...s.world.youth].find((p) => personKey(p) === q.id);
+    const champion = s.history.find((h) => h.season === q.season)?.champion;
+    if (!p) q.status = q.condition === "放行" ? "兑现" : "客观失效";
+    else if (
+      (q.condition === "夺冠降价" && !champion) ||
+      (q.condition === "放行" && !q.offer)
+    )
+      q.status = "前提未成就";
+    else if (q.condition === "夺冠降价") {
+      p.releaseClause = true;
+      p.releasePrice = round1(calcMarketValue(p) * 0.8);
+      q.status = "兑现";
+    } else
+      q.status = (
+        q.condition === "出场" ? p.profile.played > q.start : q.accepted
+      )
+        ? "兑现"
+        : "违约";
+    if (p && ["兑现", "违约"].includes(q.status)) {
+      p.profile.bond += q.status === "兑现" ? 4 : -12;
+      if (q.status === "违约") p.profile.grievance = true;
+    }
+    remember(s, q.name + " · " + q.condition + " " + q.status, p, "承诺");
+  }
+}
+// 每季一条主线，局面不合适的题材不入池，结果取决于经营行为。
+const themes = [
+  ["黄金一代", "高潜权重增加 25%", "签下青训新人"],
+  ["财政寒冬", "新赞助报价降低 15%", "现金保持正值"],
+  ["更衣室政变", "主帅权力每阶段 +1", "更衣室保持 65"],
+  ["豪门复兴", "专项资金 +8M", "达到董事会目标"],
+  ["经纪人战争", "续约薪资要求提高 8%", "完成续约"],
+  ["伤病危机", "额外伤病风险", "赛季末无人受伤"],
+  ["王朝末期", "老将退步加速", "提拔新人"],
+  ["欧战奇迹", "奖金 +6M", "打进前三"],
+  ["金元入侵", "球员挂牌估价提高 10%", "完成出售"],
+  ["本土化运动", "提拔青训奖励信任", "提拔新人"],
+];
+function startTheme(s, fresh = true) {
+  const w = s.world;
+  const pool = themes.filter(
+    ([name]) =>
+      (fresh || !["欧战奇迹", "豪门复兴"].includes(name)) &&
+      name !== w.theme &&
+      (name !== "欧战奇迹" || s.history.at(-1)?.finalRank <= 4) &&
+      (name !== "王朝末期" || s.squad.some((p) => p.age >= 31)) &&
+      (name !== "更衣室政变" || s.coach) &&
+      (name !== "豪门复兴" || s.history.length),
+  );
+  const [name, effect, target] =
+    pool[Math.floor(seasonRandom(s, "theme")() * pool.length)];
+  w.theme = name;
+  w.goal = target;
+  w.effect = effect;
+  w.renewed = false;
+  if (name === "豪门复兴") s.cash += 8;
+  if (name === "欧战奇迹") s.cash += 6;
+  remember(
+    s,
+    name +
+      " · " +
+      effect +
+      " · " +
+      target +
+      " · 主帅 " +
+      (s.coach?.name || "空缺"),
+    null,
+    "主线",
+  );
+}
+function finishTheme(s) {
+  const w = s.world;
+  const graduated = s.squad.some(
+    (p) => p.origin === "youth" && p.signedSeason === s.season,
+  );
+  const ok = [
+    graduated || w.youth.some((p) => p.signedSeason === s.season),
+    s.cash > 0,
+    s.lockerRoom >= 65,
+    s.audit.met,
+    w.renewed,
+    !s.squad.some((p) => p.injuredRounds),
+    graduated,
+    s.rank <= 3,
+    s.seasonStats.sold > 0,
+    graduated,
+  ][themes.findIndex((t) => t[0] === w.theme)];
+  s.trust = clamp(s.trust + (ok ? 2 : -2), 0, 100);
+  remember(
+    s,
+    w.theme +
+      (ok ? " · 目标达成，信任 +2" : " · 目标落空，信任 −2") +
+      " · " +
+      s.clubName +
+      " 第" +
+      s.audit.finalRank +
+      "名" +
+      (s.audit.finalRank === 1 ? " 冠军" : "") +
+      " · FFP " +
+      s.ffpMargin,
+    null,
+    "季末",
+  );
+  // 常规播报仅保留三季，基础决策、人物里程碑与未决事项完整保留。
+  w.facts = w.facts.filter(
+    (f) => f.kind !== "阶段" || f.season >= s.season - 2,
+  );
+}
+function careerRound(s) {
+  const w = s.world;
+  settlePromises(s);
+  if (w.coach !== s.coach?.name) {
+    w.coach = s.coach?.name;
+    remember(s, "教练席 · " + (w.coach || "空缺"));
+  }
+  if (s.round === 6)
+    remember(s, w.theme + " · 半程检视 · " + w.goal, null, "主线");
+  if (s.ffpMargin < 0 && !w.crisis) remember(s, "财政预警 FFP " + s.ffpMargin);
+  w.crisis = s.ffpMargin < 0;
+  for (const q of [...w.queue]) {
+    if (q.until < absTurn(s)) closeThread(s, q, "窗口关闭");
+  }
+}
+function careerEnd(s) {
+  for (const p of academyList(s)) depart(s, p, "招新期结束，未签约");
+  const w = s.world;
+  finishTheme(s);
+  for (const p of w.former) {
+    if (p.retired || p.departed === s.season) continue;
+    p.age++;
+    if (p.age >= 36) {
+      p.retired = true;
+      delete p.loan;
+      remember(s, "挂靴 · 本队参赛阶段 " + p.profile.played, p, "退役");
+    } else {
+      develop(s, p, true);
+      remember(
+        s,
+        "旧将近况 · 能力 " + p.ability + " · " + (p.destination || "自由市场"),
+        p,
+        "阶段",
+      );
+    }
+  }
+  for (const p of [...s.squad, ...w.youth]) {
+    if (p.relegation && s.audit.finalRank >= 18)
+      p.releasePrice = round1(calcMarketValue(p) * 0.6);
+    develop(s, p, false);
+    if (p.loan) {
+      remember(s, "租期结束，回归青训", p);
+      delete p.loan;
+    }
+  }
+  for (const p of w.youth.slice()) {
+    p.age++;
+    if (p.age > 23) {
+      w.youth.splice(w.youth.indexOf(p), 1);
+      depart(s, p, "青年队超龄离队");
+    }
+  }
+}
+function induct(s, index) {
+  const p = s.world.former[index];
+  if (!p?.retired || !p.profile.played || s.world.hall.includes(personKey(p)))
+    return false;
+  s.world.hall.push(personKey(p));
+  remember(s, "入选俱乐部名人堂", p, "传奇");
+  return true;
+}

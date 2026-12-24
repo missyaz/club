@@ -18,10 +18,16 @@ const dataJs = read("_dev/data-base.ts").replace(
   clubsJson,
 );
 const newgenJs = read("_dev/newgen.ts");
-const eventsJs = read("_dev/events.ts");
+const directory = require("./catalog.ts")();
+const eventsJs = ["world", "academy", "director", "events"]
+  .map((name) => read("_dev/" + name + ".ts"))
+  .join("\n")
+  .replace("/*__EVENT_DB__*/ null", () => JSON.stringify(directory));
 const engineJs = read("_dev/engine.ts");
 const aiJs = read("_dev/ai.ts");
-const uiJs = read("_dev/ui.ts");
+const uiJs = ["journal", "career-ui", "ui"]
+  .map((name) => read("_dev/" + name + ".ts"))
+  .join("\n");
 
 // 安全转义 </script> 防止内联脚本截断
 // 浏览器只接收编译后的 JavaScript；TypeScript 类型在打包时移除。
