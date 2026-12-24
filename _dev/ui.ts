@@ -145,6 +145,8 @@ const App = {
   pref: GameStorage.loadPref(),
   resetScroll: false,
   focusEventUid: null,
+  activeModalKey: null,
+  activeModalSubKey: "",
   toastTimer: null,
   toastText: "",
   toastTone: "",
@@ -316,7 +318,7 @@ function showToast(text: string, tone?: string) {
   const el = document.getElementById("toast-box");
   if (!el) return;
   el.textContent = text;
-  el.className = `toast ${App.screen === "lobby" ? "toast-lobby" : ""} show ${tone || ""}`;
+  el.className = `toast show ${tone || ""}`;
   clearTimeout(App.toastTimer);
   App.toastTimer = setTimeout(() => {
     el.classList.remove("show");
@@ -428,11 +430,10 @@ function renderLobby() {
       <p class="header-sub"><code>clubs.json</code> · <code>players.json</code> · <code>staff.json</code> 已接入 · ${Engine.EVENTS_DATA.length} 个纯离线足坛事件</p>
     </header>
     <div class="workspace-wrap">
-      <div id="toast-box" class="toast toast-lobby ${App.toastTone}">${esc(App.toastText)}</div>
       <main class="workspace scroll-thin" id="workspace">
         ${savedBtn}
         <div class="filter-strip">${leaguePills}</div>
-        ${clubCards}
+        <div class="club-grid">${clubCards}</div>
       </main>
     </div>
     <div class="p-cta">
@@ -532,14 +533,16 @@ function renderTopHeader(s) {
             <span class="tag royal mono">战力 ${Engine.teamPower(s)}</span>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;">
-          <span style="color:var(--muted);">总周薪 / 薪资帽${s.coach ? ` · ${esc(s.coach.tactic)}` : ""}</span>
-          <strong class="mono" style="color:${wageColor};">${fmtWage(wageTot)} / ${fmtWage(s.wageCap)}</strong>
-        </div>
-        <div class="bar-track" style="margin-bottom:4px;"><div class="bar-fill" style="width:${wagePct}%;background:${wageTot > s.wageCap ? "var(--rose)" : wagePct > 90 ? "var(--amber)" : "var(--emerald)"}"></div></div>
-        <div style="display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted-light);">
-          <span>口径：含 FM27 一线队完整名单及梯队薪资</span>
-          <span class="mono" style="color:var(--emerald);font-weight:700;flex-shrink:0;">预算 €${Engine.usableCash(s)}M</span>
+        <div class="header-wage-wrap">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;">
+            <span style="color:var(--muted);">总周薪 / 薪资帽${s.coach ? ` · ${esc(s.coach.tactic)}` : ""}</span>
+            <strong class="mono" style="color:${wageColor};">${fmtWage(wageTot)} / ${fmtWage(s.wageCap)}</strong>
+          </div>
+          <div class="bar-track" style="margin-bottom:4px;"><div class="bar-fill" style="width:${wagePct}%;background:${wageTot > s.wageCap ? "var(--rose)" : wagePct > 90 ? "var(--amber)" : "var(--emerald)"}"></div></div>
+          <div style="display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted-light);">
+            <span>口径：含 FM27 一线队完整名单及梯队薪资</span>
+            <span class="mono" style="color:var(--emerald);font-weight:700;flex-shrink:0;">预算 €${Engine.usableCash(s)}M</span>
+          </div>
         </div>
         ${renderHeaderAlerts(s)}
       </header>`;
@@ -612,26 +615,28 @@ function renderTopHeader(s) {
         </div>
       </div>
 
-      <div class="p-metrics mono">
-        <div class="m-box">
-          <span>排名 / 目标</span>
-          <strong style="color:${rankOffTarget ? "#f2d193" : "#fff"};">${s.rank ? "第" + s.rank : "待开赛"} / ${esc(tinyGoal(s.board.goal_label))}</strong>
+      <div class="header-stats-row">
+        <div class="p-metrics mono">
+          <div class="m-box">
+            <span>排名 / 目标</span>
+            <strong style="color:${rankOffTarget ? "#f2d193" : "#fff"};">${s.rank ? "第" + s.rank : "待开赛"} / ${esc(tinyGoal(s.board.goal_label))}</strong>
+          </div>
+          <div class="m-box">
+            <span>转会预算${locked > 0 ? " (锁半)" : ""}</span>
+            <strong style="color:#a9dcc3;">€${Engine.usableCash(s)}M</strong>
+          </div>
+          <div class="m-box">
+            <span>FFP 余量</span>
+            <strong style="color:${s.ffpMargin < 0 ? "#f4b4b4" : s.ffpMargin <= 12 ? "#f2d193" : "#fff"};">${fmtEurSigned(s.ffpMargin)}</strong>
+          </div>
         </div>
-        <div class="m-box">
-          <span>转会预算${locked > 0 ? " (锁半)" : ""}</span>
-          <strong style="color:#a9dcc3;">€${Engine.usableCash(s)}M</strong>
-        </div>
-        <div class="m-box">
-          <span>FFP 余量</span>
-          <strong style="color:${s.ffpMargin < 0 ? "#f4b4b4" : s.ffpMargin <= 12 ? "#f2d193" : "#fff"};">${fmtEurSigned(s.ffpMargin)}</strong>
-        </div>
-      </div>
 
-      <div class="bars-4 mono">
-        <div class="bar-item"><span>信任<b>${Math.round(s.trust)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${s.trust}%;background:#74b396;"></div></div></div>
-        <div class="bar-item"><span>关系<b>${s.coach ? coachRel : "—"}</b></span><div class="bar-track"><div class="bar-fill" style="width:${s.coach ? coachRel : 0}%;background:#7ca8ad;"></div></div></div>
-        <div class="bar-item"><span>话语权<b>${coachPower}</b></span><div class="bar-track"><div class="bar-fill" style="width:${coachPower}%;background:#d6a65a;"></div></div></div>
-        <div class="bar-item"><span>稳定<b>${Math.round(s.lockerRoom)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${s.lockerRoom}%;background:#9f92b5;"></div></div></div>
+        <div class="bars-4 mono">
+          <div class="bar-item"><span>信任<b>${Math.round(s.trust)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${s.trust}%;background:#74b396;"></div></div></div>
+          <div class="bar-item"><span>关系<b>${s.coach ? coachRel : "—"}</b></span><div class="bar-track"><div class="bar-fill" style="width:${s.coach ? coachRel : 0}%;background:#7ca8ad;"></div></div></div>
+          <div class="bar-item"><span>话语权<b>${coachPower}</b></span><div class="bar-track"><div class="bar-fill" style="width:${coachPower}%;background:#d6a65a;"></div></div></div>
+          <div class="bar-item"><span>稳定<b>${Math.round(s.lockerRoom)}</b></span><div class="bar-track"><div class="bar-fill" style="width:${s.lockerRoom}%;background:#9f92b5;"></div></div></div>
+        </div>
       </div>
       ${renderHeaderAlerts(s)}
     </header>`;
@@ -861,30 +866,32 @@ function renderAuditScreen(s) {
       </div>
     </div>
 
-    <div class="card ${a.met ? "emerald-top" : "rose-top"}">
-      <div class="card-kicker"><span>董事会年度评语</span><span class="tag ${a.met ? "emerald" : "rose"}">信任 ${Math.round(a.newTrust)}</span></div>
-      <div class="quote-board ${a.met ? "" : "bad"}">“${esc(comment)}”</div>
-      <div style="margin-top:8px;">
-        ${a.notes.map((n) => `<div class="kv-row"><span>${esc(n)}</span></div>`).join("")}
-        <div class="kv-row"><span>下季基础预算 / 主帅去留</span><strong class="mono">€${a.budgetNext}M · ${esc(a.coachVerdict)}</strong></div>
+    <div class="split-grid">
+      <div class="card ${a.met ? "emerald-top" : "rose-top"}">
+        <div class="card-kicker"><span>董事会年度评语</span><span class="tag ${a.met ? "emerald" : "rose"}">信任 ${Math.round(a.newTrust)}</span></div>
+        <div class="quote-board ${a.met ? "" : "bad"}">“${esc(comment)}”</div>
+        <div style="margin-top:8px;">
+          ${a.notes.map((n) => `<div class="kv-row"><span>${esc(n)}</span></div>`).join("")}
+          <div class="kv-row"><span>下季基础预算 / 主帅去留</span><strong class="mono">€${a.budgetNext}M · ${esc(a.coachVerdict)}</strong></div>
+        </div>
       </div>
-    </div>
 
-    <div class="card royal-top">
-      <div class="card-kicker"><span>生涯下一步选择</span><span class="tag royal">3 种走向</span></div>
-      <div class="choice-list">
-        <button class="choice-btn" ${s.gameOver ? "disabled" : ""} data-act="next-season">
-          ① 留任加薪，带原班阵容开启第 ${s.season + 1} 季
-          <small>${s.gameOver ? "任期已终止，无法留任" : `下季预算 +€${a.budgetNext}M · 保留全部球员成长、青训与关系`}</small>
-        </button>
-        <button class="choice-btn" ${!s.gameOver && a.eliteOffer ? "" : "disabled"} data-act="accept-elite">
-          ② 接受欧洲豪门挖角跳槽${a.eliteOffer ? `（${esc(clubDisplayName(a.eliteOffer.clubId, a.eliteOffer.name))}）` : ""}
-          <small>${a.eliteOffer ? `已解锁 · 接手 ${esc(a.eliteOffer.league)} 豪门（预算 €${a.eliteOffer.budget}M）` : "声望 ≥ 75 或带队超额达标解锁 · 接手全新预算与更衣室"}</small>
-        </button>
-        <button class="choice-btn" data-act="back-lobby">
-          ③ 返回选队重开新档
-          <small>保留生涯历史记录，或前往五大联赛重新选择起点</small>
-        </button>
+      <div class="card royal-top">
+        <div class="card-kicker"><span>生涯下一步选择</span><span class="tag royal">3 种走向</span></div>
+        <div class="choice-list">
+          <button class="choice-btn" ${s.gameOver ? "disabled" : ""} data-act="next-season">
+            ① 留任加薪，带原班阵容开启第 ${s.season + 1} 季
+            <small>${s.gameOver ? "任期已终止，无法留任" : `下季预算 +€${a.budgetNext}M · 保留全部球员成长、青训与关系`}</small>
+          </button>
+          <button class="choice-btn" ${!s.gameOver && a.eliteOffer ? "" : "disabled"} data-act="accept-elite">
+            ② 接受欧洲豪门挖角跳槽${a.eliteOffer ? `（${esc(clubDisplayName(a.eliteOffer.clubId, a.eliteOffer.name))}）` : ""}
+            <small>${a.eliteOffer ? `已解锁 · 接手 ${esc(a.eliteOffer.league)} 豪门（预算 €${a.eliteOffer.budget}M）` : "声望 ≥ 75 或带队超额达标解锁 · 接手全新预算与更衣室"}</small>
+          </button>
+          <button class="choice-btn" data-act="back-lobby">
+            ③ 返回选队重开新档
+            <small>保留生涯历史记录，或前往五大联赛重新选择起点</small>
+          </button>
+        </div>
       </div>
     </div>`;
 }
@@ -1083,16 +1090,22 @@ function renderInboxTab(s) {
     .join("");
 
   return `
-    ${renderApBox(s)}
-    ${phaseCard}
-    ${eventCards}
-    ${calmCard}
-    ${matchCard}
-    ${careerPanel(s)}
-    ${summaryCard}
-    ${aiStrip}
-    <div class="section-heading"><span>俱乐部动态与赛后简报</span><span class="mono">${s.news.length} 条</span></div>
-    ${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}`;
+    <div class="inbox-layout">
+      <div class="inbox-main">
+        ${renderApBox(s)}
+        ${phaseCard}
+        ${eventCards}
+        ${calmCard}
+        ${matchCard}
+        ${aiStrip}
+      </div>
+      <div class="inbox-side">
+        ${summaryCard}
+        ${careerPanel(s)}
+        <div class="section-heading"><span>俱乐部动态与赛后简报</span><span class="mono">${s.news.length} 条</span></div>
+        <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
+      </div>
+    </div>`;
 }
 
 /* ============================================================
@@ -1115,7 +1128,7 @@ function renderTransferTab(s) {
 
   let body = "";
   if (App.transferSub === "squad") {
-    body = s.squad
+    const squadItems = s.squad
       .slice()
       .sort((a, b) => b.ability - a.ability)
       .map((p) => {
@@ -1180,6 +1193,7 @@ function renderTransferTab(s) {
         </div>`;
       })
       .join("");
+    body = `<div class="row-grid">${squadItems}</div>`;
   } else if (App.transferSub === "market") {
     const scoutLv = s.staff.chief_scout.level;
     const medLv = s.staff.medical.level;
@@ -1287,7 +1301,7 @@ function renderTransferTab(s) {
       })
       .join("");
 
-    body = `<div class="filter-strip">${posPills}</div>${stageNotice}${items || '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
+    body = `<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
   } else {
     // SubTab 3: 挂牌与租借（收到报价 + 外租练级池）
     let listingCard = "";
@@ -1382,7 +1396,7 @@ function renderTransferTab(s) {
         }
       </div>`;
 
-    body = listingCard + loanCard;
+    body = `<div class="split-grid">${listingCard}${loanCard}</div>`;
   }
 
   return switcher + body;
@@ -1544,18 +1558,24 @@ function renderStaffTab(s) {
     : `<p class="card-desc">本赛季「${esc(roleMeta.label)}」岗位已完成换血，下赛季开启时自动刷新新一批候选人。</p>`;
 
   return `
-    ${coachCard}
-    ${s.world.legacy ? youthCard : ""}${academyPanel(s)}
-    <div class="card navy-top">
-      <div class="card-kicker"><span>当前 5 大核心岗位</span><span class="tag royal">可随时更换</span></div>
-      <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${staffRows}</div>
-    </div>
-    <div class="card royal-top" id="staff-candidate-card">
-      <div class="card-kicker">
-        <strong style="color:var(--navy);font-size:12.5px;">招聘候选 · ${esc(roleMeta.label)}</strong>
-        <span class="tag royal">staff.json · 每季刷新</span>
+    <div class="staff-layout">
+      <div class="staff-col">
+        ${coachCard}
+        <div class="card navy-top">
+          <div class="card-kicker"><span>当前 5 大核心岗位</span><span class="tag royal">可随时更换</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${staffRows}</div>
+        </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${candHtml}</div>
+      <div class="staff-col">
+        <div class="card royal-top" id="staff-candidate-card">
+          <div class="card-kicker">
+            <strong style="color:var(--navy);font-size:12.5px;">招聘候选 · ${esc(roleMeta.label)}</strong>
+            <span class="tag royal">staff.json · 每季刷新</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${candHtml}</div>
+        </div>
+        ${s.world.legacy ? youthCard : ""}${academyPanel(s)}
+      </div>
     </div>`;
 }
 
@@ -1596,17 +1616,19 @@ function renderFinanceTab(s) {
       })
       .join("");
     body = `
-      ${s.pointsDeducted ? `<div class="card rose-top"><p class="card-desc" style="color:var(--rose);">FFP 违规累计扣分：−${s.pointsDeducted} 分</p></div>` : ""}
-      <div class="card standings-card">
-        <table class="standings-table">
-          <thead><tr><th>#</th><th>俱乐部（FM27）</th><th class="num">赛</th><th class="num">净胜</th><th class="num">积分</th></tr></thead>
-          <tbody>${trs}</tbody>
-        </table>
-        <div class="legend-bar">
-          <span><i class="sw" style="background:#3a7a61;"></i>欧冠区(1–4)</span>
-          <span><i class="sw" style="background:#4a7682;"></i>欧联区(5–6)</span>
-          <span><i class="sw-dash"></i>换帅警戒线</span>
-          <span><i class="sw" style="background:#ab5a5a;"></i>降级区(18–20)</span>
+      <div class="standings-wrap">
+        ${s.pointsDeducted ? `<div class="card rose-top"><p class="card-desc" style="color:var(--rose);">FFP 违规累计扣分：−${s.pointsDeducted} 分</p></div>` : ""}
+        <div class="card standings-card">
+          <table class="standings-table">
+            <thead><tr><th>#</th><th>俱乐部（FM27）</th><th class="num">赛</th><th class="num">净胜</th><th class="num">积分</th></tr></thead>
+            <tbody>${trs}</tbody>
+          </table>
+          <div class="legend-bar">
+            <span><i class="sw" style="background:#3a7a61;"></i>欧冠区(1–4)</span>
+            <span><i class="sw" style="background:#4a7682;"></i>欧联区(5–6)</span>
+            <span><i class="sw-dash"></i>换帅警戒线</span>
+            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(18–20)</span>
+          </div>
         </div>
       </div>`;
   } else if (App.financeSub === "fin") {
@@ -1623,47 +1645,53 @@ function renderFinanceTab(s) {
         <div class="kv-box"><span>当前总周薪</span><strong style="color:${Engine.wageRoom(s) < 0 ? "var(--rose)" : "var(--navy)"};">${fmtWage(Engine.totalWage(s))}</strong></div>
       </div>
 
-      <div class="card emerald-top">
-        <div class="card-kicker"><span>透明战力公式</span><span class="tag emerald mono">${pb.power} 分</span></div>
-        <p class="card-desc mono" style="color:var(--text);">
-          阵容 ${pb.base} × (0.7 + 0.3 × 契合 ${pb.fit.toFixed(2)}) × (0.8 + 0.2 × 稳定 ${(pb.locker / 100).toFixed(2)}) + 主帅 ${pb.coachAbility} ± 爆冷(−8~+8)
-        </p>
-      </div>
+      <div class="split-grid">
+        <div class="stack-col">
+          <div class="card emerald-top">
+            <div class="card-kicker"><span>透明战力公式</span><span class="tag emerald mono">${pb.power} 分</span></div>
+            <p class="card-desc mono" style="color:var(--text);">
+              阵容 ${pb.base} × (0.7 + 0.3 × 契合 ${pb.fit.toFixed(2)}) × (0.8 + 0.2 × 稳定 ${(pb.locker / 100).toFixed(2)}) + 主帅 ${pb.coachAbility} ± 爆冷(−8~+8)
+            </p>
+          </div>
 
-      <div class="card navy-top">
-        <div class="card-kicker"><span>近期财政流水</span><span class="tag">第 ${s.season} 季</span></div>
-        ${
-          ledger.length
-            ? ledger
-                .map(
-                  (item) => `
-          <div class="kv-row">
-            <span><span class="mono" style="color:var(--muted-light);margin-right:5px;">T${String(item.round).padStart(2, "0")}</span>${esc(item.label)}</span>
-            <strong class="mono" style="color:${item.amount >= 0 ? "var(--emerald)" : "var(--rose)"};">${fmtEurSigned(item.amount)}</strong>
-          </div>`,
-                )
-                .join("")
-            : `<p class="card-desc">本赛季暂无大额流水变动。签约球员、赞助入账与公关操作均会自动记入账本。</p>`
-        }
-        <div style="margin-top:9px;display:flex;gap:6px;">
-          <button class="mini-btn block ${canSpon ? "pri" : ""}" ${canSpon ? "" : "disabled"} data-act="open-modal" data-modal="sponsor">
-            ${canSpon ? "主动寻觅 / 更换胸前赞助商" : `胸前赞助：${s.sponsor ? (s.sponsor.collapsed ? "已暴雷" : s.sponsor.tailPaid ? "已结清" : "T09 尾款 €" + s.sponsor.tailAmount + "M") : "待下季重签"}`}
-          </button>
+          <div class="card royal-top">
+            <div class="card-kicker"><span>下赛季待收分期与二转分成</span><span class="tag">${s.receivables.length} 笔</span></div>
+            ${
+              s.receivables.length
+                ? s.receivables
+                    .map(
+                      (r) =>
+                        `<div class="kv-row"><span>${esc(r.playerName)} · ${esc(r.buyer)}</span><strong class="mono" style="color:var(--emerald);">+€${r.amount}M (S${r.dueSeason})</strong></div>`,
+                    )
+                    .join("")
+                : '<p class="card-desc">暂无待收尾款。出售年轻球员时可选择二转分成积累长线收益。</p>'
+            }
+          </div>
         </div>
-      </div>
 
-      <div class="card royal-top">
-        <div class="card-kicker"><span>下赛季待收分期与二转分成</span><span class="tag">${s.receivables.length} 笔</span></div>
-        ${
-          s.receivables.length
-            ? s.receivables
-                .map(
-                  (r) =>
-                    `<div class="kv-row"><span>${esc(r.playerName)} · ${esc(r.buyer)}</span><strong class="mono" style="color:var(--emerald);">+€${r.amount}M (S${r.dueSeason})</strong></div>`,
-                )
-                .join("")
-            : '<p class="card-desc">暂无待收尾款。出售年轻球员时可选择二转分成积累长线收益。</p>'
-        }
+        <div class="stack-col">
+          <div class="card navy-top">
+            <div class="card-kicker"><span>近期财政流水</span><span class="tag">第 ${s.season} 季</span></div>
+            ${
+              ledger.length
+                ? ledger
+                    .map(
+                      (item) => `
+              <div class="kv-row">
+                <span><span class="mono" style="color:var(--muted-light);margin-right:5px;">T${String(item.round).padStart(2, "0")}</span>${esc(item.label)}</span>
+                <strong class="mono" style="color:${item.amount >= 0 ? "var(--emerald)" : "var(--rose)"};">${fmtEurSigned(item.amount)}</strong>
+              </div>`,
+                    )
+                    .join("")
+                : `<p class="card-desc">本赛季暂无大额流水变动。签约球员、赞助入账与公关操作均会自动记入账本。</p>`
+            }
+            <div style="margin-top:9px;display:flex;gap:6px;">
+              <button class="mini-btn block ${canSpon ? "pri" : ""}" ${canSpon ? "" : "disabled"} data-act="open-modal" data-modal="sponsor">
+                ${canSpon ? "主动寻觅 / 更换胸前赞助商" : `胸前赞助：${s.sponsor ? (s.sponsor.collapsed ? "已暴雷" : s.sponsor.tailPaid ? "已结清" : "T09 尾款 €" + s.sponsor.tailAmount + "M") : "待下季重签"}`}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>`;
   } else {
     // SubTab 3: 生涯设置（系统开关 + 烈度3档 + 导出/清空 + 生涯战绩墙）
@@ -1672,86 +1700,92 @@ function renderFinanceTab(s) {
       s.eventIntensity || App.pref.eventIntensity || "normal",
     );
     body = `
-      <div class="card navy-top">
-        <div class="card-kicker"><span>系统设置</span><span class="tag">纯离线默认</span></div>
-        <div class="switch-row">
-          <div>
-            <div style="font-weight:700;color:var(--navy);">谈判显示精确底价（新手）</div>
-            <div style="font-size:10.5px;color:var(--muted);">关闭时仅显示球探估算区间与模糊反馈</div>
-          </div>
-          <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact" aria-label="切换精确底价"></button>
-        </div>
-        <div class="switch-row">
-          <div>
-            <div style="font-weight:700;color:var(--navy);">可选 AI 智囊（默认关）</div>
-            <div style="font-size:10.5px;color:var(--muted);">开启后在待办页显示态势雷达与办公室面谈</div>
-          </div>
-          <button class="sw-toggle ${App.pref.aiAdvisorVisible ? "on" : ""}" data-act="toggle-ai-visible" aria-label="切换AI智囊"></button>
-        </div>
-        <div class="switch-row">
-          <div>
-            <div style="font-weight:700;color:var(--navy);">事件烈度</div>
-            <div style="font-size:10.5px;color:var(--muted);">${esc(curInt.desc)}</div>
-          </div>
-          <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
-        </div>
-        ${
-          App.pref.aiAdvisorVisible
-            ? `
-          <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-              <span style="font-size:11.5px;font-weight:700;color:var(--royal);">可选 BYOK 大模型接口（本地保存）</span>
-              <button class="sw-toggle ${cfg.enabled ? "on" : ""}" data-act="ai-cfg-toggle" aria-label="切换LLM"></button>
+      <div class="split-grid">
+        <div class="stack-col">
+          <div class="card navy-top">
+            <div class="card-kicker"><span>系统设置</span><span class="tag">纯离线默认</span></div>
+            <div class="switch-row">
+              <div>
+                <div style="font-weight:700;color:var(--navy);">谈判显示精确底价（新手）</div>
+                <div style="font-size:10.5px;color:var(--muted);">关闭时仅显示球探估算区间与模糊反馈</div>
+              </div>
+              <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact" aria-label="切换精确底价"></button>
             </div>
-            <div style="display:flex;gap:5px;margin-bottom:6px;">
-              <button class="mini-btn" data-act="ai-preset" data-preset="deepseek">DeepSeek</button>
-              <button class="mini-btn" data-act="ai-preset" data-preset="openai">OpenAI</button>
-              <button class="mini-btn" data-act="ai-preset" data-preset="ollama">本地 Ollama</button>
+            <div class="switch-row">
+              <div>
+                <div style="font-weight:700;color:var(--navy);">可选 AI 智囊（默认关）</div>
+                <div style="font-size:10.5px;color:var(--muted);">开启后在待办页显示态势雷达与办公室面谈</div>
+              </div>
+              <button class="sw-toggle ${App.pref.aiAdvisorVisible ? "on" : ""}" data-act="toggle-ai-visible" aria-label="切换AI智囊"></button>
             </div>
-            <div style="display:flex;flex-direction:column;gap:6px;">
-              <select class="text-input" id="cfg-mode"><option value="offline" ${!cfg.enabled ? "selected" : ""}>纯离线</option><option value="mixed" ${cfg.enabled && cfg.mode !== "deep" ? "selected" : ""}>混合 · 25% 普通事件</option><option value="deep" ${cfg.enabled && cfg.mode === "deep" ? "selected" : ""}>深度 · 主线和新闻</option></select>
-              <input class="text-input mono" id="cfg-url" value="${esc(cfg.baseUrl)}" placeholder="Base URL" />
-              <input class="text-input mono" id="cfg-model" value="${esc(cfg.model)}" placeholder="Model" />
-              <input class="text-input mono" id="cfg-key" type="password" value="${esc(cfg.apiKey)}" placeholder="API Key (可选，不填走离线角色引擎)" />
-              <button class="mini-btn pri block" data-act="ai-cfg-save">保存大模型配置</button>
+            <div class="switch-row">
+              <div>
+                <div style="font-weight:700;color:var(--navy);">事件烈度</div>
+                <div style="font-size:10.5px;color:var(--muted);">${esc(curInt.desc)}</div>
+              </div>
+              <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
             </div>
-          </div>`
-            : ""
-        }
-      </div>
+            ${
+              App.pref.aiAdvisorVisible
+                ? `
+              <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <span style="font-size:11.5px;font-weight:700;color:var(--royal);">可选 BYOK 大模型接口（本地保存）</span>
+                  <button class="sw-toggle ${cfg.enabled ? "on" : ""}" data-act="ai-cfg-toggle" aria-label="切换LLM"></button>
+                </div>
+                <div style="display:flex;gap:5px;margin-bottom:6px;">
+                  <button class="mini-btn" data-act="ai-preset" data-preset="deepseek">DeepSeek</button>
+                  <button class="mini-btn" data-act="ai-preset" data-preset="openai">OpenAI</button>
+                  <button class="mini-btn" data-act="ai-preset" data-preset="ollama">本地 Ollama</button>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;">
+                  <select class="text-input" id="cfg-mode"><option value="offline" ${!cfg.enabled ? "selected" : ""}>纯离线</option><option value="mixed" ${cfg.enabled && cfg.mode !== "deep" ? "selected" : ""}>混合 · 25% 普通事件</option><option value="deep" ${cfg.enabled && cfg.mode === "deep" ? "selected" : ""}>深度 · 主线和新闻</option></select>
+                  <input class="text-input mono" id="cfg-url" value="${esc(cfg.baseUrl)}" placeholder="Base URL" />
+                  <input class="text-input mono" id="cfg-model" value="${esc(cfg.model)}" placeholder="Model" />
+                  <input class="text-input mono" id="cfg-key" type="password" value="${esc(cfg.apiKey)}" placeholder="API Key (可选，不填走离线角色引擎)" />
+                  <button class="mini-btn pri block" data-act="ai-cfg-save">保存大模型配置</button>
+                </div>
+              </div>`
+                : ""
+            }
+          </div>
 
-      <div class="card emerald-top">
-        <div class="card-kicker"><span>数据源校验与存档</span><span class="tag emerald">FM27 JSON</span></div>
-        ${memoryPanel(s)}
-        <p class="card-desc">存档自动保存于浏览器本地，支持导出备份、导入恢复或清空存档重开。</p>
-        <div class="grid-2">
-          <button class="mini-btn" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
-          <button class="mini-btn" data-act="back-lobby">返回选队大厅</button>
+          <div class="card emerald-top">
+            <div class="card-kicker"><span>数据源校验与存档</span><span class="tag emerald">FM27 JSON</span></div>
+            ${memoryPanel(s)}
+            <p class="card-desc">存档自动保存于浏览器本地，支持导出备份、导入恢复或清空存档重开。</p>
+            <div class="grid-2">
+              <button class="mini-btn" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
+              <button class="mini-btn" data-act="back-lobby">返回选队大厅</button>
+            </div>
+            <button class="mini-btn danger block" style="margin-top:6px;" data-act="reset-save">清空当前存档并重开</button>
+          </div>
         </div>
-        <button class="mini-btn danger block" style="margin-top:6px;" data-act="reset-save">清空当前存档并重开</button>
-      </div>
 
-      <div class="card royal-top">
-        <div class="card-kicker"><span>总监生涯统计</span><span class="tag royal mono">声望 ${Math.round((s.career && s.career.reputation) || 60)}</span></div>
-        <div class="kv-row"><span>已完整执掌赛季</span><strong class="mono">${s.career.seasons} 季</strong></div>
-        <div class="kv-row"><span>联赛冠军次数</span><strong class="mono" style="color:var(--amber);">${s.career.titles} 冠</strong></div>
-        <div class="kv-row"><span>历史最佳排名</span><strong class="mono">${s.career.bestRank ? "第 " + s.career.bestRank + " 名" : "—"}</strong></div>
-        <div class="kv-row"><span>执掌俱乐部</span><span>${esc((s.career.clubs || []).join("、"))}</span></div>
-        ${
-          s.history.length
-            ? `
-          <div style="margin-top:7px;padding-top:6px;border-top:1px dashed var(--line);">
-            ${s.history
-              .slice()
-              .reverse()
-              .map(
-                (h) =>
-                  `<div class="kv-row"><span>S${h.season} · ${esc(h.club)}（${esc(h.league)}）</span><strong class="mono">第${h.finalRank}名 · ${h.grade}</strong></div>`,
-              )
-              .join("")}
-          </div>`
-            : ""
-        }
+        <div class="stack-col">
+          <div class="card royal-top">
+            <div class="card-kicker"><span>总监生涯统计</span><span class="tag royal mono">声望 ${Math.round((s.career && s.career.reputation) || 60)}</span></div>
+            <div class="kv-row"><span>已完整执掌赛季</span><strong class="mono">${s.career.seasons} 季</strong></div>
+            <div class="kv-row"><span>联赛冠军次数</span><strong class="mono" style="color:var(--amber);">${s.career.titles} 冠</strong></div>
+            <div class="kv-row"><span>历史最佳排名</span><strong class="mono">${s.career.bestRank ? "第 " + s.career.bestRank + " 名" : "—"}</strong></div>
+            <div class="kv-row"><span>执掌俱乐部</span><span>${esc((s.career.clubs || []).join("、"))}</span></div>
+            ${
+              s.history.length
+                ? `
+              <div style="margin-top:7px;padding-top:6px;border-top:1px dashed var(--line);">
+                ${s.history
+                  .slice()
+                  .reverse()
+                  .map(
+                    (h) =>
+                      `<div class="kv-row"><span>S${h.season} · ${esc(h.club)}（${esc(h.league)}）</span><strong class="mono">第${h.finalRank}名 · ${h.grade}</strong></div>`,
+                  )
+                  .join("")}
+              </div>`
+                : ""
+            }
+          </div>
+        </div>
       </div>`;
   }
 
@@ -1879,7 +1913,7 @@ function renderNegotiationModal(s) {
         </div>
 
         <div class="slider-row">
-          <label><span>队内定位承诺</span><span style="font-size:10.5px;color:var(--muted);font-weight:500;">${isMaxRole ? "已达最高档" : "提高定位可降薪"}</span></label>
+          <label><span>队内定位承诺</span><span data-live="roleHint" style="font-size:10.5px;color:var(--muted);font-weight:500;">${isMaxRole ? "已达最高档" : "提高定位可降薪"}</span></label>
           <div class="role-grid">
             ${ROLES.map((r) => `<button class="choice-chip ${neg.role === r ? "active" : ""}" data-act="neg-role" data-role="${r}">${esc(r)}</button>`).join("")}
           </div>
@@ -1906,7 +1940,7 @@ function renderNegotiationModal(s) {
 
         <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:9px;">
           <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong></span>
-          <span>可用预算：<strong class="mono" style="color:${v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)"};">€${v.usable}M</strong></span>
+          <span>可用预算：<strong class="mono" data-live="usable" style="color:${v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)"};">€${v.usable}M</strong></span>
         </div>
 
         <div style="display:flex;gap:7px;">
@@ -1945,18 +1979,14 @@ function renderNegotiationModal(s) {
   }
 
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div>
-            <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span></div>
-            <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">€${Engine.wageRoom(s)}K/周</strong></div>
-          </div>
-          <button class="icon-btn" data-act="neg-cancel" aria-label="关闭">${icon("close")}</button>
-        </div>
-        <div class="modal-body scroll-thin">${body}</div>
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">€${Engine.wageRoom(s)}K/周</strong></div>
       </div>
-    </div>`;
+      <button class="icon-btn" data-act="neg-cancel" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">${body}</div>`;
 }
 
 /* ============================================================
@@ -2005,16 +2035,12 @@ function renderInlineSponsorCards(s, kicker) {
 
 function renderSponsorModal(s) {
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div class="modal-title">${icon("briefcase")} 商业招商 · 胸前赞助 3 选 1 <span class="tag amber">非强制锁死</span></div>
-          <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
-        </div>
-        <div class="modal-body scroll-thin">
-          ${renderInlineSponsorCards(s, `财务 Lv.${s.staff.cfo.level} 加成`)}
-        </div>
-      </div>
+    <div class="modal-head">
+      <div class="modal-title">${icon("briefcase")} 商业招商 · 胸前赞助 3 选 1 <span class="tag amber">非强制锁死</span></div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      ${renderInlineSponsorCards(s, `财务 Lv.${s.staff.cfo.level} 加成`)}
     </div>`;
 }
 
@@ -2040,21 +2066,17 @@ function renderHireModal(s) {
     .join("");
 
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div class="modal-title">${icon("users")} 选帅中心 · 自由身教练市场</div>
-          <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
-        </div>
-        <div class="modal-body scroll-thin">
-          <div class="card emerald-top">
-            <div class="card-kicker"><span>选帅规则</span><span class="tag emerald">staff.json</span></div>
-            <p class="card-desc">当前阵容最契合「<strong>${esc(fitBest)}</strong>」。可直接聘任名帅/新生代教练，或先免费启用助教团过渡至夏窗。</p>
-          </div>
-          ${cards}
-          <button class="mini-btn block" data-act="hire-interim">免费由助教临时过渡至夏窗（话语权 6 · 免费）</button>
-        </div>
+    <div class="modal-head">
+      <div class="modal-title">${icon("users")} 选帅中心 · 自由身教练市场</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card emerald-top">
+        <div class="card-kicker"><span>选帅规则</span><span class="tag emerald">staff.json</span></div>
+        <p class="card-desc">当前阵容最契合「<strong>${esc(fitBest)}</strong>」。可直接聘任名帅/新生代教练，或先免费启用助教团过渡至夏窗。</p>
       </div>
+      ${cards}
+      <button class="mini-btn block" data-act="hire-interim">免费由助教临时过渡至夏窗（话语权 6 · 免费）</button>
     </div>`;
 }
 
@@ -2063,35 +2085,31 @@ function renderSackModal(s) {
   const clause = round1(s.coach.release_clause_m || 0);
   const canPay = s.cash + 0.001 >= clause;
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head danger">
-          <div class="modal-title" style="color:var(--rose);">${icon("alert")} 赛季关键决策 · 中途换帅</div>
-          <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    <div class="modal-head danger">
+      <div class="modal-title" style="color:var(--rose);">${icon("alert")} 赛季关键决策 · 中途换帅</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card rose-top">
+        <div class="card-kicker">
+          <span>战绩触发警戒线（第 ${s.rank} 名）</span>
+          <span class="tag rose">可紧急解雇</span>
         </div>
-        <div class="modal-body scroll-thin">
-          <div class="card rose-top">
-            <div class="card-kicker">
-              <span>战绩触发警戒线（第 ${s.rank} 名）</span>
-              <span class="tag rose">可紧急解雇</span>
-            </div>
-            <div class="card-title">是否立刻解雇现任主帅 ${esc(s.coach.name)}？</div>
-            <p class="card-desc">当前董事会目标「${esc(s.board.goal_label)}」，实际跌至第 ${s.rank} 名。继续留任若下赛段仍无起色，老板将严厉扣减总监信任。</p>
-            <div class="choice-list">
-              <button class="choice-btn" ${canPay ? "" : "disabled"} data-act="sack-hire">
-                ① 付违约金 €${clause}M 立刻解雇并聘请救火名帅
-                <small>${canPay ? "话语权归零 · 短期提振战力 · 立即打开选帅市场" : `总现金不足违约金 €${clause}M`}</small>
-              </button>
-              <button class="choice-btn" ${canPay ? "" : "disabled"} data-act="sack-interim">
-                ② 付违约金 €${clause}M 解雇并由助教免费临时过渡至夏窗
-                <small>${canPay ? "省下名帅年薪 · 话语权归零 · 等夏窗再选大牌" : `总现金不足违约金 €${clause}M`}</small>
-              </button>
-              <button class="choice-btn" ${s.backedCoach ? "disabled" : ""} data-act="back-coach">
-                ③ 死保主帅再看 1 个赛程段
-                <small>${s.backedCoach ? "已公开表态死保主帅，正在考察期" : "省违约金 · 关系 +25 · 若反弹失败老板怒火将烧向总监"}</small>
-              </button>
-            </div>
-          </div>
+        <div class="card-title">是否立刻解雇现任主帅 ${esc(s.coach.name)}？</div>
+        <p class="card-desc">当前董事会目标「${esc(s.board.goal_label)}」，实际跌至第 ${s.rank} 名。继续留任若下赛段仍无起色，老板将严厉扣减总监信任。</p>
+        <div class="choice-list">
+          <button class="choice-btn" ${canPay ? "" : "disabled"} data-act="sack-hire">
+            ① 付违约金 €${clause}M 立刻解雇并聘请救火名帅
+            <small>${canPay ? "话语权归零 · 短期提振战力 · 立即打开选帅市场" : `总现金不足违约金 €${clause}M`}</small>
+          </button>
+          <button class="choice-btn" ${canPay ? "" : "disabled"} data-act="sack-interim">
+            ② 付违约金 €${clause}M 解雇并由助教免费临时过渡至夏窗
+            <small>${canPay ? "省下名帅年薪 · 话语权归零 · 等夏窗再选大牌" : `总现金不足违约金 €${clause}M`}</small>
+          </button>
+          <button class="choice-btn" ${s.backedCoach ? "disabled" : ""} data-act="back-coach">
+            ③ 死保主帅再看 1 个赛程段
+            <small>${s.backedCoach ? "已公开表态死保主帅，正在考察期" : "省违约金 · 关系 +25 · 若反弹失败老板怒火将烧向总监"}</small>
+          </button>
         </div>
       </div>
     </div>`;
@@ -2106,51 +2124,47 @@ function renderAIModal(s) {
   const log = (s.chatLog || []).slice(-10);
 
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div>
-            <div class="modal-title">${icon("sparkle")} 总监办公室 · 智囊与面谈</div>
-            <div style="font-size:10.5px;color:var(--royal);">${App.aiConfig.enabled && App.aiConfig.apiKey ? `已接入 LLM (${esc(App.aiConfig.model)})` : "纯离线角色引擎运行中"}</div>
-          </div>
-          <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
-        </div>
-        <div class="modal-body scroll-thin">
-          <div class="card royal-top">
-            <div class="card-kicker"><span>实时态势雷达</span><span class="tag royal">离线分析</span></div>
-            ${radar.alerts.map((a) => `<div style="font-size:11.5px;color:var(--rose);margin-bottom:3px;">• <strong>${esc(a.title)}</strong>：${esc(a.text)}</div>`).join("")}
-            ${radar.tips.map((t) => `<div style="font-size:11.5px;color:var(--muted);margin-bottom:2px;">• ${esc(t)}</div>`).join("")}
-          </div>
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("sparkle")} 总监办公室 · 智囊与面谈</div>
+        <div style="font-size:10.5px;color:var(--royal);">${App.aiConfig.enabled && App.aiConfig.apiKey ? `已接入 LLM (${esc(App.aiConfig.model)})` : "纯离线角色引擎运行中"}</div>
+      </div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card royal-top">
+        <div class="card-kicker"><span>实时态势雷达</span><span class="tag royal">离线分析</span></div>
+        ${radar.alerts.map((a) => `<div style="font-size:11.5px;color:var(--rose);margin-bottom:3px;">• <strong>${esc(a.title)}</strong>：${esc(a.text)}</div>`).join("")}
+        ${radar.tips.map((t) => `<div style="font-size:11.5px;color:var(--muted);margin-bottom:2px;">• ${esc(t)}</div>`).join("")}
+      </div>
 
-          <div class="subtabs cols-4">
-            ${FD_AI_API.AI_PERSONAS.map((p) => `<button class="subtab ${App.aiPersona === p.id ? "active" : ""}" data-act="ai-persona" data-id="${p.id}">${esc(p.badge)}</button>`).join("")}
-          </div>
+      <div class="subtabs cols-4">
+        ${FD_AI_API.AI_PERSONAS.map((p) => `<button class="subtab ${App.aiPersona === p.id ? "active" : ""}" data-act="ai-persona" data-id="${p.id}">${esc(p.badge)}</button>`).join("")}
+      </div>
 
-          <div class="chat-box scroll-thin" id="ai-chat-box">
-            ${
-              log.length
-                ? log
-                    .map(
-                      (m) => `
-                <div class="chat-msg ${m.side}">
-                  ${m.speaker ? `<div class="chat-speaker">${esc(m.speaker)}${m.viaLLM ? " · LLM" : ""}</div>` : ""}
-                  <div>${esc(m.text)}</div>
-                  ${m.note ? `<div style="font-size:10.5px;color:var(--amber);margin-top:3px;">${esc(m.note)}</div>` : ""}
-                </div>`,
-                    )
-                    .join("")
-                : `<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:16px 8px;">点选下方快捷话术或直接输入，与 <strong>${esc(pObj.role)}</strong> 闭门面谈。</div>`
-            }
-          </div>
+      <div class="chat-box scroll-thin" id="ai-chat-box">
+        ${
+          log.length
+            ? log
+                .map(
+                  (m) => `
+            <div class="chat-msg ${m.side}">
+              ${m.speaker ? `<div class="chat-speaker">${esc(m.speaker)}${m.viaLLM ? " · LLM" : ""}</div>` : ""}
+              <div>${esc(m.text)}</div>
+              ${m.note ? `<div style="font-size:10.5px;color:var(--amber);margin-top:3px;">${esc(m.note)}</div>` : ""}
+            </div>`,
+                )
+                .join("")
+            : `<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:16px 8px;">点选下方快捷话术或直接输入，与 <strong>${esc(pObj.role)}</strong> 闭门面谈。</div>`
+        }
+      </div>
 
-          <div class="prompt-chips">
-            ${pObj.prompts.map((pr) => `<button class="prompt-chip" ${App.aiBusy ? "disabled" : ""} data-act="ai-quick" data-text="${esc(pr)}">${esc(pr)}</button>`).join("")}
-          </div>
-          <div class="chat-input-row">
-            <input class="text-input" id="ai-input" placeholder="对${esc(pObj.role)}说点什么…" ${App.aiBusy ? "disabled" : ""} />
-            <button class="mini-btn pri" ${App.aiBusy ? "disabled" : ""} data-act="ai-send">${App.aiBusy ? "…" : "发送"}</button>
-          </div>
-        </div>
+      <div class="prompt-chips">
+        ${pObj.prompts.map((pr) => `<button class="prompt-chip" ${App.aiBusy ? "disabled" : ""} data-act="ai-quick" data-text="${esc(pr)}">${esc(pr)}</button>`).join("")}
+      </div>
+      <div class="chat-input-row">
+        <input class="text-input" id="ai-input" placeholder="对${esc(pObj.role)}说点什么…" ${App.aiBusy ? "disabled" : ""} />
+        <button class="mini-btn pri" ${App.aiBusy ? "disabled" : ""} data-act="ai-send">${App.aiBusy ? "…" : "发送"}</button>
       </div>
     </div>`;
 }
@@ -2158,35 +2172,31 @@ function renderAIModal(s) {
 function renderLobbySettingsModal() {
   const curInt = intensityMeta(App.pref.eventIntensity || "normal");
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div class="modal-title">${icon("settings")} 系统设置</div>
-          <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    <div class="modal-head">
+      <div class="modal-title">${icon("settings")} 系统设置</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card navy-top">
+        <div class="card-kicker"><span>玩法偏好</span><span class="tag">纯离线默认</span></div>
+        <div class="switch-row">
+          <span>谈判显示精确底价（新手）</span>
+          <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact"></button>
         </div>
-        <div class="modal-body scroll-thin">
-          <div class="card navy-top">
-            <div class="card-kicker"><span>玩法偏好</span><span class="tag">纯离线默认</span></div>
-            <div class="switch-row">
-              <span>谈判显示精确底价（新手）</span>
-              <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact"></button>
-            </div>
-            <div class="switch-row">
-              <span>可选 AI 智囊（默认关）</span>
-              <button class="sw-toggle ${App.pref.aiAdvisorVisible ? "on" : ""}" data-act="toggle-ai-visible"></button>
-            </div>
-            <div class="switch-row">
-              <span>事件烈度</span>
-              <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
-            </div>
-          </div>
-          <div class="card emerald-top">
-            <div class="card-kicker"><span>存档管理</span><span class="tag emerald">FM27 JSON</span></div>
-            <div style="display:flex;gap:6px;">
-              <button class="mini-btn" style="flex:1;" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
-              <button class="mini-btn danger" style="flex:1;" data-act="reset-save">清空本地存档</button>
-            </div>
-          </div>
+        <div class="switch-row">
+          <span>可选 AI 智囊（默认关）</span>
+          <button class="sw-toggle ${App.pref.aiAdvisorVisible ? "on" : ""}" data-act="toggle-ai-visible"></button>
+        </div>
+        <div class="switch-row">
+          <span>事件烈度</span>
+          <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
+        </div>
+      </div>
+      <div class="card emerald-top">
+        <div class="card-kicker"><span>存档管理</span><span class="tag emerald">FM27 JSON</span></div>
+        <div style="display:flex;gap:6px;">
+          <button class="mini-btn" style="flex:1;" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
+          <button class="mini-btn danger" style="flex:1;" data-act="reset-save">清空本地存档</button>
         </div>
       </div>
     </div>`;
@@ -2260,32 +2270,28 @@ function renderSaveIOModal() {
   const saved = currentSave();
   const raw = saved ? JSON.stringify(saved) : "";
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head">
-          <div class="modal-title">${icon("briefcase")} 导入 / 下载存档</div>
-          <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    <div class="modal-head">
+      <div class="modal-title">${icon("briefcase")} 导入 / 下载存档</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card navy-top">
+        <div class="card-kicker"><span>JSON 存档快照</span><span class="tag royal">本地离线</span></div>
+        <p class="card-desc">${saved ? "下载当前进度为 JSON 文件，或从备份文件恢复。" : "暂无本地存档，可从 JSON 文件恢复进度。"}</p>
+        <input hidden type="file" id="save-file" accept=".json,application/json">
+        <div class="grid-2">
+          <button class="mini-btn pri" data-act="choose-save">导入存档文件</button>
+          <button class="mini-btn" data-act="download-save" ${saved ? "" : "disabled"}>下载存档</button>
         </div>
-        <div class="modal-body scroll-thin">
-          <div class="card navy-top">
-            <div class="card-kicker"><span>JSON 存档快照</span><span class="tag royal">本地离线</span></div>
-            <p class="card-desc">${saved ? "下载当前进度为 JSON 文件，或从备份文件恢复。" : "暂无本地存档，可从 JSON 文件恢复进度。"}</p>
-            <input hidden type="file" id="save-file" accept=".json,application/json">
-            <div class="grid-2">
-              <button class="mini-btn pri" data-act="choose-save">导入存档文件</button>
-              <button class="mini-btn" data-act="download-save" ${saved ? "" : "disabled"}>下载存档</button>
-            </div>
-            <div id="save-error" role="alert" style="color:var(--rose);"></div>
-            <details style="margin-top:12px;">
-            <summary>复制或粘贴 JSON 文本</summary>
-            <textarea class="textarea-io mono" id="save-io-text" placeholder="粘贴存档 JSON...">${esc(raw)}</textarea>
-            <div class="grid-2" style="margin-top:8px;">
-              <button class="mini-btn" data-act="copy-save">复制文本</button>
-              <button class="mini-btn pri" data-act="import-save">导入并载入</button>
-            </div>
-            </details>
-          </div>
+        <div id="save-error" role="alert" style="color:var(--rose);"></div>
+        <details style="margin-top:12px;">
+        <summary>复制或粘贴 JSON 文本</summary>
+        <textarea class="textarea-io mono" id="save-io-text" placeholder="粘贴存档 JSON...">${esc(raw)}</textarea>
+        <div class="grid-2" style="margin-top:8px;">
+          <button class="mini-btn" data-act="copy-save">复制文本</button>
+          <button class="mini-btn pri" data-act="import-save">导入并载入</button>
         </div>
+        </details>
       </div>
     </div>`;
 }
@@ -2294,25 +2300,21 @@ function renderGameOverModal(s) {
   if (!s || !s.gameOver) return "";
   const g = s.gameOver;
   return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet">
-        <div class="modal-head danger">
-          <div class="modal-title" style="color:var(--rose);">${icon("alert")} 俱乐部紧急公告 · 任期结束</div>
-        </div>
-        <div class="modal-body scroll-thin">
-          <div class="card rose-top">
-            <div class="card-title" style="font-size:16px;color:var(--rose);">${esc(g.title)}</div>
-            <p class="card-desc" style="color:var(--text);">${esc(g.text)}</p>
-            <div class="kv-row"><span>执掌俱乐部</span><strong>${esc(clubDisplayName(s.clubId, g.clubName))}（${esc(g.league)}）</strong></div>
-            <div class="kv-row"><span>止步节点</span><strong class="mono">S${g.season} · T${String(g.round).padStart(2, "0")}</strong></div>
-            <div class="kv-row"><span>最终排名</span><strong class="mono">${g.finalRank ? "第 " + g.finalRank + " 名" : "未完赛"}</strong></div>
-            <div class="kv-row"><span>生涯冠军 / 声望</span><strong class="mono">${s.career.titles} 冠 / 声望 ${Math.round((s.career && s.career.reputation) || 60)}</strong></div>
-          </div>
-          <div class="grid-2">
-            <button class="cta-btn" data-act="restart-club">原队重开</button>
-            <button class="mini-btn block" data-act="back-lobby">重返选队</button>
-          </div>
-        </div>
+    <div class="modal-head danger">
+      <div class="modal-title" style="color:var(--rose);">${icon("alert")} 俱乐部紧急公告 · 任期结束</div>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card rose-top">
+        <div class="card-title" style="font-size:16px;color:var(--rose);">${esc(g.title)}</div>
+        <p class="card-desc" style="color:var(--text);">${esc(g.text)}</p>
+        <div class="kv-row"><span>执掌俱乐部</span><strong>${esc(clubDisplayName(s.clubId, g.clubName))}（${esc(g.league)}）</strong></div>
+        <div class="kv-row"><span>止步节点</span><strong class="mono">S${g.season} · T${String(g.round).padStart(2, "0")}</strong></div>
+        <div class="kv-row"><span>最终排名</span><strong class="mono">${g.finalRank ? "第 " + g.finalRank + " 名" : "未完赛"}</strong></div>
+        <div class="kv-row"><span>生涯冠军 / 声望</span><strong class="mono">${s.career.titles} 冠 / 声望 ${Math.round((s.career && s.career.reputation) || 60)}</strong></div>
+      </div>
+      <div class="grid-2">
+        <button class="cta-btn" data-act="restart-club">原队重开</button>
+        <button class="mini-btn block" data-act="back-lobby">重返选队</button>
       </div>
     </div>`;
 }
@@ -2376,21 +2378,9 @@ function renderGame() {
     ctaLabel = `推进至 ${nextRd.code} · ${nextRd.title}`;
   }
 
-  let modalHtml = "";
-  if (s.gameOver && App.tab !== "inbox") modalHtml = renderGameOverModal(s);
-  else if (s.gameOver && s.round !== 12) modalHtml = renderGameOverModal(s);
-  else if (s.negotiation) modalHtml = renderNegotiationModal(s);
-  else if (App.modal === "hire") modalHtml = renderHireModal(s);
-  else if (App.modal === "sponsor") modalHtml = renderSponsorModal(s);
-  else if (App.modal === "sack") modalHtml = renderSackModal(s);
-  else if (App.modal === "ai") modalHtml = renderAIModal(s);
-  else if (App.modal === "saveio") modalHtml = renderSaveIOModal();
-
   return `
     ${renderTopHeader(s)}
     <div class="workspace-wrap">
-      <div id="toast-box" class="toast ${App.toastTone}">${esc(App.toastText)}</div>
-      <div id="float-layer" class="float-layer"></div>
       <main class="workspace scroll-thin" id="workspace">${mainHtml}</main>
     </div>
     <div class="p-cta">
@@ -2412,30 +2402,201 @@ function renderGame() {
       <button class="tab ${App.tab === "finance" ? "active" : ""}" data-act="goto-tab" data-tab="finance">
         ${icon("chart", "ico-lg")}<span>积分财报</span>
       </button>
-    </nav>
-    ${modalHtml}`;
+    </nav>`;
+}
+
+function getActiveModalDescriptor(): {
+  key: string | null;
+  subKey: string;
+  html: string;
+} {
+  const s = App.state;
+  if (App.screen === "lobby") {
+    if (App.modal === "settings")
+      return {
+        key: "settings",
+        subKey: "settings",
+        html: renderLobbySettingsModal(),
+      };
+    if (App.modal === "saveio")
+      return { key: "saveio", subKey: "saveio", html: renderSaveIOModal() };
+    return { key: null, subKey: "", html: "" };
+  }
+  if (!s) return { key: null, subKey: "", html: "" };
+  if (s.gameOver && (App.tab !== "inbox" || s.round !== 12)) {
+    const html = renderGameOverModal(s);
+    return html
+      ? { key: "gameover", subKey: "gameover", html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (s.negotiation) {
+    const html = renderNegotiationModal(s);
+    if (!html) return { key: null, subKey: "", html: "" };
+    const neg = s.negotiation;
+    const target = neg.mode === "buy" ? neg.targetId : neg.playerId;
+    return { key: "neg", subKey: `${neg.mode}:${target}:${neg.field}`, html };
+  }
+  if (App.modal === "hire")
+    return { key: "hire", subKey: "hire", html: renderHireModal(s) };
+  if (App.modal === "sponsor")
+    return { key: "sponsor", subKey: "sponsor", html: renderSponsorModal(s) };
+  if (App.modal === "sack") {
+    const html = renderSackModal(s);
+    return html
+      ? { key: "sack", subKey: "sack", html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "ai")
+    return { key: "ai", subKey: `ai:${App.aiPersona}`, html: renderAIModal(s) };
+  if (App.modal === "saveio")
+    return { key: "saveio", subKey: "saveio", html: renderSaveIOModal() };
+  return { key: null, subKey: "", html: "" };
+}
+
+function ensureShellLayers(root: HTMLElement) {
+  if (!root.querySelector("#app-view")) {
+    root.innerHTML = `
+      <div id="app-view" class="app-view"></div>
+      <div id="modal-layer" class="modal-layer"></div>
+      <div id="float-layer" class="float-layer"></div>
+      <div id="toast-box" class="toast" role="status" aria-live="polite"></div>`;
+  }
+}
+
+function renderModalLayer(root: HTMLElement) {
+  const modalLayer = root.querySelector<HTMLElement>("#modal-layer");
+  if (!modalLayer) return;
+  const next = getActiveModalDescriptor();
+  if (!next.key || !next.html) {
+    if (App.activeModalKey !== null || modalLayer.childElementCount > 0) {
+      modalLayer.innerHTML = "";
+    }
+    root.classList.remove("has-modal");
+    App.activeModalKey = null;
+    App.activeModalSubKey = "";
+    return;
+  }
+
+  root.classList.add("has-modal");
+  const existingSheet = modalLayer.querySelector<HTMLElement>(".modal-sheet");
+  if (App.activeModalKey !== null && existingSheet) {
+    // 已打开的弹窗原地更新，复用遮罩与弹窗壳体，避免重播进场动画导致抖动。
+    const prevBody = existingSheet.querySelector<HTMLElement>(".modal-body");
+    const keepScroll = App.activeModalSubKey === next.subKey;
+    const prevScroll = keepScroll && prevBody ? prevBody.scrollTop : 0;
+    existingSheet.classList.remove("is-entering");
+    existingSheet.innerHTML = next.html;
+    const nextBody = existingSheet.querySelector<HTMLElement>(".modal-body");
+    if (nextBody) nextBody.scrollTop = prevScroll;
+  } else {
+    modalLayer.innerHTML = `
+      <div class="modal-backdrop is-entering">
+        <div class="modal-sheet is-entering">${next.html}</div>
+      </div>`;
+  }
+  App.activeModalKey = next.key;
+  App.activeModalSubKey = next.subKey;
+}
+
+function syncNegotiationDOM(root: HTMLElement) {
+  if (!App.state || !App.state.negotiation) return;
+  const v = Engine.negotiationView(App.state);
+  if (!v || v.broken) return;
+  const neg = v.neg;
+  const showExact = !!App.pref.showExactPrice;
+  const setTxt = (k: string, txt: string, color?: string) => {
+    const n = root.querySelector<HTMLElement>(`[data-live="${k}"]`);
+    if (n) {
+      n.textContent = txt;
+      if (color) n.style.color = color;
+    }
+  };
+  const setRange = (field: string, val: number) => {
+    const inp = root.querySelector<HTMLInputElement>(
+      `input[data-act="neg-range"][data-field="${field}"]`,
+    );
+    if (inp) {
+      if (val > Number(inp.max)) inp.max = String(val);
+      inp.value = String(val);
+    }
+  };
+
+  setRange("fixedFee", neg.fixedFee);
+  setRange("bonusAmount", v.bonusAmount);
+  setRange("sellOn", neg.sellOn);
+  setRange("wage", neg.wage);
+  setRange("years", neg.years);
+  setRange("commission", neg.commission);
+
+  setTxt("fixedFee", `€${neg.fixedFee}M`);
+  setTxt("bonusAmount", `€${v.bonusAmount}M`);
+  setTxt("sellOn", `${neg.sellOn}%`);
+  if (v.reserveRange) {
+    const rg = v.reserveRange;
+    const pct = clamp(
+      ((v.clubValue - rg.scaleMin) / Math.max(1, rg.scaleMax - rg.scaleMin)) *
+        100,
+      2,
+      98,
+    );
+    setTxt(
+      "clubVal",
+      `当前折算 €${v.clubValue}M`,
+      v.clubValue >= rg.lo ? "var(--navy)" : "var(--royal)",
+    );
+    const marker = root.querySelector<HTMLElement>(
+      '[data-live-marker="clubVal"]',
+    );
+    if (marker) marker.style.left = pct + "%";
+  }
+  setTxt(
+    "wage",
+    `€${neg.wage}K / 周${showExact ? `（底线 €${v.requiredWage}K）` : ""}`,
+  );
+  setTxt("years", `${neg.years} 年`);
+  setTxt("commission", `€${neg.commission}M`);
+  setTxt("totalCash", `€${v.totalCash}M`);
+  setTxt(
+    "usable",
+    `€${v.usable}M`,
+    v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)",
+  );
+  setTxt("roleHint", neg.role === ROLES[0] ? "已达最高档" : "提高定位可降薪");
+
+  root.querySelectorAll<HTMLElement>('[data-act="neg-role"]').forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.role === neg.role);
+  });
+  root
+    .querySelectorAll<HTMLElement>('[data-act="neg-toggle"]')
+    .forEach((btn) => {
+      const fld = btn.dataset.field;
+      if (fld) btn.classList.toggle("on", !!neg[fld]);
+    });
 }
 
 function render(preparedPage?: string) {
   const root = document.getElementById("phone-frame");
   if (!root) return;
+  ensureShellLayers(root);
+  const view = root.querySelector<HTMLElement>("#app-view");
+  if (!view) return;
+
   const ws = document.getElementById("workspace");
   const prevScroll = App.resetScroll ? 0 : ws ? ws.scrollTop : 0;
 
-  let html = preparedPage ??
-    (App.screen === "game" && App.state ? renderGame() : renderLobby());
-  if (App.screen === "lobby") {
-    if (App.modal === "settings") html += renderLobbySettingsModal();
-    else if (App.modal === "saveio") html += renderSaveIOModal();
-  }
-  root.innerHTML = html;
+  const isGame = App.screen === "game" && !!App.state;
+  root.classList.toggle("mode-game", isGame);
+  root.classList.toggle("mode-lobby", !isGame);
+
+  view.innerHTML = preparedPage ?? (isGame ? renderGame() : renderLobby());
+  renderModalLayer(root);
 
   const newWs = document.getElementById("workspace");
   if (newWs) newWs.scrollTop = App.resetScroll ? 0 : prevScroll;
   App.resetScroll = false;
 
   if (App.focusEventUid) {
-    const target = root.querySelector<HTMLElement>(
+    const target = view.querySelector<HTMLElement>(
       `[data-ev-uid="${App.focusEventUid}"]`,
     );
     if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2982,7 +3143,7 @@ function bindEvents() {
               : 0
           : s.negotiation[fld] || 0;
       Engine.setNegotiationField(s, fld, curVal + Number(el.dataset.delta));
-      render();
+      syncNegotiationDOM(root);
       return;
     }
     if (act === "neg-toggle") {
@@ -2991,12 +3152,12 @@ function bindEvents() {
         el.dataset.field,
         !s.negotiation[el.dataset.field],
       );
-      render();
+      syncNegotiationDOM(root);
       return;
     }
     if (act === "neg-role") {
       Engine.setNegotiationField(s, "role", el.dataset.role);
-      render();
+      syncNegotiationDOM(root);
       return;
     }
     if (act === "neg-submit-club") {
@@ -3078,42 +3239,7 @@ function bindEvents() {
       App.state.negotiation
     ) {
       Engine.setNegotiationField(App.state, el.dataset.field, Number(el.value));
-      const v = Engine.negotiationView(App.state);
-      if (!v || v.broken) return;
-      const neg = v.neg,
-        showExact = !!App.pref.showExactPrice;
-      const setTxt = (k: string, txt: string, color?: string) => {
-        const n = root.querySelector<HTMLElement>(`[data-live="${k}"]`);
-        if (n) {
-          n.textContent = txt;
-          if (color) n.style.color = color;
-        }
-      };
-      setTxt("fixedFee", `€${neg.fixedFee}M`);
-      setTxt("bonusAmount", `€${v.bonusAmount}M`);
-      setTxt("sellOn", `${neg.sellOn}%`);
-      if (v.reserveRange) {
-        const rg = v.reserveRange;
-        const pct = clamp(
-          ((v.clubValue - rg.scaleMin) /
-            Math.max(1, rg.scaleMax - rg.scaleMin)) *
-            100,
-          2,
-          98,
-        );
-        setTxt("clubVal", `当前折算 €${v.clubValue}M`);
-        const marker = root.querySelector<HTMLElement>(
-          '[data-live-marker="clubVal"]',
-        );
-        if (marker) marker.style.left = pct + "%";
-      }
-      setTxt(
-        "wage",
-        `€${neg.wage}K / 周${showExact ? `（底线 €${v.requiredWage}K）` : ""}`,
-      );
-      setTxt("years", `${neg.years} 年`);
-      setTxt("commission", `€${neg.commission}M`);
-      setTxt("totalCash", `€${v.totalCash}M`);
+      syncNegotiationDOM(root);
     }
   });
 
@@ -3145,8 +3271,21 @@ function bindEvents() {
       el.dataset.act === "neg-range" &&
       App.state &&
       App.state.negotiation
-    )
+    ) {
+      Engine.setNegotiationField(App.state, el.dataset.field, Number(el.value));
+      syncNegotiationDOM(root);
+    }
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (
+      ev.key === "Escape" &&
+      App.modal &&
+      (!App.state || (!App.state.negotiation && !App.state.gameOver))
+    ) {
+      App.modal = null;
       render();
+    }
   });
 
   root.addEventListener("keydown", (ev) => {
