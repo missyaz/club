@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleDetection": "legacy",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [],
+    "noEmit": true,
+    "strict": false,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "moduleResolution": "Bundler"
+  },
+  "include": [
+    "_dev/data-base.ts",
+    "_dev/newgen.ts",
+    "_dev/events.ts",
+    "_dev/engine.ts",
+    "_dev/ai.ts",
+    "_dev/ui.ts",
+    "_dev/types.d.ts"
+  ]
+}

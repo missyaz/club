@@ -1,0 +1,19 @@
+{
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  },
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json",
+    "build": "npm run typecheck && node _dev/build.ts",
+    "test": "npm run build && node _dev/test-engine.ts",
+    "import:data": "node _dev/import-real-data.ts",
+    "import:sqlite": "node _dev/import-sqlite.ts",
+    "format": "prettier --write \"_dev/**/*.ts\""
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

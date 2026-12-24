@@ -7,3 +7,8 @@ Thumbs.db
 # 本地导入用的原始数据库（体积较大，游戏只依赖生成的 clubs_database.json）
 /players.json
 /fmsave-staff.json
+/data/fmsave*.sqlite*
+.codex/
+.claude/
+# 本地开发依赖
+node_modules/

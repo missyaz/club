@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleDetection": "force",
+    "types": [
+      "node"
+    ],
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "resolveJsonModule": true
+  },
+  "include": [
+    "_dev/build.ts",
+    "_dev/import-real-data.ts",
+    "_dev/import-sqlite.ts",
+    "_dev/test-engine.ts"
+  ]
+}
