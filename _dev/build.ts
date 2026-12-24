@@ -47,8 +47,8 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#070b0d" />
-  <title>足球总监模拟器 · AI 权谋经营小游戏</title>
+  <meta name="theme-color" content="#2d4c41" />
+  <title>足球总监模拟器 · FM27 暖砂森绿护眼版</title>
   <style>
 ${css}
   </style>

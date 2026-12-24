@@ -1,7 +1,7 @@
 // 复用手机端卡片和事件委托，展示可见报告，不输出隐藏档位。
 function careerButton(action, label, index = 0) {
   return (
-    '<button class="btn btn-ghost btn-xs" data-act="career-' +
+    '<button class="mini-btn" data-act="career-' +
     action +
     '" data-index="' +
     index +

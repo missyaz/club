@@ -7,7 +7,7 @@ const source = html
   .match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(
     "function boot()",
-    "globalThis.cases={App,GameStorage,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,importHistory,historyFor,memoryFiles,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderSettingsModal,storyToken,recordParticipation,recruitBatch}; function boot()",
+    "globalThis.cases={App,GameStorage,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,importHistory,historyFor,memoryFiles,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
   );
 const storage = new Map();
 const context: any = {
@@ -191,7 +191,9 @@ async function memory() {
   C.App.state = loaded;
   C.App.screen = "game";
   context.window = {};
-  assert(C.renderSettingsModal().includes("Markdown"));
+  // 新版将生涯设置放在财务页，继续验证历史管理入口。
+  C.App.financeSub = "settings";
+  assert(C.renderFinanceTab(loaded).includes("Markdown"));
   assert(C.renderInboxTab(loaded).includes("承诺与谈判"));
   assert(C.renderStaffTab(loaded).includes("青训中心"));
   const j = C.journalState(loaded);
