@@ -741,7 +741,10 @@ const EVENTS_DATA = [
         resolve(s, args) {
           const v = (CLUBS_DB.veteran_free_agents || []).find(p => String(p.source_uid) === String(args.source_uid));
           if (!v) return { text: '这位老将的团队已改变主意，免签未能完成。', tone: 'neutral' };
-          if (s.squad.length >= 30) return { text: '一线队核心池已满 30 人，免签未能完成。', tone: 'warn' };
+          if (s.squad.length >= 30) {
+            releaseSourceUidUsed(s, v.source_uid);
+            return { text: '一线队核心池已满 30 人，免签未能完成；这位老将仍在待业池中。', tone: 'warn' };
+          }
           s.cash = round1(s.cash + 4); s.ffpMargin = round1(s.ffpMargin + 3);
           s.betSeq = (s.betSeq || 0) + 1;
           const p = makeRealPlayer(s, v, {
@@ -801,7 +804,10 @@ const EVENTS_DATA = [
         resolve(s, args) {
           const y = (clubDef(s).youth_candidates || []).find(p => String(p.source_uid) === String(args.source_uid));
           if (!y) return { text: '这次试训已没有可签的小将。', tone: 'neutral' };
-          if (usableCash(s) + 0.001 < 3 || s.squad.length >= 30) return { text: '预算或一线队名额不足，试训签约未能完成。', tone: 'warn' };
+          if (usableCash(s) + 0.001 < 3 || s.squad.length >= 30) {
+            releaseSourceUidUsed(s, y.source_uid);
+            return { text: '预算或一线队名额不足，试训签约未能完成；这位试训球员仍可再次争取。', tone: 'warn' };
+          }
           s.cash = round1(s.cash - 3); s.ffpMargin = round1(s.ffpMargin - 3);
           s.youthSeq = (s.youthSeq || 0) + 1;
           const p = makeRealPlayer(s, y, {

@@ -357,23 +357,30 @@ function auditClub(club) {
   const oldMarket = new Map(db.transfer_market_pool.map((target) => [target.player_id, target]));
   const oldFa = new Map(db.free_agent_coaches.map((coach) => [coach.coach_id, coach]));
 
-  const targetUids = new Set(TARGET_CONFIG.map((target) => target.uid));
-  const prospectUids = new Set(Object.values(PROSPECT_POOL_CONFIG).flat());
-  const veteranUids = new Set(VETERAN_FREE_AGENTS);
-  const allSourceUids = [...targetUids, ...prospectUids, ...veteranUids];
-  if (new Set(allSourceUids).size !== allSourceUids.length) throw new Error('市场/球探/老将候选 UID 存在重复');
+  const targetUidList = TARGET_CONFIG.map((target) => target.uid);
+  const prospectUidList = Object.values(PROSPECT_POOL_CONFIG).flat();
+  const veteranUidList = [...VETERAN_FREE_AGENTS];
+  const allSourceUidList = [...targetUidList, ...prospectUidList, ...veteranUidList];
+  const assertUniqueUids = (label, uids) => {
+    if (new Set(uids).size !== uids.length) throw new Error(`${label}内存在重复球员 UID`);
+  };
+  assertUniqueUids('市场/球探/老将候选', allSourceUidList);
+  const targetUids = new Set(targetUidList);
+  const prospectUids = new Set(prospectUidList);
+  const veteranUids = new Set(veteranUidList);
   const { byClub, youthByClub, targets, prospects, veterans, rows } =
     await scanPlayers(targetUids, prospectUids, veteranUids);
   if (rows < 100000) throw new Error(`players.json 扫描条数异常: ${rows}`);
   if (targets.size !== targetUids.size) throw new Error('部分市场目标未在 players.json 找到');
   if (prospects.size !== prospectUids.size) throw new Error('部分球探候选未在 players.json 找到');
   if (veterans.size !== veteranUids.size) throw new Error('部分自由身老将未在 players.json 找到');
-  const squadUids = new Set(Object.values(byClub).flat().map((player) => player.uid));
-  if (squadUids.size !== Object.values(byClub).reduce((sum, squad) => sum + squad.length, 0)) {
-    throw new Error('六队一线队名单内存在重复球员 UID');
-  }
-  const overlapUid = allSourceUids.find((uid) => squadUids.has(uid));
-  if (overlapUid != null) throw new Error(`候选池与六队一线队名单 UID 重叠: ${overlapUid}`);
+  const squadUidList = Object.values(byClub).flat().map((player) => player.uid);
+  const youthUidList = Object.values(youthByClub).flat().map((player) => player.uid);
+  assertUniqueUids('六队一线队名单', squadUidList);
+  assertUniqueUids('六队本队青训候选', youthUidList);
+  const overlapUid = [...allSourceUidList, ...squadUidList, ...youthUidList]
+    .find((uid, index, list) => list.indexOf(uid) !== index);
+  if (overlapUid != null) throw new Error(`候选池与六队名单 UID 重叠: ${overlapUid}`);
 
   for (const [clubId, config] of Object.entries(CLUB_CONFIG)) {
     const club = clubs.get(clubId);
