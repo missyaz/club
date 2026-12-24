@@ -436,5 +436,33 @@ const BUYER_NAMES = [
   "土超豪门",
 ];
 
+/* v1.3：外租去向、联赛名录与事件强度 */
+const LOAN_DESTINATIONS = [
+  "英冠主力",
+  "荷甲练级",
+  "葡超主力",
+  "西乙主力",
+  "德乙主力",
+  "比甲轮换",
+];
+const LEAGUES = ["英超", "西甲", "意甲", "德甲", "法甲"];
+const EVENT_INTENSITIES = [
+  {
+    id: "calm",
+    label: "平稳经营",
+    desc: "更多 0 事件自由运营回合，适合细水长流建队",
+  },
+  {
+    id: "normal",
+    label: "真实足坛",
+    desc: "按战绩与更衣室局势动态触发 0–2 个事件（推荐）",
+  },
+  {
+    id: "drama",
+    label: "抓马宫斗",
+    desc: "高频媒体风波与权斗突发，每回合节奏更刺激",
+  },
+];
+
 const CONTRACT_YEAR_TRAIT = "合同年";
 const COACH_TRUSTEE_TRAIT = "主帅嫡系";

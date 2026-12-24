@@ -1282,7 +1282,208 @@ async function test(name, fn) {
     }
   });
 
-  console.log(`\nALL ${passed} v1.1 TEST SUITES PASSED!`);
+  await test("v1.3 mechanics: loan-out growth/recall, reserve range & bonus slider, ledger, event intensity, reputation & sack-to-interim", () => {
+    // 1. Reserve price range + numeric bonus slider + 30% sell-on
+    const s = Engine.newGame("eng_man_red");
+    s.round = 3;
+    s.cash = 200;
+    s.inboxEvents = [];
+    const trap = Engine.getTargetDef(s, "mkt_01");
+    const rgTrap = Engine.reservePriceRange(s, trap);
+    assert(
+      rgTrap.isOverpriced &&
+        rgTrap.fairHi < trap.asking_fee_m &&
+        rgTrap.lo <= trap.asking_fee_m &&
+        rgTrap.hi >= trap.asking_fee_m,
+      "Lv.3 scout flags overpriced kickback while keeping actual reserve band accurate",
+    );
+    s.staff.chief_scout.level = 1;
+    const rg1 = Engine.reservePriceRange(s, Engine.getTargetDef(s, "mkt_02"));
+    s.staff.chief_scout.level = 3;
+    const rg3 = Engine.reservePriceRange(s, Engine.getTargetDef(s, "mkt_02"));
+    assert(
+      rg3.hi - rg3.lo < rg1.hi - rg1.lo,
+      "higher chief scout narrows reserve price band",
+    );
+
+    assert(Engine.startNegotiation(s, "mkt_02").ok);
+    const v0 = Engine.negotiationView(s);
+    assert(
+      v0.reserveRange && v0.reserveRange.lo < v0.reserveRange.hi,
+      "negotiationView includes reserveRange",
+    );
+    assert(
+      !Engine.loanOutPlayer(s, s.squad[0].player_id).ok,
+      "cannot loan out player while negotiation is active",
+    );
+    Engine.setNegotiationField(s, "bonusAmount", 10);
+    Engine.setNegotiationField(s, "sellOn", 30);
+    const v1 = Engine.negotiationView(s);
+    assert.strictEqual(v1.bonusAmount, 10);
+    assert.strictEqual(s.negotiation.bonus, true);
+    assert.strictEqual(s.negotiation.sellOn, 30);
+    assert(
+      v1.clubValue > v0.clubValue,
+      "numeric bonus & 30% sellOn raise effective bid",
+    );
+    // High askingFee slider/clamp consistency
+    s.negotiation.lockedAskFee = 120;
+    Engine.setNegotiationField(s, "fixedFee", 155);
+    assert.strictEqual(
+      s.negotiation.fixedFee,
+      155,
+      "fixedFee clamp adapts above 140 for high-fee targets",
+    );
+    Engine.cancelNegotiation(s);
+
+    // 2. Loan-out, wage relief, growth during match window, recall & season-end return (including cap safety)
+    const young = s.squad.find((p) => p.age <= 24);
+    assert(young, "man utd has young loan candidate");
+    assert(Engine.startListing(s, young.player_id).ok);
+    assert(
+      !Engine.loanOutPlayer(s, young.player_id).ok,
+      "cannot loan out while listing is active",
+    );
+    Engine.cancelListing(s);
+    const wageBeforeLoan = Engine.totalWage(s);
+    const valAtLoan = young.market_value_m;
+    const loanRes = Engine.loanOutPlayer(s, young.player_id);
+    assert(loanRes.ok && s.loanedPlayers.length === 1, loanRes.message);
+    assert(
+      Engine.totalWage(s) < wageBeforeLoan,
+      "loaning player relieves active squad wage bill",
+    );
+    s.round = 4;
+    s.inboxEvents = [];
+    assert(
+      Engine.advanceRound(s).ok && s.round === 5,
+      "match window simulates with loaned player",
+    );
+    assert(
+      s.loanedPlayers[0].market_value_m > valAtLoan,
+      "loaned player gains market value during match segment",
+    );
+    assert(
+      Engine.recallLoanPlayer(s, young.player_id).ok &&
+        s.loanedPlayers.length === 0,
+      "loaned player can be recalled",
+    );
+    assert(
+      s.squad.some((p) => p.player_id === young.player_id),
+      "recalled player back in squad",
+    );
+
+    // Season-end auto-return of remaining loaned players + cap preservation (no silent loss at 30)
+    s.round = 8;
+    s.inboxEvents = [];
+    assert(
+      Engine.loanOutPlayer(s, young.player_id).ok &&
+        s.loanedPlayers.length === 1,
+    );
+    while (s.squad.length < 30)
+      s.squad.push({
+        ...s.squad[0],
+        player_id: `cap_pad_${s.squad.length}`,
+        contract_years: 3,
+      });
+    for (const p of s.squad) p.contract_years = Math.max(2, p.contract_years);
+    s.round = 12;
+    s.audit = {
+      finalRank: 2,
+      met: true,
+      newTrust: 80,
+      grade: "A",
+      budgetNext: 50,
+      eliteOffer: null,
+    };
+    assert(Engine.nextSeason(s).ok);
+    assert.strictEqual(
+      s.loanedPlayers.length,
+      1,
+      "loanee exceeding 30-man cap stays loaned instead of being silently dropped",
+    );
+    s.squad.pop();
+    s.round = 12;
+    s.audit = {
+      finalRank: 2,
+      met: true,
+      newTrust: 80,
+      grade: "A",
+      budgetNext: 50,
+      eliteOffer: null,
+    };
+    assert(
+      Engine.nextSeason(s).ok && s.loanedPlayers.length === 0,
+      "loaned players auto-return at season end when slot opens",
+    );
+    assert(
+      s.squad.some((p) => p.player_id === young.player_id),
+      "returned player is in squad",
+    );
+
+    // 3. Financial ledger records cash movements & resets cleanly
+    const lState = Engine.newGame("eng_man_red");
+    assert(Engine.chooseSponsor(lState, "safe").ok);
+    assert(Engine.apScoutRegion(lState, "south_america").ok);
+    assert(
+      lState.ledger.length >= 2,
+      "ledger tracks sponsor and AP scouting outlays",
+    );
+    assert(
+      lState.ledger.some((e) => e.amount > 0) &&
+        lState.ledger.some((e) => e.amount < 0),
+      "ledger captures both inflows and outflows",
+    );
+
+    // 4. Event intensity modes affect spawn rates without breaking normal default
+    let calmEvents = 0,
+      dramaEvents = 0;
+    for (let seed = 1; seed <= 25; seed++) {
+      Engine.setRng(makeRng(seed * 1337));
+      const sc = Engine.newGame("eng_south_gulls");
+      assert(Engine.setEventIntensity(sc, "calm").ok);
+      sc.inboxEvents = [];
+      Engine.advanceRound(sc);
+      calmEvents += sc.lastRoundEventCount;
+
+      Engine.setRng(makeRng(seed * 1337));
+      const sd = Engine.newGame("eng_south_gulls");
+      assert(Engine.setEventIntensity(sd, "drama").ok);
+      sd.inboxEvents = [];
+      Engine.advanceRound(sd);
+      dramaEvents += sd.lastRoundEventCount;
+    }
+    assert(
+      dramaEvents > calmEvents,
+      `drama intensity (${dramaEvents}) yields more events than calm (${calmEvents})`,
+    );
+
+    // 5. Reputation update, elite poaching threshold >= 75, and fireCoachToInterim
+    const repState = Engine.newGame("eng_south_gulls");
+    repState.cash = 100;
+    assert(
+      Engine.fireCoachToInterim(repState).ok &&
+        repState.coach &&
+        repState.coach.isInterim,
+      "fireCoachToInterim installs free interim coach",
+    );
+    repState.career.reputation = 72;
+    repState.table.player.pts = 95;
+    repState.round = 12;
+    Engine.runAudit(repState);
+    assert(
+      repState.audit &&
+        repState.audit.repDelta > 0 &&
+        repState.career.reputation >= 75,
+      "successful season raises director reputation",
+    );
+    assert(
+      repState.audit.eliteOffer && repState.audit.boardComment,
+      "high reputation unlocks elite club offer & board verdict",
+    );
+  });
+
+  console.log(`\nALL ${passed} TEST SUITES PASSED!`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);
