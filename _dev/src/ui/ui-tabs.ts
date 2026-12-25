@@ -604,9 +604,41 @@ function renderFinanceTab(s) {
                 : '<p class="card-desc">暂无待收尾款。出售年轻球员时可选择二转分成积累长线收益。</p>'
             }
           </div>
+
+          <div class="card rose-top">
+            <div class="card-kicker"><span>下季待付分期与杠杆</span><span class="tag">${(s.payables || []).length} 笔</span></div>
+            ${
+              (s.payables || []).length
+                ? (s.payables || [])
+                    .map(
+                      (p) =>
+                        `<div class="kv-row"><span>${esc(p.label)}</span><strong class="mono" style="color:var(--rose);">−€${p.amount}M${p.ffpAmount > 0 ? ` / FFP −${p.ffpAmount}` : ""} (S${p.dueSeason})</strong></div>`,
+                    )
+                    .join("")
+                : '<p class="card-desc">暂无待付转会分期或转播质押债务。</p>'
+            }
+          </div>
         </div>
 
         <div class="stack-col">
+          <div class="card amber-top">
+            <div class="card-kicker"><span>财政杠杆工具箱</span><span class="tag amber">绝境救急</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${Engine.FINANCIAL_LEVERS.map((lv) => {
+                const st = Engine.leverStatus(s, lv.id);
+                const dis = st.used || !!s.gameOver || !!s.audit;
+                return `
+                  <div class="row-item sub" style="${st.used ? "opacity:0.65;" : ""}">
+                    <div class="row-left">
+                      <strong>${esc(lv.name)} <span class="tag emerald mono">+€${lv.cash}M / FFP +${lv.ffp}</span></strong>
+                      <small>${esc(st.used ? st.reason : `${lv.limitLabel} · ${lv.costText}`)}</small>
+                    </div>
+                    <button class="mini-btn warn" ${dis ? "disabled" : ""} data-act="use-lever" data-id="${lv.id}">${st.used ? "已用" : "激活"}</button>
+                  </div>`;
+              }).join("")}
+            </div>
+          </div>
+
           <div class="card navy-top">
             <div class="card-kicker"><span>近期财政流水</span><span class="tag">第 ${s.season} 季</span></div>
             ${

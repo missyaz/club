@@ -904,23 +904,26 @@ function renderInboxTab(s) {
           <p class="card-desc" style="margin-top:6px;font-style:italic;color:var(--navy);">包厢侧写：${esc(s.vipBoxReport.bossLine)}</p>
         </div>`
       : "";
-  const fanFeedCard =
-    Array.isArray(s.fanFeed) && s.fanFeed.length
-      ? `<div class="card navy-top">
-          <div class="card-kicker"><span>球迷论坛 · 回旋镖热评</span><span class="tag">${s.fanFeed.length} 条</span></div>
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            ${s.fanFeed
-              .slice(0, 4)
-              .map(
-                (f) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
-                  <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
-                  <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
-                </div>`,
-              )
-              .join("")}
-          </div>
-        </div>`
-      : "";
+  const fm = Engine.fanMoodMeta(s);
+  const fanFeed = Array.isArray(s.fanFeed) ? s.fanFeed : [];
+  const fanFeedCard = `<div class="card navy-top">
+      <div class="card-kicker"><span>球迷论坛 · 回旋镖热评</span><span class="tag ${fm.tagCls}" title="${esc(fm.tip)}">${esc(fm.label)}</span></div>
+      ${
+        fanFeed.length
+          ? `<div style="display:flex;flex-direction:column;gap:6px;">
+              ${fanFeed
+                .slice(0, 4)
+                .map(
+                  (f) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
+                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
+                    <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
+                  </div>`,
+                )
+                .join("")}
+            </div>`
+          : `<p class="card-desc" style="margin:0;">${esc(fm.tip)}。重磅引援、冲突决策或强赛果将牵动看台风向。</p>`
+      }
+    </div>`;
 
   return `
     <div class="inbox-layout">

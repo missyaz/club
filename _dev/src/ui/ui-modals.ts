@@ -88,6 +88,37 @@ function renderNegotiationModal(s) {
           </div>
         </div>
 
+        <div class="slider-row">
+          <label><span>分期付款（现金流）</span><span class="mono" data-live="installmentInfo" style="font-size:10.5px;color:var(--muted);">${v.deferredTotal > 0 ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年` : `全款首付 €${v.downPayment}M`}</span></label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            ${[
+              { y: 0, lbl: "全款 100%" },
+              { y: 2, lbl: "2年分期 55%" },
+              { y: 3, lbl: "3年分期 40%" },
+            ]
+              .map(
+                (opt) =>
+                  `<button class="choice-chip ${(neg.installmentYears || 0) === opt.y ? "active" : ""}" ${opt.y > 0 && neg.targetId === "mkt_05" ? "disabled" : ""} data-act="neg-installment" data-years="${opt.y}">${opt.lbl}</button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <label><span>球员互换折抵</span><strong class="mono" data-live="swapVal">${v.swapValue > 0 ? `+€${v.swapValue}M` : "无"}</strong></label>
+          <select class="ap-select" data-act="neg-swap" style="margin:0;">
+            <option value="">不加入互换球员（纯现金/条款）</option>
+            ${(v.swapCandidates || [])
+              .map(
+                (p) =>
+                  `<option value="${p.player_id}" ${neg.swapPlayerId === p.player_id ? "selected" : ""}>${esc(p.name)}（${esc(p.position)} · ${p.age}岁 · 估值 €${p.market_value_m}M · 折抵 €${round1((p.market_value_m || 0) * 0.85 * (neg.targetId === "mkt_05" ? 0.25 : 1))}M）</option>`,
+              )
+              .join("")}
+          </select>
+          ${neg.targetId === "mkt_05" ? `<div style="font-size:10px;color:var(--rose);margin-top:3px;">违约金一口价：不支持分期；浮动、二转与互换折抵均按 25% 权重计算。</div>` : ""}
+          <div data-live="swapClawbackNote" style="font-size:10px;color:${v.swapClawback > 0 ? "var(--amber)" : "var(--muted)"};margin-top:3px;">${v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : ""}</div>
+        </div>
+
         <div style="display:flex;gap:7px;margin-top:9px;">
           <button class="mini-btn" style="flex:1;" data-act="neg-cancel">退出谈判</button>
           <button class="mini-btn pri" style="flex:2;" data-act="neg-submit-club">提交转会报价</button>
@@ -156,7 +187,7 @@ function renderNegotiationModal(s) {
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
 
         <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:9px;">
-          <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong></span>
+          <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong>${isBuy && v.deferredTotal > 0 ? ` <span style="font-size:10.5px;">（余 €${v.deferredTotal}M 分${v.installmentYears}年）</span>` : ""}</span>
           <span>可用预算：<strong class="mono" data-live="usable" style="color:${v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)"};">€${v.usable}M</strong></span>
         </div>
 
@@ -169,6 +200,7 @@ function renderNegotiationModal(s) {
       ${isBuy ? renderMedicalPreviewCard(medLv) : ""}`;
   } else if (neg.field === "medical") {
     const disc = round1(neg.fixedFee * 0.6);
+    const discDown = Engine.buyDownPayment(neg, disc);
     body = `
       <div class="card rose-top">
         <div class="card-kicker"><span>体检突发旧伤警报</span><span class="tag rose">医疗 Lv.${medLv}</span></div>
@@ -176,7 +208,7 @@ function renderNegotiationModal(s) {
         <p class="card-desc">${esc(neg.lastQuote)}</p>
         <div class="choice-list">
           <button class="choice-btn" data-act="neg-med-discount">
-            ① 借伤病压价 40% 赌一把（成交价 €${disc}M）
+            ① 借伤病压价 40% 赌一把（成交价 €${disc}M${discDown < disc ? ` · 首付 €${discDown}M` : ""}）
             <small>大幅省钱签下，但后台会埋下旧伤复发隐患</small>
           </button>
           <button class="choice-btn" data-act="neg-med-abort">

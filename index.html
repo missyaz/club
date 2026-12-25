@@ -316,7 +316,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* 全局最高层 Toast（始终位于弹窗与遮罩栏上方，不被模糊遮挡） */
 .toast {
   position: absolute;
-  top: 14px;
+  bottom: calc(118px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   width: max-content;
   max-width: min(460px, calc(100% - 24px));
@@ -332,7 +332,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, -10px);
+  transform: translate(-50%, 8px);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -978,7 +978,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
     gap: 11px;
   }
   .toast {
-    top: 16px;
+    top: auto;
+    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
     max-width: min(520px, calc(100% - 40px));
     padding: 9px 18px;
     font-size: 13px;
@@ -19817,7 +19818,8 @@ function sponsorDealTotal(s, tier) {
         (s.world && s.world.theme === "财政寒冬" ? 0.85 : 1) *
         tier.mult *
         (1 + 0.06 * (s.staff.cfo.level - 1)) *
-        sponsorBrandBonus(s));
+        sponsorBrandBonus(s) *
+        (s && s.fanMood === "fervent" ? 1.05 : 1));
 }
 function chooseSponsor(s, tierId) {
     if (!canChangeSponsor(s))
@@ -19858,10 +19860,117 @@ function chooseSponsor(s, tierId) {
     if (brandBonus > 1)
         delete s.world.contracts.exclusiveBrand;
     recordLedger(s, `胸前赞助首款·${tier.name.split("·")[0].trim()}`, cashGain);
+    if (tier.id === "risky")
+        shiftFanMood(s, -1, "签约高危灰产赞助");
     addNews(s, "finance", "商业招商", `签署胸前赞助：${tier.name}`, `合同总额 €${totalAmount}M${brandNote}：${replacingExisting ? `升级首付差额入账 €${cashGain}M` : `首付入账 €${cashGain}M`}，T09 尾款 €${tailAmount}M。`, tier.tone === "danger" ? "warn" : "good");
     return {
         ok: true,
         message: `赞助签约完成！现金 +€${cashGain}M，T09 待收尾款 €${tailAmount}M。`,
+    };
+}
+/* ---------- 绝境财政杠杆与待付分期（v2.2） ---------- */
+const FINANCIAL_LEVERS = [
+    {
+        id: "naming_rights",
+        name: "出售球场冠名权",
+        cash: 25,
+        ffp: 18,
+        limitLabel: "每档限 1 次",
+        costText: "看台 −1 档 · 信任 −3",
+    },
+    {
+        id: "tv_rights",
+        name: "质押未来 2 季转播分成",
+        cash: 30,
+        ffp: 20,
+        limitLabel: "还清前不可重复",
+        costText: "下 2 季各付 €16M（FFP −€10M，含 €2M 利息）· 看台 −1 档",
+    },
+    {
+        id: "sell_academy_asset",
+        name: "变卖青训/训练基地资产",
+        cash: 18,
+        ffp: 16,
+        limitLabel: "每档限 1 次",
+        costText: "青训评级 −1（最低 Lv.1）· 看台 −1 档",
+    },
+];
+function ensurePayables(s) {
+    if (!s)
+        return;
+    if (!Array.isArray(s.payables))
+        s.payables = [];
+    if (!s.leversUsed || typeof s.leversUsed !== "object")
+        s.leversUsed = {};
+}
+function leverStatus(s, leverId) {
+    ensurePayables(s);
+    if (leverId === "naming_rights")
+        return { used: !!s.leversUsed.naming_rights, reason: "本档已出售冠名权" };
+    if (leverId === "sell_academy_asset")
+        return {
+            used: !!s.leversUsed.sell_academy_asset,
+            reason: "本档已变卖青训资产",
+        };
+    if (leverId === "tv_rights") {
+        const active = s.payables.some((p) => p.source === "tv_rights");
+        return { used: active, reason: "尚有转播质押待偿还" };
+    }
+    return { used: true, reason: "未知杠杆" };
+}
+function useFinancialLever(s, leverId) {
+    if (!s || s.gameOver || s.audit)
+        return { ok: false, message: "当前无法激活财政杠杆。" };
+    ensurePayables(s);
+    const lever = FINANCIAL_LEVERS.find((x) => x.id === leverId);
+    if (!lever)
+        return { ok: false, message: "未知财政杠杆。" };
+    const st = leverStatus(s, leverId);
+    if (st.used)
+        return { ok: false, message: st.reason + "。" };
+    s.cash = round1(s.cash + lever.cash);
+    s.ffpMargin = round1(s.ffpMargin + lever.ffp);
+    recordLedger(s, `财政杠杆·${lever.name}`, lever.cash);
+    let extraNote = "";
+    if (leverId === "naming_rights") {
+        s.leversUsed.naming_rights = true;
+        s.trust = clamp(s.trust - 3, 0, 100);
+        extraNote = "信任 −3";
+    }
+    else if (leverId === "tv_rights") {
+        s.payables.push({
+            dueSeason: s.season + 1,
+            amount: 16,
+            ffpAmount: 10,
+            source: "tv_rights",
+            label: "转播质押偿付 (1/2)",
+        }, {
+            dueSeason: s.season + 2,
+            amount: 16,
+            ffpAmount: 10,
+            source: "tv_rights",
+            label: "转播质押偿付 (2/2)",
+        });
+        extraNote = "下 2 季每年须付 €16M（FFP −€10M）";
+    }
+    else if (leverId === "sell_academy_asset") {
+        s.leversUsed.sell_academy_asset = true;
+        const prevLv = (s.world && s.world.level) || 1;
+        const nextLv = Math.max(1, prevLv - 1);
+        if (s.world)
+            s.world.level = nextLv;
+        extraNote =
+            nextLv < prevLv
+                ? `青训评级 Lv.${prevLv} → Lv.${nextLv}`
+                : "青训评级已处最低 Lv.1";
+    }
+    shiftFanMood(s, -1, `激活「${lever.name}」`);
+    addNews(s, "finance", "财政杠杆", `启动杠杆：${lever.name}`, `现金 +€${lever.cash}M，FFP +€${lever.ffp}M；代价：${extraNote}，看台风向下调。`, "warn");
+    syncDominion(s);
+    checkFailures(s);
+    return {
+        ok: true,
+        message: `已启动「${lever.name}」：现金 +€${lever.cash}M，FFP +€${lever.ffp}M（${extraNote}）。`,
     };
 }
 /* ============================================================
@@ -20315,9 +20424,16 @@ function simulateWindow(s) {
         const fixtures = s.schedule[rd - 1] || [];
         for (const [hid, aid] of fixtures) {
             const ht = findTeam(s, hid), at = findTeam(s, aid);
+            const homeAdvRate = hid === "player"
+                ? s.fanMood === "fervent"
+                    ? 0.05
+                    : s.fanMood === "hostile"
+                        ? 0
+                        : 0.03
+                : 0.03;
             const pH = (hid === "player" ? playerPower : ht.power) +
                 randf(-8, 8) +
-                Math.max(0, hid === "player" ? playerPower : ht.power) * 0.03;
+                Math.max(0, hid === "player" ? playerPower : ht.power) * homeAdvRate;
             const pA = (aid === "player" ? playerPower : at.power) + randf(-8, 8);
             const diff = pH - pA;
             const gh = poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2));
@@ -20439,6 +20555,8 @@ function simulateWindow(s) {
             ? `面对 ${s.lastOpponent || "强敌"} 等对手仅拿 ${pts} 分跌至第 ${s.rank} 名，${s.coach ? s.coach.name : "球队"} 与管理层双双承压！`
             : `进 ${gf} 球失 ${ga} 球拿 ${pts} 分暂列第 ${s.rank} 名（目标：${s.board.goal_label}），积分榜胶着。`;
     addNews(s, "match", `第 ${from}–${to} 轮战报`, `${w}胜 ${d}平 ${l}负 · 暂列第 ${s.rank} 名`, headlineBody, avg >= 2 ? "good" : avg <= 0.85 ? "bad" : "neutral");
+    if (avg >= 2.2)
+        shiftFanMood(s, 1, "赛段强势连捷");
     evaluatePostMatch(s);
     ownerMatchHook(s, avg);
     tickAtmosphereAfterMatch(s, s.lastWindow);
@@ -21437,6 +21555,7 @@ function runAudit(s) {
     if (!s.career.clubs.includes(s.clubName))
         s.career.clubs.push(s.clubName);
     if (finalRank === 1) {
+        shiftFanMood(s, 1, "加冕联赛冠军");
         s.career.milestones.push({
             season: s.season,
             club: s.clubName,
@@ -21506,6 +21625,9 @@ function nextSeason(s) {
     s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100);
     const due = s.receivables.filter((r) => r.dueSeason <= s.season);
     s.receivables = s.receivables.filter((r) => r.dueSeason > s.season);
+    ensurePayables(s);
+    const duePayables = s.payables.filter((p) => p.dueSeason <= s.season);
+    s.payables = s.payables.filter((p) => p.dueSeason > s.season);
     s.news = [];
     s.newsSeq = 0;
     s.inboxEvents = [];
@@ -21598,6 +21720,22 @@ function nextSeason(s) {
             s.ffpMargin = round1(s.ffpMargin + r.amount);
         recordLedger(s, `尾款/二转·${r.playerName}`, r.amount);
         addNews(s, "finance", "尾款/二转", `入账 €${r.amount}M（${r.playerName}）`, `${r.buyer} 结清分期/二转分成！`, "good");
+    }
+    for (const pay of duePayables) {
+        const afterCash = round1(s.cash - pay.amount);
+        if (afterCash < 0) {
+            s.ffpMargin = round1(s.ffpMargin + afterCash);
+            s.cash = 0;
+        }
+        else {
+            s.cash = afterCash;
+        }
+        if (pay.ffpAmount > 0)
+            s.ffpMargin = round1(s.ffpMargin - pay.ffpAmount);
+        recordLedger(s, pay.label, -pay.amount);
+        addNews(s, "finance", "分期/杠杆扣款", `扣除 €${pay.amount}M（${pay.label}）`, pay.ffpAmount > 0
+            ? `现金 −€${pay.amount}M，FFP −€${pay.ffpAmount}M。`
+            : `转会分期现金兑付 −€${pay.amount}M（FFP 已于签约当季计入，不重复扣减）。`, "warn");
     }
     beginRound(s);
     return {
@@ -21767,6 +21905,37 @@ function negBonusAmount(neg) {
             ? 8
             : 0;
 }
+function swapCandidates(s) {
+    if (!s || s.squad.length <= 4)
+        return [];
+    const stage = powerStage(s);
+    return s.squad.filter((p) => !s.saleBlocked[p.player_id] &&
+        !(stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT)) &&
+        !(s.world &&
+            s.world.contracts &&
+            s.world.contracts.exclusive >= absTurn(s) &&
+            s.world.contracts.target === p.player_id) &&
+        !s.inboxEvents.some((e) => e.args && e.args.pid === p.player_id));
+}
+function swapPlayerValue(s, neg) {
+    if (!neg || neg.mode !== "buy" || !neg.swapPlayerId)
+        return 0;
+    const p = findPlayer(s, neg.swapPlayerId);
+    const t = getTargetDef(s, neg.targetId);
+    if (!p || !t)
+        return 0;
+    const clauseWeight = t.player_id === "mkt_05" ? 0.25 : 1.0;
+    return round1((p.market_value_m || 0) * 0.85 * clauseWeight);
+}
+function buyDownPayment(neg, feeOverride) {
+    const fee = round1(feeOverride == null ? neg.fixedFee || 0 : feeOverride);
+    const yrs = neg && neg.mode === "buy" ? neg.installmentYears || 0 : 0;
+    if (yrs === 2)
+        return round1(fee * 0.55);
+    if (yrs === 3)
+        return round1(fee * 0.4);
+    return fee;
+}
 function clubOfferValue(s, neg) {
     const t = getTargetDef(s, neg.targetId);
     if (!t)
@@ -21774,7 +21943,8 @@ function clubOfferValue(s, neg) {
     const clauseWeight = t.player_id === "mkt_05" ? 0.25 : 1.0;
     return round1((neg.fixedFee || 0) +
         negBonusAmount(neg) * 0.65 * clauseWeight +
-        ((neg.sellOn || 0) / 100) * t.fair_value_m * 1.55 * clauseWeight);
+        ((neg.sellOn || 0) / 100) * t.fair_value_m * 1.55 * clauseWeight +
+        swapPlayerValue(s, neg));
 }
 function negotiationView(s) {
     const neg = s.negotiation;
@@ -21787,9 +21957,25 @@ function negotiationView(s) {
     const maxFixedFee = neg.mode === "buy"
         ? Math.max(140, Math.ceil((base.askingFee || 90) * 1.35))
         : 140;
-    const currentWage = neg.mode === "renew" ? Number(findPlayer(s, neg.playerId)?.wage_k) || 0 : 0;
+    const swapPlayer = neg.mode === "buy" && neg.swapPlayerId
+        ? findPlayer(s, neg.swapPlayerId)
+        : null;
+    const currentWage = neg.mode === "renew"
+        ? Number(findPlayer(s, neg.playerId)?.wage_k) || 0
+        : swapPlayer
+            ? Number(swapPlayer.wage_k) || 0
+            : 0;
     const projectedWageTotal = round1(totalWage(s) + (Number(neg.wage) || 0) - currentWage);
     const wageProjection = wageOverInfo(s, projectedWageTotal);
+    const downPayment = neg.mode === "buy" ? buyDownPayment(neg) : 0;
+    const deferredTotal = neg.mode === "buy"
+        ? round1(Math.max(0, (neg.fixedFee || 0) - downPayment))
+        : 0;
+    const swapClawback = swapPlayer && Number(swapPlayer.sellOnPercent) > 0
+        ? round1((round1((swapPlayer.market_value_m || 0) * 0.85) *
+            Number(swapPlayer.sellOnPercent)) /
+            100)
+        : 0;
     return {
         neg,
         base,
@@ -21799,10 +21985,16 @@ function negotiationView(s) {
         maxFixedFee,
         reserveRange: neg.mode === "buy" && t ? reservePriceRange(s, t, base.askingFee) : null,
         bonusAmount: negBonusAmount(neg),
+        installmentYears: neg.mode === "buy" ? neg.installmentYears || 0 : 0,
+        downPayment,
+        deferredTotal,
+        swapValue: neg.mode === "buy" ? swapPlayerValue(s, neg) : 0,
+        swapClawback,
+        swapCandidates: neg.mode === "buy" ? swapCandidates(s) : [],
         maxWage: Math.max(600, round1(base.desiredWage * 2.1)),
         agentFee: neg.commission || 0,
         totalCash: neg.mode === "buy"
-            ? round1(neg.fixedFee + (neg.commission || 0))
+            ? round1(downPayment + (neg.commission || 0) + swapClawback)
             : round1(neg.commission || 0),
         usable: usableCash(s),
         wageProjection,
@@ -21844,6 +22036,8 @@ function startNegotiation(s, targetId) {
         clubPatience: m.clubPatience,
         agentPatience: m.agentPatience,
         fixedFee: round1(ask * 0.72),
+        installmentYears: 0,
+        swapPlayerId: "",
         sellOn: 0,
         bonus: false,
         bonusAmount: 0,
@@ -21891,6 +22085,21 @@ function setNegotiationField(s, field, value) {
     const maxFee = Math.max(140, Math.ceil((neg.lockedAskFee || 90) * 1.35));
     if (field === "fixedFee" && neg.mode === "buy")
         neg.fixedFee = round1(clamp(Number(value) || 0, 0, maxFee));
+    else if (field === "installmentYears" && neg.mode === "buy") {
+        const yrs = [2, 3].includes(Number(value)) ? Number(value) : 0;
+        if (yrs > 0 && neg.targetId === "mkt_05")
+            return { ok: false, message: "违约金一口价不支持分期付款。" };
+        neg.installmentYears = yrs;
+    }
+    else if (field === "swapPlayerId" && neg.mode === "buy") {
+        const pid = String(value || "");
+        if (!pid)
+            neg.swapPlayerId = "";
+        else if (swapCandidates(s).some((p) => p.player_id === pid))
+            neg.swapPlayerId = pid;
+        else
+            return { ok: false, message: "该球员当前不可用于互换。" };
+    }
     else if (field === "sellOn" && neg.mode === "buy")
         neg.sellOn = Math.round(clamp(Number(value) || 0, 0, 30));
     else if (field === "bonus" && neg.mode === "buy") {
@@ -21965,16 +22174,82 @@ function finalizeSigning(s, feeOverride) {
     if (!neg || neg.mode !== "buy")
         return { ok: false, message: "无买人谈判。" };
     const t = getTargetDef(s, neg.targetId);
-    if (!t)
-        return { ok: false, message: "目标不存在。" };
-    const fee = round1(feeOverride == null ? neg.fixedFee : feeOverride), agentFee = neg.commission || 0;
-    if (usableCash(s) + 0.001 < fee + agentFee)
-        return { ok: false, message: `可用现金不足 €${round1(fee + agentFee)}M。` };
+    const m = s.market[neg.targetId];
+    if (!t || !m || m.signed || m.gone)
+        return { ok: false, message: "目标已不可签。" };
+    const swapPid = neg.swapPlayerId || "";
+    const swapP = swapPid ? findPlayer(s, swapPid) : null;
+    if (swapPid) {
+        if (!swapP)
+            return { ok: false, message: "互换球员已不在阵中。" };
+        if (!swapCandidates(s).some((p) => p.player_id === swapPid))
+            return { ok: false, message: "该球员当前不可用于互换（已锁定或主帅嫡系）。" };
+    }
+    if (!swapP && s.squad.length >= 30)
+        return { ok: false, message: "一线队已满 30 人。" };
+    const fee = round1(feeOverride == null ? neg.fixedFee : feeOverride), down = buyDownPayment(neg, fee), deferred = round1(Math.max(0, fee - down)), agentFee = neg.commission || 0, swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0, swapClawback = swapP && Number(swapP.sellOnPercent) > 0
+        ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
+        : 0;
+    if (usableCash(s) + 0.001 < down + agentFee + swapClawback)
+        return {
+            ok: false,
+            message: `可用现金不足 €${round1(down + agentFee + swapClawback)}M。`,
+        };
     const pinnedId = coachPinnedTargetId(s);
-    s.cash = round1(s.cash - fee - agentFee);
+    ensurePayables(s);
+    let swapOwnerNote = "";
+    if (swapP) {
+        swapP.destination = `球员互换·${t.name}`;
+        removePlayer(s, swapP.player_id);
+        if (swapClawback > 0) {
+            s.cash = round1(s.cash - swapClawback);
+            s.ffpMargin = round1(s.ffpMargin - swapClawback);
+            recordLedger(s, "原东家二转分成（互换）", -swapClawback);
+        }
+        if (s.coach) {
+            if (swapP.role_promise === "绝对核心")
+                s.coach.relation = clamp(s.coach.relation - 8, 0, 100);
+            else if (swapP.role_promise === "常规主力")
+                s.coach.relation = clamp(s.coach.relation - 3, 0, 100);
+        }
+        if (swapP.role_promise === "绝对核心")
+            s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+        swapOwnerNote = ownerSaleHook(s, swapP, swapRawVal);
+        if (isBelovedPlayer(swapP))
+            shiftFanMood(s, -1, `互换送走 ${swapP.name}`);
+    }
+    s.cash = round1(s.cash - down - agentFee);
     s.ffpMargin = round1(s.ffpMargin - fee);
     s.seasonStats.bought = round1((s.seasonStats.bought || 0) + fee);
-    recordLedger(s, `签入 ${t.name}`, -round1(fee + agentFee));
+    recordLedger(s, `签入 ${t.name}`, -round1(down + agentFee));
+    if (deferred > 0.05) {
+        if (neg.installmentYears === 2) {
+            s.payables.push({
+                dueSeason: s.season + 1,
+                amount: deferred,
+                ffpAmount: 0,
+                source: "installment",
+                label: `引援分期·${t.name}`,
+            });
+        }
+        else if (neg.installmentYears === 3) {
+            const p1 = round1(deferred / 2);
+            const p2 = round1(deferred - p1);
+            s.payables.push({
+                dueSeason: s.season + 1,
+                amount: p1,
+                ffpAmount: 0,
+                source: "installment",
+                label: `引援分期·${t.name} (1/2)`,
+            }, {
+                dueSeason: s.season + 2,
+                amount: p2,
+                ffpAmount: 0,
+                source: "installment",
+                label: `引援分期·${t.name} (2/2)`,
+            });
+        }
+    }
     const p = addSquadPlayerFromTarget(s, neg.targetId, {
         fee,
         wage: neg.wage,
@@ -22004,18 +22279,26 @@ function finalizeSigning(s, feeOverride) {
         }
     }
     s.negotiation = null;
-    const ownerNote = ownerSigningHook(s, p, neg.years);
+    const ownerNote = [ownerSigningHook(s, p, neg.years), swapOwnerNote]
+        .filter(Boolean)
+        .join("；");
     recordFanRoast(s, p, fee);
     const wgAfter = wageOverInfo(s);
     const wgNote = wgAfter.tier > 0
         ? `；${wgAfter.label}（签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K）`
         : "";
-    addNews(s, "transfer", "重磅官宣", `签下 ${p.name}（€${fee}M）`, `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`, "good");
+    const dealExtra = [
+        deferred > 0.05 ? `首付 €${down}M，余 €${deferred}M 分${neg.installmentYears}年付` : "",
+        swapP ? `互换送出 ${swapP.name}` : "",
+    ]
+        .filter(Boolean)
+        .join("，");
+    addNews(s, "transfer", "重磅官宣", `签下 ${p.name}（€${fee}M${swapP ? ` + ${swapP.name}` : ""}）`, `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${dealExtra ? `（${dealExtra}）` : ""}${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`, "good");
     syncDominion(s);
     checkFailures(s);
     return {
         ok: true,
-        message: `签约达成！${p.name} 正式加盟（现金 −€${round1(fee + agentFee)}M）。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
+        message: `签约达成！${p.name} 正式加盟（现付 −€${round1(down + agentFee + swapClawback)}M${dealExtra ? `，${dealExtra}` : ""}）。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
     };
 }
 function finalizeRenewalOffer(s) {
@@ -22107,10 +22390,18 @@ function submitContractOffer(s) {
     }
     if (neg.mode === "buy") {
         const t = getTargetDef(s, neg.targetId);
-        if (usableCash(s) + 0.001 < neg.fixedFee + (neg.commission || 0))
+        const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
+        const swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0;
+        const swapClawback = swapP && Number(swapP.sellOnPercent) > 0
+            ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
+            : 0;
+        const needed = round1(buyDownPayment(neg) + (neg.commission || 0) + swapClawback);
+        if (!swapP && s.squad.length >= 30)
+            return { ok: false, message: "一线队已满 30 人。" };
+        if (usableCash(s) + 0.001 < needed)
             return {
                 ok: false,
-                message: `可用现金不足 €${round1(neg.fixedFee + (neg.commission || 0))}M。`,
+                message: `可用现金不足 €${needed}M。`,
             };
         if (t && t.hidden_injury_risk && s.staff.medical.level >= 2) {
             neg.field = "medical";
@@ -22362,6 +22653,8 @@ function acceptListing(s, offerId) {
     }
     if (p.role_promise === "绝对核心")
         s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+    if (isBelovedPlayer(p))
+        shiftFanMood(s, -1, `出售标志球员 ${p.name}`);
     const ownerNote = ownerSaleHook(s, p, netFfp);
     addNews(s, "transfer", "球员转出", `${p.name} 转会 ${o.buyer}`, `${o.label}：现收入 €${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（已扣原东家二转分成 €${clawback}M）` : ""}${ownerNote ? `；${ownerNote}` : ""}。`, "neutral");
     syncDominion(s);
@@ -22756,8 +23049,14 @@ function ownerMatchHook(s, avg) {
         s.trust = clamp(s.trust + 2, 0, 100);
         addNews(s, "board", arch.name, "家族老板狂喜加奖（信任 +2）", "连胜势头让主席在包厢里笑容满面。", "good");
     }
-    else if (id === "member_club" && offTarget && s.trust < 38) {
-        addNews(s, "board", arch.name, "会员弹劾警报", "球迷代表要求召开紧急会员大会质询管理层，请尽快稳住战绩与信任。", "danger");
+    else if (id === "member_club") {
+        if (s.fanMood === "hostile") {
+            s.trust = clamp(s.trust - 2, 0, 100);
+            addNews(s, "board", arch.name, "看台倒戈施压（信任 −2）", "北看台横幅施压会员董事会，要求总监承担责任。", "danger");
+        }
+        else if (offTarget && s.trust < 38) {
+            addNews(s, "board", arch.name, "会员弹劾警报", "球迷代表要求召开紧急会员大会质询管理层，请尽快稳住战绩与信任。", "danger");
+        }
     }
 }
 function ownerSigningHook(s, p, years) {
@@ -23217,6 +23516,7 @@ function tickCupRound(s) {
         if (idx === cup.nodes.length - 1) {
             cup.won = true;
             s.trust = clamp(s.trust + 4, 0, 100);
+            shiftFanMood(s, 1, `夺得${cup.name}冠军`);
             const badge = `${cup.name}冠军`;
             if (s.career && Array.isArray(s.career.achievements) && !s.career.achievements.includes(badge))
                 s.career.achievements.push(badge);
@@ -23230,6 +23530,8 @@ function tickCupRound(s) {
             addNews(s, "match", `${cup.name}夺冠`, `绝杀 ${oppName}（${score}），捧起${cup.name}奖杯！`, `决赛赢球与转播奖金 +€${prize}M（FFP +€${round1(prize * 0.7)}M），老板信任 +4！`, "good");
         }
         else {
+            if (idx >= 2)
+                shiftFanMood(s, 1, `${cup.name}闯入下一轮`);
             addNews(s, "match", `${cup.name}晋级`, `${node.label}力克 ${oppName}（${score}）`, `晋级奖金实时到账 +€${prize}M（FFP +€${round1(prize * 0.7)}M），本季杯赛累计进账 €${cup.earnedM}M！`, "good");
         }
     }
@@ -23457,6 +23759,8 @@ function resolveDeadlineLine(s, lineId, accept) {
     if (clawback > 0)
         recordLedger(s, "原东家二转分成", -clawback);
     s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+    if (isBelovedPlayer(p))
+        shiftFanMood(s, -1, `压哨出售 ${p.name}`);
     const ownerNote = ownerSaleHook(s, p, netCash);
     line.status = "accepted";
     board.hoursLeft -= line.hours;
@@ -23842,6 +24146,33 @@ const FAN_HANDLES = [
     "@球场卖热狗",
     "@死忠二十年",
 ];
+const FAN_MOOD_ORDER = ["hostile", "neutral", "fervent"];
+const FAN_MOOD_META = {
+    fervent: {
+        id: "fervent",
+        label: "狂热支持",
+        tagCls: "emerald",
+        tip: "魔鬼主场（主场加成 5%）· 赞助报价 +5%",
+    },
+    neutral: {
+        id: "neutral",
+        label: "观望挑剔",
+        tagCls: "royal",
+        tip: "常规主场（主场加成 3%）",
+    },
+    hostile: {
+        id: "hostile",
+        label: "倒戈施压",
+        tagCls: "rose",
+        tip: "主场优势归零 · 会员制额外弹劾压力（信任 −2）",
+    },
+};
+function isBelovedPlayer(p) {
+    return (!!p &&
+        (hasTrait(p, "自家青训") ||
+            p.origin === "youth" ||
+            p.role_promise === "绝对核心"));
+}
 function ensureAtmosphere(s) {
     if (!s)
         return;
@@ -23851,6 +24182,24 @@ function ensureAtmosphere(s) {
         s.fanFeed = [];
     if (s.vipBoxReport === undefined)
         s.vipBoxReport = null;
+    if (!FAN_MOOD_ORDER.includes(s.fanMood))
+        s.fanMood = "neutral";
+}
+function fanMoodMeta(s) {
+    const id = s && FAN_MOOD_ORDER.includes(s.fanMood) ? s.fanMood : "neutral";
+    return FAN_MOOD_META[id];
+}
+function shiftFanMood(s, delta, reason) {
+    ensureAtmosphere(s);
+    const curIdx = FAN_MOOD_ORDER.indexOf(s.fanMood);
+    const nextIdx = clamp(curIdx + (Number(delta) || 0), 0, FAN_MOOD_ORDER.length - 1);
+    if (nextIdx === curIdx)
+        return null;
+    s.fanMood = FAN_MOOD_ORDER[nextIdx];
+    const meta = FAN_MOOD_META[s.fanMood];
+    const why = reason ? `${reason}，` : "";
+    pushFanComment(s, "@死忠二十年", `${why}看台风向转为「${meta.label}」！（${meta.tip}）`, delta > 0 ? "boomerang" : "dunk", meta.label);
+    return meta;
 }
 function pushFanComment(s, handle, text, kind, tag) {
     ensureAtmosphere(s);
@@ -24304,6 +24653,7 @@ function ensureStateV11(s) {
     ensureCompetitions(s);
     ensureEspionage(s);
     ensureAtmosphere(s);
+    ensurePayables(s);
     for (const p of s.squad || []) {
         if (typeof p.injuredRounds !== "number")
             p.injuredRounds = 0;
@@ -24700,6 +25050,9 @@ function newGame(clubId, career, history) {
         youthSeq: 0,
         betSeq: 0,
         receivables: [],
+        payables: [],
+        leversUsed: {},
+        fanMood: "neutral",
         saleBlocked: {},
         pointsDeducted: 0,
         audit: null,
@@ -25362,6 +25715,15 @@ const Engine = {
     tickEspionageRound,
     ensureEspionage,
     ensureAtmosphere,
+    fanMoodMeta,
+    shiftFanMood,
+    FINANCIAL_LEVERS,
+    ensurePayables,
+    leverStatus,
+    useFinancialLever,
+    buyDownPayment,
+    swapPlayerValue,
+    swapCandidates,
     recordFanRoast,
     tickBoomerangComments,
     buildVipBoxReport,
@@ -28223,6 +28585,18 @@ function syncNegotiationDOM(root) {
     setTxt("fixedFee", `€${neg.fixedFee}M`);
     setTxt("bonusAmount", `€${v.bonusAmount}M`);
     setTxt("sellOn", `${neg.sellOn}%`);
+    setTxt("installmentInfo", v.deferredTotal > 0
+        ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年`
+        : `全款首付 €${v.downPayment}M`);
+    setTxt("swapVal", v.swapValue > 0 ? `+€${v.swapValue}M` : "无");
+    setTxt("swapClawbackNote", v.swapClawback > 0
+        ? `含原东家二转分成现付 −€${v.swapClawback}M`
+        : "", "var(--amber)");
+    root
+        .querySelectorAll('[data-act="neg-installment"]')
+        .forEach((btn) => {
+        btn.classList.toggle("active", Number(btn.dataset.years) === (neg.installmentYears || 0));
+    });
     if (v.reserveRange) {
         const rg = v.reserveRange;
         const pct = clamp(((v.clubValue - rg.scaleMin) / Math.max(1, rg.scaleMax - rg.scaleMin)) *
@@ -28382,6 +28756,10 @@ function bindEvents() {
         }
         if (act === "sign-bosman") {
             runAction(() => Engine.signBosmanTarget(s, el.dataset.id));
+            return;
+        }
+        if (act === "use-lever") {
+            runAction(() => Engine.useFinancialLever(s, el.dataset.id));
             return;
         }
         if (act === "lobby-mode") {
@@ -28827,6 +29205,11 @@ function bindEvents() {
             syncNegotiationDOM(root);
             return;
         }
+        if (act === "neg-installment") {
+            Engine.setNegotiationField(s, "installmentYears", Number(el.dataset.years));
+            syncNegotiationDOM(root);
+            return;
+        }
         if (act === "neg-submit-club") {
             runAction(() => Engine.submitClubOffer(s));
             return;
@@ -28924,6 +29307,15 @@ function bindEvents() {
         }
         if (el && el.id === "ap-player-select") {
             App.talkPlayerId = el.value;
+            return;
+        }
+        if (el &&
+            el.dataset &&
+            el.dataset.act === "neg-swap" &&
+            App.state &&
+            App.state.negotiation) {
+            Engine.setNegotiationField(App.state, "swapPlayerId", el.value);
+            syncNegotiationDOM(root);
             return;
         }
         if (el &&
@@ -29823,20 +30215,22 @@ function renderInboxTab(s) {
           <p class="card-desc" style="margin-top:6px;font-style:italic;color:var(--navy);">包厢侧写：${esc(s.vipBoxReport.bossLine)}</p>
         </div>`
         : "";
-    const fanFeedCard = Array.isArray(s.fanFeed) && s.fanFeed.length
-        ? `<div class="card navy-top">
-          <div class="card-kicker"><span>球迷论坛 · 回旋镖热评</span><span class="tag">${s.fanFeed.length} 条</span></div>
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            ${s.fanFeed
+    const fm = Engine.fanMoodMeta(s);
+    const fanFeed = Array.isArray(s.fanFeed) ? s.fanFeed : [];
+    const fanFeedCard = `<div class="card navy-top">
+      <div class="card-kicker"><span>球迷论坛 · 回旋镖热评</span><span class="tag ${fm.tagCls}" title="${esc(fm.tip)}">${esc(fm.label)}</span></div>
+      ${fanFeed.length
+        ? `<div style="display:flex;flex-direction:column;gap:6px;">
+              ${fanFeed
             .slice(0, 4)
             .map((f) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
-                  <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
-                  <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
-                </div>`)
+                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
+                    <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
+                  </div>`)
             .join("")}
-          </div>
-        </div>`
-        : "";
+            </div>`
+        : `<p class="card-desc" style="margin:0;">${esc(fm.tip)}。重磅引援、冲突决策或强赛果将牵动看台风向。</p>`}
+    </div>`;
     return `
     <div class="inbox-layout">
       <div class="inbox-main">
@@ -30408,9 +30802,36 @@ function renderFinanceTab(s) {
                 .join("")
             : '<p class="card-desc">暂无待收尾款。出售年轻球员时可选择二转分成积累长线收益。</p>'}
           </div>
+
+          <div class="card rose-top">
+            <div class="card-kicker"><span>下季待付分期与杠杆</span><span class="tag">${(s.payables || []).length} 笔</span></div>
+            ${(s.payables || []).length
+            ? (s.payables || [])
+                .map((p) => `<div class="kv-row"><span>${esc(p.label)}</span><strong class="mono" style="color:var(--rose);">−€${p.amount}M${p.ffpAmount > 0 ? ` / FFP −${p.ffpAmount}` : ""} (S${p.dueSeason})</strong></div>`)
+                .join("")
+            : '<p class="card-desc">暂无待付转会分期或转播质押债务。</p>'}
+          </div>
         </div>
 
         <div class="stack-col">
+          <div class="card amber-top">
+            <div class="card-kicker"><span>财政杠杆工具箱</span><span class="tag amber">绝境救急</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${Engine.FINANCIAL_LEVERS.map((lv) => {
+            const st = Engine.leverStatus(s, lv.id);
+            const dis = st.used || !!s.gameOver || !!s.audit;
+            return `
+                  <div class="row-item sub" style="${st.used ? "opacity:0.65;" : ""}">
+                    <div class="row-left">
+                      <strong>${esc(lv.name)} <span class="tag emerald mono">+€${lv.cash}M / FFP +${lv.ffp}</span></strong>
+                      <small>${esc(st.used ? st.reason : `${lv.limitLabel} · ${lv.costText}`)}</small>
+                    </div>
+                    <button class="mini-btn warn" ${dis ? "disabled" : ""} data-act="use-lever" data-id="${lv.id}">${st.used ? "已用" : "激活"}</button>
+                  </div>`;
+        }).join("")}
+            </div>
+          </div>
+
           <div class="card navy-top">
             <div class="card-kicker"><span>近期财政流水</span><span class="tag">第 ${s.season} 季</span></div>
             ${ledger.length
@@ -30578,6 +30999,31 @@ function renderNegotiationModal(s) {
           </div>
         </div>
 
+        <div class="slider-row">
+          <label><span>分期付款（现金流）</span><span class="mono" data-live="installmentInfo" style="font-size:10.5px;color:var(--muted);">${v.deferredTotal > 0 ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年` : `全款首付 €${v.downPayment}M`}</span></label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            ${[
+            { y: 0, lbl: "全款 100%" },
+            { y: 2, lbl: "2年分期 55%" },
+            { y: 3, lbl: "3年分期 40%" },
+        ]
+            .map((opt) => `<button class="choice-chip ${(neg.installmentYears || 0) === opt.y ? "active" : ""}" ${opt.y > 0 && neg.targetId === "mkt_05" ? "disabled" : ""} data-act="neg-installment" data-years="${opt.y}">${opt.lbl}</button>`)
+            .join("")}
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <label><span>球员互换折抵</span><strong class="mono" data-live="swapVal">${v.swapValue > 0 ? `+€${v.swapValue}M` : "无"}</strong></label>
+          <select class="ap-select" data-act="neg-swap" style="margin:0;">
+            <option value="">不加入互换球员（纯现金/条款）</option>
+            ${(v.swapCandidates || [])
+            .map((p) => `<option value="${p.player_id}" ${neg.swapPlayerId === p.player_id ? "selected" : ""}>${esc(p.name)}（${esc(p.position)} · ${p.age}岁 · 估值 €${p.market_value_m}M · 折抵 €${round1((p.market_value_m || 0) * 0.85 * (neg.targetId === "mkt_05" ? 0.25 : 1))}M）</option>`)
+            .join("")}
+          </select>
+          ${neg.targetId === "mkt_05" ? `<div style="font-size:10px;color:var(--rose);margin-top:3px;">违约金一口价：不支持分期；浮动、二转与互换折抵均按 25% 权重计算。</div>` : ""}
+          <div data-live="swapClawbackNote" style="font-size:10px;color:${v.swapClawback > 0 ? "var(--amber)" : "var(--muted)"};margin-top:3px;">${v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : ""}</div>
+        </div>
+
         <div style="display:flex;gap:7px;margin-top:9px;">
           <button class="mini-btn" style="flex:1;" data-act="neg-cancel">退出谈判</button>
           <button class="mini-btn pri" style="flex:2;" data-act="neg-submit-club">提交转会报价</button>
@@ -30647,7 +31093,7 @@ function renderNegotiationModal(s) {
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
 
         <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:9px;">
-          <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong></span>
+          <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong>${isBuy && v.deferredTotal > 0 ? ` <span style="font-size:10.5px;">（余 €${v.deferredTotal}M 分${v.installmentYears}年）</span>` : ""}</span>
           <span>可用预算：<strong class="mono" data-live="usable" style="color:${v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)"};">€${v.usable}M</strong></span>
         </div>
 
@@ -30661,6 +31107,7 @@ function renderNegotiationModal(s) {
     }
     else if (neg.field === "medical") {
         const disc = round1(neg.fixedFee * 0.6);
+        const discDown = Engine.buyDownPayment(neg, disc);
         body = `
       <div class="card rose-top">
         <div class="card-kicker"><span>体检突发旧伤警报</span><span class="tag rose">医疗 Lv.${medLv}</span></div>
@@ -30668,7 +31115,7 @@ function renderNegotiationModal(s) {
         <p class="card-desc">${esc(neg.lastQuote)}</p>
         <div class="choice-list">
           <button class="choice-btn" data-act="neg-med-discount">
-            ① 借伤病压价 40% 赌一把（成交价 €${disc}M）
+            ① 借伤病压价 40% 赌一把（成交价 €${disc}M${discDown < disc ? ` · 首付 €${discDown}M` : ""}）
             <small>大幅省钱签下，但后台会埋下旧伤复发隐患</small>
           </button>
           <button class="choice-btn" data-act="neg-med-abort">

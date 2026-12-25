@@ -11,11 +11,66 @@ const FAN_HANDLES = [
   "@死忠二十年",
 ];
 
+const FAN_MOOD_ORDER = ["hostile", "neutral", "fervent"];
+const FAN_MOOD_META = {
+  fervent: {
+    id: "fervent",
+    label: "狂热支持",
+    tagCls: "emerald",
+    tip: "魔鬼主场（主场加成 5%）· 赞助报价 +5%",
+  },
+  neutral: {
+    id: "neutral",
+    label: "观望挑剔",
+    tagCls: "royal",
+    tip: "常规主场（主场加成 3%）",
+  },
+  hostile: {
+    id: "hostile",
+    label: "倒戈施压",
+    tagCls: "rose",
+    tip: "主场优势归零 · 会员制额外弹劾压力（信任 −2）",
+  },
+};
+
+function isBelovedPlayer(p) {
+  return (
+    !!p &&
+    (hasTrait(p, "自家青训") ||
+      p.origin === "youth" ||
+      p.role_promise === "绝对核心")
+  );
+}
+
 function ensureAtmosphere(s) {
   if (!s) return;
   if (!Array.isArray(s.fanRoasts)) s.fanRoasts = [];
   if (!Array.isArray(s.fanFeed)) s.fanFeed = [];
   if (s.vipBoxReport === undefined) s.vipBoxReport = null;
+  if (!FAN_MOOD_ORDER.includes(s.fanMood)) s.fanMood = "neutral";
+}
+
+function fanMoodMeta(s) {
+  const id = s && FAN_MOOD_ORDER.includes(s.fanMood) ? s.fanMood : "neutral";
+  return FAN_MOOD_META[id];
+}
+
+function shiftFanMood(s, delta, reason) {
+  ensureAtmosphere(s);
+  const curIdx = FAN_MOOD_ORDER.indexOf(s.fanMood);
+  const nextIdx = clamp(curIdx + (Number(delta) || 0), 0, FAN_MOOD_ORDER.length - 1);
+  if (nextIdx === curIdx) return null;
+  s.fanMood = FAN_MOOD_ORDER[nextIdx];
+  const meta = FAN_MOOD_META[s.fanMood];
+  const why = reason ? `${reason}，` : "";
+  pushFanComment(
+    s,
+    "@死忠二十年",
+    `${why}看台风向转为「${meta.label}」！（${meta.tip}）`,
+    delta > 0 ? "boomerang" : "dunk",
+    meta.label,
+  );
+  return meta;
 }
 
 function pushFanComment(s, handle, text, kind, tag) {

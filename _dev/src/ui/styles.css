@@ -308,7 +308,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* 全局最高层 Toast（始终位于弹窗与遮罩栏上方，不被模糊遮挡） */
 .toast {
   position: absolute;
-  top: 14px;
+  bottom: calc(118px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   width: max-content;
   max-width: min(460px, calc(100% - 24px));
@@ -324,7 +324,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, -10px);
+  transform: translate(-50%, 8px);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -970,7 +970,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
     gap: 11px;
   }
   .toast {
-    top: 16px;
+    top: auto;
+    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
     max-width: min(520px, calc(100% - 40px));
     padding: 9px 18px;
     font-size: 13px;

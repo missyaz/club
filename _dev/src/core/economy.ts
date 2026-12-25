@@ -147,7 +147,8 @@ function sponsorDealTotal(s, tier) {
       (s.world && s.world.theme === "财政寒冬" ? 0.85 : 1) *
       tier.mult *
       (1 + 0.06 * (s.staff.cfo.level - 1)) *
-      sponsorBrandBonus(s),
+      sponsorBrandBonus(s) *
+      (s && s.fanMood === "fervent" ? 1.05 : 1),
   );
 }
 function chooseSponsor(s, tierId) {
@@ -188,6 +189,7 @@ function chooseSponsor(s, tierId) {
   // 排他条款只兑现到下一次签约报价，用后清除。
   if (brandBonus > 1) delete s.world.contracts.exclusiveBrand;
   recordLedger(s, `胸前赞助首款·${tier.name.split("·")[0].trim()}`, cashGain);
+  if (tier.id === "risky") shiftFanMood(s, -1, "签约高危灰产赞助");
   addNews(
     s,
     "finance",
@@ -199,5 +201,117 @@ function chooseSponsor(s, tierId) {
   return {
     ok: true,
     message: `赞助签约完成！现金 +€${cashGain}M，T09 待收尾款 €${tailAmount}M。`,
+  };
+}
+
+/* ---------- 绝境财政杠杆与待付分期（v2.2） ---------- */
+const FINANCIAL_LEVERS = [
+  {
+    id: "naming_rights",
+    name: "出售球场冠名权",
+    cash: 25,
+    ffp: 18,
+    limitLabel: "每档限 1 次",
+    costText: "看台 −1 档 · 信任 −3",
+  },
+  {
+    id: "tv_rights",
+    name: "质押未来 2 季转播分成",
+    cash: 30,
+    ffp: 20,
+    limitLabel: "还清前不可重复",
+    costText: "下 2 季各付 €16M（FFP −€10M，含 €2M 利息）· 看台 −1 档",
+  },
+  {
+    id: "sell_academy_asset",
+    name: "变卖青训/训练基地资产",
+    cash: 18,
+    ffp: 16,
+    limitLabel: "每档限 1 次",
+    costText: "青训评级 −1（最低 Lv.1）· 看台 −1 档",
+  },
+];
+
+function ensurePayables(s) {
+  if (!s) return;
+  if (!Array.isArray(s.payables)) s.payables = [];
+  if (!s.leversUsed || typeof s.leversUsed !== "object") s.leversUsed = {};
+}
+
+function leverStatus(s, leverId) {
+  ensurePayables(s);
+  if (leverId === "naming_rights")
+    return { used: !!s.leversUsed.naming_rights, reason: "本档已出售冠名权" };
+  if (leverId === "sell_academy_asset")
+    return {
+      used: !!s.leversUsed.sell_academy_asset,
+      reason: "本档已变卖青训资产",
+    };
+  if (leverId === "tv_rights") {
+    const active = s.payables.some((p) => p.source === "tv_rights");
+    return { used: active, reason: "尚有转播质押待偿还" };
+  }
+  return { used: true, reason: "未知杠杆" };
+}
+
+function useFinancialLever(s, leverId) {
+  if (!s || s.gameOver || s.audit)
+    return { ok: false, message: "当前无法激活财政杠杆。" };
+  ensurePayables(s);
+  const lever = FINANCIAL_LEVERS.find((x) => x.id === leverId);
+  if (!lever) return { ok: false, message: "未知财政杠杆。" };
+  const st = leverStatus(s, leverId);
+  if (st.used) return { ok: false, message: st.reason + "。" };
+
+  s.cash = round1(s.cash + lever.cash);
+  s.ffpMargin = round1(s.ffpMargin + lever.ffp);
+  recordLedger(s, `财政杠杆·${lever.name}`, lever.cash);
+  let extraNote = "";
+  if (leverId === "naming_rights") {
+    s.leversUsed.naming_rights = true;
+    s.trust = clamp(s.trust - 3, 0, 100);
+    extraNote = "信任 −3";
+  } else if (leverId === "tv_rights") {
+    s.payables.push(
+      {
+        dueSeason: s.season + 1,
+        amount: 16,
+        ffpAmount: 10,
+        source: "tv_rights",
+        label: "转播质押偿付 (1/2)",
+      },
+      {
+        dueSeason: s.season + 2,
+        amount: 16,
+        ffpAmount: 10,
+        source: "tv_rights",
+        label: "转播质押偿付 (2/2)",
+      },
+    );
+    extraNote = "下 2 季每年须付 €16M（FFP −€10M）";
+  } else if (leverId === "sell_academy_asset") {
+    s.leversUsed.sell_academy_asset = true;
+    const prevLv = (s.world && s.world.level) || 1;
+    const nextLv = Math.max(1, prevLv - 1);
+    if (s.world) s.world.level = nextLv;
+    extraNote =
+      nextLv < prevLv
+        ? `青训评级 Lv.${prevLv} → Lv.${nextLv}`
+        : "青训评级已处最低 Lv.1";
+  }
+  shiftFanMood(s, -1, `激活「${lever.name}」`);
+  addNews(
+    s,
+    "finance",
+    "财政杠杆",
+    `启动杠杆：${lever.name}`,
+    `现金 +€${lever.cash}M，FFP +€${lever.ffp}M；代价：${extraNote}，看台风向下调。`,
+    "warn",
+  );
+  syncDominion(s);
+  checkFailures(s);
+  return {
+    ok: true,
+    message: `已启动「${lever.name}」：现金 +€${lever.cash}M，FFP +€${lever.ffp}M（${extraNote}）。`,
   };
 }

@@ -553,6 +553,28 @@ function syncNegotiationDOM(root: HTMLElement) {
   setTxt("fixedFee", `€${neg.fixedFee}M`);
   setTxt("bonusAmount", `€${v.bonusAmount}M`);
   setTxt("sellOn", `${neg.sellOn}%`);
+  setTxt(
+    "installmentInfo",
+    v.deferredTotal > 0
+      ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年`
+      : `全款首付 €${v.downPayment}M`,
+  );
+  setTxt("swapVal", v.swapValue > 0 ? `+€${v.swapValue}M` : "无");
+  setTxt(
+    "swapClawbackNote",
+    v.swapClawback > 0
+      ? `含原东家二转分成现付 −€${v.swapClawback}M`
+      : "",
+    "var(--amber)",
+  );
+  root
+    .querySelectorAll<HTMLElement>('[data-act="neg-installment"]')
+    .forEach((btn) => {
+      btn.classList.toggle(
+        "active",
+        Number(btn.dataset.years) === (neg.installmentYears || 0),
+      );
+    });
   if (v.reserveRange) {
     const rg = v.reserveRange;
     const pct = clamp(
@@ -773,6 +795,10 @@ function bindEvents() {
     }
     if (act === "sign-bosman") {
       runAction(() => Engine.signBosmanTarget(s, el.dataset.id));
+      return;
+    }
+    if (act === "use-lever") {
+      runAction(() => Engine.useFinancialLever(s, el.dataset.id));
       return;
     }
     if (act === "lobby-mode") {
@@ -1243,6 +1269,15 @@ function bindEvents() {
       syncNegotiationDOM(root);
       return;
     }
+    if (act === "neg-installment") {
+      Engine.setNegotiationField(
+        s,
+        "installmentYears",
+        Number(el.dataset.years),
+      );
+      syncNegotiationDOM(root);
+      return;
+    }
     if (act === "neg-submit-club") {
       runAction(() => Engine.submitClubOffer(s));
       return;
@@ -1347,6 +1382,17 @@ function bindEvents() {
     }
     if (el && el.id === "ap-player-select") {
       App.talkPlayerId = el.value;
+      return;
+    }
+    if (
+      el &&
+      el.dataset &&
+      el.dataset.act === "neg-swap" &&
+      App.state &&
+      App.state.negotiation
+    ) {
+      Engine.setNegotiationField(App.state, "swapPlayerId", el.value);
+      syncNegotiationDOM(root);
       return;
     }
     if (

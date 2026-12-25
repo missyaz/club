@@ -104,15 +104,27 @@ function ownerMatchHook(s, avg) {
       "连胜势头让主席在包厢里笑容满面。",
       "good",
     );
-  } else if (id === "member_club" && offTarget && s.trust < 38) {
-    addNews(
-      s,
-      "board",
-      arch.name,
-      "会员弹劾警报",
-      "球迷代表要求召开紧急会员大会质询管理层，请尽快稳住战绩与信任。",
-      "danger",
-    );
+  } else if (id === "member_club") {
+    if (s.fanMood === "hostile") {
+      s.trust = clamp(s.trust - 2, 0, 100);
+      addNews(
+        s,
+        "board",
+        arch.name,
+        "看台倒戈施压（信任 −2）",
+        "北看台横幅施压会员董事会，要求总监承担责任。",
+        "danger",
+      );
+    } else if (offTarget && s.trust < 38) {
+      addNews(
+        s,
+        "board",
+        arch.name,
+        "会员弹劾警报",
+        "球迷代表要求召开紧急会员大会质询管理层，请尽快稳住战绩与信任。",
+        "danger",
+      );
+    }
   }
 }
 

@@ -242,6 +242,7 @@ function runAudit(s) {
       : Math.min(s.career.bestRank, finalRank);
   if (!s.career.clubs.includes(s.clubName)) s.career.clubs.push(s.clubName);
   if (finalRank === 1) {
+    shiftFanMood(s, 1, "加冕联赛冠军");
     s.career.milestones.push({
       season: s.season,
       club: s.clubName,
@@ -329,6 +330,9 @@ function nextSeason(s) {
 
   const due = s.receivables.filter((r) => r.dueSeason <= s.season);
   s.receivables = s.receivables.filter((r) => r.dueSeason > s.season);
+  ensurePayables(s);
+  const duePayables = s.payables.filter((p) => p.dueSeason <= s.season);
+  s.payables = s.payables.filter((p) => p.dueSeason > s.season);
 
   s.news = [];
   s.newsSeq = 0;
@@ -446,6 +450,27 @@ function nextSeason(s) {
       `入账 €${r.amount}M（${r.playerName}）`,
       `${r.buyer} 结清分期/二转分成！`,
       "good",
+    );
+  }
+  for (const pay of duePayables) {
+    const afterCash = round1(s.cash - pay.amount);
+    if (afterCash < 0) {
+      s.ffpMargin = round1(s.ffpMargin + afterCash);
+      s.cash = 0;
+    } else {
+      s.cash = afterCash;
+    }
+    if (pay.ffpAmount > 0) s.ffpMargin = round1(s.ffpMargin - pay.ffpAmount);
+    recordLedger(s, pay.label, -pay.amount);
+    addNews(
+      s,
+      "finance",
+      "分期/杠杆扣款",
+      `扣除 €${pay.amount}M（${pay.label}）`,
+      pay.ffpAmount > 0
+        ? `现金 −€${pay.amount}M，FFP −€${pay.ffpAmount}M。`
+        : `转会分期现金兑付 −€${pay.amount}M（FFP 已于签约当季计入，不重复扣减）。`,
+      "warn",
     );
   }
   beginRound(s);

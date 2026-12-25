@@ -101,6 +101,7 @@ function tickCupRound(s) {
     if (idx === cup.nodes.length - 1) {
       cup.won = true;
       s.trust = clamp(s.trust + 4, 0, 100);
+      shiftFanMood(s, 1, `夺得${cup.name}冠军`);
       const badge = `${cup.name}冠军`;
       if (s.career && Array.isArray(s.career.achievements) && !s.career.achievements.includes(badge))
         s.career.achievements.push(badge);
@@ -120,6 +121,7 @@ function tickCupRound(s) {
         "good",
       );
     } else {
+      if (idx >= 2) shiftFanMood(s, 1, `${cup.name}闯入下一轮`);
       addNews(
         s,
         "match",
@@ -369,6 +371,7 @@ function resolveDeadlineLine(s, lineId, accept) {
   recordLedger(s, `截止日出售·${p.name}`, line.fee);
   if (clawback > 0) recordLedger(s, "原东家二转分成", -clawback);
   s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+  if (isBelovedPlayer(p)) shiftFanMood(s, -1, `压哨出售 ${p.name}`);
   const ownerNote = ownerSaleHook(s, p, netCash);
   line.status = "accepted";
   board.hoursLeft -= line.hours;

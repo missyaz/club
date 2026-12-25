@@ -84,6 +84,37 @@ function negBonusAmount(neg) {
       ? 8
       : 0;
 }
+function swapCandidates(s) {
+  if (!s || s.squad.length <= 4) return [];
+  const stage = powerStage(s);
+  return s.squad.filter(
+    (p) =>
+      !s.saleBlocked[p.player_id] &&
+      !(stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT)) &&
+      !(
+        s.world &&
+        s.world.contracts &&
+        s.world.contracts.exclusive >= absTurn(s) &&
+        s.world.contracts.target === p.player_id
+      ) &&
+      !s.inboxEvents.some((e) => e.args && e.args.pid === p.player_id),
+  );
+}
+function swapPlayerValue(s, neg) {
+  if (!neg || neg.mode !== "buy" || !neg.swapPlayerId) return 0;
+  const p = findPlayer(s, neg.swapPlayerId);
+  const t = getTargetDef(s, neg.targetId);
+  if (!p || !t) return 0;
+  const clauseWeight = t.player_id === "mkt_05" ? 0.25 : 1.0;
+  return round1((p.market_value_m || 0) * 0.85 * clauseWeight);
+}
+function buyDownPayment(neg, feeOverride?: number) {
+  const fee = round1(feeOverride == null ? neg.fixedFee || 0 : feeOverride);
+  const yrs = neg && neg.mode === "buy" ? neg.installmentYears || 0 : 0;
+  if (yrs === 2) return round1(fee * 0.55);
+  if (yrs === 3) return round1(fee * 0.4);
+  return fee;
+}
 function clubOfferValue(s, neg) {
   const t = getTargetDef(s, neg.targetId);
   if (!t) return 0;
@@ -91,7 +122,8 @@ function clubOfferValue(s, neg) {
   return round1(
     (neg.fixedFee || 0) +
       negBonusAmount(neg) * 0.65 * clauseWeight +
-      ((neg.sellOn || 0) / 100) * t.fair_value_m * 1.55 * clauseWeight,
+      ((neg.sellOn || 0) / 100) * t.fair_value_m * 1.55 * clauseWeight +
+      swapPlayerValue(s, neg),
   );
 }
 function negotiationView(s) {
@@ -104,12 +136,33 @@ function negotiationView(s) {
     neg.mode === "buy"
       ? Math.max(140, Math.ceil((base.askingFee || 90) * 1.35))
       : 140;
+  const swapPlayer =
+    neg.mode === "buy" && neg.swapPlayerId
+      ? findPlayer(s, neg.swapPlayerId)
+      : null;
   const currentWage =
-    neg.mode === "renew" ? Number(findPlayer(s, neg.playerId)?.wage_k) || 0 : 0;
+    neg.mode === "renew"
+      ? Number(findPlayer(s, neg.playerId)?.wage_k) || 0
+      : swapPlayer
+        ? Number(swapPlayer.wage_k) || 0
+        : 0;
   const projectedWageTotal = round1(
     totalWage(s) + (Number(neg.wage) || 0) - currentWage,
   );
   const wageProjection = wageOverInfo(s, projectedWageTotal);
+  const downPayment = neg.mode === "buy" ? buyDownPayment(neg) : 0;
+  const deferredTotal =
+    neg.mode === "buy"
+      ? round1(Math.max(0, (neg.fixedFee || 0) - downPayment))
+      : 0;
+  const swapClawback =
+    swapPlayer && Number(swapPlayer.sellOnPercent) > 0
+      ? round1(
+          (round1((swapPlayer.market_value_m || 0) * 0.85) *
+            Number(swapPlayer.sellOnPercent)) /
+            100,
+        )
+      : 0;
   return {
     neg,
     base,
@@ -120,11 +173,17 @@ function negotiationView(s) {
     reserveRange:
       neg.mode === "buy" && t ? reservePriceRange(s, t, base.askingFee) : null,
     bonusAmount: negBonusAmount(neg),
+    installmentYears: neg.mode === "buy" ? neg.installmentYears || 0 : 0,
+    downPayment,
+    deferredTotal,
+    swapValue: neg.mode === "buy" ? swapPlayerValue(s, neg) : 0,
+    swapClawback,
+    swapCandidates: neg.mode === "buy" ? swapCandidates(s) : [],
     maxWage: Math.max(600, round1(base.desiredWage * 2.1)),
     agentFee: neg.commission || 0,
     totalCash:
       neg.mode === "buy"
-        ? round1(neg.fixedFee + (neg.commission || 0))
+        ? round1(downPayment + (neg.commission || 0) + swapClawback)
         : round1(neg.commission || 0),
     usable: usableCash(s),
     wageProjection,
@@ -166,6 +225,8 @@ function startNegotiation(s, targetId) {
     clubPatience: m.clubPatience,
     agentPatience: m.agentPatience,
     fixedFee: round1(ask * 0.72),
+    installmentYears: 0,
+    swapPlayerId: "",
     sellOn: 0,
     bonus: false,
     bonusAmount: 0,
@@ -213,7 +274,18 @@ function setNegotiationField(s, field, value) {
   const maxFee = Math.max(140, Math.ceil((neg.lockedAskFee || 90) * 1.35));
   if (field === "fixedFee" && neg.mode === "buy")
     neg.fixedFee = round1(clamp(Number(value) || 0, 0, maxFee));
-  else if (field === "sellOn" && neg.mode === "buy")
+  else if (field === "installmentYears" && neg.mode === "buy") {
+    const yrs = [2, 3].includes(Number(value)) ? Number(value) : 0;
+    if (yrs > 0 && neg.targetId === "mkt_05")
+      return { ok: false, message: "违约金一口价不支持分期付款。" };
+    neg.installmentYears = yrs;
+  } else if (field === "swapPlayerId" && neg.mode === "buy") {
+    const pid = String(value || "");
+    if (!pid) neg.swapPlayerId = "";
+    else if (swapCandidates(s).some((p) => p.player_id === pid))
+      neg.swapPlayerId = pid;
+    else return { ok: false, message: "该球员当前不可用于互换。" };
+  } else if (field === "sellOn" && neg.mode === "buy")
     neg.sellOn = Math.round(clamp(Number(value) || 0, 0, 30));
   else if (field === "bonus" && neg.mode === "buy") {
     neg.bonus = !!value;
@@ -279,16 +351,88 @@ function finalizeSigning(s, feeOverride?: number) {
   const neg = s.negotiation;
   if (!neg || neg.mode !== "buy") return { ok: false, message: "无买人谈判。" };
   const t = getTargetDef(s, neg.targetId);
-  if (!t) return { ok: false, message: "目标不存在。" };
+  const m = s.market[neg.targetId];
+  if (!t || !m || m.signed || m.gone)
+    return { ok: false, message: "目标已不可签。" };
+  const swapPid = neg.swapPlayerId || "";
+  const swapP = swapPid ? findPlayer(s, swapPid) : null;
+  if (swapPid) {
+    if (!swapP) return { ok: false, message: "互换球员已不在阵中。" };
+    if (!swapCandidates(s).some((p) => p.player_id === swapPid))
+      return { ok: false, message: "该球员当前不可用于互换（已锁定或主帅嫡系）。" };
+  }
+  if (!swapP && s.squad.length >= 30)
+    return { ok: false, message: "一线队已满 30 人。" };
   const fee = round1(feeOverride == null ? neg.fixedFee : feeOverride),
-    agentFee = neg.commission || 0;
-  if (usableCash(s) + 0.001 < fee + agentFee)
-    return { ok: false, message: `可用现金不足 €${round1(fee + agentFee)}M。` };
+    down = buyDownPayment(neg, fee),
+    deferred = round1(Math.max(0, fee - down)),
+    agentFee = neg.commission || 0,
+    swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0,
+    swapClawback =
+      swapP && Number(swapP.sellOnPercent) > 0
+        ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
+        : 0;
+  if (usableCash(s) + 0.001 < down + agentFee + swapClawback)
+    return {
+      ok: false,
+      message: `可用现金不足 €${round1(down + agentFee + swapClawback)}M。`,
+    };
   const pinnedId = coachPinnedTargetId(s);
-  s.cash = round1(s.cash - fee - agentFee);
+  ensurePayables(s);
+  let swapOwnerNote = "";
+  if (swapP) {
+    swapP.destination = `球员互换·${t.name}`;
+    removePlayer(s, swapP.player_id);
+    if (swapClawback > 0) {
+      s.cash = round1(s.cash - swapClawback);
+      s.ffpMargin = round1(s.ffpMargin - swapClawback);
+      recordLedger(s, "原东家二转分成（互换）", -swapClawback);
+    }
+    if (s.coach) {
+      if (swapP.role_promise === "绝对核心")
+        s.coach.relation = clamp(s.coach.relation - 8, 0, 100);
+      else if (swapP.role_promise === "常规主力")
+        s.coach.relation = clamp(s.coach.relation - 3, 0, 100);
+    }
+    if (swapP.role_promise === "绝对核心")
+      s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+    swapOwnerNote = ownerSaleHook(s, swapP, swapRawVal);
+    if (isBelovedPlayer(swapP)) shiftFanMood(s, -1, `互换送走 ${swapP.name}`);
+  }
+  s.cash = round1(s.cash - down - agentFee);
   s.ffpMargin = round1(s.ffpMargin - fee);
   s.seasonStats.bought = round1((s.seasonStats.bought || 0) + fee);
-  recordLedger(s, `签入 ${t.name}`, -round1(fee + agentFee));
+  recordLedger(s, `签入 ${t.name}`, -round1(down + agentFee));
+  if (deferred > 0.05) {
+    if (neg.installmentYears === 2) {
+      s.payables.push({
+        dueSeason: s.season + 1,
+        amount: deferred,
+        ffpAmount: 0,
+        source: "installment",
+        label: `引援分期·${t.name}`,
+      });
+    } else if (neg.installmentYears === 3) {
+      const p1 = round1(deferred / 2);
+      const p2 = round1(deferred - p1);
+      s.payables.push(
+        {
+          dueSeason: s.season + 1,
+          amount: p1,
+          ffpAmount: 0,
+          source: "installment",
+          label: `引援分期·${t.name} (1/2)`,
+        },
+        {
+          dueSeason: s.season + 2,
+          amount: p2,
+          ffpAmount: 0,
+          source: "installment",
+          label: `引援分期·${t.name} (2/2)`,
+        },
+      );
+    }
+  }
   const p = addSquadPlayerFromTarget(s, neg.targetId, {
     fee,
     wage: neg.wage,
@@ -316,26 +460,34 @@ function finalizeSigning(s, feeOverride?: number) {
     }
   }
   s.negotiation = null;
-  const ownerNote = ownerSigningHook(s, p, neg.years);
+  const ownerNote = [ownerSigningHook(s, p, neg.years), swapOwnerNote]
+    .filter(Boolean)
+    .join("；");
   recordFanRoast(s, p, fee);
   const wgAfter = wageOverInfo(s);
   const wgNote =
     wgAfter.tier > 0
       ? `；${wgAfter.label}（签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K）`
       : "";
+  const dealExtra = [
+    deferred > 0.05 ? `首付 €${down}M，余 €${deferred}M 分${neg.installmentYears}年付` : "",
+    swapP ? `互换送出 ${swapP.name}` : "",
+  ]
+    .filter(Boolean)
+    .join("，");
   addNews(
     s,
     "transfer",
     "重磅官宣",
-    `签下 ${p.name}（€${fee}M）`,
-    `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`,
+    `签下 ${p.name}（€${fee}M${swapP ? ` + ${swapP.name}` : ""}）`,
+    `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${dealExtra ? `（${dealExtra}）` : ""}${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`,
     "good",
   );
   syncDominion(s);
   checkFailures(s);
   return {
     ok: true,
-    message: `签约达成！${p.name} 正式加盟（现金 −€${round1(fee + agentFee)}M）。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
+    message: `签约达成！${p.name} 正式加盟（现付 −€${round1(down + agentFee + swapClawback)}M${dealExtra ? `，${dealExtra}` : ""}）。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
   };
 }
 function finalizeRenewalOffer(s) {
@@ -423,10 +575,21 @@ function submitContractOffer(s) {
   }
   if (neg.mode === "buy") {
     const t = getTargetDef(s, neg.targetId);
-    if (usableCash(s) + 0.001 < neg.fixedFee + (neg.commission || 0))
+    const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
+    const swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0;
+    const swapClawback =
+      swapP && Number(swapP.sellOnPercent) > 0
+        ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
+        : 0;
+    const needed = round1(
+      buyDownPayment(neg) + (neg.commission || 0) + swapClawback,
+    );
+    if (!swapP && s.squad.length >= 30)
+      return { ok: false, message: "一线队已满 30 人。" };
+    if (usableCash(s) + 0.001 < needed)
       return {
         ok: false,
-        message: `可用现金不足 €${round1(neg.fixedFee + (neg.commission || 0))}M。`,
+        message: `可用现金不足 €${needed}M。`,
       };
     if (t && t.hidden_injury_risk && s.staff.medical.level >= 2) {
       neg.field = "medical";
@@ -697,6 +860,7 @@ function acceptListing(s, offerId) {
   }
   if (p.role_promise === "绝对核心")
     s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+  if (isBelovedPlayer(p)) shiftFanMood(s, -1, `出售标志球员 ${p.name}`);
   const ownerNote = ownerSaleHook(s, p, netFfp);
   addNews(
     s,

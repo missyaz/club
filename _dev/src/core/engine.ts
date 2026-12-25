@@ -146,6 +146,7 @@ function ensureStateV11(s) {
   ensureCompetitions(s);
   ensureEspionage(s);
   ensureAtmosphere(s);
+  ensurePayables(s);
   for (const p of s.squad || []) {
     if (typeof p.injuredRounds !== "number") p.injuredRounds = 0;
     if (p.releaseClause) ensureReleasePrice(p);
@@ -580,6 +581,9 @@ function newGame(
     youthSeq: 0,
     betSeq: 0,
     receivables: [],
+    payables: [],
+    leversUsed: {},
+    fanMood: "neutral",
     saleBlocked: {},
     pointsDeducted: 0,
     audit: null,
@@ -1392,6 +1396,15 @@ const Engine = {
   tickEspionageRound,
   ensureEspionage,
   ensureAtmosphere,
+  fanMoodMeta,
+  shiftFanMood,
+  FINANCIAL_LEVERS,
+  ensurePayables,
+  leverStatus,
+  useFinancialLever,
+  buyDownPayment,
+  swapPlayerValue,
+  swapCandidates,
   recordFanRoast,
   tickBoomerangComments,
   buildVipBoxReport,

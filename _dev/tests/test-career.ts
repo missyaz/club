@@ -409,6 +409,7 @@ async function main() {
   competitionsAndWindowSlice2();
   espionageSlice3();
   atmosphereV21();
+  v22Features();
   archiveWithOpfs();
   events();
   evolution();
@@ -2017,4 +2018,224 @@ function atmosphereV21() {
   assert(poster.metrics.length === 4);
   assert(!/undefined|null/.test(JSON.stringify(poster)));
   console.log("v2.1 氛围系统（回旋镖热评/VIP包厢/复古头版）回归通过");
+}
+
+function v22Features() {
+  // 1) 看台 3 档风向：旧档兼容、升降档钳制、赞助 +5%、会员制倒戈罚信任、卖核心/签灰产/连捷/夺冠
+  const s = E.newGame("ger_dor_yellow");
+  delete s.fanMood;
+  delete s.payables;
+  delete s.leversUsed;
+  E.ensureStateV11(s);
+  assert.equal(s.fanMood, "neutral");
+  assert(Array.isArray(s.payables) && s.payables.length === 0);
+  assert(s.leversUsed && Object.keys(s.leversUsed).length === 0);
+
+  const tierSafe = { id: "safe", mult: 1.0, risk: 0, name: "稳健", pitch: "" };
+  const quoteNeutral = E.sponsorDealTotal(s, tierSafe);
+  assert(E.shiftFanMood(s, 1, "杯赛晋级"));
+  assert.equal(s.fanMood, "fervent");
+  assert.equal(E.shiftFanMood(s, 1, "溢出测试"), null);
+  assert.equal(s.fanMood, "fervent");
+  const quoteFervent = E.sponsorDealTotal(s, tierSafe);
+  assert(quoteFervent > quoteNeutral, "fervent mood boosts sponsor quote by 5%");
+
+  s.sponsor = null;
+  assert(E.chooseSponsor(s, "risky").ok);
+  assert.equal(s.fanMood, "neutral", "risky sponsor drops fan mood 1 tier");
+
+  // 售卖核心 / 青训触发 -1 档，倒戈态下会员制额外扣信任
+  s.round = 3;
+  const star = s.squad[0];
+  star.role_promise = "绝对核心";
+  assert(E.startListing(s, star.player_id).ok);
+  assert(E.acceptListing(s, "cash").ok);
+  assert.equal(s.fanMood, "hostile");
+  const trustBeforeHostile = s.trust;
+  s.round = 5;
+  E.advanceRound(s);
+  assert(s.trust <= trustBeforeHostile - 2, "member_club hostile mood adds trust pressure");
+
+  // 2) 财政杠杆：冠名权单档限1次、转播质押产生2笔含€2M利息、青训资产单档限1次且最低Lv.1
+  const fl = E.newGame("esp_mad_white");
+  fl.round = 3;
+  fl.world.level = 2;
+  const c0 = fl.cash, f0 = fl.ffpMargin, t0 = fl.trust;
+  assert(E.useFinancialLever(fl, "naming_rights").ok);
+  assert.equal(fl.cash, Math.round((c0 + 25) * 10) / 10);
+  assert.equal(fl.ffpMargin, Math.round((f0 + 18) * 10) / 10);
+  assert.equal(fl.trust, t0 - 3);
+  assert.equal(fl.fanMood, "hostile");
+  assert(!E.useFinancialLever(fl, "naming_rights").ok, "naming_rights is once per save");
+
+  assert(E.useFinancialLever(fl, "tv_rights").ok);
+  assert.equal(fl.payables.length, 2);
+  assert.equal(fl.payables[0].amount + fl.payables[1].amount, 32);
+  assert.equal(fl.payables[0].ffpAmount + fl.payables[1].ffpAmount, 20);
+  assert(!E.useFinancialLever(fl, "tv_rights").ok, "cannot stack tv_rights before paid");
+
+  assert(E.useFinancialLever(fl, "sell_academy_asset").ok);
+  assert.equal(fl.world.level, 1);
+  assert(!E.useFinancialLever(fl, "sell_academy_asset").ok, "sell_academy_asset is once per save");
+
+  // 3) 买人分期 + 球员互换：首付校验、FFP不重复计入、互换离队与嫡系禁换、mkt_05 25%权重
+  const tr = E.newGame("fra_par_crown");
+  tr.round = 3;
+  tr.cash = 100;
+  tr.ffpMargin = 80;
+  tr.coach.power = 75; // stage 2 trustee veto active
+  const trustee = tr.squad.find((p) => p.traits && p.traits.includes("主帅嫡系")) || tr.squad[0];
+  trustee.traits = Array.from(new Set([...(trustee.traits || []), "主帅嫡系"]));
+  const swapP = tr.squad.find((p) => p.player_id !== trustee.player_id);
+  swapP.role_promise = "轮换奇兵";
+  swapP.origin = "squad";
+  swapP.traits = (swapP.traits || []).filter((x) => x !== "自家青训");
+  swapP.sellOnPercent = 20;
+  const target = E.availableTargets(tr).find((t) => t.player_id !== "mkt_05");
+  assert(target);
+  assert(E.startNegotiation(tr, target.player_id).ok);
+  assert(!E.setNegotiationField(tr, "swapPlayerId", trustee.player_id).ok, "trustee blocked from swap at stage >= 2");
+  assert(E.setNegotiationField(tr, "swapPlayerId", swapP.player_id).ok);
+  const baseVal = E.clubOfferValue(tr, { ...tr.negotiation, swapPlayerId: "" });
+  const swapOfferVal = E.clubOfferValue(tr, tr.negotiation);
+  const expectedSwap = Math.round(swapP.market_value_m * 0.85 * 10) / 10;
+  assert.equal(swapOfferVal, Math.round((baseVal + expectedSwap) * 10) / 10);
+
+  // 设置3年分期（40%首付），确保报价被接受且签约时只扣首付+二转分成
+  assert(E.setNegotiationField(tr, "installmentYears", 3).ok);
+  const ask = tr.negotiation.lockedAskFee;
+  const fixed = Math.max(10, Math.round((ask - expectedSwap + 1) * 10) / 10);
+  E.setNegotiationField(tr, "fixedFee", fixed);
+  E.setNegotiationField(tr, "commission", 1);
+  assert(E.submitClubOffer(tr).ok);
+  const reqWage = E.demandedWage(tr, tr.negotiation);
+  E.setNegotiationField(tr, "wage", reqWage + 1);
+  const cashBeforeBuy = tr.cash;
+  const ffpBeforeBuy = tr.ffpMargin;
+  const down = E.buyDownPayment(tr.negotiation);
+  const deferred = Math.round((fixed - down) * 10) / 10;
+  const clawback = Math.round(expectedSwap * 0.2 * 10) / 10;
+  const v = E.negotiationView(tr);
+  assert.equal(v.totalCash, Math.round((down + 1 + clawback) * 10) / 10);
+  assert(E.submitContractOffer(tr).ok);
+  assert(!tr.squad.some((p) => p.player_id === swapP.player_id), "swap player removed");
+  assert(tr.world.former.some((p) => p.player_id === swapP.player_id), "swap player archived in former");
+  assert.equal(tr.cash, Math.round((cashBeforeBuy - down - 1 - clawback) * 10) / 10);
+  assert.equal(tr.ffpMargin, Math.round((ffpBeforeBuy - fixed - clawback) * 10) / 10);
+  assert.equal(tr.payables.length, 2);
+  assert.equal(Math.round((tr.payables[0].amount + tr.payables[1].amount) * 10) / 10, deferred);
+  assert.equal(tr.payables[0].ffpAmount, 0);
+  assert.equal(tr.payables[1].ffpAmount, 0);
+
+  // 推进至下赛季，分期首期扣现金但不重复扣 FFP
+  tr.round = 12;
+  tr.table.player.pts = 200;
+  E.runAudit(tr);
+  const pay1 = tr.payables[0].amount;
+  const ffpPreNext = tr.ffpMargin;
+  const settle = E.annualWageSettlement(tr, tr.audit);
+  assert(E.nextSeason(tr).ok);
+  const trThemeBonus =
+    tr.world.theme === "豪门复兴" ? 8 : tr.world.theme === "欧战奇迹" ? 6 : 0;
+  assert.equal(tr.payables.length, 1, "one installment settled in nextSeason");
+  const expectedCashAfter = Math.round(
+    (Math.max(0, Math.round((settle.cashAfter - pay1) * 10) / 10) + trThemeBonus) * 10,
+  ) / 10;
+  assert.equal(tr.cash, expectedCashAfter);
+  const clubFfp = E.CLUBS_DB.clubs.find((c) => c.club_id === tr.clubId).finance.ffp_margin_m;
+  const expectedFfp = Math.round((clubFfp * 0.85 + Math.max(0, ffpPreNext) * 0.3 - settle.shortfall) * 10) / 10;
+  assert.equal(tr.ffpMargin, expectedFfp, "installment cash settlement does not double-count FFP");
+
+  // mkt_05 违约金目标：互换同样按 25% 权重折算
+  const m5 = E.newGame("esp_mad_white");
+  m5.round = 3;
+  const m5t = E.getTargetDef(m5, "mkt_05");
+  if (m5t && E.isTargetAvailable(m5, "mkt_05")) {
+    const sp5 = m5.squad[0];
+    assert(E.startNegotiation(m5, "mkt_05").ok);
+    assert(E.setNegotiationField(m5, "swapPlayerId", sp5.player_id).ok);
+    assert.equal(
+      E.swapPlayerValue(m5, m5.negotiation),
+      Math.round(sp5.market_value_m * 0.85 * 0.25 * 10) / 10,
+      "mkt_05 swap uses 25% clauseWeight",
+    );
+    assert(
+      !E.setNegotiationField(m5, "installmentYears", 2).ok,
+      "mkt_05 release clause disallows installments",
+    );
+  }
+
+  // 4) 补齐审查边界：audit/gameOver 禁杠杆、tv_rights 两季还清解锁+缺口扣FFP、体检压价分期+取消保互换球员、满30人禁纯买可互换
+  const lv = E.newGame("eng_south_gulls");
+  lv.audit = { finalRank: 10, met: true, newTrust: 60, budgetNext: 20, grade: "B" };
+  assert(!E.useFinancialLever(lv, "naming_rights").ok, "lever blocked during audit");
+  lv.audit = null;
+  lv.gameOver = { reason: "test" };
+  assert(!E.useFinancialLever(lv, "naming_rights").ok, "lever blocked during gameOver");
+  lv.gameOver = null;
+  assert(E.useFinancialLever(lv, "tv_rights").ok);
+  const clubFfpLv = E.CLUBS_DB.clubs.find((c) => c.club_id === lv.clubId).finance.ffp_margin_m;
+  for (let i = 0; i < 2; i++) {
+    lv.round = 12;
+    lv.table.player.pts = 200;
+    lv.cash = i === 1 ? 0 : 100;
+    lv.audit = null;
+    E.runAudit(lv);
+    const stLv = E.annualWageSettlement(lv, lv.audit);
+    const preFfp = lv.ffpMargin;
+    assert(E.nextSeason(lv).ok);
+    const lvThemeBonus =
+      lv.world.theme === "豪门复兴" ? 8 : lv.world.theme === "欧战奇迹" ? 6 : 0;
+    const rawCash = Math.round((stLv.cashAfter - 16) * 10) / 10;
+    const expectedShortfall = rawCash < 0 ? -rawCash : 0;
+    assert.equal(lv.cash, Math.round((Math.max(0, rawCash) + lvThemeBonus) * 10) / 10);
+    assert.equal(
+      lv.ffpMargin,
+      Math.round((clubFfpLv * 0.85 + Math.max(0, preFfp) * 0.3 - stLv.shortfall - expectedShortfall - 10) * 10) / 10,
+      "tv_rights deducts cash and FFP cleanly across 2 seasons",
+    );
+  }
+  assert.equal(lv.payables.length, 0);
+  assert(!E.leverStatus(lv, "tv_rights").used, "tv_rights unlocks after 2 seasons repaid");
+
+  // 满 30 人禁止纯买，取消或体检叫停保留互换球员；体检压价按折后价分期
+  const cap = E.newGame("eng_man_red");
+  cap.round = 3;
+  cap.cash = 300;
+  cap.ffpMargin = 200;
+  cap.staff.medical.level = 3;
+  while (cap.squad.length < 30) {
+    const baseP = cap.squad[0];
+    cap.squad.push({ ...JSON.parse(JSON.stringify(baseP)), player_id: `pad_${cap.squad.length}`, name: `补员${cap.squad.length}` });
+  }
+  const injuryT = E.availableTargets(cap).find((t) => t.hidden_injury_risk) || E.availableTargets(cap)[0];
+  assert(E.startNegotiation(cap, injuryT.player_id).ok);
+  cap.negotiation.field = "contract";
+  cap.negotiation.fixedFee = 20;
+  cap.negotiation.wage = E.demandedWage(cap, cap.negotiation) + 1;
+  assert(!E.submitContractOffer(cap).ok, "non-swap buy blocked at 30 players");
+  const swCap = cap.squad[cap.squad.length - 1];
+  assert(E.setNegotiationField(cap, "swapPlayerId", swCap.player_id).ok);
+  assert(E.setNegotiationField(cap, "installmentYears", 2).ok);
+  if (injuryT.hidden_injury_risk) {
+    assert(E.submitContractOffer(cap).ok);
+    assert.equal(cap.negotiation.field, "medical");
+    assert(E.acceptMedicalDiscount(cap).ok);
+    assert.equal(cap.squad.length, 30, "swap buy keeps squad at 30");
+    assert(!cap.squad.some((p) => p.player_id === swCap.player_id));
+    assert.equal(cap.payables[0].amount, 5.4, "2y medical 40% discount (12M) defers 45% = 5.4M");
+  } else {
+    assert(E.cancelNegotiation(cap).ok);
+    assert(cap.squad.some((p) => p.player_id === swCap.player_id), "cancelled negotiation keeps swap player");
+  }
+  const abortT = E.newGame("ita_mil_inter");
+  abortT.round = 3;
+  const at0 = E.availableTargets(abortT)[0];
+  const abSw = abortT.squad[0];
+  assert(E.startNegotiation(abortT, at0.player_id).ok);
+  assert(E.setNegotiationField(abortT, "swapPlayerId", abSw.player_id).ok);
+  abortT.negotiation.field = "medical";
+  assert(E.abortMedical(abortT).ok);
+  assert(abortT.squad.some((p) => p.player_id === abSw.player_id), "aborted medical keeps swap player");
+  console.log("v2.2 精简版（看台3档/财政杠杆/买人分期/球员互换）回归通过");
 }

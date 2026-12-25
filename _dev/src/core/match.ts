@@ -484,10 +484,18 @@ function simulateWindow(s) {
     for (const [hid, aid] of fixtures) {
       const ht = findTeam(s, hid),
         at = findTeam(s, aid);
+      const homeAdvRate =
+        hid === "player"
+          ? s.fanMood === "fervent"
+            ? 0.05
+            : s.fanMood === "hostile"
+              ? 0
+              : 0.03
+          : 0.03;
       const pH =
         (hid === "player" ? playerPower : ht.power) +
         randf(-8, 8) +
-        Math.max(0, hid === "player" ? playerPower : ht.power) * 0.03;
+        Math.max(0, hid === "player" ? playerPower : ht.power) * homeAdvRate;
       const pA = (aid === "player" ? playerPower : at.power) + randf(-8, 8);
       const diff = pH - pA;
       const gh = poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2));
@@ -626,6 +634,7 @@ function simulateWindow(s) {
     avg >= 2 ? "good" : avg <= 0.85 ? "bad" : "neutral",
   );
 
+  if (avg >= 2.2) shiftFanMood(s, 1, "赛段强势连捷");
   evaluatePostMatch(s);
   ownerMatchHook(s, avg);
   tickAtmosphereAfterMatch(s, s.lastWindow);
