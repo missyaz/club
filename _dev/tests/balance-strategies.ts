@@ -365,6 +365,7 @@ function replay(seed, strategy) {
       if (s.world) {
         assert(s.inboxEvents.length <= 2);
         for (const card of s.inboxEvents) {
+          if (card.isOwner || card.isAI) continue;
           const cause = card.no === 7 && s.lockerRoom < 50 ? "不和" : "固定";
           const key = card.eventId + cause;
           assert(
@@ -375,7 +376,7 @@ function replay(seed, strategy) {
         }
       }
       const ordinary = s.inboxEvents.filter(
-        (e) => !e.isFlag && ![13, 14].includes(e.no),
+        (e) => !e.isFlag && !e.isOwner && !e.isAI && ![13, 14].includes(e.no),
       );
       row.quota += s.quota || 0;
       row.miss += Math.max(0, (s.quota || 0) - ordinary.length);

@@ -644,8 +644,8 @@ const classicEventsA: EventDefinition[] = [
               text: eventRow(8).texts[1],
               tone: "neutral",
             };
-          // 55 只限制扣减，不能把原本更低的能力抬高。
-          if (p.ability > 55) p.ability = Math.max(55, p.ability - 3);
+          // 能力扣减最低到 1，避免低能力球员被旧 55 点下限反向抬高。
+          p.ability = Math.max(1, p.ability - 3);
           p.market_value_m = round1(p.market_value_m * 0.65);
           s.trust = clamp(s.trust + 3, 0, 100);
           s.lockerRoom = clamp(s.lockerRoom - 4, 0, 100);
@@ -914,8 +914,8 @@ const classicEventsA: EventDefinition[] = [
             playerName: p.name,
           });
           if (rng() < 0.5) {
-            // 55 只限制扣减，不能把原本更低的能力抬高。
-            if (p.ability > 55) p.ability = Math.max(55, p.ability - 4);
+            // 能力扣减最低到 1，避免低能力球员被旧 55 点下限反向抬高。
+            p.ability = Math.max(1, p.ability - 4);
             p.injuryRevealed = true;
             if (s.staff.medical.level > 1) s.staff.medical.level -= 1;
             s.lockerRoom = clamp(s.lockerRoom - 6, 0, 100);

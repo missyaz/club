@@ -115,8 +115,12 @@ function icon(name: string, cls?: string) {
 const App = {
   screen: "lobby",
   state: null,
+  lobbyMode: "career", // 'career' | 'scenario'
   lobbyLeague: "all",
   selectedClubId: CLUBS_DB.clubs[0] ? CLUBS_DB.clubs[0].club_id : "eng_man_red",
+  selectedScenarioId: Engine.SCENARIOS[0]
+    ? Engine.SCENARIOS[0].id
+    : "leverage_survival",
   tab: "inbox",
   transferSub: "squad", // 'squad' | 'market' | 'listed'
   marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
@@ -549,6 +553,28 @@ function syncNegotiationDOM(root: HTMLElement) {
   setTxt("fixedFee", `€${neg.fixedFee}M`);
   setTxt("bonusAmount", `€${v.bonusAmount}M`);
   setTxt("sellOn", `${neg.sellOn}%`);
+  setTxt(
+    "installmentInfo",
+    v.deferredTotal > 0
+      ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年`
+      : `全款首付 €${v.downPayment}M`,
+  );
+  setTxt("swapVal", v.swapValue > 0 ? `+€${v.swapValue}M` : "无");
+  setTxt(
+    "swapClawbackNote",
+    v.swapClawback > 0
+      ? `含原东家二转分成现付 −€${v.swapClawback}M`
+      : "",
+    "var(--amber)",
+  );
+  root
+    .querySelectorAll<HTMLElement>('[data-act="neg-installment"]')
+    .forEach((btn) => {
+      btn.classList.toggle(
+        "active",
+        Number(btn.dataset.years) === (neg.installmentYears || 0),
+      );
+    });
   if (v.reserveRange) {
     const rg = v.reserveRange;
     const pct = clamp(
@@ -746,6 +772,61 @@ function bindEvents() {
       return;
     }
     // Screen 01 选队大厅交互
+    if (act === "export-poster") {
+      const res = Engine.exportNewspaperPoster(s);
+      showToast(res.message, res.ok ? "good" : "warn");
+      return;
+    }
+    if (act === "canary-trap") {
+      runAction(() => Engine.launchCanaryTrap(s));
+      return;
+    }
+    if (act === "mole-dispose") {
+      runAction(() => Engine.resolveCaughtMole(s, el.dataset.choice));
+      return;
+    }
+    if (act === "deadline-act") {
+      runAction(() =>
+        Engine.resolveDeadlineLine(
+          s,
+          el.dataset.line,
+          el.dataset.accept === "1",
+        ),
+      );
+      return;
+    }
+    if (act === "sign-bosman") {
+      runAction(() => Engine.signBosmanTarget(s, el.dataset.id));
+      return;
+    }
+    if (act === "use-lever") {
+      runAction(() => Engine.useFinancialLever(s, el.dataset.id));
+      return;
+    }
+    if (act === "lobby-mode") {
+      App.lobbyMode = el.dataset.mode === "scenario" ? "scenario" : "career";
+      render();
+      return;
+    }
+    if (act === "select-scenario") {
+      App.selectedScenarioId = el.dataset.id;
+      render();
+      return;
+    }
+    if (act === "start-scenario") {
+      App.state = Engine.startScenario(el.dataset.id);
+      App.state.eventIntensity = App.pref.eventIntensity || "normal";
+      App.screen = "game";
+      App.tab = "inbox";
+      App.modal = null;
+      App.apSub = null;
+      App.staffRoleKey = null;
+      App.resetScroll = true;
+      GameStorage.save(App.state);
+      render();
+      showToast(`已开启剧本挑战 ${App.state.scenario.title}`, "good");
+      return;
+    }
     if (act === "lobby-league") {
       App.lobbyLeague = el.dataset.league;
       render();
@@ -1190,6 +1271,15 @@ function bindEvents() {
       syncNegotiationDOM(root);
       return;
     }
+    if (act === "neg-installment") {
+      Engine.setNegotiationField(
+        s,
+        "installmentYears",
+        Number(el.dataset.years),
+      );
+      syncNegotiationDOM(root);
+      return;
+    }
     if (act === "neg-submit-club") {
       runAction(() => Engine.submitClubOffer(s));
       return;
@@ -1295,6 +1385,17 @@ function bindEvents() {
     }
     if (el && el.id === "ap-player-select") {
       App.talkPlayerId = el.value;
+      return;
+    }
+    if (
+      el &&
+      el.dataset &&
+      el.dataset.act === "neg-swap" &&
+      App.state &&
+      App.state.negotiation
+    ) {
+      Engine.setNegotiationField(App.state, "swapPlayerId", el.value);
+      syncNegotiationDOM(root);
       return;
     }
     if (

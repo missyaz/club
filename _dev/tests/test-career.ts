@@ -597,6 +597,11 @@ async function main() {
   leagueAndXI();
   legacyAndCooldown();
   directorCareer();
+  ownerArchetypesAndScenarios();
+  competitionsAndWindowSlice2();
+  espionageSlice3();
+  atmosphereV21();
+  v22Features();
   archiveWithOpfs();
   reviewBoundaries();
   events();
@@ -2315,4 +2320,579 @@ function archiveWithOpfs() {
   });
   assert(!hidden.optional.some((f) => f.id === phase.id));
   console.log("OPFS 归档原文回放通过");
+}
+
+function ownerArchetypesAndScenarios() {
+  // 1) 四大老板原型：旧存档自动推导 + 真实规则生效
+  const psg = E.newGame("fra_par_crown");
+  assert.equal(E.ownerArchetypeId(psg), "oil_tycoon");
+  const psgNoArch = structuredClone(psg);
+  delete psgNoArch.ownerArchetype;
+  E.ensureStateV11(psgNoArch);
+  assert.equal(psgNoArch.ownerArchetype, "oil_tycoon");
+
+  // 石油土豪：签入能力≥84球星信任+3
+  psg.round = 3;
+  psg.cash = 300;
+  psg.trust = 50;
+  const starTarget = E.allMarketTargets(psg).find((t) => t.true_ability >= 84);
+  if (starTarget) {
+    assert(E.startNegotiation(psg, starTarget.player_id).ok);
+    psg.negotiation.field = "contract";
+    psg.negotiation.fixedFee = 10;
+    psg.negotiation.wage = 100;
+    assert(E.submitContractOffer(psg).ok || psg.negotiation?.field === "medical");
+    if (psg.negotiation?.field === "medical") assert(E.acceptMedicalDiscount(psg).ok);
+    assert.equal(psg.trust, 53, "oil_tycoon rewards signing >=84 star");
+  }
+
+  // 精明美资：反感 30+ 高薪长约，奖励年轻引援与 FFP 违规重罚
+  const bha = E.newGame("eng_south_gulls");
+  assert.equal(E.ownerArchetypeId(bha), "smart_us");
+  const vet = bha.squad.find((p) => p.age >= 30) || Object.assign(bha.squad[0], { age: 31 });
+  vet.age = 31;
+  bha.trust = 60;
+  assert(E.startRenewal(bha, vet.player_id).ok);
+  bha.negotiation.years = 4;
+  bha.negotiation.wage = Math.max(150, E.demandedWage(bha, bha.negotiation) + 10);
+  assert(E.submitContractOffer(bha).ok);
+  assert.equal(bha.trust, 56, "smart_us penalizes 30+ high-wage long renewal");
+  bha.ffpMargin = -5;
+  bha.round = 12;
+  bha.table.player.pts = 200;
+  bha.trust = 60;
+  E.runAudit(bha);
+  assert(bha.audit.notes.some((n) => n.includes("精明美资") && n.includes("FFP")), "smart_us FFP audit note");
+
+  // 传统会员制：青训提拔加信任，出售标志球员扣信任与氛围
+  const bvb = E.newGame("ger_dor_yellow");
+  assert.equal(E.ownerArchetypeId(bvb), "member_club");
+  bvb.wageCap = 200000;
+  bvb.trust = 50;
+  const bvbTheme = bvb.world.theme;
+  assert(E.academyAction(bvb, "first", 0).ok);
+  assert.equal(bvb.trust, bvbTheme === "本土化运动" ? 56 : 53, "member_club rewards youth promotion");
+  bvb.round = 3;
+  const core = bvb.squad.find((p) => p.role_promise === "绝对核心") || bvb.squad[0];
+  core.role_promise = "绝对核心";
+  const tBeforeSale = bvb.trust, lBeforeSale = bvb.lockerRoom;
+  assert(E.startListing(bvb, core.player_id).ok);
+  const cashOffer = bvb.listing.offers.find((o) => o.kind === "cash");
+  assert(E.acceptListing(bvb, cashOffer.id).ok);
+  assert.equal(bvb.trust, tBeforeSale - 3, "member_club penalizes selling core");
+  assert.equal(bvb.lockerRoom, lBeforeSale - 5, "selling core hits lockerRoom -3 and member_club -2");
+
+  // 急躁家族老板：偶发越级干预且不占用 AI 加戏额度
+  const mun = E.newGame("eng_man_red");
+  assert.equal(E.ownerArchetypeId(mun), "impatient_family");
+  mun.round = 4;
+  mun.inboxEvents = [];
+  mun.aiBonusUsedRound = null;
+  E.setRng(() => 0.01);
+  E.beginRound(mun);
+  const ownev = mun.inboxEvents.find((e) => e.tag === "老板干预");
+  assert(ownev, "impatient_family triggers intervention");
+  assert.equal(mun.aiBonusUsedRound, null, "owner intervention does not consume AI bonus");
+  assert(E.resolveEvent(mun, ownev.uid, 1).ok);
+  E.setRng(E.NEWGEN.stream("tests"));
+
+  // 2) 三个短剧本挑战
+  const lev = E.startScenario("leverage_survival");
+  assert.equal(lev.clubId, "esp_mad_white");
+  assert.equal(lev.ffpMargin, -14);
+  assert(E.totalWage(lev) > lev.wageCap);
+  lev.round = 12;
+  lev.table.player.pts = 200;
+  E.runAudit(lev);
+  assert.equal(lev.scenarioResult.won, false, "leverage fails when FFP<0 & over cap");
+  assert(!E.nextSeason(lev).ok, "completed scenario blocks nextSeason");
+  assert.equal(lev.audit.eliteOffers.length, 0, "scenario hides club jump offers");
+
+  const levWin = E.startScenario("leverage_survival");
+  levWin.ffpMargin = 5;
+  levWin.wageCap = E.totalWage(levWin) + 100;
+  levWin.round = 12;
+  levWin.table.player.pts = 200;
+  E.runAudit(levWin);
+  assert.equal(levWin.scenarioResult.won, true, "leverage passes when rank<=2, ffp>=0, wage<=cap");
+
+  const mir = E.startScenario("miracle_survival");
+  assert.equal(mir.round, 8);
+  assert(E.isWindowOpen(mir));
+  assert(mir.rank >= 18, "miracle starts in relegation zone");
+  assert.equal(mir.table.player.p, 20);
+  mir.round = 12;
+  mir.table.player.pts = 200;
+  E.runAudit(mir);
+  assert.equal(mir.scenarioResult.won, true, "miracle passes when safe");
+
+  const sel = E.startScenario("selling_club_3y");
+  assert.equal(sel.board.target_max_rank, 12);
+  sel.round = 12;
+  sel.table.player.pts = 200;
+  sel.seasonStats.sold = 80;
+  sel.seasonStats.bought = 20;
+  E.runAudit(sel);
+  assert.equal(sel.scenarioResult, null, "3y scenario continues after S1");
+  assert(E.nextSeason(sel).ok);
+  assert.equal(sel.board.target_max_rank, 12, "scenario board persists across nextSeason");
+  sel.round = 12;
+  sel.table.player.pts = 200;
+  sel.seasonStats.sold = 60;
+  sel.seasonStats.bought = 10;
+  E.runAudit(sel);
+  assert(E.nextSeason(sel).ok);
+  sel.round = 12;
+  sel.table.player.pts = 200;
+  sel.seasonStats.sold = 50;
+  sel.seasonStats.bought = 0;
+  E.runAudit(sel);
+  assert.equal(sel.scenarioResult.won, true, "3y selling club passes at >=150M cumulative net profit");
+  console.log("老板原型与三大短剧本回归通过");
+}
+
+function competitionsAndWindowSlice2() {
+  // 1) 欧战/杯赛：目标<=4 为欧冠，其余为欧联；赢球实时发奖金并记录夺冠成就。
+  const ucl = E.newGame("fra_par_crown");
+  assert.equal(ucl.cupRun.name, "欧冠");
+  const uel = E.newGame("eng_south_gulls");
+  assert.equal(uel.cupRun.name, "欧联");
+  const cashBeforeCup = ucl.cash;
+  const ffpBeforeCup = ucl.ffpMargin;
+  E.setRng(() => 0.99);
+  for (const r of [6, 7, 9, 10, 11]) {
+    ucl.round = r;
+    ucl.squad.forEach((p) => (p.ability = Math.max(p.ability, 90)));
+    const node = E.tickCupRound(ucl);
+    assert(node, "cup node runs at T" + r);
+    if (ucl.cupRun.eliminated) break;
+  }
+  assert(ucl.cupRun.earnedM > 0, "winning cup round pays real prize money");
+  assert.equal(
+    ucl.cash,
+    Math.round((cashBeforeCup + ucl.cupRun.earnedM) * 10) / 10,
+  );
+  assert(ucl.ffpMargin > ffpBeforeCup, "cup prize improves FFP margin");
+  E.setRng(E.NEWGEN.stream("tests"));
+
+  // 2) T04/T08 多线截止日情报板：3 条战线各耗 2h，不阻塞回合推进，签约/套现入账。
+  const dl = E.newGame("eng_man_red");
+  dl.cash = 300;
+  dl.round = 4;
+  E.beginRound(dl);
+  assert(dl.deadlineBoard && dl.deadlineBoard.hoursLeft === 6);
+  assert(dl.deadlineBoard.lines.length >= 2);
+  const hijack = dl.deadlineBoard.lines.find((l) => l.id === "hijack");
+  const dlSquadBefore = dl.squad.length;
+  assert(E.resolveDeadlineLine(dl, hijack.id, true).ok);
+  assert.equal(dl.deadlineBoard.hoursLeft, 4);
+  assert.equal(dl.squad.length, dlSquadBefore + 1);
+  assert(!E.resolveDeadlineLine(dl, hijack.id, true).ok, "line cannot resolve twice");
+  const bid = dl.deadlineBoard.lines.find((l) => l.id === "bid");
+  if (bid) {
+    const cBefore = dl.cash;
+    assert(E.resolveDeadlineLine(dl, bid.id, true).ok);
+    assert.equal(dl.deadlineBoard.hoursLeft, 2);
+    assert(dl.cash > cBefore);
+  }
+  const blind = dl.deadlineBoard.lines.find((l) => l.id === "blindbox");
+  assert(E.resolveDeadlineLine(dl, blind.id, false).ok);
+  assert.equal(dl.deadlineBoard.hoursLeft, bid ? 0 : 2);
+
+  // 3) T08 博斯曼免签：耗 1 AP + 签字费，下季免转会费报道；满 30 人顺延不丢人。
+  const bos = E.newGame("ger_dor_yellow");
+  bos.round = 8;
+  bos.cash = 100;
+  E.beginRound(bos);
+  assert.equal(bos.bosmanTargets.length, 3);
+  const bt = bos.bosmanTargets[0];
+  const cashB = bos.cash, apB = bos.ap;
+  assert(E.signBosmanTarget(bos, bt.id).ok);
+  assert.equal(bos.ap, apB - 1);
+  assert.equal(bos.cash, Math.round((cashB - bt.signingBonusM) * 10) / 10);
+  assert.equal(bos.pendingBosman.length, 1);
+  assert(!E.signBosmanTarget(bos, bt.id).ok, "cannot double-sign bosman target");
+  bos.round = 12;
+  bos.trust = 80;
+  bos.table.player.pts = 200;
+  E.runAudit(bos);
+  assert(E.nextSeason(bos).ok);
+  assert(bos.squad.some((p) => p.player_id === bt.id), "bosman player arrives next season");
+  assert.equal(bos.pendingBosman.length, 0);
+
+  // 满 30 人顺延
+  const bosFull = E.newGame("ger_dor_yellow");
+  bosFull.round = 8;
+  bosFull.cash = 100;
+  E.beginRound(bosFull);
+  while (bosFull.squad.length < 30)
+    bosFull.squad.push({ ...bosFull.squad[0], player_id: "fill_" + bosFull.squad.length });
+  bosFull.squad.forEach((p) => (p.contract_years = 3));
+  assert(E.signBosmanTarget(bosFull, bosFull.bosmanTargets[0].id).ok);
+  bosFull.round = 12;
+  bosFull.trust = 80;
+  bosFull.table.player.pts = 200;
+  E.runAudit(bosFull);
+  assert(E.nextSeason(bosFull).ok);
+  assert.equal(bosFull.pendingBosman.length, 1, "full squad defers bosman arrival");
+
+  // 4) 旧存档兼容：无 cupRun/bosman 字段自动补齐
+  const old = E.newGame("eng_man_red");
+  delete old.cupRun;
+  delete old.pendingBosman;
+  delete old.bosmanTargets;
+  E.ensureStateV11(old);
+  assert(old.cupRun && Array.isArray(old.pendingBosman) && Array.isArray(old.bosmanTargets));
+  console.log("欧战奖金树、截止日情报板与博斯曼免签回归通过");
+}
+
+function espionageSlice3() {
+  // 1) 去明牌隐藏忠诚度：非数值模糊印象 + 兼容旧存档自动初始化
+  const s = E.newGame("eng_man_red");
+  delete s.espionage;
+  for (const k of ["chief_scout", "cfo", "medical", "youth", "pr"])
+    delete s.staff[k]._loyalty;
+  E.ensureEspionage(s);
+  assert(s.espionage && typeof s.espionage === "object");
+  for (const k of ["chief_scout", "cfo", "medical", "youth", "pr"]) {
+    const imp = E.loyaltyImpression(s, k);
+    assert(["稳固", "疏离", "难以捉摸"].includes(imp));
+  }
+
+  // 2) 泄密线索 -> 金丝雀钓鱼 -> 下回合收网 -> 3 选 1 处置（含反间计套利与成就解锁）
+  s.espionage.moleRole = "cfo";
+  s.espionage.leakTriggeredSeason = 0;
+  s.espionage.leakActive = false;
+  s.espionage.canary = null;
+  s.espionage.caughtRole = null;
+  s.round = 3;
+  for (let i = 0; i < 40 && !s.espionage.leakActive; i++) {
+    s.round = 3 + (i % 8);
+    if (i % 8 === 0 && i > 0) s.season += 1;
+    E.tickEspionageRound(s);
+  }
+  assert(s.espionage.leakActive, "mole triggers leak clue");
+  assert.equal(s.espionage.suspects.length, 2);
+  assert(s.espionage.suspects.includes("cfo"));
+  assert(s.espionage.clueText.includes("财务"));
+  const apBefore = s.ap;
+  assert(E.launchCanaryTrap(s).ok);
+  assert.equal(s.ap, apBefore - 1);
+  assert(!E.launchCanaryTrap(s).ok, "cannot launch two canary traps concurrently");
+  s.round += 1;
+  E.tickEspionageRound(s);
+  assert.equal(s.espionage.caughtRole, "cfo", "canary catches exact mole on next round");
+  const cashBefore = s.cash, ffpBefore = s.ffpMargin;
+  assert(E.resolveCaughtMole(s, "double_agent").ok);
+  assert.equal(s.cash, Math.round((cashBefore + 8) * 10) / 10);
+  assert.equal(s.ffpMargin, Math.round((ffpBefore + 5) * 10) / 10);
+  assert.equal(s.espionage.moleRole, null);
+  assert(s.career.achievements.includes("钓鱼大师"));
+
+  // 3) 钓鱼排查无辜组合不会误抓
+  const s2 = E.newGame("ger_dor_yellow");
+  s2.espionage.moleRole = "pr";
+  s2.espionage.leakActive = true;
+  s2.espionage.suspects = ["chief_scout", "cfo"];
+  s2.espionage.canary = null;
+  s2.espionage.caughtRole = null;
+  s2.round = 4;
+  assert(E.launchCanaryTrap(s2, "chief_scout", "cfo").ok);
+  s2.round = 5;
+  E.tickEspionageRound(s2);
+  assert.equal(s2.espionage.caughtRole, null, "innocent suspects are not falsely accused");
+  assert.equal(s2.espionage.canary, null);
+
+  // 4) 跨季清理过期线索与未收网诱饵
+  s2.espionage.leakActive = true;
+  s2.espionage.suspects = ["pr", "cfo"];
+  s2.espionage.clueText = "旧线索";
+  s2.espionage.canary = { roleA: "pr", roleB: "cfo", baitA: "A", baitB: "B", resolveTurn: 999 };
+  s2.season += 1;
+  E.ensureEspionage(s2);
+  assert.equal(s2.espionage.leakActive, false, "stale leak clue clears on new season");
+  assert.equal(s2.espionage.canary, null, "stale canary clears on new season");
+
+  // 5) 开除路径免违约金且更换为代理职员
+  s2.espionage.caughtRole = "pr";
+  const oldPr = s2.staff.pr.name;
+  assert(E.resolveCaughtMole(s2, "fire").ok);
+  assert.notEqual(s2.staff.pr.name, oldPr);
+  assert.equal(s2.espionage.moleRole, null);
+  E.setRng(E.NEWGEN.stream("tests"));
+  console.log("去明牌内鬼与金丝雀钓鱼执法回归通过");
+}
+
+function atmosphereV21() {
+  // 1) 回旋镖球迷热评：高价引援先质疑 -> 2回合后爆发触发「真香」回旋镖
+  const s = E.newGame("fra_par_crown");
+  delete s.fanRoasts;
+  delete s.fanFeed;
+  delete s.vipBoxReport;
+  E.ensureAtmosphere(s);
+  const p = s.squad[0];
+  p.ability = 86;
+  s.round = 3;
+  E.recordFanRoast(s, p, 45);
+  assert.equal(s.fanRoasts.length, 1);
+  assert.equal(s.fanFeed[0].kind, "roast");
+  s.round = 5;
+  E.tickBoomerangComments(s, {
+    round: 5,
+    pts: 16,
+    w: 5,
+    d: 1,
+    l: 0,
+    results: [{ round: 1, home: true, opponent: "测试", gf: 3, ga: 0, result: "W" }],
+  });
+  assert(
+    s.fanFeed.some((f) => f.kind === "boomerang" && f.text.includes(p.name)),
+    "winning window flips roast into boomerang praise",
+  );
+
+  // 2) T10/T11 VIP 包厢督战快报：含 3 条分钟事件 + 对应老板原型台词
+  s.round = 11;
+  const rep = E.buildVipBoxReport(s, {
+    round: 11,
+    pts: 3,
+    results: [{ round: 38, home: true, opponent: "摩纳哥", gf: 2, ga: 1, result: "W" }],
+  });
+  assert(rep && rep.moments.length === 3);
+  assert(rep.bossLine.includes("石油老板"));
+  s.round = 9;
+  assert.equal(
+    E.buildVipBoxReport(s, { round: 9, results: [{ round: 21, gf: 1, ga: 0, result: "W" }] }),
+    null,
+    "VIP report only appears on T10/T11",
+  );
+
+  // 3) 复古年度头版海报数据完整无 undefined
+  s.round = 12;
+  s.table.player.pts = 200;
+  E.runAudit(s);
+  const poster = E.buildPosterLines(s);
+  assert(poster.masthead.includes("欧洲足球报"));
+  assert(poster.metrics.length === 4);
+  assert(!/undefined|null/.test(JSON.stringify(poster)));
+  console.log("v2.1 氛围系统（回旋镖热评/VIP包厢/复古头版）回归通过");
+}
+
+function v22Features() {
+  // 1) 看台 3 档风向：旧档兼容、升降档钳制、赞助 +5%、会员制倒戈罚信任、卖核心/签灰产/连捷/夺冠
+  const s = E.newGame("ger_dor_yellow");
+  delete s.fanMood;
+  delete s.payables;
+  delete s.leversUsed;
+  E.ensureStateV11(s);
+  assert.equal(s.fanMood, "neutral");
+  assert(Array.isArray(s.payables) && s.payables.length === 0);
+  assert(s.leversUsed && Object.keys(s.leversUsed).length === 0);
+
+  const tierSafe = { id: "safe", mult: 1.0, risk: 0, name: "稳健", pitch: "" };
+  const quoteNeutral = E.sponsorDealTotal(s, tierSafe);
+  assert(E.shiftFanMood(s, 1, "杯赛晋级"));
+  assert.equal(s.fanMood, "fervent");
+  assert.equal(E.shiftFanMood(s, 1, "溢出测试"), null);
+  assert.equal(s.fanMood, "fervent");
+  const quoteFervent = E.sponsorDealTotal(s, tierSafe);
+  assert(quoteFervent > quoteNeutral, "fervent mood boosts sponsor quote by 5%");
+
+  s.sponsor = null;
+  assert(E.chooseSponsor(s, "risky").ok);
+  assert.equal(s.fanMood, "neutral", "risky sponsor drops fan mood 1 tier");
+
+  // 售卖核心 / 青训触发 -1 档，倒戈态下会员制额外扣信任
+  s.round = 3;
+  const star = s.squad[0];
+  star.role_promise = "绝对核心";
+  assert(E.startListing(s, star.player_id).ok);
+  assert(E.acceptListing(s, "cash").ok);
+  assert.equal(s.fanMood, "hostile");
+  const trustBeforeHostile = s.trust;
+  s.round = 5;
+  E.advanceRound(s);
+  assert(s.trust <= trustBeforeHostile - 2, "member_club hostile mood adds trust pressure");
+
+  // 2) 财政杠杆：冠名权单档限1次、转播质押产生2笔含€2M利息、青训资产单档限1次且最低Lv.1
+  const fl = E.newGame("esp_mad_white");
+  fl.round = 3;
+  fl.world.level = 2;
+  const c0 = fl.cash, f0 = fl.ffpMargin, t0 = fl.trust;
+  assert(E.useFinancialLever(fl, "naming_rights").ok);
+  assert.equal(fl.cash, Math.round((c0 + 25) * 10) / 10);
+  assert.equal(fl.ffpMargin, Math.round((f0 + 18) * 10) / 10);
+  assert.equal(fl.trust, t0 - 3);
+  assert.equal(fl.fanMood, "hostile");
+  assert(!E.useFinancialLever(fl, "naming_rights").ok, "naming_rights is once per save");
+
+  assert(E.useFinancialLever(fl, "tv_rights").ok);
+  assert.equal(fl.payables.length, 2);
+  assert.equal(fl.payables[0].amount + fl.payables[1].amount, 32);
+  assert.equal(fl.payables[0].ffpAmount + fl.payables[1].ffpAmount, 20);
+  assert(!E.useFinancialLever(fl, "tv_rights").ok, "cannot stack tv_rights before paid");
+
+  assert(E.useFinancialLever(fl, "sell_academy_asset").ok);
+  assert.equal(fl.world.level, 1);
+  assert(!E.useFinancialLever(fl, "sell_academy_asset").ok, "sell_academy_asset is once per save");
+
+  // 3) 买人分期 + 球员互换：首付校验、FFP不重复计入、互换离队与嫡系禁换、mkt_05 25%权重
+  const tr = E.newGame("fra_par_crown");
+  tr.round = 3;
+  tr.cash = 100;
+  tr.ffpMargin = 80;
+  tr.coach.power = 75; // stage 2 trustee veto active
+  const trustee = tr.squad.find((p) => p.traits && p.traits.includes("主帅嫡系")) || tr.squad[0];
+  trustee.traits = Array.from(new Set([...(trustee.traits || []), "主帅嫡系"]));
+  const swapP = tr.squad.find((p) => p.player_id !== trustee.player_id);
+  swapP.role_promise = "轮换奇兵";
+  swapP.origin = "squad";
+  swapP.traits = (swapP.traits || []).filter((x) => x !== "自家青训");
+  swapP.sellOnPercent = 20;
+  const target = E.availableTargets(tr).find((t) => t.player_id !== "mkt_05");
+  assert(target);
+  assert(E.startNegotiation(tr, target.player_id).ok);
+  assert(!E.setNegotiationField(tr, "swapPlayerId", trustee.player_id).ok, "trustee blocked from swap at stage >= 2");
+  assert(E.setNegotiationField(tr, "swapPlayerId", swapP.player_id).ok);
+  const baseVal = E.clubOfferValue(tr, { ...tr.negotiation, swapPlayerId: "" });
+  const swapOfferVal = E.clubOfferValue(tr, tr.negotiation);
+  const expectedSwap = Math.round(swapP.market_value_m * 0.85 * 10) / 10;
+  assert.equal(swapOfferVal, Math.round((baseVal + expectedSwap) * 10) / 10);
+
+  // 设置3年分期（40%首付），确保报价被接受且签约时只扣首付+二转分成
+  assert(E.setNegotiationField(tr, "installmentYears", 3).ok);
+  const ask = tr.negotiation.lockedAskFee;
+  const fixed = Math.max(10, Math.round((ask - expectedSwap + 1) * 10) / 10);
+  E.setNegotiationField(tr, "fixedFee", fixed);
+  E.setNegotiationField(tr, "commission", 1);
+  assert(E.submitClubOffer(tr).ok);
+  const reqWage = E.demandedWage(tr, tr.negotiation);
+  E.setNegotiationField(tr, "wage", reqWage + 1);
+  const cashBeforeBuy = tr.cash;
+  const ffpBeforeBuy = tr.ffpMargin;
+  const down = E.buyDownPayment(tr.negotiation);
+  const deferred = Math.round((fixed - down) * 10) / 10;
+  const clawback = Math.round(expectedSwap * 0.2 * 10) / 10;
+  const v = E.negotiationView(tr);
+  assert.equal(v.totalCash, Math.round((down + 1 + clawback) * 10) / 10);
+  assert(E.submitContractOffer(tr).ok);
+  assert(!tr.squad.some((p) => p.player_id === swapP.player_id), "swap player removed");
+  assert(tr.world.former.some((p) => p.player_id === swapP.player_id), "swap player archived in former");
+  assert.equal(tr.cash, Math.round((cashBeforeBuy - down - 1 - clawback) * 10) / 10);
+  assert.equal(tr.ffpMargin, Math.round((ffpBeforeBuy - fixed - clawback) * 10) / 10);
+  assert.equal(tr.payables.length, 2);
+  assert.equal(Math.round((tr.payables[0].amount + tr.payables[1].amount) * 10) / 10, deferred);
+  assert.equal(tr.payables[0].ffpAmount, 0);
+  assert.equal(tr.payables[1].ffpAmount, 0);
+
+  // 推进至下赛季，分期首期扣现金但不重复扣 FFP
+  tr.round = 12;
+  tr.table.player.pts = 200;
+  E.runAudit(tr);
+  const pay1 = tr.payables[0].amount;
+  const ffpPreNext = tr.ffpMargin;
+  const settle = E.annualWageSettlement(tr, tr.audit);
+  assert(E.nextSeason(tr).ok);
+  const trThemeBonus =
+    tr.world.theme === "豪门复兴" ? 8 : tr.world.theme === "欧战奇迹" ? 6 : 0;
+  assert.equal(tr.payables.length, 1, "one installment settled in nextSeason");
+  const expectedCashAfter = Math.round(
+    (Math.max(0, Math.round((settle.cashAfter - pay1) * 10) / 10) + trThemeBonus) * 10,
+  ) / 10;
+  assert.equal(tr.cash, expectedCashAfter);
+  const clubFfp = E.CLUBS_DB.clubs.find((c) => c.club_id === tr.clubId).finance.ffp_margin_m;
+  const expectedFfp = Math.round((clubFfp * 0.85 + Math.max(0, ffpPreNext) * 0.3 - settle.shortfall) * 10) / 10;
+  assert.equal(tr.ffpMargin, expectedFfp, "installment cash settlement does not double-count FFP");
+
+  // mkt_05 违约金目标：互换同样按 25% 权重折算
+  const m5 = E.newGame("esp_mad_white");
+  m5.round = 3;
+  const m5t = E.getTargetDef(m5, "mkt_05");
+  if (m5t && E.isTargetAvailable(m5, "mkt_05")) {
+    const sp5 = m5.squad[0];
+    assert(E.startNegotiation(m5, "mkt_05").ok);
+    assert(E.setNegotiationField(m5, "swapPlayerId", sp5.player_id).ok);
+    assert.equal(
+      E.swapPlayerValue(m5, m5.negotiation),
+      Math.round(sp5.market_value_m * 0.85 * 0.25 * 10) / 10,
+      "mkt_05 swap uses 25% clauseWeight",
+    );
+    assert(
+      !E.setNegotiationField(m5, "installmentYears", 2).ok,
+      "mkt_05 release clause disallows installments",
+    );
+  }
+
+  // 4) 补齐审查边界：audit/gameOver 禁杠杆、tv_rights 两季还清解锁+缺口扣FFP、体检压价分期+取消保互换球员、满30人禁纯买可互换
+  const lv = E.newGame("eng_south_gulls");
+  lv.audit = { finalRank: 10, met: true, newTrust: 60, budgetNext: 20, grade: "B" };
+  assert(!E.useFinancialLever(lv, "naming_rights").ok, "lever blocked during audit");
+  lv.audit = null;
+  lv.gameOver = { reason: "test" };
+  assert(!E.useFinancialLever(lv, "naming_rights").ok, "lever blocked during gameOver");
+  lv.gameOver = null;
+  assert(E.useFinancialLever(lv, "tv_rights").ok);
+  const clubFfpLv = E.CLUBS_DB.clubs.find((c) => c.club_id === lv.clubId).finance.ffp_margin_m;
+  for (let i = 0; i < 2; i++) {
+    lv.round = 12;
+    lv.table.player.pts = 200;
+    lv.cash = i === 1 ? 0 : 100;
+    lv.audit = null;
+    E.runAudit(lv);
+    const stLv = E.annualWageSettlement(lv, lv.audit);
+    const preFfp = lv.ffpMargin;
+    assert(E.nextSeason(lv).ok);
+    const lvThemeBonus =
+      lv.world.theme === "豪门复兴" ? 8 : lv.world.theme === "欧战奇迹" ? 6 : 0;
+    const rawCash = Math.round((stLv.cashAfter - 16) * 10) / 10;
+    const expectedShortfall = rawCash < 0 ? -rawCash : 0;
+    assert.equal(lv.cash, Math.round((Math.max(0, rawCash) + lvThemeBonus) * 10) / 10);
+    assert.equal(
+      lv.ffpMargin,
+      Math.round((clubFfpLv * 0.85 + Math.max(0, preFfp) * 0.3 - stLv.shortfall - expectedShortfall - 10) * 10) / 10,
+      "tv_rights deducts cash and FFP cleanly across 2 seasons",
+    );
+  }
+  assert.equal(lv.payables.length, 0);
+  assert(!E.leverStatus(lv, "tv_rights").used, "tv_rights unlocks after 2 seasons repaid");
+
+  // 满 30 人禁止纯买，取消或体检叫停保留互换球员；体检压价按折后价分期
+  const cap = E.newGame("eng_man_red");
+  cap.round = 3;
+  cap.cash = 300;
+  cap.ffpMargin = 200;
+  cap.staff.medical.level = 3;
+  while (cap.squad.length < 30) {
+    const baseP = cap.squad[0];
+    cap.squad.push({ ...JSON.parse(JSON.stringify(baseP)), player_id: `pad_${cap.squad.length}`, name: `补员${cap.squad.length}` });
+  }
+  const injuryT = E.availableTargets(cap).find((t) => t.hidden_injury_risk) || E.availableTargets(cap)[0];
+  assert(E.startNegotiation(cap, injuryT.player_id).ok);
+  cap.negotiation.field = "contract";
+  cap.negotiation.fixedFee = 20;
+  cap.negotiation.wage = E.demandedWage(cap, cap.negotiation) + 1;
+  assert(!E.submitContractOffer(cap).ok, "non-swap buy blocked at 30 players");
+  const swCap = cap.squad[cap.squad.length - 1];
+  assert(E.setNegotiationField(cap, "swapPlayerId", swCap.player_id).ok);
+  assert(E.setNegotiationField(cap, "installmentYears", 2).ok);
+  if (injuryT.hidden_injury_risk) {
+    assert(E.submitContractOffer(cap).ok);
+    assert.equal(cap.negotiation.field, "medical");
+    assert(E.acceptMedicalDiscount(cap).ok);
+    assert.equal(cap.squad.length, 30, "swap buy keeps squad at 30");
+    assert(!cap.squad.some((p) => p.player_id === swCap.player_id));
+    assert.equal(cap.payables[0].amount, 5.4, "2y medical 40% discount (12M) defers 45% = 5.4M");
+  } else {
+    assert(E.cancelNegotiation(cap).ok);
+    assert(cap.squad.some((p) => p.player_id === swCap.player_id), "cancelled negotiation keeps swap player");
+  }
+  const abortT = E.newGame("ita_mil_inter");
+  abortT.round = 3;
+  const at0 = E.availableTargets(abortT)[0];
+  const abSw = abortT.squad[0];
+  assert(E.startNegotiation(abortT, at0.player_id).ok);
+  assert(E.setNegotiationField(abortT, "swapPlayerId", abSw.player_id).ok);
+  abortT.negotiation.field = "medical";
+  assert(E.abortMedical(abortT).ok);
+  assert(abortT.squad.some((p) => p.player_id === abSw.player_id), "aborted medical keeps swap player");
+  console.log("v2.2 精简版（看台3档/财政杠杆/买人分期/球员互换）回归通过");
 }

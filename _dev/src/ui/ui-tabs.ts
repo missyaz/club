@@ -195,7 +195,30 @@ function renderTransferTab(s) {
       })
       .join("");
 
-    body = `<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
+    const bosmanCard =
+      s.round === 8 && Array.isArray(s.bosmanTargets) && s.bosmanTargets.length
+        ? `<div class="card royal-top" style="margin-bottom:10px;">
+            <div class="card-kicker"><span>T08 博斯曼免签暗战（零转会费 · 下季加盟）</span><span class="tag royal mono">AP ${s.ap}/${s.maxAp}</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
+              ${s.bosmanTargets
+                .map(
+                  (bt) => `
+                <div class="row-item sub" style="${bt.signed ? "opacity:0.55;" : ""}">
+                  <div class="row-left">
+                    <strong>${esc(bt.name)} <span class="tag emerald">${esc(bt.position)} ${bt.age}岁</span></strong>
+                    <small class="mono">能力 ${bt.ability} / 潜 ${bt.potential} · 周薪 €${bt.wage_k}K · 签字费 €${bt.signingBonusM}M · 下季 €0 转会费</small>
+                  </div>
+                  <button class="mini-btn pri" ${bt.signed || s.ap < 1 || stage >= 3 || Engine.usableCash(s) + 0.001 < bt.signingBonusM ? "disabled" : ""} data-act="sign-bosman" data-id="${bt.id}">${bt.signed ? "已锁定" : "1 AP 抢签"}</button>
+                </div>`,
+                )
+                .join("")}
+            </div>
+          </div>`
+        : Array.isArray(s.pendingBosman) && s.pendingBosman.length
+          ? `<div class="card emerald-top" style="margin-bottom:10px;"><div class="card-kicker"><span>已锁定博斯曼免签</span><span class="tag emerald">${s.pendingBosman.length} 人待报到</span></div><p class="card-desc">${s.pendingBosman.map((b) => `${esc(b.name)}（${esc(b.position)} · 第${b.arrivalSeason}季报到）`).join("、")}</p></div>`
+          : "";
+
+    body = `${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
   } else {
     // SubTab 3: 挂牌与租借（收到报价 + 外租练级池）
     let listingCard = "";
@@ -389,6 +412,7 @@ function renderStaffTab(s) {
           </strong>
           <div class="attr-mini">
             <span>现任 <b>${esc(st.name)}</b></span>
+            <span class="tag" title="内部印象（非精确值）">${esc(Engine.loyaltyImpression(s, k))}</span>
             ${parts.map((pt) => `<span>${esc(pt)}</span>`).join("")}
             ${urgent ? `<span style="color:var(--rose);font-weight:700;">能力短板</span>` : ""}
           </div>
@@ -436,9 +460,34 @@ function renderStaffTab(s) {
         .join("")
     : `<p class="card-desc">本赛季「${esc(roleMeta.label)}」岗位已完成换血，下赛季开启时自动刷新新一批候选人。</p>`;
 
+  const esp = s.espionage || {};
+  const espionageCard = esp.caughtRole
+    ? `<div class="card rose-top">
+        <div class="card-kicker"><span>内部密件 · 内鬼已锁定</span><span class="tag rose">待处置</span></div>
+        <p class="card-desc">假情报已证实「<strong>${esc(STAFF_META[esp.caughtRole].label)} · ${esc(s.staff[esp.caughtRole].name)}</strong>」走漏风声！选择处置方案（解锁「钓鱼大师」成就）：</p>
+        <div class="choice-list">
+          <button class="choice-btn" data-act="mole-dispose" data-choice="fire">① 公开开除杀鸡儆猴<small>免违约金 · 信任 +4 · 氛围 +3 · 话语权 −5 · 代理接任降 1★</small></button>
+          <button class="choice-btn" data-act="mole-dispose" data-choice="sideline">② 秘密架空雪藏<small>避免家丑外扬 · 信任 +2 · 该岗位暂降 1★</small></button>
+          <button class="choice-btn" data-act="mole-dispose" data-choice="double_agent">③ 将计就计反间计<small>诱骗对手高价接盘 · 现金 +€8M · FFP +€5M · 信任 +2</small></button>
+        </div>
+      </div>`
+    : esp.canary
+      ? `<div class="card amber-top">
+          <div class="card-kicker"><span>金丝雀钓鱼进行中</span><span class="tag amber">下回合收网</span></div>
+          <p class="card-desc">已向「${esc(STAFF_META[esp.canary.roleA].label)}」投放「${esc(esp.canary.baitA)}」，向「${esc(STAFF_META[esp.canary.roleB].label)}」投放「${esc(esp.canary.baitB)}」，静待名记爆料锁定真内鬼。</p>
+        </div>`
+      : esp.leakActive
+        ? `<div class="card amber-top">
+            <div class="card-kicker"><span>内部密件 · 泄密线索</span><span class="tag amber">待排查</span></div>
+            <p class="card-desc">${esc(esp.clueText)}。发动钓鱼将向两名嫌疑人投放不同假目标，下回合按见报内容锁定真内鬼。</p>
+            <button class="mini-btn pri block" ${s.ap < 1 || s.round >= 11 || s.gameOver ? "disabled" : ""} data-act="canary-trap">发动金丝雀钓鱼（−1 AP）${s.ap < 1 ? " · AP不足" : s.round >= 11 ? " · 临近审计" : ""}</button>
+          </div>`
+        : "";
+
   return `
     <div class="staff-layout">
       <div class="staff-col">
+        ${espionageCard}
         ${coachCard}
         <div class="card navy-top">
           <div class="card-kicker"><span>当前 5 大核心岗位</span><span class="tag royal">可随时更换</span></div>
@@ -555,9 +604,41 @@ function renderFinanceTab(s) {
                 : '<p class="card-desc">暂无待收尾款。出售年轻球员时可选择二转分成积累长线收益。</p>'
             }
           </div>
+
+          <div class="card rose-top">
+            <div class="card-kicker"><span>下季待付分期与杠杆</span><span class="tag">${(s.payables || []).length} 笔</span></div>
+            ${
+              (s.payables || []).length
+                ? (s.payables || [])
+                    .map(
+                      (p) =>
+                        `<div class="kv-row"><span>${esc(p.label)}</span><strong class="mono" style="color:var(--rose);">−€${p.amount}M${p.ffpAmount > 0 ? ` / FFP −${p.ffpAmount}` : ""} (S${p.dueSeason})</strong></div>`,
+                    )
+                    .join("")
+                : '<p class="card-desc">暂无待付转会分期或转播质押债务。</p>'
+            }
+          </div>
         </div>
 
         <div class="stack-col">
+          <div class="card amber-top">
+            <div class="card-kicker"><span>财政杠杆工具箱</span><span class="tag amber">绝境救急</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${Engine.FINANCIAL_LEVERS.map((lv) => {
+                const st = Engine.leverStatus(s, lv.id);
+                const dis = st.used || !!s.gameOver || !!s.audit;
+                return `
+                  <div class="row-item sub" style="${st.used ? "opacity:0.65;" : ""}">
+                    <div class="row-left">
+                      <strong>${esc(lv.name)} <span class="tag emerald mono">+€${lv.cash}M / FFP +${lv.ffp}</span></strong>
+                      <small>${esc(st.used ? st.reason : `${lv.limitLabel} · ${lv.costText}`)}</small>
+                    </div>
+                    <button class="mini-btn warn" ${dis ? "disabled" : ""} data-act="use-lever" data-id="${lv.id}">${st.used ? "已用" : "激活"}</button>
+                  </div>`;
+              }).join("")}
+            </div>
+          </div>
+
           <div class="card navy-top">
             <div class="card-kicker"><span>近期财政流水</span><span class="tag">第 ${s.season} 季</span></div>
             ${

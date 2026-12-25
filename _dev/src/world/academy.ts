@@ -262,6 +262,7 @@ function academyAction(s, act, index) {
         delete p.focus;
         s.squad.push(p);
         if (w.theme === "本土化运动") s.trust = clamp(s.trust + 3, 0, 100);
+        ownerYouthPromoteHook(s);
       }
       joinClub(
         s,

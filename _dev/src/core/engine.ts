@@ -140,6 +140,13 @@ function ensureStateV11(s) {
       reputation: 60,
     };
   normalizeCareer(s.career);
+  s.ownerArchetype = ownerArchetypeId(s);
+  if (typeof s.ownerOutOfTargetStreak !== "number")
+    s.ownerOutOfTargetStreak = 0;
+  ensureCompetitions(s);
+  ensureEspionage(s);
+  ensureAtmosphere(s);
+  ensurePayables(s);
   for (const p of s.squad || []) {
     if (typeof p.injuredRounds !== "number") p.injuredRounds = 0;
     if (p.releaseClause) ensureReleasePrice(p);
@@ -506,6 +513,17 @@ function newGame(
     league: c.league,
     difficulty: c.difficulty,
     archetype: c.archetype_hint,
+    ownerArchetype: ownerArchetypeId(c.club_id),
+    ownerOutOfTargetStreak: 0,
+    ownerInterventionSeason: null,
+    scenario: null,
+    scenarioProgress: null,
+    scenarioResult: null,
+    cupRun: null,
+    deadlineBoard: null,
+    bosmanSeason: 0,
+    bosmanTargets: [],
+    pendingBosman: [],
     season: 1,
     round: 1,
     ap: 2,
@@ -562,6 +580,9 @@ function newGame(
     youthSeq: 0,
     betSeq: 0,
     receivables: [],
+    payables: [],
+    leversUsed: {},
+    fanMood: "neutral",
     saleBlocked: {},
     pointsDeducted: 0,
     audit: null,
@@ -933,6 +954,10 @@ function beginRound(s) {
     simulateWindow(s);
     recordParticipation(s);
   }
+  if (!s.gameOver && [6, 7, 9, 10, 11].includes(s.round)) tickCupRound(s);
+  if (!s.gameOver && [4, 8].includes(s.round)) generateDeadlineBoard(s);
+  if (!s.gameOver && s.round === 8) generateBosmanTargets(s);
+  if (!s.gameOver) tickEspionageRound(s);
 
   if (s.round === 1) {
     addNews(
@@ -1042,6 +1067,7 @@ function beginRound(s) {
 
   syncDominion(s);
   spawnEvents(s);
+  ownerBeginRoundHook(s);
   checkFailures(s);
 }
 
@@ -1383,6 +1409,38 @@ const Engine = {
   curveIndex,
   profileOf,
   develop,
+  OWNER_ARCHETYPES,
+  SCENARIOS,
+  ownerArchetype,
+  ownerArchetypeId,
+  startScenario,
+  scenarioDef,
+  evaluateScenarioAudit,
+  resolveDeadlineLine,
+  signBosmanTarget,
+  tickCupRound,
+  generateDeadlineBoard,
+  generateBosmanTargets,
+  loyaltyImpression,
+  launchCanaryTrap,
+  resolveCaughtMole,
+  tickEspionageRound,
+  ensureEspionage,
+  ensureAtmosphere,
+  fanMoodMeta,
+  shiftFanMood,
+  FINANCIAL_LEVERS,
+  ensurePayables,
+  leverStatus,
+  useFinancialLever,
+  buyDownPayment,
+  swapPlayerValue,
+  swapCandidates,
+  recordFanRoast,
+  tickBoomerangComments,
+  buildVipBoxReport,
+  buildPosterLines,
+  exportNewspaperPoster,
   CLUBS_DB,
   EVENTS_DATA,
   SCOUT_REGIONS,

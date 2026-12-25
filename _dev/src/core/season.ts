@@ -34,6 +34,7 @@ const ELITE_OFFER_TIERS = [
 ];
 
 function eliteOffersFor(s) {
+  if (s.scenario) return [];
   const rep = Number(s.career.reputation) || 0;
   const tiers =
     rep >= 85
@@ -117,6 +118,10 @@ function runAudit(s) {
       recordLedger(s, "超帽 FFP 罚金", -wgInfo.ffpPenaltyM);
     }
   }
+
+  const ownerAudit = ownerAuditHook(s, { finalRank, met });
+  if (ownerAudit.trustDelta) trustDelta += ownerAudit.trustDelta;
+  for (const n of ownerAudit.notes) notes.push(n);
 
   const prize = met ? (finalRank === 1 ? 32 : finalRank <= 4 ? 22 : 14) : 6;
   s.cash = round1(s.cash + prize);
@@ -238,6 +243,7 @@ function runAudit(s) {
       : Math.min(s.career.bestRank, finalRank);
   if (!s.career.clubs.includes(s.clubName)) s.career.clubs.push(s.clubName);
   if (finalRank === 1) {
+    shiftFanMood(s, 1, "加冕联赛冠军");
     s.career.milestones.push({
       season: s.season,
       club: s.clubName,
@@ -258,6 +264,14 @@ function runAudit(s) {
   if (repAfter >= 75 && !s.career.achievements.includes("声望达到 75"))
     s.career.achievements.push("声望达到 75");
 
+  const scenarioResult = evaluateScenarioAudit(s, {
+    finalRank,
+    met,
+    fired,
+    netSpend,
+  });
+  if (scenarioResult) notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
+
   addNews(
     s,
     "board",
@@ -277,6 +291,8 @@ function runAudit(s) {
 
 function nextSeason(s) {
   if (s.gameOver) return { ok: false, message: "本局已结束。" };
+  if (s.scenarioResult)
+    return { ok: false, message: "剧本已结束，请返回大厅重开或体验其他剧本。" };
   if (s.round !== 12 || !s.audit)
     return { ok: false, message: "尚未完成 T12 赛季审计。" };
   const audit = s.audit,
@@ -315,6 +331,9 @@ function nextSeason(s) {
 
   const due = s.receivables.filter((r) => r.dueSeason <= s.season);
   s.receivables = s.receivables.filter((r) => r.dueSeason > s.season);
+  ensurePayables(s);
+  const duePayables = s.payables.filter((p) => p.dueSeason <= s.season);
+  s.payables = s.payables.filter((p) => p.dueSeason > s.season);
 
   s.news = [];
   s.newsSeq = 0;
@@ -385,6 +404,12 @@ function nextSeason(s) {
   }
   s.wageCap = nextWageCap;
   s.board = copy(c.board);
+  applyScenarioBoard(s);
+  initCupRun(s);
+  s.deadlineBoard = null;
+  s.bosmanTargets = [];
+  s.vipBoxReport = null;
+  const bosmanArrived = arrivePendingBosman(s);
   evolveLeaguePowers(s);
   buildLeague(s);
   NEWGEN.refreshMarkets(s);
@@ -402,7 +427,7 @@ function nextSeason(s) {
     "board",
     "新赛季",
     `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`,
-    `留任开启新征程！${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
+    `留任开启新征程！${bosmanArrived.length ? "博斯曼免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
     "good",
   );
   recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);
@@ -427,6 +452,27 @@ function nextSeason(s) {
       `入账 €${r.amount}M（${r.playerName}）`,
       `${r.buyer} 结清分期/二转分成！`,
       "good",
+    );
+  }
+  for (const pay of duePayables) {
+    const afterCash = round1(s.cash - pay.amount);
+    if (afterCash < 0) {
+      s.ffpMargin = round1(s.ffpMargin + afterCash);
+      s.cash = 0;
+    } else {
+      s.cash = afterCash;
+    }
+    if (pay.ffpAmount > 0) s.ffpMargin = round1(s.ffpMargin - pay.ffpAmount);
+    recordLedger(s, pay.label, -pay.amount);
+    addNews(
+      s,
+      "finance",
+      "分期/杠杆扣款",
+      `扣除 €${pay.amount}M（${pay.label}）`,
+      pay.ffpAmount > 0
+        ? `现金 −€${pay.amount}M，FFP −€${pay.ffpAmount}M。`
+        : `转会分期现金兑付 −€${pay.amount}M（FFP 已于签约当季计入，不重复扣减）。`,
+      "warn",
     );
   }
   beginRound(s);
