@@ -7,7 +7,7 @@ const source = html
   .match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(
     "function boot()",
-    "globalThis.cases={App,GameStorage,archiveWorldFacts,CLUB_BY_ID,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,bootStorage,readFolder,appendMessage,snapshot,decodeBundle,searchMessages,memoryBody,compactJournal,codePoints,subjects,fitMessages,seasonRandom,requestFast,skillPack,skillContext,invalidateAI,narrateRound,eventInput,evaluation,priceEvidence,validPrice,lockPrice,runSkill,develop,marketKey,validateEvent,attachEvent,importance,acceptDevelopment,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
+    "globalThis.cases={spawnEvents,careerClick,developmentSource,forecastPrices,forecastGrowth,coachEvidence,App,GameStorage,archiveWorldFacts,CLUB_BY_ID,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,bootStorage,readFolder,appendMessage,snapshot,decodeBundle,searchMessages,memoryBody,compactJournal,codePoints,subjects,fitMessages,seasonRandom,requestFast,skillPack,skillContext,invalidateAI,narrateRound,eventInput,evaluation,priceEvidence,validPrice,lockPrice,runSkill,develop,marketKey,validateEvent,attachEvent,importance,acceptDevelopment,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
   );
 const storage = new Map();
 const context: any = {
@@ -275,6 +275,20 @@ async function memory() {
   await C.GameStorage.clear();
   await C.bootStorage();
   assert(!C.GameStorage.load());
+  // 提交失败时旧事实仍属运行时；重试成功才能归档。
+  const pending = fresh();
+  const uncommitted = C.remember(pending, "待提交", pending.squad[0], "阶段");
+  pending.season = 5;
+  failure = "save.json";
+  await assert.rejects(C.flushJournal(pending), /配额耗尽/);
+  assert.equal(C.archiveWorldFacts(pending), 0);
+  failure = "";
+  await C.flushJournal(pending);
+  const later = C.remember(pending, "稍后添加", pending.squad[0], "阶段");
+  pending.season = 9;
+  C.archiveWorldFacts(pending);
+  assert(!pending.world.facts.includes(uncommitted));
+  assert(pending.world.facts.includes(later));
   assert.equal(C.codePoints("球⚽😀"), 3);
   C.fitMessages("", { x: "😀".repeat(149992) }, [], 1000000);
   assert.throws(() =>
@@ -397,6 +411,184 @@ function legacyCoverage() {
   }
 }
 
+// 覆盖会跨回合互锁或因归档丢失的业务事实。
+function reviewBoundaries() {
+  const club = fresh();
+  club.round = 3;
+  const player = club.squad.find((p) => p.age <= 25);
+  const story = {
+    pid: C.personKey(player),
+    source: C.remember(club, "留队面谈", player, "表现").id,
+    title: "职业选择",
+    text: "去留",
+    options: [
+      { label: "鼓励", actions: [{ type: "create_relationship" }] },
+      { label: "公开", actions: [{ type: "publish_news" }] },
+    ],
+  };
+  assert(C.attachEvent(club, story));
+  const card = club.inboxEvents.at(-1);
+  assert(!E.loanOutPlayer(club, player.player_id).ok);
+  assert(!E.startListing(club, player.player_id).ok);
+  // 模拟旧档已在待办期间外租，或因其他事件被出售。
+  for (const loan of [true, false]) {
+    const state = structuredClone(club);
+    state.inboxEvents = [];
+    if (loan) assert(E.loanOutPlayer(state, player.player_id).ok);
+    else {
+      assert(E.startListing(state, player.player_id).ok);
+      assert(E.acceptListing(state, "cash").ok);
+    }
+    state.inboxEvents.push(card);
+    const copy = C.decodeBundle(C.snapshot(state));
+    const trust = copy.trust;
+    assert(E.resolveEvent(copy, card.uid, 1).ok);
+    assert.equal(copy.trust, trust);
+    assert(!E.resolveEvent(copy, card.uid, 1).ok);
+    assert(E.advanceRound(copy).ok);
+  }
+
+  // 同一张原创卡应只禁用已失效的选项，全部失效时仍能关闭。
+  const choices = structuredClone(club);
+  const event = choices.inboxEvents.at(-1);
+  event.options[0].types = ["trigger_development"];
+  event.options[1].types = ["create_conflict"];
+  choices.cash = 0;
+  const html = C.renderInboxTab(choices);
+  const button = (i) =>
+    html
+      .split("<button")
+      .find((b) =>
+        b.includes('data-uid="' + event.uid + '" data-idx="' + i + '"'),
+      );
+  assert(button(0).includes("disabled"));
+  assert(!button(1).includes("disabled"));
+  assert(!E.resolveEvent(choices, event.uid, 0).ok);
+  choices.coach.power = 90;
+  choices.lockerRoom = 3;
+  assert(E.resolveEvent(choices, event.uid, 1).ok);
+  assert.equal(choices.lockerRoom, 0);
+  assert(choices.domino.active);
+  const failed = structuredClone(club);
+  failed.trust = 0;
+  assert(E.resolveEvent(failed, card.uid, 0).ok);
+  assert.equal(failed.gameOver.type, "fired");
+
+  // 待办暂时占用球员时，外租后续保留到下一轮并且只投递一次。
+  const waiting = structuredClone(club);
+  waiting.world.followups = [
+    { key: "loan", type: "create_loan_offer", pid: story.pid, due: 3 },
+  ];
+  C.careerRound(waiting);
+  assert.equal(waiting.world.followups[0].due, 4);
+  assert(E.resolveEvent(waiting, card.uid, 0).ok);
+  waiting.round = 4;
+  C.careerRound(waiting);
+  assert.equal(waiting.world.followups.length, 0);
+  assert.equal(
+    waiting.inboxEvents.filter((e) => e.args.type === "create_loan_offer")
+      .length,
+    1,
+  );
+  const crisis = fresh();
+  for (const season of [1, 2]) {
+    crisis.season = season;
+    crisis.round = 8;
+    crisis.ffpMargin = 0;
+    crisis.sponsor = {
+      collapseAt: 8,
+      tailAmount: 25,
+      collapsed: false,
+      tailPaid: false,
+    };
+    crisis.inboxEvents = [];
+    if (season === 2) crisis.coach.power = 82;
+    C.spawnEvents(crisis);
+    if (season === 2) assert(crisis.domino.active);
+    const cards = crisis.inboxEvents.filter((e) => [13, 14].includes(e.no));
+    assert.equal(cards.length, season === 1 ? 2 : 0);
+    for (const e of cards) assert(E.resolveEvent(crisis, e.uid, 2).ok);
+    assert(crisis.sponsor.collapsed);
+    assert.equal(crisis.ffpMargin, 19.5);
+  }
+  assert.equal(
+    crisis.world.facts.filter(
+      (f) => f.kind === "财政" && f.text.includes("剧情冷却"),
+    ).length,
+    2,
+  );
+  crisis.round = 9;
+  crisis.inboxEvents = [];
+  crisis.ffpMargin = -1;
+  E.beginRound(crisis);
+  assert(!crisis.ledger.some((l) => l.label === "胸前赞助尾款到账"));
+  assert.equal(
+    crisis.world.facts.filter(
+      (f) => f.kind === "财政" && f.text.includes("剧情冷却"),
+    ).length,
+    2,
+  );
+
+  const academy = fresh();
+  academy.season = 2;
+  academy.round = 11;
+  academy.history.push({ season: 1, finalRank: 3 });
+  const id = academy.coach.coach_id;
+  const q = {
+    id: "coach:" + id,
+    coach_id: id,
+    condition: "培养",
+    season: 1,
+    due: 23,
+    spent: 30,
+    amount: 30,
+    youth: 1,
+    status: "进行中",
+  };
+  academy.world.promises.push(q);
+  const promotion = C.remember(
+    academy,
+    "提拔",
+    academy.squad[0],
+    "俱乐部",
+    "academy-promotion",
+  );
+  const choice = C.remember(academy, "决定", null, "决策");
+  choice.choice = "可见选项";
+  for (const [key, value] of [
+    ["academy-promotion", "promise-broken"],
+    ["可见选项", "替换选项"],
+  ]) {
+    const bundle = C.snapshot(academy);
+    bundle.files["memory.md"] = bundle.files["memory.md"].replace(key, value);
+    assert.throws(() => C.decodeBundle(bundle), /记忆来源缺失/);
+  }
+  for (let i = 0; i < 610; i++) C.remember(academy, "阶段" + i);
+  C.archiveWorldFacts(academy);
+  assert(academy.world.facts.includes(promotion));
+  E.settlePromises(academy);
+  assert.equal(q.status, "兑现");
+  const migration = fresh();
+  delete migration.world.semanticVersion;
+  const before = C.remember(migration, "青训提拔", migration.squad[0]);
+  const upgraded = C.decodeBundle(
+    C.snapshot(C.decodeBundle(C.snapshot(migration))),
+  );
+  assert.equal(
+    upgraded.world.facts.find((f) => f.id === before.id).event,
+    "academy-promotion",
+  );
+  const legacy = fresh();
+  delete legacy.coach.coach_id;
+  legacy.world.promises.push({
+    id: "coach",
+    name: legacy.coach.name,
+    status: "进行中",
+  });
+  assert.equal(C.loadCareer(legacy).world.promises[0].status, "客观失效");
+  console.log("事件互锁、危机结算及协议证据回归通过");
+}
+
 async function main() {
   legacyCoverage();
   pathways();
@@ -406,6 +598,7 @@ async function main() {
   legacyAndCooldown();
   directorCareer();
   archiveWithOpfs();
+  reviewBoundaries();
   events();
   evolution();
   await memory();
@@ -439,7 +632,7 @@ async function harnessCases() {
         req.messages.some((m) => m.content.includes("secret")),
         false,
       );
-      const content = make(req);
+      const content = await make(req);
       return {
         ok: true,
         json: async () => ({
@@ -458,6 +651,32 @@ async function harnessCases() {
     };
     return () => calls;
   }
+  // 真实流解码覆盖空 data、分块结束标记和没有尾换行的情况。
+  context.TextDecoderStream = TextDecoderStream;
+  const stream = (chunks) => {
+    context.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const chunk of chunks)
+              controller.enqueue(new TextEncoder().encode(chunk));
+            controller.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    return C.requestFast(cfg, [], 0.5, false, () => {});
+  };
+  await assert.rejects(stream(["data: [DONE]\n"]), /流式回复为空/);
+  assert.equal(
+    await stream([
+      'data:   \ndata: {"choices":[{"delta":{"content":"收到"}}]}\n',
+      "data: [DO",
+      "NE]",
+    ]),
+    "收到",
+  );
+  await assert.rejects(stream(["data:   \n"]), /流式回复中断/);
   assert.equal(Object.keys(C.skillPack.skills).length, 13);
   const calls = mock(() => ({ text: "好的", delta: -1, source }));
   for (const [name, skill] of Object.entries(C.skillPack.skills) as any) {
@@ -477,14 +696,219 @@ async function harnessCases() {
   assert.throws(() => external.query("get_finance", ""));
   assert.throws(() => external.query("read_file", ""));
   assert(!JSON.stringify(external.core).includes("potential"));
+  // 模型成功时，否定和隐含支持都应按照语义执行，不再依赖同一组关键词。
+  mock((req) => {
+    const task = JSON.parse(req.messages[1].content.split("\n")[0]).task;
+    if (task.phase === "route")
+      return {
+        intent: task.question.includes("董事会") ? "support" : "chat",
+        ids: [],
+        keywords: [],
+      };
+    return task.question.includes("董事会")
+      ? { text: "谢谢", delta: -1, source }
+      : "明白了";
+  });
   const old = s.coach.relation;
   const ap = s.ap;
-  await AI.chatWithPersona(s, "coach", "值得支持你吗？", cfg);
+  await AI.chatWithPersona(s, "coach", "别以为我会支持你", cfg);
   assert.equal(s.coach.relation, old);
   assert.equal(s.ap, ap);
-  await AI.chatWithPersona(s, "coach", "我支持你", cfg);
+  await AI.chatWithPersona(s, "coach", "董事会那边我帮你顶着", cfg);
   await AI.chatWithPersona(s, "coach", "我支持你", {});
-  assert.equal(s.coach.relation, old - 1);
+  // 球员事实不能为主帅的负调整背书，沿用本地 +3。
+  assert.equal(s.coach.relation, old + 3);
+  const mixed = { ...cfg, mode: "mixed" };
+  const other = fresh();
+  const otherId = C.personKey(other.squad[6]);
+  const dialogue = C.appendMessage(
+    other,
+    { side: "user", text: "去年租借期间的经历" },
+    "coach",
+    [otherId],
+  );
+  const privateFact = C.remember(
+    other,
+    "内部资料不公开",
+    other.squad[6],
+    "财政",
+  );
+  privateFact.hiddenValue = "绝不能上传";
+  // 新旧决策都不能将结算中的隐藏数值送给模型。
+  const decision = C.remember(
+    other,
+    "租借 · 真实潜力99",
+    other.squad[6],
+    "决策",
+  );
+  decision.choice = "租借 · 接受邀请";
+  C.remember(other, "租借 · 真实潜力98", other.squad[6], "决策");
+  const externalChat = C.skillContext(
+    other,
+    C.skillPack.skills["office-chat"],
+    { role: "agent", ids: [otherId] },
+  );
+  assert(!JSON.stringify(externalChat).includes(privateFact.text));
+  assert.equal(externalChat.query("search_memory", "内部资料").length, 0);
+  let prompt = "";
+  mock((req) => {
+    const task = JSON.parse(req.messages[1].content.split("\n")[0]).task;
+    if (task.phase === "route")
+      return { intent: "advice", ids: [otherId], keywords: ["租借"] };
+    prompt = req.messages[1].content;
+    return "可以先续租。";
+  });
+  const advice = await AI.chatWithPersona(
+    other,
+    "coach",
+    "那个小伙子下一步怎么安排",
+    mixed,
+  );
+  assert.equal(advice.ids[0], otherId);
+  assert(prompt.includes(dialogue.text) && prompt.includes("get_finance"));
+  assert(!prompt.includes(privateFact.hiddenValue));
+  assert(prompt.includes(decision.choice) && !prompt.includes("真实潜力"));
+  const before = other.coach.relation;
+  mock(() => ({ intent: "clarify", clarification: "你指的是哪一位？" }));
+  const clarify = await AI.chatWithPersona(other, "coach", "我支持你", mixed);
+  assert.equal(clarify.text, "你指的是哪一位？");
+  assert.equal(other.coach.relation, before);
+  // 同一轮的原话已在 task 中，不能重复送进历史，也不能引用别档的回复。
+  const text = "本次唯一提问";
+  const current = C.appendMessage(other, { side: "user", text }, "coach");
+  const seen = [];
+  mock((req) => {
+    const prompt = req.messages[1].content;
+    seen.push(prompt.split(text).length - 1);
+    return JSON.parse(prompt.split("\n")[0]).task.phase === "route"
+      ? { intent: "chat", ids: [], keywords: [] }
+      : "明白";
+  });
+  await AI.chatWithPersona(other, "coach", text, mixed, current.id);
+  assert.deepEqual(seen, [1, 1]);
+  const foreign = C.appendMessage(
+    other,
+    { side: "ai", text: "异档原话" },
+    "coach",
+    [otherId],
+  );
+  foreign.save = "foreign";
+  const local = await AI.chatWithPersona(
+    other,
+    "coach",
+    otherId + "以前答应了什么",
+    {},
+  );
+  assert(!local.text.includes(foreign.text));
+  mock(() => ({ terms: ["出场"], unsupported: "", topFour: "x" }));
+  assert.equal(
+    (await C.parseTalk(other, other.squad[0], "承诺出场", mixed)).term,
+    "出场",
+  );
+  mock(() => ({ unsupported: "无法完整表达", terms: [] }));
+  assert.equal(
+    await C.parseTalk(other, other.squad[0], "承诺出场", mixed),
+    null,
+  );
+  mock(() => ({ unsupported: "", terms: ["出场"], amount: 30 }));
+  assert.equal(
+    await C.parseTalk(other, other.squad[0], "完整方案", mixed),
+    null,
+  );
+  mock(() => {
+    throw Error("超时");
+  });
+  const offlineReply = await AI.chatWithPersona(
+    other,
+    "coach",
+    "我支持你",
+    mixed,
+  );
+  assert(!offlineReply.viaLLM);
+  assert.equal(other.coach.relation, before + 3);
+  assert.equal(
+    (await C.parseTalk(other, other.squad[0], "承诺出场", mixed)).term,
+    "出场",
+  );
+  // 请求未完成时切换球员并选择预设，旧回复不得替换新草案。
+  const talk = fresh();
+  const selector = { value: "0" };
+  const preview = { isConnected: true, innerHTML: "" };
+  const elements = {
+    "promise-player": selector,
+    "promise-preview": preview,
+    "promise-text": { value: "承诺出场" },
+  };
+  const previous = {
+    state: C.App.state,
+    screen: C.App.screen,
+    aiConfig: C.App.aiConfig,
+  };
+  Object.assign(C.App, { state: talk, screen: "game", aiConfig: mixed });
+  context.document = { getElementById: (id) => elements[id] };
+  try {
+    const emptyCalls = mock(() => ({}));
+    elements["promise-text"].value = "   ";
+    const messagesBefore = talk.chatLog.length;
+    await C.careerClick(talk, "parse", 0);
+    assert.equal(talk.chatLog.length, messagesBefore);
+    assert.equal(emptyCalls(), 0);
+    elements["promise-text"].value = "承诺出场";
+    let finish;
+    mock(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ terms: ["出场"], unsupported: "" });
+        }),
+    );
+    const delayed = C.careerClick(talk, "parse", 0);
+    selector.value = "1";
+    await C.careerClick(talk, "term", 2);
+    finish();
+    await delayed;
+    assert.equal(talk.world.draft.pid, talk.squad[1].player_id);
+    const restoredDraft = C.decodeBundle(C.snapshot(talk));
+    assert(C.careerPanel(restoredDraft).includes("career-confirm"));
+    restoredDraft.round++;
+    const panel = C.careerPanel(restoredDraft);
+    assert(
+      panel.includes("career-cancel") && !panel.includes("career-confirm"),
+    );
+    // 主帅协议的双方原话和草案必须使用同一签约人，重读后仍能查询。
+    elements["promise-text"].value = "前四后投入三千万，培养一人";
+    mock(() => ({
+      terms: [],
+      unsupported: "",
+      topFour: true,
+      amount: 30,
+      youth: 1,
+      coachSelect: false,
+    }));
+    await C.careerClick(talk, "parse", 0);
+    const coachId = "coach:" + talk.coach.coach_id;
+    for (const state of [talk, C.decodeBundle(C.snapshot(talk))]) {
+      const draft = state.world.draft;
+      assert.equal(draft.people[0], coachId);
+      assert.equal(draft.session, "谈判-" + coachId);
+      assert.equal(C.searchMessages(state, "", coachId).length, 2);
+      assert.equal(C.searchMessages(state, "", "coach").length, 2);
+      assert.equal(
+        C.searchMessages(state, "三千万", C.personKey(state.squad[1])).length,
+        0,
+      );
+    }
+  } finally {
+    delete context.document;
+    Object.assign(C.App, previous);
+  }
+  const stale = fresh();
+  const initial = stale.coach.relation;
+  mock(() => {
+    C.invalidateAI();
+    return { intent: "support", ids: [], keywords: [] };
+  });
+  await AI.chatWithPersona(stale, "coach", "我支持你", mixed);
+  assert.equal(stale.coach.relation, initial);
   const repeat = mock(() => ({ query: "get_promises", word: "" }));
   assert.equal(await C.runSkill(s, cfg, "negotiation", {}), null);
   assert.equal(repeat(), 2);
@@ -512,17 +936,27 @@ async function harnessCases() {
   const contract = await C.parseTalk(
     s,
     p,
-    "本季前四，下季投入3000万，培养两名新人",
+    "如果这个赛季拿到欧冠资格，明年我会拿出三千万欧元，同时希望你重用两个青训小将。",
     cfg,
   );
   assert(contract.details.includes("主帅"));
   assert.equal(s.world.promises.length, 0);
   assert(C.confirmTalk(s, contract).ok);
   assert(!C.confirmTalk(s, contract).ok);
+  const fired = C.decodeBundle(C.snapshot(s));
+  assert.equal(fired.world.promises[0].coach_id, fired.coach.coach_id);
+  assert(E.fireCoachToInterim(fired).ok);
+  const interim = fired.coach.relation;
+  fired.history.push({ season: 1, finalRank: 3 });
+  fired.season = 2;
+  fired.round = 11;
+  E.settlePromises(fired);
+  assert.equal(fired.world.promises[0].status, "客观失效");
+  assert.equal(fired.coach.relation, interim);
   s.round = 4;
   const proposal = {
     pid: id,
-    family: C.eventInput(s).families[0][0],
+    // 故意不传固定事件编号。
     source,
     title: "续约风波",
     text: "给出明确答复",
@@ -543,13 +977,119 @@ async function harnessCases() {
   const uid = next.inboxEvents[0].uid;
   assert(E.resolveEvent(next, uid, 1).ok);
   assert(!E.resolveEvent(next, uid, 1).ok);
-  const item = { id, source, reason: "成长", multiplier: 1.51, pa: 3 };
+  // 独立原创动作生成待办，读档后通过原有业务接口签约。
+  for (const type of [
+    "create_loan_offer",
+    "sponsor",
+    "create_transfer_offer",
+  ]) {
+    const club = fresh();
+    club.round = 2;
+    const player = club.squad.find((x) => x.age <= 25);
+    const actor = C.personKey(player);
+    const story = {
+      ...proposal,
+      pid: actor,
+      source: C.remember(club, "请求", player, "表现").id,
+      options: [{ label: "推进", actions: [{ type }] }, proposal.options[1]],
+    };
+    if (type === "sponsor") {
+      const closed = structuredClone(club);
+      closed.round = 9;
+      assert(!C.attachEvent(closed, story));
+      closed.round = 3;
+      closed.sponsor = { isExisting: false };
+      assert(!C.attachEvent(closed, story));
+    }
+    assert(C.attachEvent(club, story));
+    assert(E.resolveEvent(club, club.inboxEvents.at(-1).uid, 0).ok);
+    club.round = 3;
+    if (type === "sponsor") {
+      const locked = structuredClone(club);
+      locked.sponsor = { isExisting: false };
+      C.careerRound(locked);
+      assert.equal(locked.world.followups.length, 0);
+      club.squad.splice(club.squad.indexOf(player), 1);
+    }
+    C.careerRound(club);
+    const state = C.decodeBundle(C.snapshot(club));
+    if (type === "create_transfer_offer") {
+      assert(state.listing.offers.length);
+      assert(E.acceptListing(state, "cash").ok);
+      assert(!state.squad.some((x) => C.personKey(x) === actor));
+    } else {
+      const card = state.inboxEvents.find((x) => x.eventId === "__business__");
+      if (type === "create_loan_offer") {
+        const rejected = C.decodeBundle(C.snapshot(state));
+        assert(E.resolveEvent(rejected, card.uid, 1).ok);
+        assert.equal(rejected.loanedPlayers.length, 0);
+      }
+      assert(E.resolveEvent(state, card.uid, 0).ok);
+      if (type === "create_loan_offer") {
+        const loan = state.loanedPlayers.find(
+          (x) => C.personKey(x) === actor,
+        ).loan;
+        assert(loan.club && card.options[0].hint.startsWith(loan.club));
+        assert.equal(state.world.facts.at(-1).person, actor);
+      }
+      assert(!E.resolveEvent(state, card.uid, 0).ok);
+      if (type === "sponsor")
+        assert.equal(state.sponsor.id, card.options[0].tier);
+      else
+        assert(
+          state.loanedPlayers.some(
+            (x) => C.personKey(x) === actor && x.loan.share === 0.5,
+          ),
+        );
+    }
+  }
+  const blank = fresh();
+  const target = blank.squad[0];
+  C.acceptDevelopment(
+    blank,
+    [
+      {
+        id: C.personKey(target),
+        source: C.developmentSource(blank, target),
+        key: "pro",
+        delta: 1,
+        position: "",
+        reason: "培养",
+      },
+    ],
+    true,
+  );
+  assert.equal(C.evaluation(blank).players.size, 1);
+  p.position = "中场";
+  const change = {
+    id,
+    source: C.developmentSource(s, p),
+    key: "pro",
+    delta: 1,
+    position: "后腰",
+    reason: "参与训练",
+  };
+  C.acceptDevelopment(s, [change], true);
+  assert.equal(C.evaluation(s).players.size, 0);
+  p.profile.units = 2;
+  const item = {
+    id,
+    source: C.developmentSource(s, p),
+    reason: "成长",
+    multiplier: 1.51,
+    pa: 3,
+  };
+  C.acceptDevelopment(
+    s,
+    [{ ...change, source: item.source, position: "门将" }],
+    true,
+  );
   C.acceptDevelopment(s, [item]);
   assert.equal(C.evaluation(s).players.size, 0);
   C.acceptDevelopment(s, [{ ...item, multiplier: 1.5 }]);
   C.acceptDevelopment(
     s,
-    [{ ...item, key: "pro", delta: 2, trait: "自律" }],
+    [{ ...item, key: "pro", delta: 2, trait: "自律", position: "后腰" }],
     true,
   );
   p.profile.pro = 19;
@@ -557,6 +1097,7 @@ async function harnessCases() {
   s.world.growthPlan = Object.fromEntries(C.evaluation(s).players);
   C.develop(s, p, false);
   assert.equal(p.profile.pro, 20);
+  assert.equal(p.position, "后腰");
   assert(p.potential <= p.profile.limit);
   if (!p.profile.breakthrough) assert.equal(p.potential, potential);
   const after = JSON.stringify(p);
@@ -566,10 +1107,16 @@ async function harnessCases() {
   const price = {
     factor: 1.5,
     source: evidence,
-    reason: "稀缺",
+    reason: "同位置供应",
     wage: "提高",
     will: "愿意",
   };
+  assert(
+    !C.validPrice(
+      { ...price, reason: "球员年龄、现有能力已经计入参考价，再加价一次" },
+      evidence,
+    ),
+  );
   assert(!C.validPrice({ ...price, factor: 1.51 }, evidence));
   assert(!C.validPrice({ ...price, wage: "翻倍" }, evidence));
   assert(!C.validPrice(price, "不同依据"));
@@ -580,6 +1127,80 @@ async function harnessCases() {
   assert.equal(C.lockPrice(restored, restored.squad[0], "sell").factor, 1.5);
   restored.squad[0].contract_years++;
   assert.equal(C.lockPrice(restored, restored.squad[0], "sell").factor, 1);
+  // 按相反顺序返回两个窗口请求，验证旧批次和已展示报价均不可被覆盖。
+  const market = fresh();
+  market.round = 3;
+  const respond = (req, factor) => ({
+    items: JSON.parse(req.messages[1].content.split("\n")[0]).task.market.map(
+      ({ id, source }) => ({
+        ...price,
+        id,
+        source,
+        factor,
+      }),
+    ),
+  });
+  let release;
+  mock(
+    (req) =>
+      new Promise((resolve) => {
+        release = () => resolve(respond(req, 1.5));
+      }),
+  );
+  const first = C.forecastPrices(market, cfg);
+  const shown = market.squad[0];
+  assert.equal(C.lockPrice(market, shown, "sell").factor, 1);
+  mock((req) => respond(req, 1.2));
+  await C.forecastPrices(market, cfg);
+  release();
+  await first;
+  assert.equal(C.lockPrice(market, shown, "sell").factor, 1);
+  assert.equal(C.lockPrice(market, market.squad[1], "sell").factor, 1.2);
+  // 模拟切档和切模式同时发生，迟到的市场、成长响应必须全部丢弃。
+  const pending = [];
+  mock(
+    (req) =>
+      new Promise((resolve) => {
+        const task = JSON.parse(req.messages[1].content.split("\n")[0]).task;
+        pending.push(() =>
+          resolve(
+            task.market
+              ? respond(req, 1.4)
+              : {
+                  items: task.players.map(({ id, source }) => ({
+                    id,
+                    source,
+                    multiplier: 1.4,
+                    pa: 0,
+                    key: "pro",
+                    delta: 1,
+                    reason: "本季参赛",
+                  })),
+                },
+          ),
+        );
+      }),
+  );
+  const windowState = fresh();
+  windowState.round = 3;
+  const auditState = fresh();
+  auditState.round = 12;
+  auditState.audit = {};
+  const requests = [
+    C.forecastPrices(windowState, cfg),
+    C.forecastGrowth(auditState, cfg),
+  ];
+  const loadedAgain = C.decodeBundle(C.snapshot(windowState), true);
+  C.invalidateAI();
+  assert.equal(pending.length, 3);
+  for (const done of pending.reverse()) done();
+  await Promise.all(requests);
+  assert.equal(C.evaluation(auditState).players.size, 0);
+  assert.equal(C.evaluation(windowState).prices.size, 0);
+  assert.equal(
+    C.lockPrice(loadedAgain, loadedAgain.squad[0], "sell").factor,
+    1,
+  );
   const journal = C.journalState(s);
   C.remember(s, "记录".repeat(52000));
   mock(() => {
@@ -673,7 +1294,8 @@ async function seasonsAndDialogue() {
   await C.narrateRound(s, deep);
   assert(!messages.at(-1).messages[1].content.includes("未触发的预测"));
   const q = {
-    id: "coach",
+    id: "coach:" + s.coach.coach_id,
+    coach_id: s.coach.coach_id,
     condition: "前四培养",
     season: 1,
     due: 23,
@@ -685,11 +1307,23 @@ async function seasonsAndDialogue() {
   s.world.promises.push(q);
   s.history.push({ season: 1, finalRank: 3 });
   s.round = 11;
+  // 只有真实晋升和实际违约可以驱动协议与导演，复盘叙述没有结算权。
+  const evidence = fresh();
+  evidence.round = 5;
+  evidence.coach.relation = 70;
+  C.remember(evidence, "曾经提拔新人并违约", evidence.squad[0], "复盘");
+  await C.narrateRound(evidence, {});
+  assert(evidence.world.lastObservation.score < 70);
   const relation = s.coach.relation;
   E.settlePromises(s);
   E.settlePromises(s);
   assert.equal(q.status, "违约");
   assert.equal(s.coach.relation, relation - 12);
+  const broken = s.world.facts.findLast((f) => f.event === "promise-broken");
+  assert(C.coachEvidence(s, broken.id));
+  broken.text = "已经处理";
+  await C.narrateRound(s, {});
+  assert(s.world.lastObservation.score >= 70);
   const x = fresh();
   const person = x.squad[0];
   const same = x.squad[1];
@@ -1657,5 +2291,28 @@ function archiveWithOpfs() {
       (row) => row.id === fact.id && row.text === fact.text,
     ),
   );
+  // 修复早期版本清理运行时阶段记录、未写归档水位的整档。
+  const old = fresh();
+  const phase = C.remember(old, "外租报告 · 出场", old.squad[1], "阶段");
+  old.season = 5;
+  const bundle = C.snapshot(old);
+  const state = JSON.parse(bundle.files["save.json"]);
+  delete state.world.archivedUpToSeq;
+  state.world.facts = state.world.facts.filter((f) => f.id !== phase.id);
+  bundle.files["save.json"] = JSON.stringify(state);
+  const recovered = C.decodeBundle(C.snapshot(C.decodeBundle(bundle)));
+  assert(C.journalState(recovered).memory.some((f) => f.id === phase.id));
+  const search = C.skillContext(recovered, C.skillPack.skills["office-chat"], {
+    role: "coach",
+  });
+  assert(
+    search.query("search_memory", "外租报告").some((f) => f.id === phase.id),
+  );
+  assert(search.optional.some((f) => f.id === phase.id));
+  const hidden = C.skillContext(recovered, C.skillPack.skills["office-chat"], {
+    role: "agent",
+    ids: [],
+  });
+  assert(!hidden.optional.some((f) => f.id === phase.id));
   console.log("OPFS 归档原文回放通过");
 }

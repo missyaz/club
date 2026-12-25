@@ -178,6 +178,7 @@ function runAudit(s) {
     if (!met && (newTrust < 28 || missBy >= 6)) {
       coachVerdict = "董事会解雇";
       s.coach = null;
+      closeCoachAgreements(s);
       s.bet = null;
     } else if (!met && missBy >= 3) coachVerdict = "留任察看";
   } else coachVerdict = "空缺";
@@ -370,6 +371,7 @@ function nextSeason(s) {
     if (s.coach.contract_years <= 0) {
       const nm = s.coach.name;
       s.coach = null;
+      closeCoachAgreements(s);
       s.bet = null;
       addNews(
         s,

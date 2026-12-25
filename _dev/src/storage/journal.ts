@@ -14,6 +14,7 @@ function journalState(s) {
       index: new Map(),
       memory: [],
       seq: 0,
+      committedSeq: 0,
       work: Promise.resolve(),
       status: "待保存",
       versions: {},
@@ -29,6 +30,32 @@ function loadCareer(obj) {
   Engine.ensureStateV11(obj);
   // 迁移只处理传入的快照，由调用方决定何时写入本地。
   if (old) obj.world.legacy = !!obj.youthProspect;
+  // 仅在旧档迁移时识别旧引擎生成的完整固定记录，不扫描自由文本。
+  if (!obj.world.semanticVersion) {
+    const players = conversationRoster(obj);
+    const prior = new Map<number, any>(
+      journals.get(obj)?.memory.map((f) => [f.id, f]),
+    );
+    for (const f of obj.world.facts) {
+      if (f.event || f.kind !== "俱乐部" || !f.person) continue;
+      const p = players.find((p) => personKey(p) === f.person);
+      if (p && f.text === p.name + " · 青训提拔") {
+        f.event = "academy-promotion";
+        // 迁移已核对的同一条旧事实，避免再次导入时正文与进度不一致。
+        const row = prior.get(f.id);
+        if (row) row.event = f.event;
+      }
+    }
+    obj.world.semanticVersion = 1;
+  }
+  // 旧协议只有姓名，不把无法识别的协议转给继任者。
+  for (const q of obj.world.promises) {
+    if (q.id !== "coach" || q.status !== "进行中") continue;
+    if (obj.coach?.coach_id && q.name === obj.coach.name) {
+      q.coach_id = obj.coach.coach_id;
+      q.id = "coach:" + q.coach_id;
+    } else q.status = "客观失效";
+  }
   // 旧档会把外租球员同时放入离队池，只保留仍持有合同的记录。
   for (const lp of obj.loanedPlayers) {
     lp.loan ??= { results: [], appearances: 0 };
@@ -77,11 +104,19 @@ function appendMessage(s, msg, role, people = [], conversation = role) {
     people,
   };
   s.chatLog.push(record);
-  for (const key of new Set([role, ...people])) {
+  indexMessage(j, record, [role, ...people]);
+  return record;
+}
+// 识别完成后再关联人物，避免原话和回复进入不同的检索结果。
+function indexMessage(j, record, keys: string[]) {
+  // 主帅协议既可按签约人 ID 精确查找，也可从历史面板的主帅入口检索。
+  const unique = new Set(keys);
+  if (record.role === "谈判" && keys.some((key) => key.startsWith("coach:")))
+    unique.add("coach");
+  for (const key of unique) {
     if (!j.index.has(key)) j.index.set(key, []);
     j.index.get(key).push(record);
   }
-  return record;
 }
 function searchMessages(s, word = "", person = "", season = "", round = "") {
   const rows = person ? journalState(s).index.get(person) || [] : s.chatLog;
@@ -95,11 +130,11 @@ function searchMessages(s, word = "", person = "", season = "", round = "") {
 }
 function memorySection(f) {
   if (f.kind === "承诺") return "承诺协议";
-  if (/关系|违约/.test(f.text)) return "关系及原因";
-  if (/主帅|教练/.test(f.text)) return "教练经历";
-  if (/主线|世界/.test(f.kind)) return "世界变化";
-  if (/剧情|后续/.test(f.kind)) return "连续剧情";
-  if (/经营风格/.test(f.text)) return "玩家经营风格（归纳）";
+  if (f.kind === "关系") return "关系及原因";
+  if (f.kind === "教练") return "教练经历";
+  if (["主线", "世界"].includes(f.kind)) return "世界变化";
+  if (["剧情", "后续"].includes(f.kind)) return "连续剧情";
+  if (f.kind === "复盘") return "玩家经营风格（归纳）";
   if (f.person) return "球员经历";
   return f.kind === "俱乐部" ? "俱乐部历史" : "重大决策";
 }
@@ -223,6 +258,8 @@ function decodeBundle(data, copy = false, fromDisk = false) {
     s.world.facts.some((f) => f.turn > absTurn(s))
   )
     throw Error("进度或身份不符");
+  const legacyStages = s.world.archivedUpToSeq == null;
+  const facts = new Map<number, any>(s.world.facts.map((f) => [f.id, f]));
   const newId = copy ? crypto.randomUUID() : id;
   if (copy && s.world.quotes)
     s.world.quotes = Object.fromEntries(
@@ -274,9 +311,31 @@ function decodeBundle(data, copy = false, fromDisk = false) {
           throw Error("消息序号或时间错误");
         Object.assign(appendMessage(s, r, r.role, r.people, r.conversation), r);
       } else if (!r.open) {
-        const fact = s.world.facts.find((f) => f.id === r.id);
+        const fact = facts.get(r.id);
+        // 只迁移没有归档标记的旧版本中被季末清理的阶段记录。
+        if (
+          legacyStages &&
+          !fact &&
+          r.kind === "阶段" &&
+          Number.isInteger(r.id) &&
+          r.id > 0 &&
+          r.id <= s.world.seq &&
+          r.season >= 1 &&
+          r.season <= s.season - 3 &&
+          r.turn > (r.season - 1) * 12 &&
+          r.turn <= r.season * 12
+        ) {
+          s.world.archivedUpToSeq = Math.max(
+            s.world.archivedUpToSeq || 0,
+            r.id,
+          );
+          s.world.archivedFactCount = (s.world.archivedFactCount || 0) + 1;
+          j.memory.push(r);
+          continue;
+        }
         // 已归档原文只存在 memory.md；仅接收归档水位以内的旧编号。
         const archived =
+          !legacyStages &&
           !fact &&
           Number.isInteger(r.id) &&
           r.id > 0 &&
@@ -286,6 +345,10 @@ function decodeBundle(data, copy = false, fromDisk = false) {
           !archived &&
           (!fact ||
             fact.text !== r.text ||
+            fact.event !== r.event ||
+            fact.choice !== r.choice ||
+            fact.kind !== r.kind ||
+            fact.season !== r.season ||
             fact.turn !== r.turn ||
             fact.person !== r.person)
         )
@@ -295,6 +358,7 @@ function decodeBundle(data, copy = false, fromDisk = false) {
     }
   }
   j.seq = s.world.seq;
+  if (fromDisk && !copy) j.committedSeq = j.seq;
   j.last = copy ? 0 : s.commit.stamp;
   j.status = "已保存";
   return loadCareer(s);
@@ -323,12 +387,15 @@ async function commitFiles(s) {
   const j = journalState(s);
   if (!saveRoot || j.deleted) return;
   const { files, id } = snapshot(s);
+  // 只推进本次快照包含的序号，写盘期间产生的新事实仍待提交。
+  const committedSeq = j.seq;
   const { stamp, versions } = JSON.parse(files["save.json"]).commit;
   const dir = await saveRoot.getDirectoryHandle(id, { create: true });
   const changed = fileNames.filter((n) => versions[n] !== j.versions[n]?.rev);
   for (const n of changed)
     await writeText(dir, n, (j.versions[n]?.part || "") + files[n]);
   await writeText(dir, "save.json", files["save.json"]);
+  j.committedSeq = committedSeq;
   j.last = stamp;
   for (const n of changed)
     j.versions[n] = {
@@ -409,7 +476,12 @@ async function compactJournal(s, cfg = App.aiConfig) {
       // 逐条分块，过大的单条只做本地归纳，避免失去同批其余记录。
       const batches = [];
       let size = 0;
-      for (const f of base) {
+      const visible = new Map(
+        visibleFacts(s, "", [], base).map((f) => [f.id, f]),
+      );
+      for (const record of base) {
+        const f = visible.get(record.id);
+        if (!f) continue;
         const cost = codePoints(JSON.stringify([f.id, f.text]));
         if (cost > 24000) continue;
         if (!batches.length || size + cost > 24000) {
@@ -445,7 +517,16 @@ async function compactJournal(s, cfg = App.aiConfig) {
     const weight = (f) =>
       Number(selected.has(f.id)) * 2 +
       Number(
-        /冠军|转会|承诺|关系|离队|重大|签约|违约|协议/.test(f.kind + f.text),
+        [
+          "季末",
+          "承诺",
+          "离队",
+          "决策",
+          "谈判",
+          "关系",
+          "传奇",
+          "复盘",
+        ].includes(f.kind) || f.event === "academy-promotion",
       ) *
         4;
     const ranked = base

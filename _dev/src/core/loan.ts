@@ -47,40 +47,47 @@ function migrateLoanPlayers(s) {
 }
 
 /* ---------- 外租练级池（挂牌与租借子页） ---------- */
-function canLoanOut(s, p) {
-  if (!s || !p || s.gameOver || s.audit)
-    return { ok: false, reason: "当前阶段不可外租" };
-  if (s.listing || s.negotiation)
-    return { ok: false, reason: "请先结束当前谈判或挂牌" };
-  if (!isWindowOpen(s)) return { ok: false, reason: "仅夏/冬窗开放" };
-  if (s.squad.length <= 4) return { ok: false, reason: "至少保留 4 名球员" };
-  if (powerStage(s) >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT))
-    return { ok: false, reason: "阶段2主帅否决" };
-  if (
-    p.age > 25 &&
-    p.role_promise !== "未来之星" &&
-    p.role_promise !== "轮换奇兵"
-  )
-    return { ok: false, reason: "仅25岁以下或替补可外租" };
-  return { ok: true };
+// 预览与签约共用球员资格和确定性目的地。
+function loanCandidate(p) {
+  return p.age <= 25 || ["未来之星", "轮换奇兵"].includes(p.role_promise);
 }
-function loanOutPlayer(s, playerId) {
-  ensureStateV11(s);
-  const p = findPlayer(s, playerId);
-  if (!p) return { ok: false, message: "球员不在一线队中。" };
-  if (p.loan) return { ok: false, message: "该球员已在外租名单中。" };
-  const chk = canLoanOut(s, p);
-  if (!chk.ok) return { ok: false, message: `无法外租：${chk.reason}。` };
+function loanDestination(s, playerId): string {
   const destList =
     typeof LOAN_DESTINATIONS !== "undefined"
       ? LOAN_DESTINATIONS
       : ["英冠主力", "荷甲练级", "葡超主力"];
-  const dest =
+  return (
     destList[
       Math.floor(
         stableUnitHash(`${playerId}|${s.season}|${s.round}`) * destList.length,
       )
-    ] || destList[0];
+    ] || destList[0]
+  );
+}
+function canLoanOut(s, p, offer = null) {
+  if (!s || !p || s.gameOver || s.audit)
+    return { ok: false, reason: "当前阶段不可外租" };
+  if (s.listing || s.negotiation)
+    return { ok: false, retry: true, reason: "请先结束当前谈判或挂牌" };
+  if (!isWindowOpen(s))
+    return { ok: false, retry: true, reason: "仅夏/冬窗开放" };
+  // 确认外租邀约时仅排除正在处理的卡，其余关联待办仍须先结清。
+  if (s.inboxEvents.some((e) => e !== offer && e.args.pid === p.player_id))
+    return { ok: false, retry: true, reason: "请先处理这名球员的待办" };
+  if (s.squad.length <= 4) return { ok: false, reason: "至少保留 4 名球员" };
+  if (powerStage(s) >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT))
+    return { ok: false, reason: "阶段2主帅否决" };
+  if (!loanCandidate(p)) return { ok: false, reason: "仅25岁以下或替补可外租" };
+  return { ok: true };
+}
+function loanOutPlayer(s, playerId, offer = null) {
+  ensureStateV11(s);
+  const p = findPlayer(s, playerId);
+  if (!p) return { ok: false, message: "球员不在一线队中。" };
+  if (p.loan) return { ok: false, message: "该球员已在外租名单中。" };
+  const chk = canLoanOut(s, p, offer);
+  if (!chk.ok) return { ok: false, message: `无法外租：${chk.reason}。` };
+  const dest = loanDestination(s, playerId);
   const share = 0.5;
   // 外租不是离队：直接从一线队名单移出并挂统一 loan 字段，不写入 former / departed。
   const idx = s.squad.findIndex((x) => x.player_id === playerId);

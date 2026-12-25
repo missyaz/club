@@ -296,7 +296,7 @@ function promoteYouthProspect(s, years, doubleWage) {
   p.signedSeason = s.season;
   p.injuredRounds = 0;
   s.squad.push(p);
-  joinClub(s, p, "青训提拔");
+  joinClub(s, p, "青训提拔", true);
   s.youthProspect = s.world.batch.shift() || null;
   return p;
 }

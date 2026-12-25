@@ -43,7 +43,9 @@ function academyPanel(s) {
  <p>青年队 ${w.youth.length}/${cap * 2} · 重点 ${w.youth.filter((p) => p.focus).length}/${Math.ceil(cap / 3)}</p>
  <p>外租至季末，各付一半工资。满一回合且出场不足两个阶段可召回，召回需承诺出场。</p>
  ${w.legacy ? "<p>旧存档兼容：原有青训新星已纳入统一青训流程。</p>" : ""}
- <details open><summary>本季招新 · ${academyList(s).length} 人</summary>${academyList(s)
+ <details open><summary>本季招新 · ${academyList(s).length} 人</summary>${academyList(
+   s,
+ )
    .map((p, i) => row(p, i, true))
    .join("")}</details>
  <details open><summary>培养名单</summary>${w.youth.map((p, i) => row(p, i, false)).join("")}</details></div>`;
@@ -88,12 +90,24 @@ function memoryPanel(s) {
   ${careerButton("search", "查找原话")}<div id="history-results"></div></details>
   <details><summary>长期记忆</summary><pre style="white-space:pre-wrap">${esc(memoryBody(s))}</pre></details></div>`;
 }
+// 预览属于当前页面会话，异步序号不随草案存档。
+let talkRequest = 0;
+function draftCurrent(s, draft) {
+  if (draft.version !== s.world.revision || draft.turn !== absTurn(s))
+    return false;
+  if (draft.term === "前四")
+    return !!draft.coach_id && draft.coach_id === s.coach?.coach_id;
+  const target = findPlayer(s, draft.pid);
+  return !!target && draft.people.includes(personKey(target));
+}
 function draftControls(s) {
   const draft = s.world.draft;
   if (!draft) return "";
   return (
     esc(draft.details) +
-    careerButton("confirm", "确认条款") +
+    (draftCurrent(s, draft)
+      ? careerButton("confirm", "确认条款")
+      : "<p>草案已失效，请重新预览</p>") +
     careerButton("cancel", "取消草案")
   );
 }
@@ -119,16 +133,16 @@ function careerPanel(s) {
    )
    .join("")}
   <details><summary>全部历史${w.archivedFactCount ? "（另有 " + w.archivedFactCount + " 条已归档至 #" + w.archivedUpToSeq + "）" : ""}</summary>${w.facts
-   .slice()
-   .reverse()
-   .map((f) => "<p>" + esc(factLine(f)) + "</p>")
-   .join("")}</details></details>
+    .slice()
+    .reverse()
+    .map((f) => "<p>" + esc(factLine(f)) + "</p>")
+    .join("")}</details></details>
  <details><summary>承诺与谈判 · ${w.promises.filter((q) => q.status === "进行中").length} 项待履行</summary>
  ${w.promises.map((q) => "<p>" + esc(q.name + " · " + q.condition + " · T" + q.due + " · " + q.status) + "</p>").join("")}
- <select class="text-input" id="promise-player">${s.squad.map((p, i) => '<option value="' + i + '">' + esc(p.name) + "</option>").join("")}</select>
+ <select class="text-input" id="promise-player">${s.squad.map((p, i) => '<option value="' + i + '"' + (p.player_id === w.draft?.pid ? " selected" : "") + ">" + esc(p.name) + "</option>").join("")}</select>
  <input class="text-input" id="promise-text" placeholder="例如，夺冠后明夏降低解约金"/>
  ${careerButton("parse", "预览自由条款")}${talkTerms.map((v, i) => careerButton("term", v, i)).join("")}
- <div id="promise-preview"></div></details></section>`;
+ <div id="promise-preview">${draftControls(s)}</div></details></section>`;
 }
 async function careerClick(s, action, i) {
   if (action === "retry") return scheduleJournal(s);
@@ -167,6 +181,7 @@ async function careerClick(s, action, i) {
   if (action === "hall")
     return runAction(() => ({ ok: induct(s, i), message: "名人堂名单已更新" }));
   if (action === "cancel" || action === "confirm") {
+    talkRequest++;
     const draft = s.world.draft;
     if (!draft) return;
     return runAction(() => {
@@ -175,12 +190,9 @@ async function careerClick(s, action, i) {
           ? { ok: true, message: "已撤销草案" }
           : confirmTalk(s, {
               ...draft,
-              token:
-                draft.version === s.world.revision && draft.turn === absTurn(s)
-                  ? storyToken(s)
-                  : "",
+              token: draftCurrent(s, draft) ? storyToken(s) : "",
             });
-      delete s.world.draft;
+      if (result.ok) delete s.world.draft;
       appendMessage(
         s,
         { side: "ai", text: result.message },
@@ -193,32 +205,45 @@ async function careerClick(s, action, i) {
   }
   if (action === "parse" || action === "term") {
     const box = document.getElementById("promise-preview");
-    const player =
-      s.squad[
-        Number(
-          (document.getElementById("promise-player") as HTMLSelectElement)
-            .value,
-        )
-      ];
+    const selector = document.getElementById(
+      "promise-player",
+    ) as HTMLSelectElement;
+    const player = s.squad[Number(selector.value)];
     const input = (
       document.getElementById("promise-text") as HTMLInputElement
     ).value.trim();
-    const people = [personKey(player)];
-    const session = "谈判-" + people[0];
-    appendMessage(
+    if (action === "parse" && !input) {
+      showToast("请先输入谈判条款", "warn");
+      return;
+    }
+    const request = ++talkRequest;
+    // 先保留原话，条款解析后再将双方消息关联到真实签约人。
+    const original = appendMessage(
       s,
       { side: "user", text: action === "term" ? talkTerms[i] : input },
       "谈判",
-      people,
-      session,
     );
     GameStorage.save(s);
+    const version = storyToken(s);
+    // 同一回合也可能连续切人或选择预设，成功和失败都只能更新最后一次预览。
+    const current = () =>
+      request === talkRequest &&
+      box.isConnected &&
+      stillCurrent(s, version) &&
+      s.squad[Number(selector.value)] === player;
     try {
       const offer =
         action === "term"
           ? offerTalk(s, player, talkTerms[i])
           : await parseTalk(s, player, input, App.aiConfig);
-      if (!box.isConnected) return;
+      if (!current()) return;
+      const target =
+        offer?.term === "前四" ? "coach:" + offer.coach_id : personKey(player);
+      const people = [target];
+      const session = "谈判-" + target;
+      original.people = people;
+      original.conversation = session;
+      indexMessage(journalState(s), original, people);
       delete s.world.draft;
       if (offer) {
         const name = offer.term === "前四" ? s.coach.name : player.name;
@@ -242,7 +267,8 @@ async function careerClick(s, action, i) {
       GameStorage.save(s);
       box.innerHTML = offer ? draftControls(s) : reason;
     } catch (e) {
-      box.textContent = "暂时无法解析，可选择预设条款 · " + e.message;
+      if (current())
+        box.textContent = "暂时无法解析，可选择预设条款 · " + e.message;
     }
     return;
   }

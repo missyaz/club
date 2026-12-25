@@ -7,12 +7,9 @@ function invalidateAI() {
   for (const ctrl of requests) ctrl.abort();
 }
 function subjects(s, input, role) {
-  const names = [
-    ...s.squad,
-    ...s.world.youth,
-    ...s.loanedPlayers,
-    ...s.world.former,
-  ].filter((p) => input.includes(p.name) || input.includes(personKey(p)));
+  const names = conversationRoster(s).filter(
+    (p) => input.includes(p.name) || input.includes(personKey(p)),
+  );
   const exact = names.find((p) => input.includes(personKey(p)));
   if (exact) return [personKey(exact)];
   const specified = names.filter((p) => input.includes(p.position));
@@ -20,12 +17,116 @@ function subjects(s, input, role) {
     return (specified.length ? specified : names).map(personKey);
   if (/他|这名|该球员|刚才|以前|当时/.test(input)) {
     return (
-      s.chatLog?.findLast((m) => m.role === role && m.people?.length)?.people ||
-      []
+      s.chatLog?.findLast(
+        (m) => m.save === s.world.id && m.role === role && m.people?.length,
+      )?.people || []
     );
   }
   return [];
 }
+function conversationRoster(s) {
+  return [...s.squad, ...s.world.youth, ...s.loanedPlayers, ...s.world.former];
+}
+function externalRole(role) {
+  return role === "agent" || role === "player";
+}
+// 先让模型根据最近对话和身份目录消解指代，第二步只加载选中的业务 Skill。
+async function interpretConversation(
+  s,
+  cfg,
+  role,
+  question,
+  speaker,
+  token,
+  messageId,
+) {
+  if (!cfg.enabled || !cfg.apiKey || !["mixed", "deep"].includes(cfg.mode))
+    return null;
+  const roster = conversationRoster(s);
+  const directory = roster.map((p) => ({
+    id: personKey(p),
+    name: p.name,
+    position: p.position,
+    status:
+      s.loanedPlayers.includes(p) || p.loan
+        ? "外租"
+        : s.world.former.includes(p)
+          ? "旧将"
+          : "在队",
+  }));
+  const route = await runSkill(s, cfg, "chat", {
+    phase: "route",
+    messageId,
+    role,
+    question,
+    directory,
+  });
+  if (!stillCurrent(s, token) || !route || route.local) return null;
+  const { intent, ids, keywords } = route;
+  const clarify = (text: string) => ({
+    speaker,
+    text,
+    ids: [],
+    support: false,
+    delta: 0,
+    viaLLM: true,
+  });
+  if (intent === "clarify")
+    return clarify(
+      typeof route.clarification === "string" && route.clarification.trim()
+        ? route.clarification
+        : "请补充你指的人物或具体诉求。",
+    );
+  if (
+    !["chat", "advice", "support"].includes(intent) ||
+    !Array.isArray(ids) ||
+    !Array.isArray(keywords) ||
+    !keywords.every((word) => typeof word === "string" && word.trim())
+  )
+    return null;
+  const people = roster.filter((p) => ids.includes(personKey(p)));
+  if (people.length !== ids.length || new Set(ids).size !== ids.length)
+    return clarify("无法确定相关人物，请补充位置或球员 ID。");
+  const support = intent === "support" && role === "coach" && !!s.coach;
+  const trigger = support
+    ? "reaction"
+    : intent === "advice"
+      ? "advice"
+      : "chat";
+  const result = await runSkill(s, cfg, trigger, {
+    phase: "reply",
+    messageId,
+    role,
+    question,
+    person: speaker,
+    ids,
+    keywords,
+    players: people.map(visiblePlayer),
+  });
+  if (
+    !stillCurrent(s, token) ||
+    result?.local ||
+    typeof result?.text !== "string" ||
+    !result.text.trim()
+  )
+    return null;
+  const validDelta =
+    support &&
+    cfg.mode === "deep" &&
+    Number.isInteger(result.delta) &&
+    result.delta >= -2 &&
+    result.delta <= 5 &&
+    coachEvidence(s, result.source);
+  return {
+    speaker,
+    text: result.text,
+    ids,
+    support,
+    delta: validDelta ? result.delta : 3,
+    viaLLM: true,
+  };
+}
+
 function visiblePlayer(p) {
   return {
     id: personKey(p),
@@ -38,39 +139,98 @@ function visiblePlayer(p) {
     played: p.profile?.played,
   };
 }
-function visibleFacts(s) {
-  return s.world.facts.filter(
-    (f) =>
-      f.turn <= absTurn(s) &&
-      !/(隐藏|真实潜力|天赋极限|伤病倾向|潜力\s*\d)/.test(f.text),
-  );
+// 只投影已公开的事实字段。未分类的俱乐部记录只提供编号和归属，禁止透传原文。
+const publicFactKinds = new Set([
+  "表现",
+  "阶段",
+  "培养",
+  "退役",
+  "传奇",
+  "离队",
+  "成长",
+  "试训",
+]);
+const internalFactKinds = new Set([
+  "主线",
+  "世界",
+  "教练",
+  "剧情",
+  "后续",
+  "决策",
+  "谈判",
+  "关系",
+  "财政",
+  "复盘",
+  "季末",
+  "承诺",
+]);
+function visibleFacts(
+  s,
+  role = "",
+  ids: string[] = [],
+  records = s.world.facts,
+): ReturnType<typeof remember>[] {
+  const external = externalRole(role);
+  return records
+    .filter((f) => {
+      if (f.turn > absTurn(s)) return false;
+      if (external)
+        return ids.includes(f.person) && publicFactKinds.has(f.kind);
+      return (
+        publicFactKinds.has(f.kind) ||
+        internalFactKinds.has(f.kind) ||
+        f.kind === "俱乐部" ||
+        f.kind === "发现"
+      );
+    })
+    .map(({ id, season, turn, person, kind, text, event, choice }) => ({
+      id,
+      season,
+      turn,
+      person,
+      kind,
+      event,
+      text:
+        event === "academy-promotion"
+          ? "青训提拔"
+          : kind === "决策"
+            ? (choice ?? kind)
+            : publicFactKinds.has(kind) || internalFactKinds.has(kind)
+              ? text
+              : kind,
+    }));
 }
 // 只有本档已知的可见字段可供查询。人物模式还需限制金融和合同访问。
 function skillContext(s, skill, input) {
   const w = s.world;
   const ids = input.ids || [];
   const role = input.role;
-  const external = role === "agent" || role === "player";
-  const people = [
-    ...s.squad,
-    ...w.youth,
-    ...s.loanedPlayers,
-    ...w.former,
-  ].filter((p) => !external || ids.includes(personKey(p)));
-  const facts = external
-    ? visibleFacts(s).filter(
-        (f) => ids.includes(f.person) && !/(财政|董事会|合同)/.test(f.text),
-      )
-    : visibleFacts(s);
-  const dialogue = s.chatLog.filter(
-    (m) =>
-      m.turn <= absTurn(s) &&
-      (!role ||
-        m.role === role ||
-        (!external &&
-          m.role === "谈判" &&
-          m.people.some((id) => ids.includes(id)))),
+  const external = externalRole(role);
+  const people = conversationRoster(s).filter(
+    (p) => !external || ids.includes(personKey(p)),
   );
+  const facts = visibleFacts(s, role, ids);
+  const dialogue = s.chatLog
+    .filter(
+      (m) =>
+        m.save === w.id &&
+        m.id !== input.messageId &&
+        m.turn <= absTurn(s) &&
+        (!role ||
+          m.role === role ||
+          (!external &&
+            m.role === "谈判" &&
+            m.people.some((id) => ids.includes(id)))),
+    )
+    .map(({ id, turn, role, side, conversation, people, text }) => ({
+      id,
+      turn,
+      role,
+      side,
+      conversation,
+      people,
+      text,
+    }));
   const tools = {
     get_club_state: () => ({
       name: s.clubName,
@@ -91,16 +251,36 @@ function skillContext(s, skill, input) {
       ffp: s.ffpMargin,
       wages: wageRoom(s),
     }),
-    get_relationship: () => (external ? [] : w.motives),
+    get_relationship: () =>
+      external
+        ? []
+        : w.motives?.map(({ id, goal, wish, bond, source }) => ({
+            id,
+            goal,
+            wish,
+            bond,
+            source,
+          })),
     get_promises: () =>
-      w.promises.filter(
-        (q) => q.status === "进行中" && (!external || ids.includes(q.id)),
-      ),
+      w.promises
+        .filter(
+          (q) => q.status === "进行中" && (!external || ids.includes(q.id)),
+        )
+        .map(({ id, condition, due, status }) => ({
+          id,
+          condition,
+          due,
+          status,
+        })),
     get_active_stories: () =>
       w.queue.map((q) => [q.pid, q.source, q.target, q.due]),
     search_conversations: (word) =>
       dialogue.filter((m) => m.text.includes(word)),
-    search_memory: (word) => facts.filter((f) => f.text.includes(word)),
+    // 归档原文仍可按角色检索，但不作为新的经营结算依据。
+    search_memory: (word) =>
+      visibleFacts(s, role, ids, collectMemory(s).memory).filter((f) =>
+        f.text.includes(word),
+      ),
   };
   const allowed = skill.tools.filter(
     (t) =>
@@ -124,10 +304,7 @@ function skillContext(s, skill, input) {
   if (skill.context.includes("facts")) {
     const related = (f) =>
       ids.includes(f.person) || input.sources?.includes(f.id);
-    const keywords =
-      String(input.question || "").match(
-        /续约|放行|出场|承诺|降价|解约|转会|报价|前四|引援|外租|违约/g,
-      ) || [];
+    const keywords = input.keywords ?? [];
     const isRelevant = (m) =>
       m.people.some((id) => ids.includes(id)) ||
       keywords.some((k) => m.text.includes(k));
@@ -143,20 +320,27 @@ function skillContext(s, skill, input) {
       pairs.at(-1).push(m);
     }
     const used = new Set();
+    const memoryRows = new Set();
     function add(f) {
       if (f && !used.has(f.id)) {
         optional.push(f);
+        memoryRows.add(f);
         used.add(f.id);
       }
     }
-    for (const id of ids) add(facts.findLast((f) => f.person === id));
+    // 事实按发生顺序排列，每人只保留最近的一条作为检索起点。
+    const latest = new Map(facts.map((f) => [f.person, f]));
+    for (const id of ids) add(latest.get(id));
     optional.push(...pairs.slice(-5).reverse());
     const older = pairs.slice(0, -5).reverse();
     optional.push(...older.filter((a) => a.some(isRelevant)));
-    const visible = new Set(facts.map((f) => f.id));
-    const memory = collectMemory(s)
-      .memory.filter((f) => visible.has(f.id))
-      .reverse();
+    // 归档原文和工具检索共用角色投影，不要求明细仍留在运行时事实表。
+    const memory = visibleFacts(
+      s,
+      role,
+      ids,
+      collectMemory(s).memory,
+    ).reverse();
     memory.filter(related).forEach(add);
     if (allowed.includes("get_squad")) optional.push(...tools.get_squad());
     const fallback = memory.filter((f) =>
@@ -178,7 +362,7 @@ function skillContext(s, skill, input) {
           ? pairs.slice(-5).includes(row)
             ? "recent"
             : "history"
-          : row.section
+          : memoryRows.has(row)
             ? "memory"
             : "person";
         const n = codePoints(JSON.stringify(row));
@@ -262,18 +446,23 @@ async function requestFast(
         answer = "";
       while (true) {
         const { done, value } = await reader.read();
-        if (done) throw Error("流式回复中断");
-        const lines = (buffer + value).split("\n");
-        buffer = lines.pop();
+        // 最后一行可能没有换行符，结束时仍要处理已收到的标记。
+        const lines = (buffer + (done ? "" : value)).split("\n");
+        if (!done) buffer = lines.pop();
         for (const line of lines) {
           if (!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
-          if (data === "[DONE]" && answer) return answer;
+          if (!data) continue;
+          if (data === "[DONE]") {
+            if (!answer.trim()) throw Error("流式回复为空");
+            return answer;
+          }
           const delta = JSON.parse(data).choices[0]?.delta;
           if (delta?.reasoning_content) throw Error("接口开启了思考");
           answer += delta?.content || "";
           onChunk(answer);
         }
+        if (done) throw Error("流式回复中断");
       }
     }
     const choice = (await res.json()).choices[0];
@@ -319,7 +508,8 @@ const LLMRunner = {
   async run(s, cfg, skill, input, token) {
     const { core, optional, query } = skillContext(s, skill, input);
     const trigger = skill.triggers[0];
-    const plain = ["chat", "audit", "advice"].includes(trigger);
+    const routing = trigger === "chat" && input.phase === "route";
+    const plain = !routing && ["chat", "audit", "advice"].includes(trigger);
     const system = [
       skillPack.global,
       skill.body,
@@ -341,7 +531,7 @@ const LLMRunner = {
       const raw = await requestFast(
         cfg,
         messages,
-        input.polish ? 0.75 : (temperatures[trigger] ?? 0.5),
+        routing ? 0.1 : input.polish ? 0.75 : (temperatures[trigger] ?? 0.5),
         !plain,
         plain ? onChunk : null,
       );
@@ -365,14 +555,19 @@ const LLMRunner = {
 };
 async function runSkill(s, cfg, name, input) {
   const skill = skillPack.skills[skillPack.routes[name] || name];
+  // 两段面谈共用外层回退，避免回复失败后重复执行本地规则。
+  const fallback = () =>
+    input.phase === "route" || input.phase === "reply"
+      ? null
+      : LocalRunner.run(s, skill, input);
   if (!cfg.enabled || !cfg.apiKey || !skill.modes.includes(cfg.mode))
-    return LocalRunner.run(s, skill, input);
+    return fallback();
   const token = storyToken(s);
   try {
     return await LLMRunner.run(s, cfg, skill, input, token);
   } catch (e) {
     if (stillCurrent(s, token) && typeof document !== "undefined")
       showToast("已使用本地结果 · " + e.message, "warn");
-    return LocalRunner.run(s, skill, input);
+    return fallback();
   }
 }

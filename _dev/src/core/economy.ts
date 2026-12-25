@@ -110,7 +110,8 @@ function recordLedger(s, label, amount) {
   if (amount < 0 && label.startsWith("签入 ")) {
     for (const q of s.world?.promises || []) {
       if (
-        q.id === "coach" &&
+        q.coach_id &&
+        q.coach_id === s.coach?.coach_id &&
         q.status === "进行中" &&
         q.season + 1 === s.season
       )

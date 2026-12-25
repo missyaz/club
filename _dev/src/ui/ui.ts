@@ -662,11 +662,10 @@ async function handleAIChat(text) {
   if (!msg || !App.state || App.aiBusy) return;
   App.aiBusy = true;
   const persona = App.aiPersona;
-  appendMessage(
+  const original = appendMessage(
     App.state,
     { side: "user", text: msg },
     persona,
-    subjects(App.state, msg, persona),
   );
   GameStorage.save(App.state);
   render();
@@ -678,12 +677,15 @@ async function handleAIChat(text) {
     App.aiPersona,
     msg,
     App.aiConfig,
+    original.id,
   );
   App.aiBusy = false;
   if (!stillCurrent(chatState, version)) {
     render();
     return;
   }
+  original.people = res.ids;
+  indexMessage(journalState(chatState), original, res.ids);
   appendMessage(
     App.state,
     {
@@ -696,7 +698,7 @@ async function handleAIChat(text) {
         .join(" · "),
     },
     persona,
-    subjects(chatState, msg, persona),
+    res.ids,
   );
   if (res.effectText)
     remember(
@@ -1273,6 +1275,7 @@ function bindEvents() {
 
   root.addEventListener("change", async (ev) => {
     const el = ev.target as HTMLInputElement;
+    if (el.id === "promise-player") talkRequest++;
     if (el.id === "save-file") {
       const file = el.files[0];
       if (!file) return;

@@ -135,7 +135,10 @@ function storyHint(row, o, args) {
   let hint = o.effects
     .map((e) => e.stat + (e.delta > 0 ? "+" : "") + e.delta)
     .join(" · ");
-  if (args.cost && ((!o.idx && row.no !== 33) || (o.idx === 1 && row.no === 33)))
+  if (
+    args.cost &&
+    ((!o.idx && row.no !== 33) || (o.idx === 1 && row.no === 33))
+  )
     hint +=
       " · " +
       ([81, 100].includes(row.no) ? "回购支出" : "收款") +
@@ -473,6 +476,7 @@ function makeStory(row): EventDefinition {
 }
 // 家族和剧情分开记时。仅真实动机变化可打破剧情窗口。
 function fingerprint(s, ev) {
+  if (ev.fingerprint) return ev.id + "|" + ev.fingerprint;
   const cause = ev.no === 7 && s.lockerRoom < 50 ? "不和" : "固定";
   return ev.id + "|" + cause;
 }
@@ -515,10 +519,10 @@ function storyWeight(s, ev) {
   };
   return novelty * (fav[s.world.theme] === ev.tag ? 2 : 1);
 }
-function dueStories(s) {
+function dueStories(s, limit = 2) {
   let count = 0;
   for (const q of [...s.world.queue]) {
-    if (count >= 2) break;
+    if (count >= limit) break;
     const ev = EVENTS_DATA[q.target - 1];
     if (
       q.due > absTurn(s) ||
@@ -536,10 +540,8 @@ function dueStories(s) {
 function recordChoice(s, inst, i, text) {
   const p = storyPerson(s, inst.args.pid);
   if (p) profileOf(s, p).bond += i === 0 ? 2 : -1;
-  remember(
-    s,
-    inst.title + " / " + inst.options[i].label + " / " + text,
-    p,
-    "决策",
-  );
+  // 结算原文可能带有真实潜力，在线检索只读取标题和选项。
+  const choice = inst.title + " / " + inst.options[i].label;
+  const fact = remember(s, choice + " / " + text, p, "决策");
+  Object.assign(fact, { choice });
 }

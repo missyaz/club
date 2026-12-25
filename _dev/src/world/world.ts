@@ -7,13 +7,20 @@ function personKey(p) {
 function seasonRandom(s, tag) {
   return NEWGEN.stream([s.newgenSeed, s.season, tag].join("|"));
 }
-function remember(s, text, p = null, kind = "俱乐部") {
+function remember(
+  s,
+  text,
+  p = null,
+  kind = "俱乐部",
+  event?: "academy-promotion" | "promise-broken" | "promise-settled",
+) {
   const w = s.world;
   const entry = {
     id: ++w.seq,
     turn: absTurn(s),
     season: s.season,
     kind,
+    ...(event ? { event } : {}),
     person: p ? personKey(p) : "",
     text: (p ? p.name + " · " : "") + text,
   };
@@ -27,6 +34,7 @@ function ensureWorld(s, fresh = false) {
   s.world = {
     legacy: !fresh && !!s.youthProspect,
     version: 1,
+    semanticVersion: 1,
     id:
       globalThis.crypto?.randomUUID?.() ||
       "save-" + s.newgenSeed + "-" + Date.now(),
@@ -69,7 +77,7 @@ function ensureWorld(s, fresh = false) {
   startTheme(s, fresh);
   return s.world;
 }
-function joinClub(s, p, reason) {
+function joinClub(s, p, reason, promoted = false) {
   const w = ensureWorld(s);
   const i = w.former.findIndex((old) => personKey(old) === personKey(p));
   if (i >= 0) {
@@ -81,7 +89,7 @@ function joinClub(s, p, reason) {
     reason = "重返球队 · " + reason;
   }
   profileOf(s, p);
-  remember(s, reason, p);
+  remember(s, reason, p, "俱乐部", promoted ? "academy-promotion" : undefined);
 }
 function depart(s, p, reason) {
   profileOf(s, p);
@@ -115,13 +123,57 @@ function pledgeCareer(s, p, condition, delay) {
     "承诺",
   );
 }
+// 结算只登记一次，导演直接使用此标记，不解析履历文案。
+function rememberSettlement(s, q, p = null) {
+  const event = q.status === "违约" ? "promise-broken" : "promise-settled";
+  const fact = remember(s, q.condition + " · " + q.status, p, "承诺", event);
+  if (q.coach_id) {
+    fact.person = q.id;
+    q.settlement = fact.id;
+  }
+}
+// 离任失效，重新上任不恢复旧约。
+function closeCoachAgreements(s) {
+  for (const q of s.world.promises) {
+    if (
+      !q.coach_id ||
+      q.status !== "进行中" ||
+      q.coach_id === s.coach?.coach_id
+    )
+      continue;
+    q.status = "客观失效";
+    remember(s, q.name + "离任，协议失效", null, "承诺").person = q.id;
+  }
+}
+function coachEvidence(s, source) {
+  // 同时匹配签约人、实际结算编号和履约结果。
+  const q = s.world.promises.find(
+    (q) =>
+      q.coach_id &&
+      q.coach_id === s.coach?.coach_id &&
+      q.settlement === source &&
+      ["兑现", "违约"].includes(q.status),
+  );
+  return (
+    !!q &&
+    visibleFacts(s).some(
+      (f) =>
+        f.id === source &&
+        f.kind === "承诺" &&
+        f.person === q.id &&
+        f.event ===
+          (q.status === "兑现" ? "promise-settled" : "promise-broken"),
+    )
+  );
+}
 function settlePromises(s) {
+  closeCoachAgreements(s);
   for (const q of s.world.promises) {
     if (q.status !== "进行中" || absTurn(s) < q.due) continue;
-    if (q.id === "coach") {
+    if (q.coach_id) {
       const result = s.history.find((h) => h.season === q.season);
       const promoted = s.world.facts.filter(
-        (f) => f.season === q.season + 1 && /提拔|提至/.test(f.text),
+        (f) => f.season === q.season + 1 && f.event === "academy-promotion",
       );
       const count = new Set(
         promoted
@@ -140,7 +192,7 @@ function settlePromises(s) {
           0,
           100,
         );
-      remember(s, q.condition + " · " + q.status, null, "承诺");
+      rememberSettlement(s, q);
       continue;
     }
     const p = [...s.squad, ...s.world.youth, ...s.loanedPlayers].find(
@@ -167,7 +219,7 @@ function settlePromises(s) {
       p.profile.bond += q.status === "兑现" ? 4 : -12;
       if (q.status === "违约") p.profile.grievance = true;
     }
-    remember(s, q.name + " · " + q.condition + " " + q.status, p, "承诺");
+    rememberSettlement(s, q, p);
   }
 }
 // 每季一条主线，局面不合适的题材不入池，结果取决于经营行为。
@@ -225,13 +277,25 @@ const FACT_ARCHIVE_LIMIT = 600;
 function isProtectedFact(s, f) {
   const w = s.world;
   if (FACT_PERMANENT_KINDS.has(f.kind)) return true;
+  // 尚待履约的提拔证据即使超过 600 条上限也要保留到结算。
+  if (
+    f.event === "academy-promotion" &&
+    w.promises.some(
+      (q) =>
+        q.coach_id &&
+        q.status === "进行中" &&
+        f.season === q.season + 1 &&
+        (!q.select || q.picks?.includes(f.person)),
+    )
+  )
+    return true;
   if (
     f.kind === "承诺" &&
     (w.promises || []).some(
       (q) =>
         q.status === "进行中" &&
-        q.id === f.person &&
-        String(f.text || "").includes(q.condition),
+        (q.id === f.person || (q.coach_id && !f.person)) &&
+        q.season === f.season,
     )
   )
     return true;
@@ -260,14 +324,10 @@ function archiveWorldFacts(s) {
   const before = w.facts.length;
   if (!before) return 0;
   const j = collectMemory(s);
-  // 目录模式下只清理已经同步到 Markdown 的旧事实；未同步的留到下次季末再归档。
-  const directoryMode = !!j.root;
-  const synced = Math.max(0, Number(w.synced) || 0);
-  const dropAllowed = (f) =>
-    !directoryMode || (Number(f.id) || 0) <= synced;
+  // OPFS 以 save.json 提交为准，纯会话模式由整档快照携带记忆。
+  const dropAllowed = (f) => !saveRoot || f.id <= j.committedSeq;
   const protectedFacts = new Set<any>();
-  for (const f of w.facts)
-    if (isProtectedFact(s, f)) protectedFacts.add(f);
+  for (const f of w.facts) if (isProtectedFact(s, f)) protectedFacts.add(f);
   let kept = w.facts.filter(
     (f) =>
       protectedFacts.has(f) ||
@@ -339,9 +399,10 @@ function finishTheme(s) {
 }
 // 赛季排名确定后才执行主帅的选人权，不替玩家签约或扣款。
 function coachAcademyPicks(s) {
+  closeCoachAgreements(s);
   for (const q of s.world.promises) {
     if (
-      q.id !== "coach" ||
+      !q.coach_id ||
       q.status !== "进行中" ||
       q.season + 1 !== s.season ||
       q.picks
@@ -369,11 +430,12 @@ function careerRound(s) {
   settleFollowups(s);
   if (w.coach !== s.coach?.name) {
     w.coach = s.coach?.name;
-    remember(s, "教练席 · " + (w.coach || "空缺"));
+    remember(s, "教练席 · " + (w.coach || "空缺"), null, "教练");
   }
   if (s.round === 6)
     remember(s, w.theme + " · 半程检视 · " + w.goal, null, "主线");
-  if (s.ffpMargin < 0 && !w.crisis) remember(s, "财政预警 FFP " + s.ffpMargin);
+  if (s.ffpMargin < 0 && !w.crisis)
+    remember(s, "财政预警 FFP " + s.ffpMargin, null, "财政");
   w.crisis = s.ffpMargin < 0;
   for (const q of [...w.queue]) {
     if (q.until < absTurn(s)) closeThread(s, q, "窗口关闭");

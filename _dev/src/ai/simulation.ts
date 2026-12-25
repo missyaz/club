@@ -6,6 +6,34 @@ function evaluation(s) {
     forecasts.set(s, { key, players: new Map(), prices: new Map() });
   return forecasts.get(s);
 }
+// 仅允许同一条线或相邻职责之间改位，门将不参与跨线转换。
+const adjacentRoles = {
+  中卫: ["边后卫", "后腰"],
+  边后卫: ["中卫", "边锋"],
+  后腰: ["中卫", "中场"],
+  中场: ["后腰", "边锋"],
+  边锋: ["边后卫", "中场", "前锋"],
+  前锋: ["边锋"],
+};
+function eligiblePositions(p) {
+  return p.profile.units > 0 || p.focus || p.profile.mentor
+    ? adjacentRoles[p.position] || []
+    : [];
+}
+// 来源包含本季实际训练和出场记录，不能跨人物、赛季或状态复用。
+function developmentSource(s, p) {
+  const a = p.profile;
+  return JSON.stringify([
+    s.season,
+    personKey(p),
+    p.position,
+    a.units,
+    a.form,
+    a.injuries,
+    !!p.focus,
+    !!a.mentor,
+  ]);
+}
 function acceptDevelopment(s, items, personality = false) {
   if (!Array.isArray(items)) return;
   for (const v of items) {
@@ -16,7 +44,7 @@ function acceptDevelopment(s, items, personality = false) {
       !p ||
       typeof v.reason !== "string" ||
       !v.reason ||
-      !visibleFacts(s).some((f) => f.id === v.source && f.person === v.id)
+      v.source !== developmentSource(s, p)
     )
       continue;
     const players = evaluation(s).players;
@@ -38,7 +66,9 @@ function acceptDevelopment(s, items, personality = false) {
         !Number.isInteger(v.delta) ||
         Math.abs(v.delta) > 2 ||
         (v.trait && !["自律", "领袖", "抗压"].includes(v.trait)) ||
-        (v.position && !(v.position === p.position && p.profile.units > 0))
+        (v.position != null &&
+          v.position !== "" &&
+          !eligiblePositions(p).includes(v.position))
       )
         continue;
       row.personality = v;
@@ -63,6 +93,8 @@ async function forecastGrowth(s, cfg) {
   for (let i = 0; i < squad.length; i += 12) {
     const players = squad.slice(i, i + 12).map((p) => ({
       ...visiblePlayer(p),
+      source: developmentSource(s, p),
+      positions: eligiblePositions(p),
       units: p.profile.units,
       form: p.profile.form,
       injuries: p.profile.injuries,
@@ -77,8 +109,18 @@ async function forecastGrowth(s, cfg) {
       ),
     );
     if (!stillCurrent(s, token)) return;
-    acceptDevelopment(s, growth?.items);
-    acceptDevelopment(s, traits?.items, true);
+    // 模型只能评价本批提供过依据的人物。
+    for (const [result, personality] of [
+      [growth, false],
+      [traits, true],
+    ] as const) {
+      if (Array.isArray(result?.items))
+        acceptDevelopment(
+          s,
+          result.items.filter((v) => input.ids.includes(v?.id)),
+          personality,
+        );
+    }
   }
 }
 function marketKey(s, p, kind) {
@@ -117,8 +159,8 @@ function priceEvidence(s, p, kind) {
 function validPrice(v, source) {
   return (
     v?.source === source &&
-    typeof v.reason === "string" &&
-    v.reason.trim() &&
+    // 理由是单项供需维度，不允许附加自由文本重复计算年龄、能力或合同。
+    ["同位置供应", "本队同位置人数"].includes(v.reason) &&
     Number.isFinite(v.factor) &&
     v.factor >= 0.7 &&
     v.factor <= 1.5 &&
@@ -128,7 +170,11 @@ function validPrice(v, source) {
 }
 async function forecastPrices(s, cfg) {
   if (!cfg.enabled || cfg.mode !== "deep" || !isWindowOpen(s)) return;
+  // 同一窗口重复发起估价时，只接收最新一批，已展示的报价始终锁定。
   const token = storyToken(s);
+  const plan = evaluation(s);
+  const batchId = Symbol();
+  plan.priceBatch = batchId;
   for (const [kind, players] of [
     ["buy", availableTargets(s)],
     ["sell", s.squad],
@@ -145,10 +191,16 @@ async function forecastPrices(s, cfg) {
       const result = await runSkill(s, cfg, "market-valuation", {
         market: batch.map(({ id, source }) => ({ id, source })),
       });
-      if (!stillCurrent(s, token) || !Array.isArray(result?.items)) return;
+      if (
+        !stillCurrent(s, token) ||
+        plan.priceBatch !== batchId ||
+        !Array.isArray(result?.items)
+      )
+        return;
       for (const row of batch) {
         const v = result.items.find((x) => x?.id === row.id);
-        if (validPrice(v, row.source)) evaluation(s).prices.set(row.key, v);
+        if (!s.world.quotes?.[row.key] && validPrice(v, row.source))
+          plan.prices.set(row.key, v);
       }
     }
   }
@@ -186,9 +238,9 @@ const actionHints = {
 function eventInput(s) {
   return {
     actions: Object.keys(actionHints),
-    families: offlineCards(s)
-      .filter((e) => eligibleStory(s, e))
-      .map((e) => [e.no, e.title]),
+    sources: visibleFacts(s)
+      .slice(-20)
+      .map(({ id, person, kind, text }) => ({ id, person, kind, text })),
     players: s.squad.map(visiblePlayer),
   };
 }
@@ -196,6 +248,15 @@ function canPerform(s, p, types) {
   return (
     !!p &&
     types.every((t) => Object.hasOwn(actionHints, t)) &&
+    // 赞助洽谈在下一轮送达，T09 到账后不能再签。
+    (!types.includes("sponsor") ||
+      (canChangeSponsor(s) &&
+        s.round < 8 &&
+        !s.world.followups?.some((q) => q.type === "sponsor") &&
+        !s.inboxEvents.some((e) => e.args.type === "sponsor"))) &&
+    (!types.includes("create_loan_offer") || loanCandidate(p)) &&
+    (!types.includes("create_transfer_offer") ||
+      getSellablePlayers(s, true).includes(p)) &&
     (!types.includes("generate_prospect") || s.ap >= 1) &&
     (!types.includes("trigger_development") ||
       (usableCash(s) >= 2 && !p.profile.mentor)) &&
@@ -219,11 +280,8 @@ function canPerform(s, p, types) {
 }
 function validateEvent(s, event) {
   const p = s.squad.find((p) => personKey(p) === event?.pid);
-  const family = offlineCards(s).find((e) => e.no === event?.family);
   if (
-    !family ||
     !p ||
-    !eligibleStory(s, family, p.player_id) ||
     !visibleFacts(s).some(
       (f) => f.id === event.source && (!f.person || f.person === event.pid),
     ) ||
@@ -277,18 +335,26 @@ function validateEvent(s, event) {
     )
   )
     return null;
+  // 以动作集合确定家族，选项组合确定剧情。标题和模型提供的编号都不能绕过冷却。
+  const actions = [...new Set(choices.flatMap((o) => o.types))].sort();
+  const family = {
+    id: "original:" + actions.join(","),
+    no: 0,
+    tag: "原创",
+    cooldown: 9,
+    fingerprint: choices
+      .map((o) => o.types.slice().sort().join(","))
+      .sort()
+      .join("|"),
+  };
+  if (!eligibleStory(s, family, p.player_id)) return null;
   return { p, family, choices };
 }
-// 先校验全部选项，复用 SQL 家族冷却，再登记实际采用的卡。
+// 原创卡与固定卡共用调度和冷却记录。
 function attachEvent(s, event, manual = false) {
   const valid = validateEvent(s, event);
   if (!valid) return false;
   const { family, p, choices } = valid;
-  const signature = [
-    family.id,
-    ...choices.map((o) => o.types.slice().sort().join(",")).sort(),
-  ].join("|");
-  if (absTurn(s) - s.world.history[signature] < 36) return false;
   pushEventInstance(
     s,
     { ...family, options: choices },
@@ -303,13 +369,26 @@ function attachEvent(s, event, manual = false) {
     source: event.source,
     options: choices,
   });
-  s.world.history[signature] = absTurn(s);
   return true;
+}
+// 展示和点击时共用同一组选项条件，避免把整卡失效与单项失效混淆。
+function proposalAvailability(s, inst, p) {
+  return inst.options.map(
+    (o) => Array.isArray(o.types) && canPerform(s, p, o.types),
+  );
 }
 function resolveProposal(s, inst, i, index) {
   const p = findPlayer(s, inst.args.pid);
   const opt = inst.options[index];
-  if (!Array.isArray(opt?.types) || !canPerform(s, p, opt.types))
+  if (!opt) return { ok: false, message: "无效选项" };
+  const available = proposalAvailability(s, inst, p);
+  if (!available.some(Boolean)) {
+    s.inboxEvents.splice(i, 1);
+    const message = "原条件已失效，事项关闭，不产生奖惩";
+    remember(s, inst.title + " · " + message, p, "剧情");
+    return { ok: true, message };
+  }
+  if (!available[index])
     return { ok: false, message: "当前条件不允许，未执行任何动作" };
   for (const t of opt.types) {
     switch (t) {
@@ -348,16 +427,113 @@ function resolveProposal(s, inst, i, index) {
         });
     }
   }
-  remember(s, inst.title + " · " + opt.hint, p, "决策");
+  const choice = inst.title + " · " + opt.hint;
+  Object.assign(remember(s, choice, p, "决策"), { choice });
   s.inboxEvents.splice(i, 1);
   addNews(s, "event", "决定", inst.title, opt.hint, "info");
+  // 组合动作全部落账后，按普通事件的顺序更新权力预警和结局。
+  syncDominion(s);
+  checkFailures(s);
   return { ok: true, message: opt.hint };
+}
+// 经营事项必须进入现有签约流程。窗口未开时保留请求，转会报价仍由玩家在挂牌页确认。
+function deliverBusiness(s, p, q) {
+  if (q.type === "create_transfer_offer") {
+    if (!isWindowOpen(s) || s.listing || s.negotiation) return null;
+    const result = startListing(s, p.player_id);
+    return result.ok
+      ? result.message + " 请在挂牌与租借页处理。"
+      : result.message;
+  }
+  const sponsor = q.type === "sponsor";
+  if (sponsor && !canChangeSponsor(s))
+    return "赞助已签约或窗口已关闭，洽谈结束";
+  if (!sponsor) {
+    const check = canLoanOut(s, p);
+    // 窗口、谈判和关联待办只延后邀约，真实资格不符才结束。
+    if (!check.ok) return check.retry ? null : check.reason;
+  }
+  if (
+    s.inboxEvents.length >= 2 ||
+    s.inboxEvents.some((c) => c.args.type === q.type)
+  )
+    return null;
+  const terms = sponsor
+    ? SPONSOR_TIERS.map((t) => ({
+        label: t.name,
+        hint:
+          "总额 €" +
+          sponsorDealTotal(s, t) +
+          "M · 风险 " +
+          Math.round(t.risk * 100) +
+          "%",
+        tier: t.id,
+        total: sponsorDealTotal(s, t),
+      }))
+    : [
+        {
+          label: "确认外租",
+          hint:
+            loanDestination(s, p.player_id) + " · 本队承担 50% 周薪 · 可召回",
+        },
+      ];
+  const title = sponsor ? "胸前赞助洽谈" : p.name + " · 外租邀约";
+  s.inboxEvents.push({
+    uid: "business_" + q.key,
+    eventId: "__business__",
+    isAI: true,
+    isFlag: false,
+    no: 0,
+    tag: sponsor ? "财政" : "转会",
+    title,
+    text: sponsor
+      ? "选择本季赞助方案，签约后不可再次更换。"
+      : "确认后进入外租练级池。",
+    args: { pid: sponsor ? null : p.player_id, type: q.type },
+    options: [...terms, { label: "婉拒", hint: "不签约" }],
+  });
+  return title + "已加入待办";
+}
+function resolveBusiness(s, card, i, index) {
+  const option = card.options[index];
+  if (!option) return { ok: false, message: "无效选项" };
+  // 签约会把球员移出一线队，先保留事实归属。
+  const target = card.args.pid ? findPlayer(s, card.args.pid) : null;
+  let result = { ok: true, message: "已婉拒" };
+  if (index !== card.options.length - 1) {
+    if (card.args.type === "sponsor") {
+      const tier = SPONSOR_TIERS.find((t) => t.id === option.tier);
+      if (!tier || sponsorDealTotal(s, tier) !== option.total)
+        return { ok: false, message: "报价已变化，请婉拒后在财报页重新选择" };
+      result = chooseSponsor(s, tier.id);
+    } else result = loanOutPlayer(s, card.args.pid, card);
+  }
+  if (result.ok) {
+    s.inboxEvents.splice(i, 1);
+    remember(s, card.title + " · " + result.message, target, "剧情");
+  }
+  return result;
 }
 function settleFollowups(s) {
   const w = s.world;
   for (const q of w.followups || []) {
     if (q.due > absTurn(s)) continue;
-    const p = s.squad.find((p) => personKey(p) === q.pid);
+    // 赞助义务属于俱乐部，不随发起球员离队而消失。
+    const sponsor = q.type === "sponsor";
+    const p = sponsor ? null : s.squad.find((p) => personKey(p) === q.pid);
+    if (
+      sponsor ||
+      (p && ["create_transfer_offer", "create_loan_offer"].includes(q.type))
+    ) {
+      const message = deliverBusiness(s, p, q);
+      if (message === null) {
+        q.due = absTurn(s) + 1;
+      } else {
+        addNews(s, "event", "后续", actionHints[q.type], message, "info");
+        remember(s, message, p, "剧情");
+      }
+      continue;
+    }
     const text = p
       ? actionHints[q.type] +
         " · " +

@@ -165,13 +165,17 @@ function academyAction(s, act, index) {
     w.level++;
     remember(
       s,
-      "青训设施升级至 Lv." + w.level + (buildDiscount ? "（扩建分期条款 −20%）" : ""),
+      "青训设施升级至 Lv." +
+        w.level +
+        (buildDiscount ? "（扩建分期条款 −20%）" : ""),
     );
     return {
       ok: true,
       message:
         "下次招新使用新规模" +
-        (buildDiscount ? `（已兑现分期扩建条款，省 €${round1(baseCost * 0.2)}M）` : ""),
+        (buildDiscount
+          ? `（已兑现分期扩建条款，省 €${round1(baseCost * 0.2)}M）`
+          : ""),
     };
   }
   const candidate = ["keep", "drop", "first"].includes(act);
@@ -259,7 +263,12 @@ function academyAction(s, act, index) {
         s.squad.push(p);
         if (w.theme === "本土化运动") s.trust = clamp(s.trust + 3, 0, 100);
       }
-      joinClub(s, p, act === "keep" ? "签约青年队" : "青训提拔");
+      joinClub(
+        s,
+        p,
+        act === "keep" ? "签约青年队" : "青训提拔",
+        act !== "keep",
+      );
     }
   } else return fail("未知培养操作");
   const message = {
@@ -382,6 +391,15 @@ function develop(s, p, away) {
     a[personality.key] = clamp(a[personality.key] + personality.delta, 1, 20);
     if (personality.trait && !p.traits.includes(personality.trait))
       p.traits.push(personality.trait);
+    // 读档后仍按结算前的本季证据核实资格，避免重复或越位调整。
+    if (
+      personality.position &&
+      eligiblePositions(p).includes(personality.position)
+    ) {
+      const previous = p.position;
+      p.position = personality.position;
+      remember(s, "位置调整 · " + previous + " → " + p.position, p, "成长");
+    }
     remember(s, "性格变化 · " + personality.reason, p, "成长");
   }
   const cap = a.breakthrough && !growth ? a.limit : p.potential;

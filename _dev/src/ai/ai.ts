@@ -366,80 +366,88 @@ function supportMessage(text) {
     /我(会|全力|一直)?(支持|力挺|信任)你|请?放心|稳住更衣室/.test(text)
   );
 }
-async function chatWithPersona(s, role, text, cfg) {
-  const token = storyToken(s);
+// 只有离线和请求失败时才由本地词表判断意图与指代。
+function localConversation(s, role, text) {
   const ids = subjects(s, text, role);
-  const speaker =
-    role === "coach" && s.coach
-      ? s.coach.name
-      : AI_PERSONAS.find((p) => p.id === role).role;
-  const people = [
-    ...s.squad,
-    ...s.world.youth,
-    ...s.loanedPlayers,
-    ...s.world.former,
-  ].filter((p) => ids.includes(personKey(p)));
-  if (new Set(people.map((p) => p.name)).size < people.length)
-    return {
-      speaker,
-      effectText: "",
-      text: "有同名球员，请补充位置或球员 ID。",
-      viaLLM: false,
-    };
-  const support = role === "coach" && s.coach && supportMessage(text);
-  const name = support
-    ? "character-agent"
-    : /预算|建议|值得|策略|应该/.test(text)
-      ? "club-advisor"
-      : "office-chat";
-  const result = await runSkill(s, cfg, name, {
-    role,
-    question: text,
-    ids,
-    person: speaker,
-    players: people.map(visiblePlayer),
-  });
-  const ok =
-    !result?.local && typeof result?.text === "string" && !!result.text.trim();
-  const base = ok
-    ? { speaker, text: result.text, effectText: "" }
-    : result?.local
-      ? result
-      : offlinePersonaReply(s, role, text);
-  if (!stillCurrent(s, token)) return { ...base, viaLLM: false };
-  if (ids.length && !ok && /答应|承诺|以前|当时/.test(text)) {
+  const people = conversationRoster(s).filter((p) =>
+    ids.includes(personKey(p)),
+  );
+  const reply = offlinePersonaReply(s, role, text);
+  const ambiguous = new Set(people.map((p) => p.name)).size < people.length;
+  const support = !ambiguous && role === "coach" && supportMessage(text);
+  if (ambiguous) reply.text = "有同名球员，请补充位置或球员 ID。";
+  else if (ids.length && /答应|承诺|以前|当时/.test(text)) {
     const promises = s.world.promises.filter((q) => ids.includes(q.id));
-    const history = s.chatLog.filter(
-      (m) => m.people?.some((id) => ids.includes(id)) && m.text !== text,
+    const history = s.chatLog.findLast(
+      (m) =>
+        m.save === s.world.id &&
+        m.people?.some((id) => ids.includes(id)) &&
+        m.text !== text &&
+        m.turn <= absTurn(s) &&
+        (m.role === role || (!externalRole(role) && m.role === "谈判")),
     );
-    base.text =
+    reply.text =
       "协议记录：" +
       (promises.map((q) => q.condition + " · " + q.status).join("，") ||
         "暂无已核实协议") +
       "。此前原话：" +
-      (history.at(-1)?.text || "未找到");
-  }
-  if (support && !s.counterUses._chat_soothe) {
-    const n = result?.delta;
-    const valid =
-      ok &&
-      cfg.mode === "deep" &&
-      Number.isInteger(n) &&
-      n >= -2 &&
-      n <= 5 &&
-      visibleFacts(s).some((f) => f.id === result.source);
-    const before = s.coach.relation;
-    s.coach.relation = clamp(before + (valid ? n : 3), 0, 100);
-    s.counterUses._chat_soothe = true;
-    const actual = s.coach.relation - before;
-    base.effectText = "主帅关系 " + (actual > 0 ? "+" : "") + actual;
-    base.effectText += " · 总监支持";
+      (history?.text || "未找到");
   }
   return {
-    ...base,
-    text: ok ? result.text : base.text,
-    viaLLM: ok,
-    fallbackNote: !ok && cfg.enabled ? "采用本地回复" : "",
+    ...reply,
+    ids: ambiguous ? [] : ids,
+    support,
+    delta: 3,
+    viaLLM: false,
+  };
+}
+
+async function chatWithPersona(s, role, text, cfg, messageId?: number) {
+  const token = storyToken(s);
+  const speaker =
+    role === "coach" && s.coach
+      ? s.coach.name
+      : AI_PERSONAS.find((p) => p.id === role).role;
+  const online = await interpretConversation(
+    s,
+    cfg,
+    role,
+    text,
+    speaker,
+    token,
+    messageId,
+  );
+  // 过期的失败结果也不能走本地安抚，以免给新回合加分。
+  if (!stillCurrent(s, token))
+    return {
+      speaker,
+      text: "",
+      ids: [],
+      effectText: "",
+      viaLLM: false,
+      fallbackNote: "",
+    };
+  const reply = online ?? localConversation(s, role, text);
+  let effectText = "";
+  if (
+    reply.support &&
+    role === "coach" &&
+    s.coach &&
+    !s.counterUses._chat_soothe
+  ) {
+    const before = s.coach.relation;
+    s.coach.relation = clamp(before + reply.delta, 0, 100);
+    s.counterUses._chat_soothe = true;
+    const actual = s.coach.relation - before;
+    effectText = "主帅关系 " + (actual > 0 ? "+" : "") + actual + " · 总监支持";
+  }
+  return {
+    speaker: reply.speaker,
+    text: reply.text,
+    ids: reply.ids,
+    effectText,
+    viaLLM: reply.viaLLM,
+    fallbackNote: !online && cfg.enabled ? "采用本地回复" : "",
   };
 }
 const intentMap = {
@@ -466,6 +474,7 @@ function storyToken(s) {
     s.cash,
     s.ap,
     s.world.revision,
+    s.coach?.coach_id,
   ].join("|");
 }
 function stillCurrent(s, token) {
@@ -494,9 +503,8 @@ async function generateDynamicEvent(s, cfg) {
   )
     return fail("本轮不能加戏");
   const pool = offlineCards(s);
-  if (!pool.length) return fail("暂无新故事");
   const token = storyToken(s);
-  let ev = pickOne(pool);
+  let ev = pool.length ? pickOne(pool) : null;
   let intro = "";
   let fallbackNote = "";
   if (cfg.enabled && cfg.apiKey) {
@@ -518,6 +526,7 @@ async function generateDynamicEvent(s, cfg) {
     } else fallbackNote = "已使用本地剧情";
   }
   if (!stillCurrent(s, token)) return fail("局面已变化");
+  if (!ev) return fail("暂无新故事");
   const out = ev.build(s);
   if (!eligibleStory(s, ev, out.args?.pid)) return fail("暂无新故事");
   pushEventInstance(s, ev, out, false);
@@ -546,9 +555,7 @@ function observeClub(s) {
   const w = s.world;
   const changes = w.facts.filter((f) => f.id > (w.observed || 0));
   w.observed = w.seq;
-  const breach = changes.some(
-    (f) => f.text.includes("违约") && !f.text.includes("到期"),
-  );
+  const breach = changes.some((f) => f.event === "promise-broken");
   const score = Math.min(
     100,
     (breach ? 70 : 0) +
@@ -559,7 +566,7 @@ function observeClub(s) {
   );
   w.motives = [
     {
-      id: "coach:" + w.coach,
+      id: "coach:" + s.coach?.coach_id,
       goal: w.goal,
       wish: s.coach ? Engine.coachWishes(s).weakPos : "待任命",
       bond: s.coach?.relation,
@@ -779,30 +786,49 @@ async function parseTalk(s, p, input, cfg) {
     承诺出场: "出场",
     明夏放行: "放行",
   };
-  if (known[input]) return offerTalk(s, p, known[input]);
-  if (!cfg.enabled || !cfg.apiKey) return null;
+  const local = () =>
+    Object.hasOwn(known, input) ? offerTalk(s, p, known[input]) : null;
+  if (!cfg.enabled || !cfg.apiKey || !["mixed", "deep"].includes(cfg.mode))
+    return local();
   const token = storyToken(s);
   const result = await runSkill(s, cfg, "terms", {
     question: input,
     ids: [personKey(p)],
   });
-  if (!stillCurrent(s, token) || result?.unsupported !== "") return null;
-  // 复杂提案必须把前提和义务全部表达，不能把未支持的工资等条款静默丢弃。
-  if (/工资|薪|奖金|免费|附加|解雇|保级/.test(input)) return null;
+  if (!stillCurrent(s, token)) return null;
+  // 明确拒绝不是服务故障，不能用预设条款替换模型指出的缺失条件。
+  if (typeof result?.unsupported !== "string") return local();
+  if (result.unsupported !== "") return null;
+  if (!Array.isArray(result.terms)) return local();
+  const fields = [
+    "terms",
+    "unsupported",
+    "topFour",
+    "youth",
+    "amount",
+    "coachSelect",
+  ];
   if (
-    result.topFour === true &&
-    Number.isInteger(result.youth) &&
-    result.youth >= 1 &&
-    result.youth <= s.world.level * 3 &&
-    Number.isFinite(result.amount) &&
-    result.amount > 0 &&
-    !result.terms?.length &&
-    s.coach &&
-    /前四|前4/.test(input) &&
-    /培养|提拔/.test(input) &&
-    /投入|预算|给|拨款/.test(input) &&
-    !/夺冠|放行|出场|解约/.test(input)
-  ) {
+    Object.keys(result).some((key) => !fields.includes(key)) ||
+    result.terms.some((v) => typeof v !== "string") ||
+    ("topFour" in result && typeof result.topFour !== "boolean") ||
+    ("coachSelect" in result && typeof result.coachSelect !== "boolean") ||
+    ((result.topFour || "youth" in result) &&
+      !Number.isInteger(result.youth)) ||
+    ((result.topFour || "amount" in result) && !Number.isFinite(result.amount))
+  )
+    return local();
+  if (result.topFour === true) {
+    if (
+      !s.coach ||
+      s.gameOver ||
+      s.round === 12 ||
+      result.terms.length ||
+      result.youth < 1 ||
+      result.youth > s.world.level * 3 ||
+      result.amount <= 0
+    )
+      return null;
     const select = result.coachSelect || s.coach.power >= 50;
     const details =
       "本季前四后，下季 T11 前引援投入 €" +
@@ -813,29 +839,20 @@ async function parseTalk(s, p, input, cfg) {
       (select ? "主帅还价要求自己选人" : "总监选人") +
       "，未兑现关系 −12";
     return {
-      pid: p.player_id,
       term: "前四",
       amount: result.amount,
       youth: result.youth,
       select,
+      coach_id: s.coach.coach_id,
       details,
       token,
     };
   }
   if (
-    !Array.isArray(result.terms) ||
     !result.terms.length ||
-    /\d|薪|奖金|免费|前四/.test(input)
-  )
-    return null;
-  if (
-    result.topFour ||
-    result.amount ||
-    result.youth ||
-    ["夺冠", "出场", "放行"].some(
-      (t) =>
-        input.includes(t) && !result.terms.some((x) => String(x).includes(t)),
-    )
+    result.amount != null ||
+    result.youth != null ||
+    result.coachSelect
   )
     return null;
   const parts = result.terms.map((term) => offerTalk(s, p, term));
@@ -853,6 +870,7 @@ function confirmTalk(s, t) {
   if (t.term === "前四") {
     if (
       !s.coach ||
+      s.coach.coach_id !== t.coach_id ||
       !Number.isFinite(t.amount) ||
       t.amount <= 0 ||
       !Number.isInteger(t.youth) ||
@@ -860,10 +878,11 @@ function confirmTalk(s, t) {
       t.youth > s.world.level * 3
     )
       return { ok: false, message: "主帅或条款已失效" };
-    if (s.world.promises.some((q) => q.id === "coach" && q.status === "进行中"))
+    if (s.world.promises.some((q) => q.coach_id && q.status === "进行中"))
       return { ok: false, message: "已有主帅协议" };
     s.world.promises.push({
-      id: "coach",
+      id: "coach:" + t.coach_id,
+      coach_id: t.coach_id,
       name: s.coach.name,
       condition: t.details,
       amount: t.amount,
@@ -874,7 +893,7 @@ function confirmTalk(s, t) {
       season: s.season,
       status: "进行中",
     });
-    remember(s, t.details, null, "承诺");
+    remember(s, t.details, null, "承诺").person = "coach:" + t.coach_id;
     return { ok: true, message: "已确认主帅协议" };
   }
   const p = findPlayer(s, t.pid);

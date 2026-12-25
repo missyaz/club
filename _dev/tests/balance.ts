@@ -27,7 +27,7 @@ const script = html
     "const Engine = {",
     baseline
       ? "const Engine = {totalWage,"
-      : "const Engine = {totalWage,personKey,lockPrice,evaluation,marketKey,priceEvidence,acceptDevelopment,fitMessages,",
+      : "const Engine = {totalWage,forecastPrices,forecastGrowth,lockPrice,snapshot,readFolder,decodeBundle,",
   );
 require("node:vm").runInThisContext(script);
 const E = globalThis["FD_ENGINE"];
@@ -44,7 +44,14 @@ async function replay(seed) {
   let x = seed;
   E.setRng(() => (x = (Math.imul(1664525, x) + 1013904223) >>> 0) / 4294967296);
   const club = clubs[seed % clubs.length];
-  const s = E.newGame(club);
+  let s = E.newGame(club);
+  const cfg = {
+    mode: mode === "failure" ? "deep" : mode,
+    enabled: mode !== "offline",
+    apiKey: "mock",
+    model: "fast",
+    baseUrl: "mock",
+  };
   const seen = new Map();
   const people = new Map();
   const fingerprints = new Map();
@@ -64,6 +71,67 @@ async function replay(seed) {
       growth: [],
     };
     logs.push(row);
+    if (mode) {
+      Object.assign(row, { marketCalls: 0, growthCalls: 0, traitCalls: 0 });
+      row["peak"] = 0;
+      row["fallback"] = 0;
+      globalThis.fetch = async (_url, options) => {
+        assert.notEqual(mode, "offline");
+        const request = JSON.parse(String(options.body));
+        row["peak"] = Math.max(
+          row["peak"],
+          request.messages.reduce(
+            (n, m) => n + Array.from(m.content).length,
+            0,
+          ),
+        );
+        if (mode === "failure") {
+          row["fallback"]++;
+          throw Error("固定超时");
+        }
+        const task = JSON.parse(
+          request.messages[1].content.split("\n")[0],
+        ).task;
+        // 只模拟服务端响应，批次生成、请求、证据校验和落地都走正式入口。
+        let response;
+        if (task.market) {
+          row["marketCalls"]++;
+          response = {
+            items: task.market.map(({ id, source }) => ({
+              id,
+              source,
+              factor: 1.2,
+              wage: "维持",
+              will: "愿意",
+              reason: "同位置供应",
+            })),
+          };
+        } else if (task.players && !task.role) {
+          const traits =
+            request.messages[0].content.includes("personality") ||
+            request.messages[0].content.includes("delta 整数");
+          row[traits ? "traitCalls" : "growthCalls"]++;
+          response = {
+            items: task.players
+              .slice(0, 1)
+              .map(({ id, source }) =>
+                traits
+                  ? { id, source, key: "pro", delta: 1, reason: "训练" }
+                  : { id, source, multiplier: 1.25, pa: 0, reason: "参赛" },
+              ),
+          };
+        } else
+          response =
+            task.phase === "route"
+              ? { intent: "support", ids: [], keywords: [] }
+              : { text: "收到" };
+        const content = JSON.stringify(response);
+        return {
+          ok: true,
+          json: async () => ({ choices: [{ message: { content } }] }),
+        } as Response;
+      };
+    }
     if (s.world) {
       s.world.level = (seed % 5) + 1;
       const list = E.academyList(s);
@@ -81,6 +149,13 @@ async function replay(seed) {
     if (!s.sponsor) E.chooseSponsor(s, "safe");
     while (!s.gameOver && s.round < 12) {
       if (!s.coach) E.hireInterim(s);
+      if (mode && s.round === 3) {
+        await E.forecastPrices(s, cfg);
+        const p = s.squad[0];
+        const quote = E.lockPrice(s, p, "sell");
+        assert.equal(quote.factor, mode === "deep" ? 1.2 : 1);
+        row["quote"] = quote.factor * p.market_value_m;
+      }
       const turn = E.absTurn(s);
       if (s.round === 1) s.quota = 0;
       if (s.world) {
@@ -128,62 +203,12 @@ async function replay(seed) {
       const r = E.advanceRound(s);
       assert(r.ok, seed + " " + r.message);
     }
-    // 固定同一位在册球员的市场和成长建议，观察长期分布，绝不连接真实模型。
-    if (mode && s.squad.length) {
-      const p = s.squad[0];
-      const id = E.personKey(p);
-      const source = s.world.facts.find((f) => f.person === id)?.id;
-      const result = {
-        id,
-        source,
-        multiplier: 1.25,
-        pa: 0,
-        reason: "稳定参赛",
-      };
-      const evidence = E.priceEvidence(s, p, "sell");
-      row["peak"] = 0;
-      row["fallback"] = 0;
-      globalThis.fetch = async (_url, options) => {
-        assert.notEqual(mode, "offline");
-        const request = JSON.parse(String(options.body));
-        row["peak"] = request.messages.reduce(
-          (n, m) => n + Array.from(m.content).length,
-          0,
-        );
-        if (mode === "failure") {
-          row["fallback"]++;
-          throw Error("固定超时");
-        }
-        const content = JSON.stringify({ text: "收到", delta: 4, source });
-        return {
-          ok: true,
-          json: async () => ({ choices: [{ message: { content } }] }),
-        } as Response;
-      };
-      await globalThis["FD_AI"].chatWithPersona(s, "coach", "我支持你", {
-        mode: mode === "failure" ? "deep" : mode,
-        enabled: mode !== "offline",
-        apiKey: "mock",
-        model: "fast",
-        baseUrl: "mock",
-      });
-      if (mode === "deep" || mode === "failure") {
-        const rejected = mode === "failure";
-        E.acceptDevelopment(s, [
-          { ...result, multiplier: rejected ? 2 : 1.25 },
-        ]);
-        E.evaluation(s).prices.set(E.marketKey(s, p, "sell"), {
-          factor: rejected ? 2 : 1.2,
-          wage: "维持",
-          will: "愿意",
-          source: evidence,
-          reason: "需求",
-        });
-      }
-      const quote = E.lockPrice(s, p, "sell");
-      assert.equal(quote.factor, mode === "deep" ? 1.2 : 1);
-      row["quote"] = quote.factor * p.market_value_m;
+    if (mode && !s.gameOver) {
+      await globalThis["FD_AI"].chatWithPersona(s, "coach", "我支持你", cfg);
       row["relation"] = s.coach?.relation || 0;
+      await E.forecastGrowth(s, cfg);
+      if (mode === "deep")
+        assert(row["growthCalls"] && row["traitCalls"] && row["marketCalls"]);
     }
     Object.assign(row, {
       cash: s.cash,
@@ -207,6 +232,20 @@ async function replay(seed) {
     if (s.gameOver || year === 10) break;
     const prev = new Map(s.squad.map((p) => [p.player_id, p.ability]));
     assert(E.nextSeason(s).ok);
+    if (mode) {
+      // 每次跨季丢弃运行时对象，以三个文件重建。导入入口也要能读同一快照。
+      const bundle = E.snapshot(s);
+      const folder = {
+        getFileHandle: async (name) => ({
+          getFile: async () => ({ text: async () => bundle.files[name] }),
+        }),
+      };
+      const imported = E.decodeBundle(bundle);
+      s = await E.readFolder(folder, bundle.id);
+      assert.equal(s.season, year + 1);
+      assert.equal(s.world.seq, imported.world.seq);
+      row["restored"] = 1;
+    }
     for (const p of s.squad) {
       if (prev.has(p.player_id))
         row.growth.push(p.ability - Number(prev.get(p.player_id)));
@@ -259,8 +298,16 @@ async function simulate() {
             mode,
             peak: Math.max(0, ...sample.map((r) => r.peak)),
             fallback: sum("fallback"),
-            relation: stats(sample.map((r) => r.relation)),
-            quote: stats(sample.map((r) => r.quote)),
+            restores: sum("restored"),
+            marketCalls: sum("marketCalls"),
+            growthCalls: sum("growthCalls"),
+            traitCalls: sum("traitCalls"),
+            relation: stats(
+              sample.filter((r) => r.relation != null).map((r) => r.relation),
+            ),
+            quote: stats(
+              sample.filter((r) => r.quote != null).map((r) => r.quote),
+            ),
           }
         : {}),
       stopped: sample.filter((r) => r.stop).length,

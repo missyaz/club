@@ -645,10 +645,20 @@ function renderInboxTab(s) {
           ? "royal-top"
           : "amber-top";
       const tagCls = ev.isFlag ? "rose" : ev.isAI ? "royal" : "amber";
-      const opts = ev.options
+      const available =
+        ev.eventId === "__director__"
+          ? proposalAvailability(s, ev, findPlayer(s, ev.args.pid))
+          : null;
+      // 全部失效时保留无罚关闭入口，不沿用第一项的禁用状态。
+      const expired = available && !available.some(Boolean);
+      const opts = (
+        expired
+          ? [{ label: "关闭失效事项", hint: "原条件已失效，不产生奖惩" }]
+          : ev.options
+      )
         .map((o, idx) => {
           const defOpt = evDef ? evDef.options[idx] : null;
-          let can = true;
+          let can = !available || expired || available[idx];
           if (ev.eventId === "academy_trial" && idx === 0)
             can = usableCash(s) >= 2;
           if (defOpt && defOpt.can) {
@@ -668,7 +678,7 @@ function renderInboxTab(s) {
           return `
         <button class="choice-btn" ${can ? "" : "disabled"} data-act="resolve-event" data-uid="${ev.uid}" data-idx="${idx}">
           ${circledNum(idx)} ${esc(o.label)}
-          <small>${esc(o.hint)}${can ? "" : "（不可用：预算或名额不足）"}</small>
+          <small>${esc(o.hint)}${can ? "" : available ? "（当前条件不满足）" : "（不可用：预算或名额不足）"}</small>
         </button>`;
         })
         .join("");

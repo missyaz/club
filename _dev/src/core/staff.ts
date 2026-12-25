@@ -293,6 +293,7 @@ function fireCoach(s) {
   const nm = s.coach.name;
   s.cash = round1(s.cash - cost);
   s.coach = null;
+  closeCoachAgreements(s);
   s.bet = null;
   s.backedCoach = null;
   s.counterUses = {};

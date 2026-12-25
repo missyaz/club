@@ -148,8 +148,7 @@ function ensureStateV11(s) {
   ensureWorld(s);
   if (typeof s.world.archivedFactCount !== "number")
     s.world.archivedFactCount = 0;
-  if (typeof s.world.archivedUpToSeq !== "number")
-    s.world.archivedUpToSeq = 0;
+  if (typeof s.world.archivedUpToSeq !== "number") s.world.archivedUpToSeq = 0;
   mergeLegacyEventCooldowns(s);
   migrateLoanPlayers(s);
   ensureLeaguePowers(s);
@@ -709,7 +708,10 @@ function spawnEvents(s) {
   if (s.round < 2 || s.round > 11) return;
 
   const cur = absTurn(s);
-  let spawned = dueStories(s);
+  let spawned = s.inboxEvents.filter(
+    (e) => e.eventId === "__business__",
+  ).length;
+  spawned += dueStories(s, 2 - spawned);
 
   // 1) 优先检定延迟伏笔链（蝴蝶效应）
   const remainFlags = [];
@@ -767,24 +769,49 @@ function spawnEvents(s) {
   for (const ev of EVENTS_DATA) {
     if (ev.category === "flag") continue;
     if (!ev.rounds.includes(s.round)) continue;
-    // 冷却/家族/人物去重统一只在 world.history 中读取。
-    if (!eligibleStory(s, ev)) continue;
+    // 财政危机按赛季登记一次。剧情冷却只限制发卡，不得跳过经营后果。
+    const financial = ev.no === 13 || ev.no === 14;
+    if (
+      financial
+        ? s.world.crisisSeason?.[ev.id] === s.season
+        : !eligibleStory(s, ev)
+    )
+      continue;
     if (!ev.when(s)) continue;
     const w = Math.max(1, typeof ev.weight === "function" ? ev.weight(s) : 10);
-    eligible.push({ ev, w: w * storyWeight(s, ev), prio: ev.priority || 0 });
+    eligible.push({
+      ev,
+      financial,
+      w: w * storyWeight(s, ev),
+      prio: ev.priority || 0,
+    });
   }
 
   const mustFire = eligible
     .filter((x) => x.prio >= 15)
     .sort((a, b) => b.prio - a.prio);
   for (const item of mustFire) {
-    if (spawned >= 2 || !eligibleStory(s, item.ev)) {
+    const { financial } = item;
+    if (financial) (s.world.crisisSeason ??= {})[item.ev.id] = s.season;
+    const cooling = !eligibleStory(s, item.ev);
+    if (spawned >= 2 || cooling) {
       // 已满额或处于去重窗口时，必要财务处置仍需落账。
+      const before = s.cash;
       const crisis = item.ev.build(s);
       const result = item.ev.options.at(-1).resolve(s, crisis.args);
-      remember(s, item.ev.title + " · " + result.text, null, "财政");
+      // 赞助暴雷的紧急注资会提升主帅权力，本轮即触发夺权预警。
+      if (item.ev.no === 13) syncDominion(s);
+      if (s.cash !== before)
+        recordLedger(s, item.ev.title, round1(s.cash - before));
+      const reason = cooling ? "剧情冷却" : "待办已满";
+      remember(
+        s,
+        item.ev.title + " · " + reason + " · " + result.text,
+        null,
+        "财政",
+      );
       addNews(s, "finance", item.ev.tag, item.ev.title, result.text, "warn");
-      noteStory(s, item.ev, crisis.args || {});
+      if (!financial) noteStory(s, item.ev, crisis.args || {});
       continue;
     }
     const out = item.ev.build(s);
@@ -1142,6 +1169,8 @@ function setInterimCoach(s) {
     isInterim: true,
     hiredSeason: s.season,
   };
+  // 对赌下课直接换帅，也要终止原主帅的未结协议。
+  closeCoachAgreements(s);
   s.bet = null;
   s.backedCoach = null;
   s.domino = { active: false, ticks: 0, sinceRound: null };
@@ -1230,6 +1259,8 @@ function resolveEvent(s, uid, optionIndex) {
   const inst = s.inboxEvents[i];
   if (inst.eventId === "academy_trial")
     return resolveTrial(s, inst, i, optionIndex);
+  if (inst.eventId === "__business__")
+    return resolveBusiness(s, inst, i, optionIndex);
   if (inst.eventId === "__director__")
     return resolveProposal(s, inst, i, optionIndex);
   // 模型提议也按本地事件定义结算。

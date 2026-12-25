@@ -753,7 +753,8 @@ const classicEventsB: EventDefinition[] = [
           const p = a.pid ? findPlayer(s, a.pid) : null;
           if (p) {
             p.injuredRounds = 2;
-            p.ability = Math.max(55, p.ability - 2);
+            // 55 只限制扣减，不能把原本更低的能力抬高。
+            if (p.ability > 55) p.ability = Math.max(55, p.ability - 2);
             p.injuryRevealed = true;
           }
           s.trust = clamp(s.trust - (a.cover ? 12 : 3), 0, 100);
