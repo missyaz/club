@@ -1,0 +1,921 @@
+/* ============================================================
+ * 足球总监模拟器 · 3. AI LAYER
+ * 1) 离线内置 AI 总监智囊（实时扫描阵容/战术/FFP/夺权风险）
+ * 2) 离线内置角色面谈引擎（主帅 / 球探 / 财务 / 顶级经纪人）
+ * 3) 固定目录驱动的动态事件
+ * 4) 可选 BYOK 大模型模式（兼容 DeepSeek / OpenAI / 本地 Ollama，仅存浏览器本地）
+ * ============================================================ */
+const AI_STORAGE_KEY = "fd_sim_ai_cfg_v1";
+
+const DEFAULT_AI_CFG = {
+  enabled: false,
+  mode: "offline",
+  baseUrl: "https://api.deepseek.com/v1",
+  model: "deepseek-chat",
+  apiKey: "",
+};
+
+function loadAIConfig() {
+  try {
+    const raw = localStorage.getItem(AI_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AI_CFG };
+    const saved = JSON.parse(raw);
+    // 旧接入配置未授权自动叙事，升级后仍须主动开启。
+    return {
+      ...DEFAULT_AI_CFG,
+      ...saved,
+      mode:
+        saved.enabled && ["mixed", "deep"].includes(saved.mode)
+          ? saved.mode
+          : "offline",
+      enabled: !!saved.enabled && !!saved.apiKey,
+    };
+  } catch (e) {
+    return { ...DEFAULT_AI_CFG };
+  }
+}
+
+function saveAIConfig(cfg) {
+  const clean = {
+    enabled: cfg.mode !== "offline" && !!cfg.apiKey?.trim(),
+    mode: ["mixed", "deep"].includes(cfg.mode) ? cfg.mode : "offline",
+    baseUrl: String(cfg.baseUrl || DEFAULT_AI_CFG.baseUrl)
+      .trim()
+      .replace(/\/+$/, ""),
+    model:
+      String(cfg.model || DEFAULT_AI_CFG.model).trim() || DEFAULT_AI_CFG.model,
+    apiKey: String(cfg.apiKey || "").trim(),
+  };
+  try {
+    localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(clean));
+  } catch (e) {}
+  return clean;
+}
+
+/* ---------- 1. 实时状态雷达（AI 总监智囊） ---------- */
+function analyzeState(s) {
+  const alerts = [];
+  const tips = [];
+  const stg = Engine.powerStage(s);
+  const fitPct = Math.round(Engine.tacticFit(s) * 100);
+  const wgRoom = Engine.wageRoom(s);
+
+  if (stg === 3) {
+    alerts.push({
+      level: "danger",
+      title: "主帅全面夺权倒计时",
+      text: `话语权 ${Math.round(s.coach.power)}！还剩 ${Math.max(1, 3 - (s.domino.ticks || 0))} 回合反扑窗口，立即使用「媒体放风 / 制服组报告 / 换帅」压回 90 以下！`,
+    });
+  } else if (stg === 2) {
+    alerts.push({
+      level: "danger",
+      title: "50% 现金与嫡系被锁",
+      text: `话语权 ${Math.round(s.coach.power)}，已进入权力瓜分。先用制服组报告或媒体放风夺回预算控制权。`,
+    });
+  } else if (stg === 1) {
+    alerts.push({
+      level: "warn",
+      title: "主帅正在舆论施压",
+      text: `话语权 ${Math.round(s.coach.power)}，每回合扣 5 点老板信任。考虑提前续约减权或用公关反制。`,
+    });
+  }
+
+  if (s.coach && s.coach.relation < 30) {
+    alerts.push({
+      level: "danger",
+      title: "主帅已雪藏你买的新援",
+      text: `主帅关系仅 ${Math.round(s.coach.relation)}，所有你签下的新援被按在板凳上不计入有效战力！`,
+    });
+  }
+  if (s.ffpMargin <= 10) {
+    alerts.push({
+      level: s.ffpMargin < 0 ? "danger" : "warn",
+      title: "FFP 红线警报",
+      text: `FFP 余量 €${round1(s.ffpMargin)}M。建议出售青训/高薪冗员（青训 100% 计入纯利），避免联赛扣 6 分！`,
+    });
+  }
+  if (wgRoom < 0) {
+    alerts.push({
+      level: "warn",
+      title: "薪资帽超支",
+      text: `周薪超出薪资帽 €${round1(Math.abs(wgRoom))}K，赛季末审计将扣减老板信任。`,
+    });
+  }
+
+  // 合同年预警
+  const expiring = s.squad
+    .filter((p) => p.contract_years <= 1)
+    .sort((a, b) => b.ability - a.ability);
+  if (expiring.length) {
+    tips.push(
+      `合同年警报：${expiring
+        .slice(0, 2)
+        .map((p) => p.name)
+        .join("、")} 合同仅剩 1 年，尽早续约或趁冬窗前高价套现。`,
+    );
+  }
+
+  // 战术契合与引援建议
+  if (s.coach) {
+    const mismatch = s.squad.filter(
+      (p) => !p.tactic_tags.includes(s.coach.tactic),
+    );
+    if (fitPct < 70 && mismatch.length) {
+      tips.push(
+        `当前「${s.coach.tactic}」契合度仅 ${fitPct}%，${mismatch[0].name} 与体系不合；卖掉换契合新援可显著拉升战力。`,
+      );
+    } else {
+      tips.push(
+        `「${s.coach.tactic}」契合度 ${fitPct}%，球队战力 ${Engine.teamPower(s)}。保持更衣室稳定（当前 ${Math.round(s.lockerRoom)}）是赢球关键。`,
+      );
+    }
+  } else {
+    tips.push(
+      `帅位空缺！根据当前阵容，「${bestFitTactic(s)}」流派的主帅契合度最高。`,
+    );
+  }
+
+  // 转会窗推荐
+  if (Engine.isWindowOpen(s)) {
+    const targets = Engine.availableTargets(s)
+      .filter((t) => !t.is_kickback_trap || s.staff.chief_scout.level < 2)
+      .filter((t) => !s.coach || t.tactic_tags.includes(s.coach.tactic))
+      .sort(
+        (a, b) =>
+          b.true_ability / Math.max(10, Engine.effectiveAskingFee(s, b)) -
+          a.true_ability / Math.max(10, Engine.effectiveAskingFee(s, a)),
+      );
+    if (targets.length) {
+      const best = targets[0];
+      const fee = Engine.effectiveAskingFee(s, best);
+      tips.push(
+        `市场优选：${best.name}（${best.position}，要价 €${fee}M）完美匹配体系${best.player_id === "mkt_04" && s.round === 8 ? "，冬窗 65 折抄底极香！" : "。"}`,
+      );
+    }
+    if (s.staff.chief_scout.level < 2) {
+      tips.push(
+        "首席球探目前仅 Lv.1，花 €8M 升至 Lv.2 即可看穿球员真实能力与报价溢价风险。",
+      );
+    }
+  } else if (s.round === 1 && !s.sponsor) {
+    tips.push(
+      s.ffpMargin <= 15
+        ? "FFP 偏紧，建议优先签「稳健」或「均衡」赞助，切忌贪高价暴雷导致下半程崩盘。"
+        : "财务健康，可根据风格博弈「均衡」或「高价」胸前赞助。",
+    );
+  } else if (s.ap > 0 && s.round <= 11) {
+    tips.push(
+      `本回合还有 ${s.ap} 点行动精力（AP），可展开「定向球探挖宝」发掘真实候选或随机新生代，或主动约谈/媒体造势。`,
+    );
+  }
+
+  return {
+    headline: alerts.length
+      ? alerts[0].title
+      : `S${s.season} ${ROUND_INFO[s.round].code} 局势可控`,
+    mood: alerts.some((a) => a.level === "danger")
+      ? "danger"
+      : alerts.length
+        ? "warn"
+        : "ok",
+    alerts,
+    tips: tips.slice(0, 3),
+  };
+}
+
+/* ---------- 2. 办公室面谈角色与快捷话术 ---------- */
+const AI_PERSONAS = [
+  {
+    id: "coach",
+    role: "现任主帅",
+    badge: "主帅",
+    prompts: [
+      "谈谈当前战术与引援需求",
+      "请你别在发布会上炮轰管理层",
+      "我全力支持你，稳住更衣室",
+    ],
+  },
+  {
+    id: "scout",
+    role: "首席球探",
+    badge: "球探",
+    prompts: [
+      "转会市场上谁最值得抄底？",
+      "主帅推荐的球员有没有水分？",
+      "队内谁已经开始下滑了？",
+    ],
+  },
+  {
+    id: "cfo",
+    role: "财务主管",
+    badge: "财务",
+    prompts: [
+      "汇报 FFP 红线与薪资帽现状",
+      "现在卖谁回血最划算？",
+      "胸前赞助商稳不稳？",
+    ],
+  },
+  {
+    id: "agent",
+    role: "超级经纪人",
+    badge: "经纪人",
+    prompts: [
+      "市场上有哪家豪门在挖我队核心？",
+      "怎么压低新援的周薪要求？",
+      "帮我打听沙特/死敌的报价风声",
+    ],
+  },
+];
+
+function offlinePersonaReply(s, personaId, userText) {
+  const q = String(userText || "").trim();
+  const fitPct = Math.round(Engine.tacticFit(s) * 100);
+  const stg = Engine.powerStage(s);
+
+  if (personaId === "coach") {
+    if (!s.coach)
+      return {
+        speaker: "助教团代理",
+        text: "总监，目前帅位空缺，训练场正由助教维持。请尽快在「制服组」选定正式主帅，不然战术磨合会掉队。",
+        effectText: "",
+      };
+    const c = s.coach;
+    const w = Engine.coachWishes(s);
+    if (supportMessage(q)) {
+      const effectText = "";
+      return {
+        speaker: c.name,
+        text:
+          c.relation >= 60
+            ? `总监，有你这句话我就踏实了。接下来我会把「${c.tactic}」打磨到位，绝不辜负董事会对「${s.board.goal_label}」的期待！`
+            : `希望你说到做到，而不是转头又塞给我不合「${c.tactic}」的球员。先把「${w.weakPos}」补强，我们成绩自然会反弹。`,
+        effectText,
+      };
+    }
+    if (/发布会|媒体|闭嘴|炮轰|甩锅|权力|话语权/.test(q)) {
+      return {
+        speaker: c.name,
+        text:
+          stg >= 2
+            ? `总监，球迷和老板现在更听我的。与其教我怎么说话，不如想想怎么把阵容契合度从 ${fitPct}% 提上去！`
+            : `记者天天拿话筒追着问引援，我只是实话实说。只要我们在窗口按「${c.tactic}」买人，我在镜头前自然为你美言。`,
+        effectText: "",
+      };
+    }
+    const rec = w.recommended[0];
+    return {
+      speaker: c.name,
+      text: `目前「${c.tactic}」契合度 ${fitPct}%，${w.mismatched.length ? `${w.mismatched[0].name} 踢起来非常别扭。` : "大家执行力不错。"}我最希望补强「${w.weakPos}」${rec ? `，转会市场上 ${rec.name}（€${effectiveAskingFee(s, rec)}M）我很欣赏。` : "。"}`,
+      effectText: "",
+    };
+  }
+
+  if (personaId === "scout") {
+    const sc = s.staff.chief_scout;
+    const trap = TARGET_BY_ID.mkt_01;
+    if (/水分|回扣|溢价|主帅|陷阱|坑/.test(q)) {
+      if (sc.level >= 2) {
+        return {
+          speaker: `${sc.name}（Lv.${sc.level} 首席球探）`,
+          text: `总监你问到点子上了！${trap.name} 对方叫价 €${trap.asking_fee_m}M，但我翻遍录像他真实能力只有 ${trap.true_ability}，模型公允估值才 €${trap.fair_value_m}M——这笔报价明显偏高，建议谨慎评估！`,
+          effectText: "",
+        };
+      }
+      return {
+        speaker: `${sc.name}（Lv.1 首席球探）`,
+        text: `坦白说，我现在只有 1 星球探网络，只能看个集锦估区间。花 €8M 把球探部门升到 2 星，我就能帮你把真实能力和报价溢价风险查清楚！`,
+        effectText: "",
+      };
+    }
+    if (/下滑|老|卖|清理/.test(q)) {
+      const old = s.squad.slice().sort((a, b) => b.age - a.age)[0];
+      return {
+        speaker: `${sc.name}（首席球探）`,
+        text: old
+          ? `队里 ${old.name} 已经 ${old.age} 岁，周薪 €${old.wage_k}K，下赛季开始能力会逐步下滑。趁还有残值或者合同没到期，早做接班预案！`
+          : "目前阵容结构还算年轻。",
+        effectText: "",
+      };
+    }
+    const best =
+      Engine.availableTargets(s).sort(
+        (a, b) =>
+          Engine.prospectPotentialBasis(b) - Engine.prospectPotentialBasis(a),
+      )[0] || TARGET_BY_ID.mkt_02;
+    return {
+      speaker: `${sc.name}（${sc.trait}）`,
+      text: `按当前球探雷达，我强烈推荐关注 ${best.name}（${best.position}，${best.age}岁，标价 €${effectiveAskingFee(s, best)}M）。${best.note}。`,
+      effectText: "",
+    };
+  }
+
+  if (personaId === "cfo") {
+    const cfo = s.staff.cfo;
+    if (/赞助|暴雷/.test(q)) {
+      return {
+        speaker: `${cfo.name}（财务主管）`,
+        text: !s.sponsor
+          ? "T01 还没签胸前赞助呢！我的建议是：如果 FFP 余量紧张，稳健或均衡合同最踏实；高价加密赞助虽然香，但一半概率下半程尾款归零！"
+          : `我们签的是「${s.sponsor.name}」，总价 €${s.sponsor.amount}M。${s.sponsor.collapsed ? "遗憾的是暴雷了，好在已经止损。" : s.sponsor.tailPaid ? "尾款已全部落袋，高枕无忧！" : `首付已到账，剩余尾款 €${s.sponsor.tailAmount}M 等 T09 结算${s.sponsor.risk >= 0.4 ? "，但我总觉得对方背景有点悬…" : "，看起来很稳。"}`}`,
+        effectText: "",
+      };
+    }
+    if (/卖|回血|套现/.test(q)) {
+      const topAsset = s.squad
+        .slice()
+        .sort(
+          (a, b) =>
+            b.wage_k * 0.2 +
+            b.market_value_m -
+            (a.wage_k * 0.2 + a.market_value_m),
+        )[0];
+      return {
+        speaker: `${cfo.name}（Lv.${cfo.level} 财务主管）`,
+        text: `${s.youthProspect ? `青训小将 ${s.youthProspect.name} 卖掉是 100% 纯利，最补 FFP！` : ""}一线队里 ${topAsset ? `${topAsset.name}（身价 €${topAsset.market_value_m}M，周薪 €${topAsset.wage_k}K）` : "冗余高薪"} 是最能回血的资产。窗口期挂牌后记得让我试着抬价 15%（目前成功率 ${[0, 38, 65, 88][cfo.level]}%）！`,
+        effectText: "",
+      };
+    }
+    return {
+      speaker: `${cfo.name}（${cfo.trait}）`,
+      text: `实时账本：总现金 €${round1(s.cash)}M（可动用 €${usableCash(s)}M），FFP 安全余量 €${round1(s.ffpMargin)}M，周薪 €${round1(totalWage(s))}K / 上限 €${s.wageCap}K。${s.ffpMargin <= 12 ? "⚠️ 极度危险！必须在审计前通过卖人或青训把 FFP 拉正，否则铁定扣 6 分！" : "财政目前在安全区，可以稳步推进引援。"}`,
+      effectText: "",
+    };
+  }
+
+  // 超级经纪人
+  const star = pickContractStar(s) || pickBestStar(s);
+  if (/压低|周薪|谈判|条款/.test(q)) {
+    return {
+      speaker: "灰狐·超级经纪人",
+      text: "哈哈哈，总监想省周薪？圈内潜规则教你三招：① 给更高队内定位（如绝对核心）；② 同意加解约金条款（省 8% 周薪）；③ 塞给我 €2M–€4M 经纪人佣金，我亲自帮你劝球员降薪！",
+      effectText: "",
+    };
+  }
+  return {
+    speaker: "灰狐·超级经纪人",
+    text: star
+      ? `总监，圈子里都在打听 ${star.name}（身价 €${star.market_value_m}M，合同剩 ${star.contract_years} 年）。${star.contract_years <= 1 ? "他都进合同年了，沙特和死敌都在摩拳擦掌，你不早点续约或者套现，明年就人财两空咯！" : "如果想在窗口出手套现，我有几家英超和沙特大买家随时待命。"}`
+      : "欧洲转会市场暗流涌动，有买卖需求随时打我加密电话。",
+    effectText: "",
+  };
+}
+
+function supportMessage(text) {
+  return (
+    !/[？?]|是否|怎么|值得|不支持|不信任/.test(text) &&
+    /我(会|全力|一直)?(支持|力挺|信任)你|请?放心|稳住更衣室/.test(text)
+  );
+}
+async function chatWithPersona(s, role, text, cfg) {
+  const token = storyToken(s);
+  const ids = subjects(s, text, role);
+  const speaker =
+    role === "coach" && s.coach
+      ? s.coach.name
+      : AI_PERSONAS.find((p) => p.id === role).role;
+  const people = [
+    ...s.squad,
+    ...s.world.youth,
+    ...s.loanedPlayers,
+    ...s.world.former,
+  ].filter((p) => ids.includes(personKey(p)));
+  if (new Set(people.map((p) => p.name)).size < people.length)
+    return {
+      speaker,
+      effectText: "",
+      text: "有同名球员，请补充位置或球员 ID。",
+      viaLLM: false,
+    };
+  const support = role === "coach" && s.coach && supportMessage(text);
+  const name = support
+    ? "character-agent"
+    : /预算|建议|值得|策略|应该/.test(text)
+      ? "club-advisor"
+      : "office-chat";
+  const result = await runSkill(s, cfg, name, {
+    role,
+    question: text,
+    ids,
+    person: speaker,
+    players: people.map(visiblePlayer),
+  });
+  const ok =
+    !result?.local && typeof result?.text === "string" && !!result.text.trim();
+  const base = ok
+    ? { speaker, text: result.text, effectText: "" }
+    : result?.local
+      ? result
+      : offlinePersonaReply(s, role, text);
+  if (!stillCurrent(s, token)) return { ...base, viaLLM: false };
+  if (ids.length && !ok && /答应|承诺|以前|当时/.test(text)) {
+    const promises = s.world.promises.filter((q) => ids.includes(q.id));
+    const history = s.chatLog.filter(
+      (m) => m.people?.some((id) => ids.includes(id)) && m.text !== text,
+    );
+    base.text =
+      "协议记录：" +
+      (promises.map((q) => q.condition + " · " + q.status).join("，") ||
+        "暂无已核实协议") +
+      "。此前原话：" +
+      (history.at(-1)?.text || "未找到");
+  }
+  if (support && !s.counterUses._chat_soothe) {
+    const n = result?.delta;
+    const valid =
+      ok &&
+      cfg.mode === "deep" &&
+      Number.isInteger(n) &&
+      n >= -2 &&
+      n <= 5 &&
+      visibleFacts(s).some((f) => f.id === result.source);
+    const before = s.coach.relation;
+    s.coach.relation = clamp(before + (valid ? n : 3), 0, 100);
+    s.counterUses._chat_soothe = true;
+    const actual = s.coach.relation - before;
+    base.effectText = "主帅关系 " + (actual > 0 ? "+" : "") + actual;
+    base.effectText += " · 总监支持";
+  }
+  return {
+    ...base,
+    text: ok ? result.text : base.text,
+    viaLLM: ok,
+    fallbackNote: !ok && cfg.enabled ? "采用本地回复" : "",
+  };
+}
+const intentMap = {
+  属性: 63,
+  报价: 32,
+  续约: 39,
+  球探: 69,
+  冲突: 42,
+  承诺: 38,
+  延迟: 56,
+  关系: 46,
+  新人物: 62,
+  赞助: 52,
+  舆论: 61,
+  长期: 71,
+};
+function storyToken(s) {
+  return [
+    modeEpoch,
+    s.world.id,
+    absTurn(s),
+    s.world.seq,
+    s.eventSeq,
+    s.cash,
+    s.ap,
+    s.world.revision,
+  ].join("|");
+}
+function stillCurrent(s, token) {
+  return (
+    storyToken(s) === token &&
+    (typeof document === "undefined" ||
+      (App.state === s && App.screen === "game"))
+  );
+}
+function offlineCards(s) {
+  return EVENTS_DATA.filter(
+    (e) =>
+      [17, 18, 19, 20, 21, 22, ...Object.values(intentMap)].includes(e.no) &&
+      e.rounds.includes(s.round) &&
+      eligibleStory(s, e) &&
+      e.when(s),
+  );
+}
+async function generateDynamicEvent(s, cfg) {
+  const fail = (message) => ({ ok: false, message, viaLLM: false });
+  if (
+    s.gameOver ||
+    s.round < 3 ||
+    s.round > 11 ||
+    s.aiBonusUsedRound === s.round
+  )
+    return fail("本轮不能加戏");
+  const pool = offlineCards(s).filter(
+    (e) =>
+      e.no > 31 ||
+      !s.eventCooldowns[e.id] ||
+      absTurn(s) >= s.eventCooldowns[e.id],
+  );
+  if (!pool.length) return fail("暂无新故事");
+  const token = storyToken(s);
+  let ev = pickOne(pool);
+  let intro = "";
+  let fallbackNote = "";
+  if (cfg.enabled && cfg.apiKey) {
+    const proposal = await runSkill(s, cfg, "story", eventInput(s));
+    if (!stillCurrent(s, token)) return fail("局面已变化");
+    if (proposal?.event && attachEvent(s, proposal.event, true)) {
+      s.aiBonusUsedRound = s.round;
+      return { ok: true, message: "额外事件已送达", viaLLM: true };
+    }
+    const allowed = pool.find((e) => e.no === intentMap[proposal?.action]);
+    if (
+      allowed &&
+      Object.keys(proposal).every((k) => ["action", "intro"].includes(k)) &&
+      typeof proposal.intro === "string" &&
+      !/[0-9€]/.test(proposal.intro)
+    ) {
+      ev = allowed;
+      intro = proposal.intro.slice(0, 90);
+    } else fallbackNote = "已使用本地剧情";
+  }
+  if (!stillCurrent(s, token)) return fail("局面已变化");
+  const out = ev.build(s);
+  if (!eligibleStory(s, ev, out.args?.pid)) return fail("暂无新故事");
+  pushEventInstance(s, ev, out, false);
+  const card = s.inboxEvents.pop();
+  card.isAI = true;
+  card.text = intro + card.text;
+  s.inboxEvents.unshift(card);
+  s.aiBonusUsedRound = s.round;
+  return {
+    ok: true,
+    message: "额外事件已送达",
+    viaLLM: !!intro,
+    ...(fallbackNote ? { fallbackNote } : {}),
+  };
+}
+function importance(score) {
+  return score >= 90
+    ? "跨季"
+    : score >= 70
+      ? "优先"
+      : score >= 40
+        ? "候选"
+        : "新闻";
+}
+function observeClub(s) {
+  const w = s.world;
+  const changes = w.facts.filter((f) => f.id > (w.observed || 0));
+  w.observed = w.seq;
+  const breach = changes.some(
+    (f) => f.text.includes("违约") && !f.text.includes("到期"),
+  );
+  const score = Math.min(
+    100,
+    (breach ? 70 : 0) +
+      (s.streak.lossStreak >= 2 ? 30 : 0) +
+      (s.coach?.relation < 45 ? 30 : 0) +
+      (w.crisis ? 70 : 0) +
+      (s.inboxEvents.length ? 40 : 0),
+  );
+  w.motives = [
+    {
+      id: "coach:" + w.coach,
+      goal: w.goal,
+      wish: s.coach ? Engine.coachWishes(s).weakPos : "待任命",
+      bond: s.coach?.relation,
+    },
+    {
+      id: "board:" + s.clubId,
+      goal: s.board.goal_label,
+      wish: w.crisis ? "控制支出" : "达成排名",
+      bond: s.trust,
+    },
+    ...s.squad.flatMap((p) => [
+      {
+        id: personKey(p),
+        goal: p.role_promise,
+        wish: p.profile.grievance
+          ? "追责"
+          : p.profile.units
+            ? "维持位置"
+            : "争取出场",
+        bond: p.profile.bond,
+      },
+      {
+        id: "agent:" + personKey(p),
+        goal: "维护球员利益",
+        wish: p.contract_years <= 1 ? "续约" : "关注报价",
+      },
+    ]),
+  ].map((m) => ({
+    ...m,
+    source: w.facts.findLast((f) => f.person === m.id || !f.person)?.id,
+  }));
+  const sources = changes.map((f) => f.id);
+  w.lastObservation = {
+    score,
+    tier: importance(score),
+    sources,
+    turn: absTurn(s),
+  };
+  return w.lastObservation;
+}
+async function narrateRound(s, cfg) {
+  if (s.gameOver) return;
+  const w = s.world;
+  const token = storyToken(s);
+  const state = observeClub(s);
+  const deep = cfg.enabled && cfg.mode === "deep";
+  const cards = s.inboxEvents.filter(
+    (c) =>
+      !c.isAI &&
+      !c.isFlag &&
+      !c.narrated &&
+      seasonRandom(s, "ai" + c.uid)() < 0.25,
+  );
+  if (s.audit) {
+    if (w.reviewSeason === s.season) return;
+    const style =
+      s.seasonStats.bought > s.seasonStats.sold ? "投入引援" : "控制净支出";
+    const summary =
+      "经营风格（归纳）" +
+      style +
+      " · 第" +
+      s.audit.finalRank +
+      "名 · 转入 €" +
+      s.seasonStats.bought +
+      "M · 出售 €" +
+      s.seasonStats.sold +
+      "M · 现金 €" +
+      s.cash +
+      "M · 未决承诺 " +
+      w.promises.filter((q) => q.status === "进行中").length;
+    w.reviewSeason = s.season;
+    const promises = w.promises.filter((q) => q.season === s.season);
+    const kept = promises.filter((q) => q.status === "兑现").length;
+    const broken = promises.filter((q) => q.status === "违约").length;
+    const report =
+      summary +
+      " · 声誉 " +
+      s.career.reputation +
+      " · 兑现 " +
+      kept +
+      " / 违约 " +
+      broken +
+      " · 主帅关系 " +
+      (s.coach?.relation ?? "空缺");
+    w.review = report;
+    const open = w.promises
+      .filter((q) => q.status === "进行中")
+      .map((q) => [q.id, q.condition, q.due]);
+    w.nextLead = { season: s.season + 1, open, sources: state.sources };
+    remember(s, report, null, "复盘");
+    GameStorage.save(s);
+    void forecastGrowth(s, cfg);
+    const version = storyToken(s);
+    const result = await runSkill(s, cfg, "season-review", {
+      summary: report,
+      history: s.history,
+      goals: w.motives,
+      open,
+    });
+    if (!stillCurrent(s, version)) return;
+    if (typeof result?.text !== "string") {
+      if (typeof document !== "undefined") render();
+      return;
+    }
+    w.review = report + " · " + result.text;
+    w.nextLead.text = result.text;
+  } else {
+    void forecastPrices(s, cfg);
+    if (cfg.enabled && s.round === 1) {
+      const rare = academyList(s).find((p) => p.profile?.clue && !p.biography);
+      if (rare) {
+        const bio = await runSkill(s, cfg, "wonderkid-story", {
+          player: visiblePlayer(rare),
+        });
+        if (!stillCurrent(s, token)) return;
+        if (typeof bio?.text === "string" && !/[0-9€]/.test(bio.text))
+          rare.biography = bio.text;
+      }
+    }
+    if (deep || (cfg.enabled && state.score >= 70)) {
+      // 复盘线索须仍有未完成的对应义务，不能把预测直接写入事实。
+      const lead =
+        w.nextLead?.season === s.season &&
+        w.nextLead.open.some(([id, condition, due]) =>
+          w.promises.some(
+            (q) =>
+              q.id === id &&
+              q.condition === condition &&
+              q.due === due &&
+              q.status === "进行中",
+          ),
+        )
+          ? w.nextLead
+          : null;
+      const response = await runSkill(s, cfg, "round", {
+        ...eventInput(s),
+        ...state,
+        lead,
+        themes: themes.map((t) => t[0]),
+      });
+      if (!stillCurrent(s, token)) return;
+      if (response?.event && validateEvent(s, response.event))
+        w.candidate = response.event;
+      if (deep && themes.some((t) => t[0] === response?.theme))
+        w.nextTheme = response.theme;
+      if (
+        typeof response?.meeting === "string" &&
+        w.meetingSource !== response.source &&
+        visibleFacts(s).some((f) => f.id === response.source)
+      ) {
+        w.meetingSource = response.source;
+        addNews(s, "event", "主动邀谈", "办公室来信", response.meeting, "info");
+        const f = w.facts.find((f) => f.id === response.source);
+        const person = w.motives.find((m) => m.id === response.actor);
+        const role = person?.id.startsWith("agent:")
+          ? "agent"
+          : person?.id.startsWith("board:")
+            ? "cfo"
+            : "coach";
+        const speaker =
+          s.squad.find((p) => personKey(p) === person?.id)?.name ||
+          AI_PERSONAS.find((p) => p.id === role).role;
+        appendMessage(
+          s,
+          {
+            side: "ai",
+            speaker,
+            text: response.meeting,
+            story: response.source,
+          },
+          role,
+          f.person ? [f.person] : [],
+        );
+      }
+      if (deep && state.sources.length) {
+        const news = await runSkill(s, cfg, "media-news", state);
+        if (!stillCurrent(s, token)) return;
+        if (
+          state.sources.includes(news?.source) &&
+          typeof news.text === "string"
+        )
+          addNews(s, "event", "媒体", w.theme, news.text, "info");
+      }
+    } else if (cfg.enabled && state.tier === "候选") {
+      for (const card of cards) {
+        const line = await runSkill(s, cfg, "story-generator", {
+          polish: true,
+          text: card.text,
+        });
+        if (!stillCurrent(s, token)) return;
+        if (typeof line?.intro === "string" && !/[0-9€]/.test(line.intro)) {
+          card.text = line.intro.slice(0, 60) + " " + card.text;
+          card.narrated = true;
+        }
+      }
+    }
+  }
+  GameStorage.save(s);
+  if (typeof document !== "undefined" && cfg.enabled) render();
+}
+const talkTerms = ["夺冠降价", "出场", "放行"];
+function offerTalk(s, p, term) {
+  if (!talkTerms.includes(term) || !p || s.round === 12 || s.gameOver)
+    return null;
+  const delay = term === "出场" ? 5 : 16 - s.round;
+  const details =
+    term === "夺冠降价"
+      ? "本季联赛夺冠后，下季 T04 解约价降至届时估值的 80%"
+      : term === "出场"
+        ? "未来五回合至少参加一个比赛阶段"
+        : "下季 T04 前有报价时放行";
+  return { pid: p.player_id, term, delay, details, token: storyToken(s) };
+}
+async function parseTalk(s, p, input, cfg) {
+  const known = {
+    夺冠后明夏降低解约金: "夺冠降价",
+    承诺出场: "出场",
+    明夏放行: "放行",
+  };
+  if (known[input]) return offerTalk(s, p, known[input]);
+  if (!cfg.enabled || !cfg.apiKey) return null;
+  const token = storyToken(s);
+  const result = await runSkill(s, cfg, "terms", {
+    question: input,
+    ids: [personKey(p)],
+  });
+  if (!stillCurrent(s, token) || result?.unsupported !== "") return null;
+  // 复杂提案必须把前提和义务全部表达，不能把未支持的工资等条款静默丢弃。
+  if (/工资|薪|奖金|免费|附加|解雇|保级/.test(input)) return null;
+  if (
+    result.topFour === true &&
+    Number.isInteger(result.youth) &&
+    result.youth >= 1 &&
+    result.youth <= s.world.level * 3 &&
+    Number.isFinite(result.amount) &&
+    result.amount > 0 &&
+    !result.terms?.length &&
+    s.coach &&
+    /前四|前4/.test(input) &&
+    /培养|提拔/.test(input) &&
+    /投入|预算|给|拨款/.test(input) &&
+    !/夺冠|放行|出场|解约/.test(input)
+  ) {
+    const select = result.coachSelect || s.coach.power >= 50;
+    const details =
+      "本季前四后，下季 T11 前引援投入 €" +
+      result.amount +
+      "M，提拔 " +
+      result.youth +
+      " 名新人，" +
+      (select ? "主帅还价要求自己选人" : "总监选人") +
+      "，未兑现关系 −12";
+    return {
+      pid: p.player_id,
+      term: "前四",
+      amount: result.amount,
+      youth: result.youth,
+      select,
+      details,
+      token,
+    };
+  }
+  if (
+    !Array.isArray(result.terms) ||
+    !result.terms.length ||
+    /\d|薪|奖金|免费|前四/.test(input)
+  )
+    return null;
+  if (
+    result.topFour ||
+    result.amount ||
+    result.youth ||
+    ["夺冠", "出场", "放行"].some(
+      (t) =>
+        input.includes(t) && !result.terms.some((x) => String(x).includes(t)),
+    )
+  )
+    return null;
+  const parts = result.terms.map((term) => offerTalk(s, p, term));
+  if (parts.some((x) => !x) || new Set(result.terms).size !== parts.length)
+    return null;
+  return {
+    ...parts[0],
+    parts,
+    details: parts.map((x) => x.details).join("；"),
+  };
+}
+function confirmTalk(s, t) {
+  if (!t || t.token !== storyToken(s))
+    return { ok: false, message: "局面已变化，请重新预览" };
+  if (t.term === "前四") {
+    if (
+      !s.coach ||
+      !Number.isFinite(t.amount) ||
+      t.amount <= 0 ||
+      !Number.isInteger(t.youth) ||
+      t.youth < 1 ||
+      t.youth > s.world.level * 3
+    )
+      return { ok: false, message: "主帅或条款已失效" };
+    if (s.world.promises.some((q) => q.id === "coach" && q.status === "进行中"))
+      return { ok: false, message: "已有主帅协议" };
+    s.world.promises.push({
+      id: "coach",
+      name: s.coach.name,
+      condition: t.details,
+      amount: t.amount,
+      spent: 0,
+      youth: t.youth,
+      select: t.select,
+      due: s.season * 12 + 11,
+      season: s.season,
+      status: "进行中",
+    });
+    remember(s, t.details, null, "承诺");
+    return { ok: true, message: "已确认主帅协议" };
+  }
+  const p = findPlayer(s, t.pid);
+  if (!p) return { ok: false, message: "球员已离开" };
+  const a = profileOf(s, p);
+  const parts = t.parts || [t];
+  if (parts.some((part) => offerTalk(s, p, part.term)?.delay !== part.delay))
+    return { ok: false, message: "条款或期限已失效" };
+  if (
+    parts.some((part) =>
+      s.world.promises.some(
+        (q) =>
+          q.status === "进行中" &&
+          q.id === personKey(p) &&
+          q.condition === part.term,
+      ),
+    )
+  )
+    return { ok: false, message: "已有相同承诺" };
+  const score = a.loyalty + a.bond - a.ambition + (t.term === "放行" ? 6 : 0);
+  const decision =
+    score >= 0 ? "接受" : score >= -5 ? "还价，希望先安排出场" : "拒绝";
+  if (score >= 0)
+    for (const part of parts) pledgeCareer(s, p, part.term, part.delay);
+  remember(s, t.details + " · " + decision, p, "谈判");
+  return { ok: true, message: decision };
+}
+const FD_AI_API = {
+  AI_PERSONAS,
+  DEFAULT_AI_CFG,
+  loadAIConfig,
+  saveAIConfig,
+  analyzeState,
+  chatWithPersona,
+  generateDynamicEvent,
+};
+if (typeof globalThis !== "undefined") {
+  globalThis.FD_AI = FD_AI_API;
+}

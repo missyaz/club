@@ -5,7 +5,11 @@
 ## What Changes
 
 - 将固定离线事件从 31 个扩到 100 个。可配置内容以 SQL 维护，构建时从 SQLite 装入单文件，复杂判定仍由引擎负责。
-- 将 AI 历史记忆按存档保存在本地 Markdown 文件，提供目录同步和手动导入导出，按相关性读取摘要。
+- 引入单 Agent AI Harness，构建时打包 13 个内置 Skill，按游戏触发点加载。默认离线，混合只在对话、精选内容和摘要等场景调用，深度每回合观察俱乐部，由人物目标和真实经历推动原创剧情、多条件谈判和赛季复盘。
+- 所有模式保留本地玩法。深度模式允许 AI 在本地边界内影响关系、成长、性格、转会定价与谈判意愿。共用结算规则，结果可以不同。
+- 全部在线任务走快速非思考调用，不设调用次数配额。每次输入最多 150,000 个 Unicode 码点，按需检索两份 Markdown，保留独立的长期记忆压缩阈值。
+- **BREAKING** 三类生涯数据只在浏览器 OPFS 持久化。每档只含 save.json、conversations.md、memory.md，移除目录授权与外部同步。下载或导入一个 .clubsave 即可恢复全部三项，兼容旧 JSON。
+- 长期记忆达到 100,000 字符时压缩至 10,000～20,000 字符。对话保留原文供玩家和 AI 检索，索引只存在内存。
 
 - P0 建立跨季履历、人物关系和承诺账本。按真实经历组合事件，跨季去重，让球员原型、背景、隐藏性格和培养投入共同决定成长。
 - P1 推出赛季主线、世界环境、分支剧情和离队追踪。将每季单名青训新人改为有名额与预算约束的招新、培养及外租。
@@ -17,13 +21,13 @@
 ### New Capabilities
 
 - `fixed-event-library` 管理固定事件内容配额、SQL 数据来源和构建验收。
-- `local-ai-memory` 管理每个存档独立的 Markdown 历史文件和同步状态。
+- `local-ai-memory` 负责 OPFS 存储、压缩、对话检索、迁移与整档导入导出。
 
 - `career-memory` 记录经历、关系、承诺、离队生涯及名人堂。
 - `event-direction` 组合事件、跨季去重、安排主线与分支。
-- `player-development` 生成差异化球员、球探评估及动态成长。
+- `player-development` 生成差异化球员、球探评估、动态成长、性格演变与市场定价。
 - `youth-pathways` 管理招新、培养资源、外租和回归。
-- `ai-storytelling` 控制剧情模式、记忆选择、受限行为与自由谈判。
+- `ai-storytelling` 负责 Harness、Skill 权限、模式路由、变化检测、人物目标、上下文选择、剧情调度、谈判与复盘。
 - `career-balance` 验证多赛季可重复性与平衡。
 
 ### Modified Capabilities
@@ -32,4 +36,4 @@
 
 ## Impact
 
-涉及 _dev/engine.ts、events.ts、newgen.ts、ai.ts、ui.ts、types.d.ts、数据配置、样式、构建顺序及 test-engine.ts。存档需要版本迁移。延用现有可选的 OpenAI 兼容接口，无需新增后端。此次仅提交规划文档，不修改运行时代码或生成物。
+计划增加 _dev/skills/、Harness、双执行器及构建期装配。涉及 _dev/src/core/engine.ts、events.ts、newgen.ts、ai.ts、ui.ts、types.d.ts、数据配置、样式、构建顺序及 test-engine.ts。新增影响范围包括 world.ts、journal.ts、career-ui.ts、test-career.ts 和读档入口。旧存档需迁移，旧版无法直接读取新整档包。沿用现有可选的 OpenAI 兼容接口，无需新增后端。此次仅提交规划文档，不修改运行时代码或生成物。

@@ -7,11 +7,11 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json",
-    "build": "npm run typecheck && node _dev/build.ts",
-    "test": "npm run build && node _dev/test-engine.ts && node _dev/test-career.ts",
-    "balance": "npm run build && node _dev/balance.ts --baseline && node _dev/balance.ts",
-    "import:data": "node _dev/import-real-data.ts",
-    "import:sqlite": "node _dev/import-sqlite.ts",
+    "build": "npm run typecheck && node _dev/tools/build.ts",
+    "test": "npm run build && node _dev/tests/test-engine.ts && node _dev/tests/test-career.ts",
+    "balance": "npm run build && node _dev/tests/balance.ts --baseline && node _dev/tests/balance.ts",
+    "import:data": "node _dev/tools/import-real-data.ts",
+    "import:sqlite": "node _dev/tools/import-sqlite.ts",
     "format": "prettier --write \"_dev/**/*.ts\""
   },
   "engines": {

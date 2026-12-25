@@ -11,18 +11,5 @@
     "skipLibCheck": true,
     "moduleResolution": "Bundler"
   },
-  "include": [
-    "_dev/data-base.ts",
-    "_dev/newgen.ts",
-    "_dev/world.ts",
-    "_dev/academy.ts",
-    "_dev/director.ts",
-    "_dev/journal.ts",
-    "_dev/career-ui.ts",
-    "_dev/events.ts",
-    "_dev/engine.ts",
-    "_dev/ai.ts",
-    "_dev/ui.ts",
-    "_dev/types.d.ts"
-  ]
+  "include": ["_dev/src/**/*.ts"]
 }

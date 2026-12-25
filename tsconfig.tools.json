@@ -9,13 +9,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": [
-    "_dev/build.ts",
-    "_dev/balance.ts",
-    "_dev/catalog.ts",
-    "_dev/test-career.ts",
-    "_dev/import-real-data.ts",
-    "_dev/import-sqlite.ts",
-    "_dev/test-engine.ts"
-  ]
+  "include": ["_dev/tools/**/*.ts", "_dev/tests/**/*.ts"]
 }
