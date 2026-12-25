@@ -9,14 +9,104 @@ const ts: typeof import("typescript") = require("typescript");
 const ROOT = path.resolve(__dirname, "../..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
-const clubsJson = read("clubs_database.json").trim();
-JSON.parse(clubsJson); // 校验 JSON 合法性
+const clubsRaw = JSON.parse(read("clubs_database.json").trim());
 
-const css = read("_dev/src/ui/styles.css");
-const dataJs = read("_dev/src/core/data-base.ts").replace(
-  "/*__CLUBS_DB__*/ null",
-  clubsJson,
-);
+// 将球员数组压缩为紧凑元组（显著减小单文件 index.html 体积，运行时零损耗还原）。
+function packClubsDb(db: any) {
+  const posDict: string[] = [];
+  const roleDict: string[] = [];
+  const tacticDict: string[] = [];
+  const traitDict: string[] = [];
+  const clubNameDict: string[] = [];
+  const intern = (arr: string[], v: string | null | undefined) => {
+    if (v == null || v === "") return -1;
+    let idx = arr.indexOf(v);
+    if (idx < 0) {
+      idx = arr.length;
+      arr.push(v);
+    }
+    return idx;
+  };
+  const packPlayer = (p: any, isVeteran = false) => {
+    let tMask = 0;
+    for (const tg of p.tactic_tags || []) {
+      const bit = intern(tacticDict, tg);
+      if (bit >= 0) tMask |= 1 << bit;
+    }
+    const trIds = (p.traits || []).map((tr: string) => intern(traitDict, tr));
+    const tuple: any[] = [
+      p.source_uid,
+      intern(clubNameDict, p.source_club_name),
+      p.name,
+      intern(posDict, p.position),
+      p.age,
+      p.ability,
+      p.potential,
+      p.market_value_m,
+      p.wage_k,
+      p.contract_years,
+      intern(roleDict, p.role_promise),
+      tMask,
+      trIds,
+    ];
+    if (isVeteran) tuple.push(p.offer_wage_k ?? 30);
+    return tuple;
+  };
+
+  return {
+    __packed: 1,
+    dict: {
+      pos: posDict,
+      role: roleDict,
+      tactic: tacticDict,
+      trait: traitDict,
+      club: clubNameDict,
+    },
+    schema_version: db.schema_version,
+    game_title: db.game_title,
+    notes: db.notes,
+    leagues: db.leagues,
+    featured_giant_club_ids: db.featured_giant_club_ids,
+    clubs: (db.clubs || []).map((c: any) => ({
+      ...c,
+      core_squad: (c.core_squad || []).map((p: any) => packPlayer(p, false)),
+      youth_candidates: (c.youth_candidates || []).map((p: any) =>
+        packPlayer(p, false),
+      ),
+    })),
+    transfer_market_pool: db.transfer_market_pool || [],
+    free_agent_coaches: db.free_agent_coaches || [],
+    prospect_pool: Object.fromEntries(
+      Object.entries(db.prospect_pool || {}).map(([region, arr]: [string, any]) => [
+        region,
+        (arr || []).map((p: any) => packPlayer(p, false)),
+      ]),
+    ),
+    veteran_free_agents: (db.veteran_free_agents || []).map((p: any) =>
+      packPlayer(p, true),
+    ),
+    staff_pool: db.staff_pool || {},
+  };
+}
+
+const clubsJson = JSON.stringify(packClubsDb(clubsRaw));
+
+// 读取俱乐部小图雪碧图与索引表（可选，缺失时自动回退文字队徽）
+const spritePngPath = path.join(ROOT, "_dev/static/club-logos-sprite.png");
+const spriteMapPath = path.join(ROOT, "_dev/static/club-logos-map.json");
+let logoSpriteCss = "";
+let logoSpriteMapJson = "null";
+if (fs.existsSync(spritePngPath) && fs.existsSync(spriteMapPath)) {
+  const b64 = fs.readFileSync(spritePngPath).toString("base64");
+  logoSpriteCss = `:root { --club-logo-sprite: url("data:image/png;base64,${b64}"); }\n`;
+  logoSpriteMapJson = fs.readFileSync(spriteMapPath, "utf8").trim();
+  JSON.parse(logoSpriteMapJson);
+}
+
+const css = logoSpriteCss + read("_dev/src/ui/styles.css");
+const dataJs = read("_dev/src/core/data-base.ts")
+  .replace("/*__CLUBS_DB__*/ null", () => clubsJson)
+  .replace("/*__LOGO_SPRITE__*/ null", () => logoSpriteMapJson);
 const newgenJs = read("_dev/src/world/newgen.ts");
 const directory = require("./catalog.ts")();
 // 按运行时依赖顺序拼接，避免目录顺序影响全局脚本初始化。

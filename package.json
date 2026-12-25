@@ -12,6 +12,7 @@
     "balance": "npm run build && node _dev/tests/balance.ts --baseline && node _dev/tests/balance.ts",
     "import:data": "node _dev/tools/import-real-data.ts",
     "import:sqlite": "node _dev/tools/import-sqlite.ts",
+    "build:logos": "node _dev/tools/build-logo-sprite.ts",
     "format": "prettier --write \"_dev/**/*.ts\"",
     "balance:strategies": "npm run build && node _dev/tests/balance-strategies.ts"
   },

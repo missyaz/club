@@ -14,22 +14,28 @@ function calcMarketValue(p) {
   return round1(Math.max(1, v));
 }
 
-// S-03：跳槽邀约按声望档位分层——声望越高，可选择的高声望俱乐部越多。
+// S-03：跳槽邀约按声望档位分层——声望越高，可选择的高声望俱乐部越多（动态覆盖全库 172 队）。
 const ELITE_OFFER_TIERS = [
   {
     key: "elite",
     label: "高声望豪门",
-    clubs: ["esp_mad_white", "fra_par_crown"],
+    minRep: 8100,
+    maxRep: 99999,
+    fallback: ["esp_mad_white", "fra_par_crown"],
   },
   {
     key: "balanced",
     label: "均衡劲旅",
-    clubs: ["ita_mil_inter", "ger_dor_yellow"],
+    minRep: 7000,
+    maxRep: 8099,
+    fallback: ["ita_mil_inter", "ger_dor_yellow"],
   },
   {
     key: "rebuild",
     label: "重建挑战队",
-    clubs: ["eng_man_red", "eng_south_gulls"],
+    minRep: 0,
+    maxRep: 6999,
+    fallback: ["eng_man_red", "eng_south_gulls"],
   },
 ];
 
@@ -43,17 +49,31 @@ function eliteOffersFor(s) {
         ? ELITE_OFFER_TIERS.slice(1)
         : ELITE_OFFER_TIERS.slice(2);
   const offers = [];
+  const usedIds = new Set([s.clubId]);
+  const r = seasonRandom(s, "elite-offers");
   for (const tier of tiers) {
-    const candidates = tier.clubs.filter(
-      (id) => id !== s.clubId && CLUB_BY_ID[id],
-    );
+    let candidates = CLUBS_DB.clubs
+      .filter((c) => {
+        if (usedIds.has(c.club_id)) return false;
+        const cr = Number(c.reputation) || 0;
+        return cr >= tier.minRep && cr <= tier.maxRep;
+      })
+      .sort(
+        (a, b) =>
+          (Number(b.reputation) || 0) - (Number(a.reputation) || 0) ||
+          b.finance.transfer_budget_m - a.finance.transfer_budget_m ||
+          a.club_id.localeCompare(b.club_id),
+      );
+    if (!candidates.length) {
+      candidates = tier.fallback
+        .filter((id) => !usedIds.has(id) && CLUB_BY_ID[id])
+        .map((id) => CLUB_BY_ID[id]);
+    }
     if (!candidates.length) continue;
-    candidates.sort(
-      (a, b) =>
-        CLUB_BY_ID[b].finance.transfer_budget_m -
-          CLUB_BY_ID[a].finance.transfer_budget_m || a.localeCompare(b),
-    );
-    const c = CLUB_BY_ID[candidates[0]];
+    // 在该档位前几名高声望队中按赛季种子确定性挑 1 支，兼具多样性与可复现性。
+    const topSlice = candidates.slice(0, Math.min(8, candidates.length));
+    const c = topSlice[Math.floor(r() * topSlice.length)] || candidates[0];
+    usedIds.add(c.club_id);
     offers.push({
       clubId: c.club_id,
       name: c.display_name,

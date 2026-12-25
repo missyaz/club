@@ -1015,14 +1015,25 @@ async function test(name, fn) {
     assert(
       s.staffMarket.every(
         (c) =>
-          String(c.id).startsWith("ng_s_") &&
+          (String(c.id).startsWith("ng_s_") ||
+            String(c.id).startsWith("real_st_")) &&
           c.level >= 1 &&
           c.level <= 3 &&
           c.signing_fee_m > 0 &&
           c.name &&
           c.trait,
       ),
-      "staff candidates carry complete generated attributes",
+      "staff candidates carry complete real/generated attributes",
+    );
+    assert.strictEqual(
+      s.staffMarket.filter((c) => c.is_newgen).length,
+      5,
+      "five newgen staff candidates pair with five real free-agent staff",
+    );
+    assert.strictEqual(
+      s.staffMarket.filter((c) => !c.is_newgen).length,
+      5,
+      "five real free-agent staff candidates enter the market",
     );
     const coachMarket = Engine.coachMarket(s);
     assert.strictEqual(
@@ -1049,7 +1060,7 @@ async function test(name, fn) {
 
     s.cash = 200;
     const beforeCash = s.cash;
-    const candidate = s.staffMarket.find((c) => c.role === "pr");
+    const candidate = s.staffMarket.find((c) => c.role === "pr" && c.is_newgen);
     const otherStaff = s.staff.cfo.name;
     const hire = Engine.hireStaffCandidate(s, candidate.id);
     assert(hire.ok, hire.message);
@@ -1079,6 +1090,15 @@ async function test(name, fn) {
       !Engine.hireStaffCandidate(s, candidate.id).ok,
       "same staff candidate cannot be hired twice",
     );
+    const realCand = s.staffMarket.find(
+      (c) => c.role === "medical" && !c.is_newgen,
+    );
+    assert(realCand, "real free-agent staff candidate exists for medical");
+    const hireReal = Engine.hireStaffCandidate(s, realCand.id);
+    assert(hireReal.ok, hireReal.message);
+    assert.strictEqual(s.staff.medical.name, realCand.name);
+    assert.strictEqual(s.staff.medical.source_uid, realCand.source_uid);
+    assert.strictEqual(s.staff.medical.is_newgen, false);
 
     const poor = Engine.newGame("eng_man_red");
     poor.cash = 0;

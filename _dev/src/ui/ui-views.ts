@@ -2,21 +2,111 @@
  * 足球总监模拟器 · 选队、顶栏、AP 面板、T12 审计与收件箱视图（自 ui.ts 拆出）
  * ============================================================ */
 /* ============================================================
- * Screen 01：选队开局页（五大联赛筛选 + FM27 JSON + 底部确认签约）
+ * Screen 01：选队开局页（顶部 20 豪门速选 + 两步式 9 大联赛选队）
  * ============================================================ */
+function lobbyLeagueClubs(league: string | null, searchQuery?: string) {
+  if (!league || !LEAGUES.includes(league)) return [];
+  const q = String(searchQuery || "")
+    .trim()
+    .toLowerCase();
+  return CLUBS_DB.clubs
+    .filter((c) => {
+      if (c.league !== league) return false;
+      if (!q) return true;
+      return (
+        c.display_name.toLowerCase().includes(q) ||
+        (c.archetype_hint || "").toLowerCase().includes(q)
+      );
+    })
+    .slice()
+    .sort(
+      (a, b) =>
+        (Number(b.reputation) || 0) - (Number(a.reputation) || 0) ||
+        a.display_name.localeCompare(b.display_name),
+    );
+}
+
+function renderLobbyClubCardsHtml(
+  clubs: DbClubRecord[],
+  selectedClubId: string,
+  searchQuery?: string,
+) {
+  if (!clubs.length) {
+    return `<p class="card-desc" style="padding:16px 6px;text-align:center;">未在当前联赛中找到匹配「${esc(searchQuery || "")}」的俱乐部。</p>`;
+  }
+  return clubs
+    .map((c) => {
+      const arch = Engine.ownerArchetype(c.club_id);
+      const active = c.club_id === selectedClubId;
+      const diffCls =
+        c.difficulty === "困难"
+          ? "rose"
+          : c.difficulty === "中高"
+            ? "amber"
+            : c.difficulty === "中低"
+              ? "royal"
+              : "emerald";
+      return `
+      <button class="club-card ${active ? "active" : ""}" data-act="select-club" data-id="${c.club_id}">
+        <div class="club-row">
+          <span class="club-card-name">
+            ${renderClubCrest(c.club_id, "sm", c.display_name)}
+            ${esc(c.display_name)}
+          </span>
+          <span class="tag ${diffCls}">${esc(c.difficulty)}</span>
+        </div>
+        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(arch.ruleSummary)}</p>
+        <div class="club-stats mono">
+          <div>目标<strong>${esc(shortGoal(c.board.goal_label))}</strong></div>
+          <div>预算<strong>€${c.finance.transfer_budget_m}M</strong></div>
+          <div>FFP<strong>+€${c.finance.ffp_margin_m}M</strong></div>
+        </div>
+      </button>`;
+    })
+    .join("");
+}
+
+function renderLobbyClubsStageHtml(
+  league: string | null,
+  selectedClubId: string,
+  searchQuery?: string,
+) {
+  if (!league || !LEAGUES.includes(league)) {
+    return `
+      <div class="lobby-step-placeholder">
+        <strong>请先在上方选择一个联赛</strong>
+        <span>选择联赛后将展开该联赛全部真实俱乐部；也可直接点选顶部 20 豪门速选执教</span>
+      </div>`;
+  }
+  const clubs = lobbyLeagueClubs(league, searchQuery);
+  const totalInLeague = CLUBS_DB.clubs.filter((c) => c.league === league).length;
+  const q = String(searchQuery || "").trim();
+  const countLabel = q
+    ? `命中 ${clubs.length} / ${totalInLeague} 队`
+    : `${totalInLeague} 支球队`;
+  return `
+    <div class="lobby-clubs-bar">
+      <span class="lobby-section-title">
+        <span class="lobby-step-badge">2</span>
+        ${esc(league)}俱乐部
+        <span id="lobby-clubs-count" class="lobby-section-sub mono">（${countLabel}）</span>
+      </span>
+      <input id="lobby-search" class="lobby-search" type="search" placeholder="在${esc(league)}内筛选球队..." value="${esc(searchQuery || "")}" autocomplete="off" />
+    </div>
+    <div id="lobby-club-grid" class="club-grid">${renderLobbyClubCardsHtml(clubs, selectedClubId, searchQuery)}</div>`;
+}
+
+function renderLobbyCtaInner(selectedClub: DbClubRecord) {
+  return `${renderClubCrest(selectedClub.club_id, "xs", selectedClub.display_name)} 签约上任 · 接手 ${esc(selectedClub.display_name)}（${esc(selectedClub.league)}） ${icon("arrowRight", "ico-sm")}`;
+}
+
 function renderLobby() {
   const saved = GameStorage.load();
-  const visibleClubs = CLUBS_DB.clubs.filter(
-    (c) => App.lobbyLeague === "all" || c.league === App.lobbyLeague,
-  );
-  if (
-    !visibleClubs.some((c) => c.club_id === App.selectedClubId) &&
-    visibleClubs[0]
-  ) {
-    App.selectedClubId = visibleClubs[0].club_id;
-  }
-  const selectedClub =
-    CLUB_BY_ID[App.selectedClubId] || visibleClubs[0] || CLUBS_DB.clubs[0];
+  const activeLeague =
+    App.lobbyLeague && LEAGUES.includes(App.lobbyLeague)
+      ? App.lobbyLeague
+      : null;
+  const selectedClub = CLUB_BY_ID[App.selectedClubId] || CLUBS_DB.clubs[0];
 
   const savedBtn = saved
     ? (() => {
@@ -36,61 +126,71 @@ function renderLobby() {
     Engine.scenarioDef(App.selectedScenarioId) || Engine.SCENARIOS[0];
   const modeStrip = `
     <div class="filter-strip">
-      <button class="f-pill ${!isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="career">自由生涯（6 队）</button>
+      <button class="f-pill ${!isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="career">自由生涯（${CLUBS_DB.clubs.length} 队）</button>
       <button class="f-pill ${isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="scenario">剧本挑战（${Engine.SCENARIOS.length} 个）</button>
     </div>`;
 
-  const leaguePills = ["all", ...LEAGUES]
-    .map(
-      (lg) => `
-    <button class="f-pill ${App.lobbyLeague === lg ? "active" : ""}" data-act="lobby-league" data-league="${lg}">
-      ${lg === "all" ? "全部" : esc(lg)}
-    </button>`,
-    )
-    .join("");
+  // 上方：20 支豪门快速选择区
+  const giantClubs = FEATURED_GIANT_IDS.map((id) => CLUB_BY_ID[id]).filter(
+    Boolean,
+  );
+  const giantsHtml = `
+    <section class="lobby-section">
+      <div class="lobby-section-head">
+        <span class="lobby-section-title">豪门速选 · TOP ${giantClubs.length}</span>
+        <span class="lobby-section-sub">单击选中 · 双击直接执教</span>
+      </div>
+      <div class="giants-grid">
+        ${giantClubs
+          .map((c) => {
+            const active = c.club_id === selectedClub.club_id;
+            return `
+          <button class="giant-tile ${active ? "active" : ""}" data-act="select-giant" data-id="${c.club_id}" title="${esc(c.display_name)}（${esc(c.league)} · 预算 €${c.finance.transfer_budget_m}M）">
+            ${renderClubCrest(c.club_id, "sm", c.display_name)}
+            <span class="giant-name">${esc(c.display_name)}</span>
+            <span class="giant-lg">${esc(c.league)}</span>
+          </button>`;
+          })
+          .join("")}
+      </div>
+    </section>`;
 
-  const clubCards = visibleClubs
-    .map((c) => {
-      const st = clubStyle(c.club_id);
-      const arch = Engine.ownerArchetype(c.club_id);
-      const active = c.club_id === selectedClub.club_id;
-      const diffCls =
-        c.difficulty === "困难"
-          ? "rose"
-          : c.difficulty === "中高"
-            ? "amber"
-            : c.difficulty === "中低"
-              ? "royal"
-              : "emerald";
-      return `
-      <button class="club-card ${active ? "active" : ""}" data-act="select-club" data-id="${c.club_id}">
-        <div class="club-row">
-          <span class="club-card-name">
-            <span class="crest crest-sm" style="background:${st.color};color:${st.ink};">${st.glyph}</span>
-            ${esc(c.display_name)}
-          </span>
-          <span class="tag ${diffCls}">${esc(c.league)} · ${esc(c.difficulty)}</span>
-        </div>
-        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(arch.ruleSummary)}</p>
-        <div class="club-stats mono">
-          <div>目标<strong>${esc(shortGoal(c.board.goal_label))}</strong></div>
-          <div>预算<strong>€${c.finance.transfer_budget_m}M</strong></div>
-          <div>FFP<strong>+€${c.finance.ffp_margin_m}M</strong></div>
-        </div>
+  // 下方：第一步选联赛（无「全部」），第二步选球队
+  const leagueCounts: Record<string, number> = {};
+  for (const c of CLUBS_DB.clubs) {
+    leagueCounts[c.league] = (leagueCounts[c.league] || 0) + 1;
+  }
+  const leagueButtons = LEAGUES.map((lg) => {
+    const cnt = leagueCounts[lg] || 0;
+    const isActive = activeLeague === lg;
+    return `
+      <button class="league-btn ${isActive ? "active" : ""}" data-act="lobby-league" data-league="${esc(lg)}">
+        <span class="league-btn-name">${esc(lg)}</span>
+        <span class="league-btn-cnt mono">${cnt} 队</span>
       </button>`;
-    })
-    .join("");
+  }).join("");
+
+  const leagueBrowserHtml = `
+    <section class="lobby-section">
+      <div class="lobby-section-head">
+        <span class="lobby-section-title"><span class="lobby-step-badge">1</span>选择联赛</span>
+        <span class="lobby-section-sub">${activeLeague ? `当前已选：${esc(activeLeague)}` : "请先选择联赛以展开球队"}</span>
+      </div>
+      <div id="lobby-league-grid" class="league-grid">${leagueButtons}</div>
+      <div id="lobby-clubs-stage" class="lobby-clubs-stage ${activeLeague ? "has-league" : ""}">
+        ${renderLobbyClubsStageHtml(activeLeague, selectedClub.club_id, App.lobbySearch)}
+      </div>
+    </section>`;
 
   const scenarioCards = Engine.SCENARIOS.map((sc) => {
     const c = CLUB_BY_ID[sc.clubId];
-    const st = clubStyle(sc.clubId);
     const arch = Engine.OWNER_ARCHETYPES[sc.ownerArchetype];
     const active = sc.id === selectedScenario.id;
     return `
       <button class="club-card ${active ? "active" : ""}" data-act="select-scenario" data-id="${sc.id}">
         <div class="club-row">
           <span class="club-card-name">
-            <span class="crest crest-sm" style="background:${st.color};color:${st.ink};">${st.glyph}</span>
+            ${renderClubCrest(sc.clubId, "sm", c ? c.display_name : "")}
             ${esc(sc.title)}
           </span>
           <span class="tag amber">${sc.seasonsLimit} 季 · ${esc(sc.difficulty)}</span>
@@ -105,25 +205,24 @@ function renderLobby() {
       <div class="p-header-top">
         <div class="club-title"><span class="club-title-text">足球总监模拟器</span></div>
         <div class="header-right">
-          <span class="power-badge">FM27 JSON</span>
+          <span class="power-badge">${LEAGUES.length} 联赛 · ${CLUBS_DB.clubs.length} 队</span>
           <button class="icon-btn" data-act="open-modal" data-modal="settings" aria-label="系统设置">${icon("settings")}</button>
         </div>
       </div>
-      <p class="header-sub"><code>clubs.json</code> · <code>players.json</code> · <code>staff.json</code> 已接入 · ${Engine.EVENTS_DATA.length} 个纯离线足坛事件</p>
+      <p class="header-sub">五大联赛 · 英冠 · 中超 · 葡超 · 荷甲 真实球员与职员库已接入 · ${Engine.EVENTS_DATA.length} 个纯离线足坛事件</p>
     </header>
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
         ${!saveRoot ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
         ${modeStrip}
-        ${isScenarioMode ? "" : `<div class="filter-strip">${leaguePills}</div>`}
-        <div class="club-grid">${isScenarioMode ? scenarioCards : clubCards}</div>
+        ${isScenarioMode ? `<div class="club-grid">${scenarioCards}</div>` : `${giantsHtml}${leagueBrowserHtml}`}
       </main>
     </div>
     <div class="p-cta">
       ${
         isScenarioMode
           ? `<button class="cta-btn" data-act="start-scenario" data-id="${selectedScenario.id}">开启剧本 · ${esc(selectedScenario.title)} ${icon("arrowRight", "ico-sm")}</button>`
-          : `<button class="cta-btn" data-act="start-club" data-id="${selectedClub.club_id}">签约上任 · 接手 ${esc(selectedClub.display_name)} ${icon("arrowRight", "ico-sm")}</button>`
+          : `<button id="lobby-cta-btn" class="cta-btn" data-act="start-club" data-id="${selectedClub.club_id}">${renderLobbyCtaInner(selectedClub)}</button>`
       }
     </div>`;
 }
@@ -267,12 +366,14 @@ function renderTopHeader(s) {
 
   // Screen 06: 积分与财报浅色 Header
   if (App.tab === "finance") {
+    const teamCnt =
+      (Array.isArray(s.leagueTeams) && s.leagueTeams.length) || 20;
     return `
       <header class="p-header light">
         <div class="p-header-top">
           <div class="club-title"><span>积分与财报</span></div>
           <div class="header-right">
-            <span class="tag royal">${esc(s.league)} 20 队</span>
+            <span class="tag royal">${esc(s.league)} ${teamCnt} 队</span>
             <span class="tag emerald mono">声望 ${Math.round((s.career && s.career.reputation) || 60)}</span>
           </div>
         </div>
@@ -295,8 +396,9 @@ function renderTopHeader(s) {
   const coachPower = s.coach ? Math.round(s.coach.power) : 0;
   const coachRel = s.coach ? Math.round(s.coach.relation) : 0;
   const rankOffTarget = !!s.rank && s.rank > s.board.target_max_rank;
-  const phaseSub = rd.matches
-    ? `${rd.matches[0]}–${rd.matches[1]}轮`
+  const winRange = Engine.matchWindowFor(s);
+  const phaseSub = winRange
+    ? `${winRange[0]}–${winRange[1]}轮`
     : rd.phase;
 
   const arch = Engine.ownerArchetype(s);
@@ -304,6 +406,7 @@ function renderTopHeader(s) {
     <header class="p-header">
       <div class="p-header-top">
         <div class="club-title">
+          ${renderClubCrest(s.clubId, "sm", s.clubName)}
           <span class="club-title-text">${esc(clubDisplayName(s.clubId, s.clubName))}</span>
           <span class="turn-pill mono">${rd.code} · ${esc(phaseSub)}</span>
           <span class="tag ${arch.tagCls}" title="${esc(arch.detail)}">${esc(arch.short)}</span>
@@ -570,7 +673,7 @@ function renderAuditScreen(s) {
           ? o.budget
           : def.finance && def.finance.transfer_budget_m;
       return `<button class="choice-btn" ${s.gameOver ? "disabled" : ""} data-act="accept-elite" data-club="${esc(o.clubId)}">
-        <span class="tag royal">${esc(o.tierLabel || "俱乐部邀约")}</span> ${esc(clubDisplayName(o.clubId, o.name))} · ${esc(o.league || def.league || "")}
+        <span class="standings-club-cell">${renderClubCrest(o.clubId, "sm", o.name)}<span class="tag royal">${esc(o.tierLabel || "俱乐部邀约")}</span> <span>${esc(clubDisplayName(o.clubId, o.name))} · ${esc(o.league || def.league || "")}</span></span>
         <small>目标 ${esc(goal)} · 难度 ${esc(difficulty)} · 预算 €${esc(String(budget ?? "—"))}M · 老板 ${esc(ownerStyle)}</small>
       </button>`;
     })

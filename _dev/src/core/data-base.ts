@@ -3,10 +3,78 @@
  * 核心底库来自 clubs_database.json（构建时原样内嵌，不改动原数据）。
  * 补充 4 大球探区元数据、联赛分区常量、AP 行动元数据。
  * ============================================================ */
-const CLUBS_DB: GameDatabase = /*__CLUBS_DB__*/ null;
+function unpackClubsDb(raw: any): GameDatabase {
+  if (!raw || !raw.__packed) return raw;
+  const d = raw.dict;
+  const unpackPlayer = (t: any[], isVeteran: boolean) => {
+    const uid = t[0];
+    const tacticTags: string[] = [];
+    const mask = t[11] || 0;
+    for (let i = 0; i < d.tactic.length; i++) {
+      if (mask & (1 << i)) tacticTags.push(d.tactic[i]);
+    }
+    const traits = (t[12] || []).map((idx: number) => d.trait[idx]).filter(Boolean);
+    const base: any = {
+      player_id: (isVeteran ? "free_" : "real_") + uid,
+      source_uid: uid,
+      source_club_name: t[1] >= 0 ? d.club[t[1]] : null,
+      name: t[2],
+      position: t[3] >= 0 ? d.pos[t[3]] : "中场",
+      age: t[4],
+      ability: t[5],
+      potential: t[6],
+      market_value_m: t[7],
+      wage_k: t[8],
+      contract_years: t[9],
+      role_promise: t[10] >= 0 ? d.role[t[10]] : "轮换奇兵",
+      tactic_tags: tacticTags,
+      traits,
+    };
+    if (isVeteran) {
+      base.offer_wage_k = t[13] ?? 30;
+      base.free_agent_note =
+        "自由身球员，数据库没有现行合同周薪；offer_wage_k 是游戏内一年期报价。";
+    }
+    return base;
+  };
+  return {
+    schema_version: raw.schema_version,
+    game_title: raw.game_title,
+    notes: raw.notes,
+    leagues: raw.leagues,
+    featured_giant_club_ids: raw.featured_giant_club_ids,
+    clubs: (raw.clubs || []).map((c: any) => ({
+      ...c,
+      core_squad: (c.core_squad || []).map((t: any[]) => unpackPlayer(t, false)),
+      youth_candidates: (c.youth_candidates || []).map((t: any[]) =>
+        unpackPlayer(t, false),
+      ),
+    })),
+    transfer_market_pool: raw.transfer_market_pool || [],
+    free_agent_coaches: raw.free_agent_coaches || [],
+    prospect_pool: Object.fromEntries(
+      Object.entries(raw.prospect_pool || {}).map(([reg, arr]: [string, any]) => [
+        reg,
+        (arr || []).map((t: any[]) => unpackPlayer(t, false)),
+      ]),
+    ),
+    veteran_free_agents: (raw.veteran_free_agents || []).map((t: any[]) =>
+      unpackPlayer(t, true),
+    ),
+    staff_pool: raw.staff_pool || {},
+  };
+}
 
-const CLUB_BY_ID = Object.fromEntries(
+const CLUBS_DB: GameDatabase = unpackClubsDb(/*__CLUBS_DB__*/ null);
+const LOGO_SPRITE_META: LogoSpriteMeta | null = /*__LOGO_SPRITE__*/ null;
+
+const CLUB_BY_ID: Record<string, DbClubRecord> = Object.fromEntries(
   CLUBS_DB.clubs.map((c) => [c.club_id, c]),
+);
+const CLUB_BY_UID: Record<string, DbClubRecord> = Object.fromEntries(
+  CLUBS_DB.clubs
+    .filter((c) => c.source_uid != null)
+    .map((c) => [String(c.source_uid), c]),
 );
 const COACH_BY_ID = Object.fromEntries(
   CLUBS_DB.free_agent_coaches.map((c) => [c.coach_id, c]),
@@ -18,8 +86,32 @@ const TACTICS = CLUBS_DB.notes.tactic_enum.slice();
 const ROLES = CLUBS_DB.notes.role_enum.slice();
 const POSITIONS = ["门将", "中卫", "边后卫", "后腰", "中场", "边锋", "前锋"];
 
-/* 俱乐部识别色与简称 */
-const CLUB_STYLE = {
+const FEATURED_GIANT_IDS: string[] =
+  Array.isArray(CLUBS_DB.featured_giant_club_ids) &&
+  CLUBS_DB.featured_giant_club_ids.length
+    ? CLUBS_DB.featured_giant_club_ids.filter((id) => !!CLUB_BY_ID[id])
+    : CLUBS_DB.clubs.slice(0, 20).map((c) => c.club_id);
+
+function clubLogoSlot(clubIdOrUid: number | string | null | undefined) {
+  if (!LOGO_SPRITE_META || clubIdOrUid == null) return null;
+  let key = String(clubIdOrUid);
+  if (CLUB_BY_ID[key] && CLUB_BY_ID[key].source_uid != null) {
+    key = String(CLUB_BY_ID[key].source_uid);
+  }
+  const idx = LOGO_SPRITE_META.index[key];
+  if (typeof idx !== "number") return null;
+  return {
+    col: idx % LOGO_SPRITE_META.cols,
+    row: Math.floor(idx / LOGO_SPRITE_META.cols),
+    tileW: LOGO_SPRITE_META.tileW,
+    tileH: LOGO_SPRITE_META.tileH,
+    cols: LOGO_SPRITE_META.cols,
+    rows: LOGO_SPRITE_META.rows,
+  };
+}
+
+/* 俱乐部识别色与简称（兼容原 6 队并自动覆盖扩展 172 队） */
+const CLUB_STYLE: Record<string, DbClubStyle> = {
   eng_man_red: {
     color: "#e64855",
     ink: "#fff5f5",
@@ -45,27 +137,27 @@ const CLUB_STYLE = {
     color: "#4f7cff",
     ink: "#f2f6ff",
     glyph: "蓝",
-    short: "蓝黑",
+    short: "国米",
     code: "INT",
   },
   ger_dor_yellow: {
     color: "#f4c825",
     ink: "#231d03",
     glyph: "蜂",
-    short: "黄蜂",
+    short: "多特",
     code: "BVB",
   },
   fra_par_crown: {
     color: "#818cf8",
     ink: "#121338",
     glyph: "塔",
-    short: "铁塔",
+    short: "巴黎",
     code: "PSG",
   },
 };
 
-/* 联赛初始战力基准 */
-const CLUB_START_POWER = {
+/* 联赛初始战力基准（保留原 6 队精确标定值，其余 166 队按真实阵容与主帅自动推导） */
+const CLUB_START_POWER: Record<string, number> = {
   eng_man_red: 152.9,
   eng_south_gulls: 140.4,
   esp_mad_white: 154.1,
@@ -73,6 +165,33 @@ const CLUB_START_POWER = {
   ger_dor_yellow: 142.5,
   fra_par_crown: 163.7,
 };
+
+for (const c of CLUBS_DB.clubs) {
+  if (!CLUB_STYLE[c.club_id]) {
+    CLUB_STYLE[c.club_id] = c.style || {
+      color: "#2d4c41",
+      ink: "#ffffff",
+      glyph: (c.display_name || "球").slice(0, 1),
+      short: (c.display_name || "球队").slice(0, 4),
+      code: "CLB",
+    };
+  }
+  if (typeof CLUB_START_POWER[c.club_id] !== "number") {
+    const top11 = (c.core_squad || [])
+      .map((p) => p.ability)
+      .sort((a, b) => b - a)
+      .slice(0, 11);
+    const xiAvg = top11.length
+      ? top11.reduce((a, b) => a + b, 0) / top11.length
+      : 65;
+    const coachAb = (c.current_coach && c.current_coach.ability) || 68;
+    const locker = c.locker_room_stability || 68;
+    const fit = 0.72;
+    const est =
+      xiAvg * (0.7 + 0.3 * fit) * (0.8 + (0.2 * locker) / 100) + coachAb;
+    CLUB_START_POWER[c.club_id] = Math.round(est * 10) / 10;
+  }
+}
 
 /* 五大联赛 20 队对手池（按首发 11 人战力量级校准） */
 const RIVALS_BY_LEAGUE = {
@@ -445,7 +564,10 @@ const LOAN_DESTINATIONS = [
   "德乙主力",
   "比甲轮换",
 ];
-const LEAGUES = ["英超", "西甲", "意甲", "德甲", "法甲"];
+const LEAGUES =
+  Array.isArray(CLUBS_DB.leagues) && CLUBS_DB.leagues.length
+    ? CLUBS_DB.leagues.slice()
+    : ["英超", "西甲", "意甲", "德甲", "法甲", "英冠", "中超", "葡超", "荷甲"];
 const EVENT_INTENSITIES = [
   {
     id: "calm",

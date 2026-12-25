@@ -267,21 +267,83 @@ const PROMOTED_BY_LEAGUE = {
     ["格勒诺布尔蓝白", "格勒诺布尔"],
     ["亚眠白黑", "亚眠"],
   ],
+  英冠: [
+    ["博尔顿流浪", "博尔顿"],
+    ["雷丁皇家", "雷丁"],
+    ["维冈竞技", "维冈"],
+    ["哈德斯菲尔德", "哈镇"],
+    ["巴恩斯利", "巴恩斯"],
+    ["布莱克浦", "布莱克"],
+  ],
+  中超: [
+    ["辽宁铁人", "辽铁"],
+    ["重庆铜梁龙", "铜梁龙"],
+    ["广东广州豹", "广州豹"],
+    ["石家庄功夫", "石家庄"],
+    ["南通支云", "南通"],
+    ["苏州东吴", "苏州"],
+  ],
+  葡超: [
+    ["马里迪莫", "马里迪"],
+    ["维塞乌", "维塞乌"],
+    ["维泽拉", "维泽拉"],
+    ["法伦斯", "法伦斯"],
+    ["查韦斯", "查韦斯"],
+    ["莱里亚", "莱里亚"],
+  ],
+  荷甲: [
+    ["ADO海牙", "海牙"],
+    ["坎布尔", "坎布尔"],
+    ["威廉二世", "威廉"],
+    ["格拉夫夏普", "格拉夫"],
+    ["阿尔梅勒城", "阿尔梅"],
+    ["瓦尔韦克", "瓦尔韦"],
+  ],
 };
+
+/* 按联赛实际队伍数（16/18/20/24 队）分配 6 个赛段的双循环轮次窗口 */
+function matchWindowFor(s, roundNum?) {
+  const rd = roundNum != null ? roundNum : s && s.round;
+  const info = ROUND_INFO[rd];
+  if (!info || !info.matches) return null;
+  const totalTeams =
+    s && Array.isArray(s.leagueTeams) && s.leagueTeams.length
+      ? s.leagueTeams.length
+      : 20;
+  const totalRounds = Math.max(2, (totalTeams - 1) * 2);
+  if (totalRounds === 38) return info.matches;
+  const presets = {
+    30: { 5: [1, 6], 6: [7, 11], 7: [12, 15], 9: [16, 20], 10: [21, 25], 11: [26, 30] },
+    34: { 5: [1, 7], 6: [8, 13], 7: [14, 18], 9: [19, 24], 10: [25, 29], 11: [30, 34] },
+    46: { 5: [1, 9], 6: [10, 17], 7: [18, 24], 9: [25, 32], 10: [33, 39], 11: [40, 46] },
+  };
+  if (presets[totalRounds] && presets[totalRounds][rd]) {
+    return presets[totalRounds][rd];
+  }
+  const matchRounds = [5, 6, 7, 9, 10, 11];
+  const idx = matchRounds.indexOf(rd);
+  if (idx < 0) return info.matches;
+  const start = Math.floor((idx * totalRounds) / matchRounds.length) + 1;
+  const end = Math.floor(((idx + 1) * totalRounds) / matchRounds.length);
+  return [start, Math.max(start, end)];
+}
 
 function leaguePowerSeed(league, clubId?) {
   const out = {};
-  let dbCount = 0;
-  for (const oc of CLUBS_DB.clubs)
-    if (oc.league === league && oc.club_id !== clubId) {
-      out["db_" + oc.club_id] = CLUB_START_POWER[oc.club_id];
-      dbCount++;
-    }
-  const rivals = RIVALS_BY_LEAGUE[league] || [];
-  rivals.forEach((r, i) => {
-    out["r_" + i] = r.power;
-  });
-  for (let i = rivals.length + dbCount; i < 19; i++) out["r_x" + i] = 122;
+  const realPeers = CLUBS_DB.clubs.filter(
+    (oc) => oc.league === league && oc.club_id !== clubId,
+  );
+  for (const oc of realPeers) {
+    out["db_" + oc.club_id] = CLUB_START_POWER[oc.club_id];
+  }
+  if (realPeers.length < 15) {
+    const rivals = RIVALS_BY_LEAGUE[league] || [];
+    rivals.forEach((r, i) => {
+      out["r_" + i] = r.power;
+    });
+    for (let i = rivals.length + realPeers.length; i < 19; i++)
+      out["r_x" + i] = 122;
+  }
   return out;
 }
 
@@ -330,14 +392,15 @@ function evolveLeaguePowers(s) {
     if (row.rank <= 4) power += 0.8;
     map[row.id] = round1(power);
   }
-  // 倒数 3 名降级，由风格接近、实力相近的新升班马替换（沿用联盟席位 id，保存改名学生）。
+  // 倒数 2–3 名降级（20/24 队降 3 队，16/18 队降 2 队），由风格接近的新升班马替换。
+  const relCount = rows.length >= 20 ? 3 : 2;
   const bottom = rivals
     .slice()
     .sort((a, b) => b.rank - a.rank)
-    .slice(0, 3);
+    .slice(0, relCount);
   if (bottom.length) {
     const pool = PROMOTED_BY_LEAGUE[s.league] || PROMOTED_BY_LEAGUE["英超"];
-    const offset = Math.max(0, (s.season - 2) * 3) % pool.length;
+    const offset = Math.max(0, (s.season - 2) * relCount) % pool.length;
     const bottomAvg =
       bottom.reduce((sum, row) => sum + map[row.id], 0) / bottom.length;
     const promoted = (s.world.leaguePromoted[s.league] =
@@ -345,10 +408,10 @@ function evolveLeaguePowers(s) {
     bottom.forEach((row, i) => {
       const team = pool[(offset + i) % pool.length];
       promoted[row.id] = { name: team[0], short: team[1] };
-      map[row.id] = round1(clamp(bottomAvg + (r() - 0.5) * 2.5, 115, 182));
+      map[row.id] = round1(clamp(bottomAvg + (r() - 0.5) * 2.5, 105, 182));
     });
   }
-  for (const id of Object.keys(map)) map[id] = round1(clamp(map[id], 115, 182));
+  for (const id of Object.keys(map)) map[id] = round1(clamp(map[id], 105, 182));
 }
 
 function buildLeague(s) {
@@ -360,45 +423,61 @@ function buildLeague(s) {
   const powerOf = (id, fallback) =>
     typeof storedPowers[id] === "number" ? storedPowers[id] : fallback;
   const rivals = [];
-  for (const oc of CLUBS_DB.clubs.filter(
+  const realPeers = CLUBS_DB.clubs.filter(
     (c) => c.league === s.league && c.club_id !== s.clubId,
-  )) {
+  );
+  for (const oc of realPeers) {
     const id = "db_" + oc.club_id;
     const renamed = promoted[id];
     rivals.push({
       id,
+      clubId: renamed ? null : oc.club_id,
+      sourceUid: renamed ? null : oc.source_uid ?? null,
       name: renamed ? renamed.name : oc.display_name,
-      short: renamed ? renamed.short : CLUB_STYLE[oc.club_id].short,
+      short: renamed
+        ? renamed.short
+        : (CLUB_STYLE[oc.club_id] && CLUB_STYLE[oc.club_id].short) ||
+          oc.display_name.slice(0, 4),
       power: powerOf(id, CLUB_START_POWER[oc.club_id]),
       isPlayer: false,
     });
   }
-  (RIVALS_BY_LEAGUE[s.league] || []).forEach((r, i) => {
-    const id = "r_" + i;
-    const renamed = promoted[id];
-    rivals.push({
-      id,
-      name: renamed ? renamed.name : r.name,
-      short: renamed ? renamed.short : r.short,
-      power: powerOf(id, r.power),
-      isPlayer: false,
+  // 当该联赛在库中真实对手不足 15 支时才回退补齐假想对手；真实满编联赛（16/18/20/24 队）全部用真队。
+  if (realPeers.length < 15) {
+    (RIVALS_BY_LEAGUE[s.league] || []).forEach((r, i) => {
+      const id = "r_" + i;
+      const renamed = promoted[id];
+      rivals.push({
+        id,
+        clubId: null,
+        sourceUid: null,
+        name: renamed ? renamed.name : r.name,
+        short: renamed ? renamed.short : r.short,
+        power: powerOf(id, r.power),
+        isPlayer: false,
+      });
     });
-  });
-  while (rivals.length < 19) {
-    const id = "r_x" + rivals.length;
-    const renamed = promoted[id];
-    rivals.push({
-      id,
-      name: renamed ? renamed.name : "联赛对手 " + (rivals.length + 1),
-      short: renamed ? renamed.short : "对手",
-      power: powerOf(id, 122),
-      isPlayer: false,
-    });
+    while (rivals.length < 19) {
+      const id = "r_x" + rivals.length;
+      const renamed = promoted[id];
+      rivals.push({
+        id,
+        clubId: null,
+        sourceUid: null,
+        name: renamed ? renamed.name : "联赛对手 " + (rivals.length + 1),
+        short: renamed ? renamed.short : "对手",
+        power: powerOf(id, 122),
+        isPlayer: false,
+      });
+    }
+    if (rivals.length > 19) rivals.length = 19;
   }
-  if (rivals.length > 19) rivals.length = 19;
+  const myClub = clubDef(s);
   s.leagueTeams = [
     {
       id: "player",
+      clubId: s.clubId,
+      sourceUid: myClub && myClub.source_uid != null ? myClub.source_uid : null,
       name: s.clubName,
       short: (CLUB_STYLE[s.clubId] || { short: s.clubName.slice(0, 2) }).short,
       isPlayer: true,
@@ -416,6 +495,8 @@ function standings(s) {
     const r = s.table[t.id] || { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
     return {
       id: t.id,
+      clubId: t.clubId || null,
+      sourceUid: t.sourceUid != null ? t.sourceUid : null,
       name: t.name,
       short: t.short,
       isPlayer: !!t.isPlayer,
@@ -461,8 +542,8 @@ function poisson(lambda) {
 
 /* ---------- 赛段模拟 ---------- */
 function simulateWindow(s) {
-  const info = ROUND_INFO[s.round],
-    [from, to] = info.matches;
+  const win = matchWindowFor(s) || ROUND_INFO[s.round].matches;
+  const [from, to] = win;
   const beforeRank = s.rank;
   const healthyAvailable = s.squad.filter((p) => !isPlayerOut(s, p)).length;
   const fatiguePenalty =

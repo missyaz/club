@@ -55,8 +55,14 @@ function ownerArchetypeId(sOrClubId) {
   if (sOrClubId && typeof sOrClubId === "object") {
     if (sOrClubId.ownerArchetype && OWNER_ARCHETYPES[sOrClubId.ownerArchetype])
       return sOrClubId.ownerArchetype;
+    const def = CLUB_BY_ID[sOrClubId.clubId];
+    if (def && def.owner_archetype && OWNER_ARCHETYPES[def.owner_archetype])
+      return def.owner_archetype;
     return DEFAULT_OWNER_BY_CLUB[sOrClubId.clubId] || "smart_us";
   }
+  const def = CLUB_BY_ID[sOrClubId];
+  if (def && def.owner_archetype && OWNER_ARCHETYPES[def.owner_archetype])
+    return def.owner_archetype;
   return DEFAULT_OWNER_BY_CLUB[sOrClubId] || "smart_us";
 }
 

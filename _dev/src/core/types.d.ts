@@ -2,7 +2,7 @@
 interface PlayerIdentity {
   player_id: string;
   source_uid: string | number;
-  source_club_name: string;
+  source_club_name: string | null;
   name: string;
   position: string;
   age: number;
@@ -48,8 +48,8 @@ interface EventDefinition {
   options: {
     label: string | ((state: any, args: any) => string);
     hint: string | ((state: any, args: any) => string);
-    can?: (state: any, args?: any) => boolean;
-    resolve(state: any, args?: any): { text: string; tone: string };
+    can?: (state: any, args: any) => boolean;
+    resolve(state: any, args: any): { text: string; tone: string };
   }[];
 }
 interface SaleOffer {
@@ -100,23 +100,176 @@ interface PlayerOptions {
   isProspect?: boolean;
 }
 
-// 运行时数据库结构来自实际 JSON；转会池中的两个风险标记均为可选字段。
-type GameDatabaseFile = typeof import("../../../clubs_database.json");
-type GameMarketTarget = Omit<
-  GameDatabaseFile["transfer_market_pool"][number],
-  "is_kickback_trap" | "hidden_injury_risk"
-> & {
+interface DbPlayerRecord {
+  player_id: string;
+  source_uid: number;
+  source_club_name: string | null;
+  name: string;
+  position: string;
+  age: number;
+  ability: number;
+  potential: number;
+  market_value_m: number;
+  wage_k: number;
+  contract_years: number;
+  role_promise: string;
+  tactic_tags: string[];
+  traits: string[];
+  potential_range?: { lo: number; hi: number } | null;
+  is_newgen?: boolean;
+}
+
+interface DbVeteranRecord extends DbPlayerRecord {
+  offer_wage_k: number;
+  free_agent_note: string;
+}
+
+interface DbStaffMember {
+  source_uid: number | string;
+  name: string;
+  level: number;
+  trait: string;
+}
+
+interface DbStaffCandidate {
+  id: string;
+  source_uid: number | string;
+  role: string;
+  name: string;
+  level: number;
+  trait: string;
+  signing_fee_m: number;
+  flavor: string;
+  is_newgen: boolean;
+}
+
+interface DbClubStyle {
+  color: string;
+  ink: string;
+  glyph: string;
+  short: string;
+  code: string;
+}
+
+interface DbClubRecord {
+  club_id: string;
+  source_uid?: number;
+  league: string;
+  reputation?: number;
+  display_name: string;
+  archetype_hint: string;
+  difficulty: string;
+  owner_archetype?: string;
+  style?: DbClubStyle;
+  board: {
+    goal_label: string;
+    target_max_rank: number;
+    sack_trigger_rank: number;
+    initial_trust: number;
+    owner_style: string;
+  };
+  finance: {
+    transfer_budget_m: number;
+    wage_cap_k: number;
+    current_wage_k: number;
+    ffp_margin_m: number;
+    sponsor_deal_m: number;
+  };
+  locker_room_stability: number;
+  current_coach: {
+    coach_id: string;
+    source_uid: number | string;
+    name: string;
+    archetype_hint: string;
+    tactic: string;
+    ability: number;
+    ambition: number;
+    power: number;
+    relation: number;
+    kickback_risk: number;
+    contract_years: number;
+    release_clause_m: number;
+  };
+  staff: {
+    chief_scout: DbStaffMember;
+    cfo: DbStaffMember;
+    medical: DbStaffMember;
+    youth: DbStaffMember;
+    pr: DbStaffMember;
+    [key: string]: DbStaffMember;
+  };
+  core_squad: DbPlayerRecord[];
+  youth_candidates: DbPlayerRecord[];
+}
+
+interface GameMarketTarget {
+  player_id: string;
+  source_uid: number;
+  source_club_name: string | null;
+  name: string;
+  position: string;
+  age: number;
+  scouted_ability_range: string;
+  true_ability: number;
+  potential: number;
+  asking_fee_m: number;
+  fair_value_m: number;
+  market_value_m: number;
+  desired_wage_k: number;
+  desired_role: string;
+  club_patience: number;
+  agent_patience: number;
+  tactic_tags: string[];
+  traits: string[];
   is_kickback_trap?: boolean;
   hidden_injury_risk?: boolean;
-};
-type GameDatabase = Omit<GameDatabaseFile, "transfer_market_pool"> & {
-  transfer_market_pool: GameMarketTarget[];
-};
+  note: string;
+}
 
-type CoachCandidate = Omit<
-  GameDatabaseFile["free_agent_coaches"][number],
-  "source_uid"
-> & {
+interface CoachCandidate {
+  coach_id: string;
   source_uid: string | number;
+  name: string;
+  archetype_hint: string;
+  tactic: string;
+  ability: number;
+  ambition: number;
+  initial_power: number;
+  kickback_risk: number;
+  asking_wage_m_year: number;
+  release_clause_m: number;
   is_newgen?: boolean;
-};
+}
+
+interface GameDatabase {
+  schema_version: string;
+  game_title: string;
+  notes: {
+    currency_unit: string;
+    name_policy: string;
+    tactic_enum: string[];
+    role_enum: string[];
+    wage_room_policy: string;
+    source_files: string[];
+    market_pricing_policy: string;
+    scouting_policy: string;
+    veteran_wage_policy: string;
+  };
+  leagues?: string[];
+  featured_giant_club_ids?: string[];
+  clubs: DbClubRecord[];
+  transfer_market_pool: GameMarketTarget[];
+  free_agent_coaches: CoachCandidate[];
+  prospect_pool: Record<string, DbPlayerRecord[]>;
+  veteran_free_agents: DbVeteranRecord[];
+  staff_pool?: Record<string, DbStaffCandidate[]>;
+}
+
+interface LogoSpriteMeta {
+  tileW: number;
+  tileH: number;
+  cols: number;
+  rows: number;
+  count: number;
+  index: Record<string, number>;
+}

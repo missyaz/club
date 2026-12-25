@@ -1,45 +1,128 @@
-// JSON 的可选市场标记与按区域组织的候选池使用统一结构，避免依赖某一条样本记录。
-type DatabaseFile = typeof import("../../clubs_database.json");
-type MarketRow = Omit<
-  DatabaseFile["transfer_market_pool"][number],
-  "is_kickback_trap" | "hidden_injury_risk"
-> & {
-  is_kickback_trap?: boolean;
-  hidden_injury_risk?: boolean;
-};
-type ImportDatabase = Omit<
-  DatabaseFile,
-  "transfer_market_pool" | "prospect_pool"
-> & {
-  transfer_market_pool: MarketRow[];
-  prospect_pool: Record<string, DatabaseFile["clubs"][number]["core_squad"]>;
-};
-("use strict");
+/* ============================================================
+ * 用清洗后的三张真实男足数据库（clubs.json / players_men.json / fmsave-staff_men.json）
+ * 重建扩展版 clubs_database.json：
+ *   - 五大联赛（英超/西甲/意甲/德甲/法甲）+ 英冠 + 中超 + 葡超 + 荷甲 = 172 支真实俱乐部
+ *   - 保留原有 6 队 club_id、8 个招牌转会目标、4 位招牌自由身名帅与 11 位老将，100% 兼容老存档与测试
+ *   - 扩充球探四区池、自由身老将池、自由身主帅池与真实制服组人才池
+ * 运行：node _dev/tools/import-real-data.ts
+ * ============================================================ */
+const fs = require("node:fs") as typeof import("node:fs");
+const path = require("node:path") as typeof import("node:path");
+const readline = require("node:readline") as typeof import("node:readline");
+const os = require("node:os") as typeof import("node:os");
 
-// 用项目提供的真实球员/职员数据库重建 clubs_database.json。
-// 只在每行一个对象的 players.json 上流式扫描，避免把 800MB 文件整体读入内存。
-const fs = require("fs");
-const path = require("path");
-const readline = require("readline");
-
-const ROOT = path.join(__dirname, "../..");
+const ROOT = path.resolve(__dirname, "../..");
 const DB_PATH = path.join(ROOT, "clubs_database.json");
-const PLAYERS_PATH = path.join(ROOT, "players.json");
-const STAFF_PATH = path.join(ROOT, "fmsave-staff.json");
+const DESKTOP = path.join(os.homedir(), "Desktop");
+
+function resolveSource(envKey: string, filename: string): string {
+  const candidates = [
+    process.env[envKey],
+    path.join(ROOT, filename),
+    path.join(DESKTOP, filename),
+  ].filter(Boolean) as string[];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error(`找不到源数据文件 ${filename}（已检查环境变量 ${envKey}、项目根目录与桌面）`);
+}
+
+const CLUBS_PATH = resolveSource("FM_CLUBS_JSON", "clubs.json");
+const PLAYERS_PATH = resolveSource("FM_PLAYERS_JSON", "players_men.json");
+const STAFF_PATH = resolveSource("FM_STAFF_JSON", "fmsave-staff_men.json");
+
 const REFERENCE_DATE = Date.parse("2026-12-24T00:00:00Z");
 const TACTICS = ["高位逼抢", "传控渗透", "快速防反", "三中卫翼卫", "边路传中"];
+const TARGET_LEAGUES = [
+  "英超",
+  "西甲",
+  "意甲",
+  "德甲",
+  "法甲",
+  "英冠",
+  "中超",
+  "葡超",
+  "荷甲",
+];
 
-const round1 = (value) =>
+const round1 = (value: number) =>
   Math.round((Number(value) + Number.EPSILON) * 10) / 10;
-const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const clamp = (value: number, low: number, high: number) =>
+  Math.max(low, Math.min(high, value));
 
-const CLUB_CONFIG = {
-  eng_man_red: {
-    rawName: "曼联足球俱乐部",
-    rawUid: 680,
-    shortName: "曼联",
-    coach: 4054,
-    coachHint: "擅长高位逼抢与年轻球员培养，更衣室管理亲和",
+// 原有 6 支核心标杆俱乐部（完整保留原 club_id、玩法参数、教练/制服组精选配置与剧本兼容）
+const LEGACY_CLUBS: Record<
+  number,
+  {
+    club_id: string;
+    display_name: string;
+    archetype_hint: string;
+    difficulty: string;
+    owner_archetype: string;
+    board: {
+      goal_label: string;
+      target_max_rank: number;
+      sack_trigger_rank: number;
+      initial_trust: number;
+      owner_style: string;
+    };
+    finance: {
+      transfer_budget_m: number;
+      wage_room_k: number;
+      ffp_margin_m: number;
+      sponsor_deal_m: number;
+    };
+    locker_room_stability: number;
+    coach: {
+      coach_id: string;
+      uid: number;
+      hint: string;
+      tactic: string;
+      relation: number;
+      kickback_risk: number;
+      contract_years: number;
+      release_clause_m: number;
+    };
+    staff: Record<string, number>;
+    style: {
+      color: string;
+      ink: string;
+      glyph: string;
+      short: string;
+      code: string;
+    };
+  }
+> = {
+  680: {
+    club_id: "eng_man_red",
+    display_name: "曼联",
+    archetype_hint: "英超传统豪门·复兴阵痛期（高预算、高薪资包袱、舆论压力拉满）",
+    difficulty: "困难",
+    owner_archetype: "impatient_family",
+    board: {
+      goal_label: "欧冠资格（前4）",
+      target_max_rank: 4,
+      sack_trigger_rank: 10,
+      initial_trust: 62,
+      owner_style: "商业导向·耐心有限",
+    },
+    finance: {
+      transfer_budget_m: 95,
+      wage_room_k: 220,
+      ffp_margin_m: 15,
+      sponsor_deal_m: 60,
+    },
+    locker_room_stability: 58,
+    coach: {
+      coach_id: "coach_red_01",
+      uid: 4054,
+      hint: "擅长高位逼抢与年轻球员培养，更衣室管理亲和",
+      tactic: "高位逼抢",
+      relation: 55,
+      kickback_risk: 0.45,
+      contract_years: 2,
+      release_clause_m: 16,
+    },
     staff: {
       chief_scout: 67040584,
       cfo: 2000336886,
@@ -47,13 +130,44 @@ const CLUB_CONFIG = {
       youth: 5006222,
       pr: 2020273,
     },
+    style: {
+      color: "#e64855",
+      ink: "#fff5f5",
+      glyph: "红",
+      short: "红魔",
+      code: "MUN",
+    },
   },
-  eng_south_gulls: {
-    rawName: "布莱顿及霍夫足球俱乐部",
-    rawUid: 618,
-    shortName: "布莱顿",
-    coach: 92016245,
-    coachHint: "年轻少帅，强调控球与高强度跑动，善于培养新人",
+  618: {
+    club_id: "eng_south_gulls",
+    display_name: "布莱顿",
+    archetype_hint: "英超数据黑店·低成本造星（顶级球探网、健康薪资、稳健经营）",
+    difficulty: "中等",
+    owner_archetype: "smart_us",
+    board: {
+      goal_label: "联赛上半区（前10）",
+      target_max_rank: 10,
+      sack_trigger_rank: 16,
+      initial_trust: 76,
+      owner_style: "理性数据派·重盈利",
+    },
+    finance: {
+      transfer_budget_m: 42,
+      wage_room_k: 270,
+      ffp_margin_m: 48,
+      sponsor_deal_m: 26,
+    },
+    locker_room_stability: 78,
+    coach: {
+      coach_id: "coach_gulls_01",
+      uid: 92016245,
+      hint: "年轻少帅，强调控球与高强度跑动，善于培养新人",
+      tactic: "传控渗透",
+      relation: 74,
+      kickback_risk: 0.08,
+      contract_years: 3,
+      release_clause_m: 8,
+    },
     staff: {
       chief_scout: 28095475,
       cfo: 29053289,
@@ -61,13 +175,44 @@ const CLUB_CONFIG = {
       youth: 2000231435,
       pr: 979725,
     },
+    style: {
+      color: "#38bdf8",
+      ink: "#042433",
+      glyph: "鸥",
+      short: "海鸥",
+      code: "BHA",
+    },
   },
-  esp_mad_white: {
-    rawName: "皇家马德里",
-    rawUid: 1734,
-    shortName: "皇家马德里",
-    coach: 4211733,
-    coachHint: "经验丰富的防反大师，擅长杯赛博弈与临场调整",
+  1734: {
+    club_id: "esp_mad_white",
+    display_name: "皇家马德里",
+    archetype_hint: "西甲银河战舰·只认冠军（巨星云集、更衣室大牌林立、容错极低）",
+    difficulty: "中高",
+    owner_archetype: "oil_tycoon",
+    board: {
+      goal_label: "联赛争冠（第1）",
+      target_max_rank: 1,
+      sack_trigger_rank: 5,
+      initial_trust: 66,
+      owner_style: "唯冠军论·偏爱巨星",
+    },
+    finance: {
+      transfer_budget_m: 115,
+      wage_room_k: 380,
+      ffp_margin_m: 24,
+      sponsor_deal_m: 78,
+    },
+    locker_room_stability: 66,
+    coach: {
+      coach_id: "coach_white_01",
+      uid: 4211733,
+      hint: "经验丰富的防反大师，擅长杯赛博弈与临场调整",
+      tactic: "快速防反",
+      relation: 64,
+      kickback_risk: 0.22,
+      contract_years: 2,
+      release_clause_m: 18,
+    },
     staff: {
       chief_scout: 67217282,
       cfo: 802507,
@@ -75,13 +220,44 @@ const CLUB_CONFIG = {
       youth: 2000245668,
       pr: 2016467,
     },
+    style: {
+      color: "#e8d7a6",
+      ink: "#241e0c",
+      glyph: "白",
+      short: "白衣",
+      code: "RMA",
+    },
   },
-  ita_mil_inter: {
-    rawName: "蓝黑米兰足球俱乐部",
-    rawUid: 1135,
-    shortName: "蓝黑米兰",
-    coach: 7100168,
-    coachHint: "少壮派教练，重视战术结构与三中卫体系",
+  1135: {
+    club_id: "ita_mil_inter",
+    display_name: "国际米兰",
+    archetype_hint: "意甲精打细算豪门·免签艺术（预算紧凑、老将骨架稳、严守 FFP）",
+    difficulty: "中高",
+    owner_archetype: "smart_us",
+    board: {
+      goal_label: "争冠 / 保底前2",
+      target_max_rank: 2,
+      sack_trigger_rank: 6,
+      initial_trust: 70,
+      owner_style: "基金控股·严控赤字",
+    },
+    finance: {
+      transfer_budget_m: 38,
+      wage_room_k: 110,
+      ffp_margin_m: 16,
+      sponsor_deal_m: 44,
+    },
+    locker_room_stability: 74,
+    coach: {
+      coach_id: "coach_inter_01",
+      uid: 7100168,
+      hint: "少壮派教练，重视战术结构与三中卫体系",
+      tactic: "三中卫翼卫",
+      relation: 72,
+      kickback_risk: 0.12,
+      contract_years: 2,
+      release_clause_m: 10,
+    },
     staff: {
       chief_scout: 6100561,
       cfo: 705228,
@@ -89,13 +265,44 @@ const CLUB_CONFIG = {
       youth: 43129976,
       pr: 43029883,
     },
+    style: {
+      color: "#4f7cff",
+      ink: "#f2f6ff",
+      glyph: "蓝",
+      short: "国米",
+      code: "INT",
+    },
   },
-  ger_dor_yellow: {
-    rawName: "多特蒙德普足球俱乐部",
-    rawUid: 906,
-    shortName: "多特蒙德",
-    coach: 8679,
-    coachHint: "纪律严明、强调对抗与跑动的压迫流教练",
+  906: {
+    club_id: "ger_dor_yellow",
+    display_name: "多特蒙德",
+    archetype_hint: "德甲造星兵工厂·50+1 会员制（青训沃土、高价套现、挑战南大王）",
+    difficulty: "中等",
+    owner_archetype: "member_club",
+    board: {
+      goal_label: "欧冠资格（前4）",
+      target_max_rank: 4,
+      sack_trigger_rank: 8,
+      initial_trust: 72,
+      owner_style: "传统会员制·重青训",
+    },
+    finance: {
+      transfer_budget_m: 55,
+      wage_room_k: 280,
+      ffp_margin_m: 44,
+      sponsor_deal_m: 46,
+    },
+    locker_room_stability: 72,
+    coach: {
+      coach_id: "coach_dor_01",
+      uid: 8679,
+      hint: "纪律严明、强调对抗与跑动的压迫流教练",
+      tactic: "高位逼抢",
+      relation: 66,
+      kickback_risk: 0.14,
+      contract_years: 2,
+      release_clause_m: 11,
+    },
     staff: {
       chief_scout: 85013938,
       cfo: 8728250,
@@ -103,13 +310,44 @@ const CLUB_CONFIG = {
       youth: 92030193,
       pr: 2000055408,
     },
+    style: {
+      color: "#f4c825",
+      ink: "#231d03",
+      glyph: "蜂",
+      short: "多特",
+      code: "BVB",
+    },
   },
-  fra_par_crown: {
-    rawName: "巴黎圣日耳曼足球俱乐部",
-    rawUid: 868,
-    shortName: "巴黎圣日耳曼",
-    coach: 1122,
-    coachHint: "控球主导的铁腕主帅，强调阵容竞争与高强度压迫",
+  868: {
+    club_id: "fra_par_crown",
+    display_name: "巴黎圣日耳曼",
+    archetype_hint: "法甲金元巨舰·绝对统治（无限财力、国内必须夺冠、欧冠终极考题）",
+    difficulty: "中低",
+    owner_archetype: "oil_tycoon",
+    board: {
+      goal_label: "联赛绝对争冠（第1）",
+      target_max_rank: 1,
+      sack_trigger_rank: 3,
+      initial_trust: 68,
+      owner_style: "主权财团·野心勃勃",
+    },
+    finance: {
+      transfer_budget_m: 155,
+      wage_room_k: 850,
+      ffp_margin_m: 38,
+      sponsor_deal_m: 92,
+    },
+    locker_room_stability: 64,
+    coach: {
+      coach_id: "coach_par_01",
+      uid: 1122,
+      hint: "控球主导的铁腕主帅，强调阵容竞争与高强度压迫",
+      tactic: "传控渗透",
+      relation: 65,
+      kickback_risk: 0.2,
+      contract_years: 2,
+      release_clause_m: 18,
+    },
     staff: {
       chief_scout: 2000591234,
       cfo: 85091326,
@@ -117,11 +355,93 @@ const CLUB_CONFIG = {
       youth: 2000237730,
       pr: 55001184,
     },
+    style: {
+      color: "#818cf8",
+      ink: "#121338",
+      glyph: "塔",
+      short: "巴黎",
+      code: "PSG",
+    },
   },
 };
 
-// 八个市场目标均取自 players.json：能力、年龄、身价、周薪来自数据库；
-// 要价是玩法内谈判参数（mkt_01 有风险溢价，其余与身价一致）。
+// 首页顶部「20 支豪门快速选择」俱乐部 UID（按真实声望与足坛代表性精选，20/20 全带雪碧图队徽）
+const FEATURED_GIANT_UIDS = [
+  679, // 曼城
+  1734, // 皇家马德里
+  1708, // 巴塞罗那
+  602, // 阿森纳
+  676, // 利物浦
+  914, // 拜仁慕尼黑
+  1686, // 马德里竞技
+  868, // 巴黎圣日耳曼
+  1135, // 国际米兰
+  1139, // 尤文图斯
+  1099, // AC米兰
+  1150, // 那不勒斯
+  630, // 切尔西
+  680, // 曼联
+  906, // 多特蒙德
+  728, // 托特纳姆热刺
+  1100, // AS罗马
+  901, // 勒沃库森
+  1487, // SL本菲卡
+  992, // 阿贾克斯
+];
+
+// 知名球队老板原型映射（其余俱乐部按联赛与声望自动分配）
+const OWNER_BY_UID: Record<number, string> = {
+  679: "oil_tycoon", // 曼城
+  688: "oil_tycoon", // 纽卡斯尔联
+  630: "oil_tycoon", // 切尔西
+  90091214: "oil_tycoon", // 莱比锡RB
+  1123: "oil_tycoon", // 科莫
+  867: "oil_tycoon", // 巴黎FC
+  1708: "member_club", // 巴塞罗那
+  914: "member_club", // 拜仁慕尼黑
+  1664: "member_club", // 毕尔巴鄂
+  1742: "member_club", // 皇家社会
+  1685: "member_club", // 奥萨苏纳
+  944: "member_club", // 弗赖堡
+  121182: "member_club", // 柏林联合
+  960: "member_club", // 斯图加特
+  947: "member_club", // 汉堡
+  916: "member_club", // 科隆
+  948: "member_club", // 云达不莱梅
+  946: "member_club", // 圣保利
+  1487: "member_club", // 本菲卡
+  1478: "member_club", // 波尔图
+  1489: "member_club", // 葡萄牙体育
+  992: "member_club", // 阿贾克斯
+  1013: "member_club", // 费耶诺德
+  1028: "member_club", // 埃因霍温
+  405: "member_club", // 北京国安
+  116385: "member_club", // 山东泰山
+  413: "member_club", // 上海申花
+  23039237: "member_club", // 上海海港
+  602: "smart_us", // 阿森纳
+  676: "smart_us", // 利物浦
+  1099: "smart_us", // AC米兰
+  1100: "smart_us", // AS罗马
+  1106: "smart_us", // 亚特兰大
+  617: "smart_us", // 布伦特福德
+  600: "smart_us", // 伯恩茅斯
+  901: "smart_us", // 勒沃库森
+  872: "smart_us", // 斯特拉斯堡
+  741: "smart_us", // 雷克斯汉姆
+  1686: "impatient_family", // 马德里竞技
+  1139: "impatient_family", // 尤文图斯
+  1150: "impatient_family", // 那不勒斯
+  1140: "impatient_family", // 拉齐奥
+  728: "impatient_family", // 热刺
+  692: "impatient_family", // 诺丁汉森林
+  1773: "impatient_family", // 瓦伦西亚
+  1754: "impatient_family", // 塞维利亚
+  866: "impatient_family", // 马赛
+  865: "impatient_family", // 里昂
+};
+
+// 保留原有 8 个招牌市场目标（保证 classic events 与测试 100% 兼容）
 const TARGET_CONFIG = [
   {
     slot: "mkt_01",
@@ -129,6 +449,9 @@ const TARGET_CONFIG = [
     position: "边锋",
     role: "常规主力",
     note: "主帅力推的高价嫡系；球探能洞察真实能力与身价",
+    club_patience: 3,
+    agent_patience: 3,
+    is_kickback_trap: true,
   },
   {
     slot: "mkt_02",
@@ -136,6 +459,8 @@ const TARGET_CONFIG = [
     position: "边锋",
     role: "未来之星",
     note: "年轻边锋彩票，潜力尚未兑现；可用二转分成压低现金首付",
+    club_patience: 3,
+    agent_patience: 3,
   },
   {
     slot: "mkt_03",
@@ -143,6 +468,8 @@ const TARGET_CONFIG = [
     position: "前锋",
     role: "绝对核心",
     note: "成熟锋线即战力，能边能中；多家球队关注，谈判易被抬价",
+    club_patience: 2,
+    agent_patience: 3,
   },
   {
     slot: "mkt_04",
@@ -150,6 +477,8 @@ const TARGET_CONFIG = [
     position: "中卫",
     role: "常规主力",
     note: "合同半年内到期，转会费低；经纪人要求不低的周薪",
+    club_patience: 3,
+    agent_patience: 2,
   },
   {
     slot: "mkt_05",
@@ -157,6 +486,8 @@ const TARGET_CONFIG = [
     position: "后腰",
     role: "绝对核心",
     note: "传控中场发动机，标价高、议价空间有限",
+    club_patience: 2,
+    agent_patience: 2,
   },
   {
     slot: "mkt_06",
@@ -164,6 +495,8 @@ const TARGET_CONFIG = [
     position: "边后卫",
     role: "常规主力",
     note: "左路一条龙翼卫，高强度体系拼图",
+    club_patience: 3,
+    agent_patience: 3,
   },
   {
     slot: "mkt_07",
@@ -171,6 +504,9 @@ const TARGET_CONFIG = [
     position: "前锋",
     role: "绝对核心",
     note: "纸面性价比高的前锋；高星医疗主管体检可发现旧伤隐患",
+    club_patience: 3,
+    agent_patience: 3,
+    hidden_injury_risk: true,
   },
   {
     slot: "mkt_08",
@@ -178,39 +514,52 @@ const TARGET_CONFIG = [
     position: "门将",
     role: "绝对核心",
     note: "年轻现代型门将，潜力与出球兼具",
+    club_patience: 3,
+    agent_patience: 3,
   },
 ];
 
-const FREE_AGENTS = [
+// 保留原 4 名招牌自由身教练
+const LEGACY_FREE_AGENTS = [
   {
     coach_id: "fa_coach_01",
     uid: 1118,
     hint: "传控宗师（控球与阵地进攻顶级，但要求极高的话语权）",
     tactic: "传控渗透",
+    kickback_risk: 0.1,
+    asking_wage_m_year: 14,
+    release_clause_m: 18,
   },
   {
     coach_id: "fa_coach_02",
     uid: 8084,
     hint: "三中卫铁血教头（训练强度极高、个性强硬，短期提振明显）",
     tactic: "三中卫翼卫",
+    kickback_risk: 0.18,
+    asking_wage_m_year: 11,
+    release_clause_m: 14,
   },
   {
     coach_id: "fa_coach_03",
     uid: 601217,
     hint: "现代高压少帅（强调跑动、压迫和快速转换）",
     tactic: "高位逼抢",
+    kickback_risk: 0.08,
+    asking_wage_m_year: 9,
+    release_clause_m: 12,
   },
   {
     coach_id: "fa_coach_04",
     uid: 8076,
     hint: "务实防反名帅（看重纪律与大赛经验，适合快速止跌）",
     tactic: "快速防反",
+    kickback_risk: 0.12,
+    asking_wage_m_year: 10,
+    release_clause_m: 13,
   },
 ];
 
-// 四个球探区的全部候选都来自 players.json：男足、非六队一线队、18–24岁。
-// 不再用 first/last 姓名池随机造人；每个 UID 在一局内只会被球探发现一次。
-const PROSPECT_POOL_CONFIG = {
+const LEGACY_PROSPECT_UIDS: Record<string, number[]> = {
   south_america: [
     19406072, 14254679, 14241924, 14217166, 78097775, 19400558, 14207517,
     19400559, 75055393, 14240629, 19375654, 14242277, 14236221, 14237001,
@@ -233,25 +582,63 @@ const PROSPECT_POOL_CONFIG = {
   ],
 };
 
-// 自由身老将也来自 players.json（男足、club_uid 为空）。他们没有现行合同与周薪，
-// 所以 offer_wage_k 是玩法内的一年期报价，其余资料全部照搬数据库。
-const VETERAN_FREE_AGENTS = [
+const LEGACY_VETERAN_UIDS = [
   8435072, 27010436, 43017229, 37008299, 85045408, 67030696, 28053447, 28051370,
   67046591, 7458270, 56001538,
 ];
 
-const staffValue = (row, key) => {
-  const value = Number(row[`${key} (/20)`]);
-  if (!Number.isFinite(value))
-    throw new Error(`职员缺少属性 ${key}: ${row.Name}`);
-  return value;
+const SOUTH_AMERICA_NATIONS = new Set([187, 188, 189, 190, 191, 192, 193, 194, 195, 196]);
+
+const PALETTE = [
+  { color: "#c93b48", ink: "#fff6f6" },
+  { color: "#2d5f8b", ink: "#f2f8ff" },
+  { color: "#2f6b53", ink: "#f2fbf7" },
+  { color: "#d49b27", ink: "#241b05" },
+  { color: "#6855a4", ink: "#f7f5ff" },
+  { color: "#b85c38", ink: "#fff8f4" },
+  { color: "#3d6e70", ink: "#f2fbfb" },
+  { color: "#4d5e72", ink: "#f4f7fa" },
+];
+
+const TRAIT_LABELS: Record<string, string> = {
+  runs_with_ball_often: "盘带推进",
+  tries_killer_balls_often: "直塞好手",
+  shoots_from_distance: "远射威胁",
+  gets_forward_whenever_possible: "积极前插",
+  dictates_tempo: "中场节拍器",
+  tries_long_range_passes: "长传调度",
+  moves_into_channels: "无球穿插",
+  runs_with_ball_down_right: "右路突击",
+  runs_with_ball_down_left: "左路突击",
+  runs_with_ball_through_centre: "中路突破",
+  likes_to_try_to_beat_offside_trap: "反越位",
+  knocks_ball_past_opponent: "人球分过",
+  comes_deep_to_get_ball: "回撤接应",
+  dives_into_tackles: "果断放铲",
+  avoids_using_weaker_foot: "单脚利刃",
+  tries_long_shots: "远射威胁",
+  tries_tricks_often: "花活",
+  tries_one_twos_often: "撞墙配合",
+  cuts_inside_from_left: "左路内切",
+  cuts_inside_from_right: "右路内切",
+  likes_to_beat_man_often: "过人好手",
 };
 
-const mean = (values) =>
+const staffValue = (row: any, key: string) => {
+  const value = Number(row[`${key} (/20)`]);
+  return Number.isFinite(value) ? value : 10;
+};
+const mean = (values: number[]) =>
   values.reduce((sum, value) => sum + value, 0) / values.length;
-const fmt = (value) => String(Math.round(value * 10) / 10);
+const fmt = (value: number) => String(Math.round(value * 10) / 10);
 
-function coachProfile(row) {
+function cleanDisplayName(shortName: string): string {
+  let s = String(shortName || "").trim();
+  s = s.replace(/(足球俱乐部|体育俱乐部|足球协会|体育联盟)$/, "");
+  return s || String(shortName || "").trim();
+}
+
+function coachProfile(row: any) {
   const fields = [
     "Tactical",
     "Technical",
@@ -275,11 +662,11 @@ function coachProfile(row) {
   };
 }
 
-function staffProfile(role, row) {
-  const value = (key) => staffValue(row, key);
-  let score;
-  let level;
-  let trait;
+function staffProfile(role: string, row: any) {
+  const value = (key: string) => staffValue(row, key);
+  let score: number;
+  let level: number;
+  let trait: string;
   if (role === "chief_scout") {
     const ability = value("Judging Player Ability");
     const potential = value("Judging Player Potential");
@@ -317,13 +704,13 @@ function staffProfile(role, row) {
   return { name: row.Name, level, trait, score };
 }
 
-const positionsOf = (player) =>
+const positionsOf = (player: any) =>
   String(player.natural_positions || "")
     .toUpperCase()
     .split(/[;,\s]+/)
     .filter(Boolean);
 
-function positionOf(player) {
+function positionOf(player: any): string {
   const groups: [string[], string][] = [
     [["GK"], "门将"],
     [["SW"], "中卫"],
@@ -344,11 +731,12 @@ function positionOf(player) {
   return "中场";
 }
 
-function tacticTags(player) {
-  const v = (key) => Number(player[`attributes_${key}`] || 0);
+function tacticTags(player: any): string[] {
+  const v = (key: string) => Number(player[`attributes_${key}`] || 0);
   const positions = positionsOf(player);
-  const has = (...tokens) => tokens.some((token) => positions.includes(token));
-  const tags = new Set();
+  const has = (...tokens: string[]) =>
+    tokens.some((token) => positions.includes(token));
+  const tags = new Set<string>();
   if (has("GK")) {
     if (v("kicking") >= 14 || v("passing") >= 13) tags.add("传控渗透");
     if (v("rushing_out") >= 12 || v("acceleration") >= 12) tags.add("高位逼抢");
@@ -371,9 +759,8 @@ function tacticTags(player) {
       v("first_touch") >= 13 ||
       v("vision") >= 14 ||
       v("composure") >= 15)
-  ) {
+  )
     tags.add("传控渗透");
-  }
   if (v("pace") >= 14 && (v("acceleration") >= 13 || v("off_the_ball") >= 13))
     tags.add("快速防反");
   if (
@@ -385,37 +772,14 @@ function tacticTags(player) {
     tags.add("三中卫翼卫");
   if ((wide && v("crossing") >= 12) || (has("STC", "ST") && v("heading") >= 13))
     tags.add("边路传中");
+  if (!tags.size) tags.add("快速防反");
   return TACTICS.filter((name) => tags.has(name));
 }
 
-const TRAIT_LABELS = {
-  runs_with_ball_often: "盘带推进",
-  tries_killer_balls_often: "直塞好手",
-  shoots_from_distance: "远射威胁",
-  gets_forward_whenever_possible: "积极前插",
-  dictates_tempo: "中场节拍器",
-  tries_long_range_passes: "长传调度",
-  moves_into_channels: "无球穿插",
-  runs_with_ball_down_right: "右路突击",
-  runs_with_ball_down_left: "左路突击",
-  runs_with_ball_through_centre: "中路突破",
-  likes_to_try_to_beat_offside_trap: "反越位",
-  knocks_ball_past_opponent: "人球分过",
-  comes_deep_to_get_ball: "回撤接应",
-  dives_into_tackles: "果断放铲",
-  avoids_using_weaker_foot: "单脚利刃",
-  tries_long_shots: "远射威胁",
-  tries_tricks_often: "花活",
-  tries_one_twos_often: "撞墙配合",
-  cuts_inside_from_left: "左路内切",
-  cuts_inside_from_right: "右路内切",
-  likes_to_beat_man_often: "过人好手",
-};
-
-function traitsFor(player, derived) {
-  const { age, ability, potential, wage_k, contract_years } = derived;
-  const v = (key) => Number(player[`attributes_${key}`] || 0);
-  const important = [];
+function traitsFor(player: any, derived: any): string[] {
+  const { age, potential, wage_k, contract_years } = derived;
+  const v = (key: string) => Number(player[`attributes_${key}`] || 0);
+  const important: string[] = [];
   if (age <= 22 && potential >= 80) important.push("潜力新星");
   if (v("leadership") >= 16) important.push("领袖");
   if (v("injury_proneness") >= 12) important.push("伤病隐患");
@@ -433,13 +797,13 @@ function traitsFor(player, derived) {
   return [...new Set([...important, ...rawTraits])].slice(0, 5);
 }
 
-function contractYears(player) {
+function contractYears(player: any): number {
   const end = Date.parse(player.contract_end);
   if (!Number.isFinite(end)) return 1;
   return Math.max(1, Math.ceil((end - REFERENCE_DATE) / (86400000 * 365.25)));
 }
 
-function roleOf(player, derived) {
+function roleOf(player: any, derived: any): string {
   const status = player.contract_squad_status;
   if (derived.age <= 22 && derived.potential >= 80) return "未来之星";
   if (status === "star_player") return "绝对核心";
@@ -450,7 +814,7 @@ function roleOf(player, derived) {
   return "轮换奇兵";
 }
 
-function playerProfile(player) {
+function playerProfile(player: any, clubShortByUid: Map<number, string>) {
   const ability = clamp(Math.round(Number(player.ability_current) / 2), 1, 99);
   const potential = clamp(
     Math.max(ability, Math.round(Number(player.ability_potential) / 2)),
@@ -466,10 +830,14 @@ function playerProfile(player) {
       ? round1(rawValue / 1000000)
       : round1(Math.max(0.3, Math.min(40, (ability - 30) * 0.6)));
   const derived = { age, ability, potential, wage_k, contract_years };
+  const clubLabel =
+    player.club_uid != null
+      ? clubShortByUid.get(player.club_uid) || player.club_name || null
+      : null;
   return {
     player_id: `real_${player.uid}`,
     source_uid: player.uid,
-    source_club_name: player.club_name || null,
+    source_club_name: clubLabel,
     name: player.name,
     position: positionOf(player),
     age,
@@ -484,230 +852,697 @@ function playerProfile(player) {
   };
 }
 
-async function scanPlayers(targetUids, prospectUids, veteranUids) {
-  const byClub = Object.fromEntries(
-    Object.keys(CLUB_CONFIG).map((id) => [id, []]),
-  );
-  const youthByClub = Object.fromEntries(
-    Object.keys(CLUB_CONFIG).map((id) => [id, []]),
-  );
-  const rawByClubName = new Map(
-    Object.entries(CLUB_CONFIG).map(([id, config]) => [config.rawName, id]),
-  );
-  const targets = new Map();
-  const prospects = new Map();
-  const veterans = new Map();
-  const input = fs.createReadStream(PLAYERS_PATH, { encoding: "utf8" });
-  const lines = readline.createInterface({ input, crlfDelay: Infinity });
-  let rows = 0;
-  for await (let line of lines) {
-    let text = line.trim();
-    if (!text || text === "[" || text === "]") continue;
-    if (text.startsWith("[")) text = text.slice(1);
-    if (text.endsWith(",")) text = text.slice(0, -1);
-    if (!text) continue;
-    let player;
-    try {
-      player = JSON.parse(text);
-    } catch (error) {
-      throw new Error(
-        `players.json 解析失败（第 ${rows + 2} 行）: ${error.message}`,
-      );
-    }
-    rows++;
-    if (targetUids.has(player.uid)) targets.set(player.uid, player);
-    if (prospectUids.has(player.uid)) prospects.set(player.uid, player);
-    if (veteranUids.has(player.uid)) veterans.set(player.uid, player);
-    const clubId = rawByClubName.get(player.club_name);
-    if (!clubId) continue;
-    const config = CLUB_CONFIG[clubId];
-    // 只取男足一线队：女足是独立 club_uid，预备队/青年队/租借队不是 team_slot 0。
-    if (
-      player.club_uid === config.rawUid &&
-      player.team_slot === 0 &&
-      player.team_club_uid === null
-    ) {
-      byClub[clubId].push(player);
-    } else if (
-      player.club_uid === config.rawUid &&
-      player.contract_club_uid === config.rawUid &&
-      Number(player.age) <= 21
-    ) {
-      // 男足青训/预备队：女足青年队的 contract_club_uid 是另一支 2000… 段球队，不是本队。
-      youthByClub[clubId].push(player);
+async function* readJsonArray(filePath: string): AsyncGenerator<any> {
+  const rl = readline.createInterface({
+    input: fs.createReadStream(filePath, "utf8"),
+    crlfDelay: Infinity,
+  });
+  let buf = "";
+  for await (let line of rl) {
+    let t = line.trim();
+    if (!t) continue;
+    if (!buf && (t === "[" || t === "]")) continue;
+    if (!buf && t.startsWith("[")) t = t.slice(1).trim();
+    if (!t) continue;
+    buf += t;
+    if (buf.endsWith("},") || buf.endsWith("}")) {
+      const clean = buf.endsWith(",") ? buf.slice(0, -1) : buf;
+      try {
+        yield JSON.parse(clean);
+        buf = "";
+      } catch {
+        // wait next line
+      }
     }
   }
-  return { byClub, youthByClub, targets, prospects, veterans, rows };
 }
 
-function auditClub(club) {
-  const squad = club.core_squad;
-  const wages = round1(squad.reduce((sum, player) => sum + player.wage_k, 0));
-  if (wages !== club.finance.current_wage_k) {
-    throw new Error(
-      `${club.club_id} 周薪合计 ${wages} 与 current_wage_k ${club.finance.current_wage_k} 不一致`,
-    );
+function bestTacticForSquad(squad: any[]): string {
+  let best = TACTICS[0];
+  let bestScore = -1;
+  for (const t of TACTICS) {
+    let sc = 0;
+    for (const p of squad) {
+      if ((p.tactic_tags || []).includes(t)) sc += p.ability;
+    }
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = t;
+    }
   }
-  const titles = new Set(squad.map((player) => player.name));
-  if (titles.size !== squad.length)
-    throw new Error(`${club.club_id} 存在同名球员`);
-  console.log(
-    `${club.club_id.padEnd(16)} ${club.display_name}  球员 ${String(squad.length).padStart(2)} 人  ` +
-      `周薪 ${wages}K / 上限 ${club.finance.wage_cap_k}K  | 教练 ${club.current_coach.name} ` +
-      `能力 ${club.current_coach.ability} 野心 ${club.current_coach.ambition} 权力 ${club.current_coach.power}`,
-  );
+  return best;
+}
+
+const ROLE_JOB_PRIORITIES: Record<string, RegExp[]> = {
+  chief_scout: [/^Chief Scout$/i, /^Scout$/i, /Recruitment/i, /Director of Football/i],
+  cfo: [/^Director of Football$/i, /^Managing Director$/i, /^Chairperson$/i, /^Director$/i, /^Technical Director$/i, /^President$/i],
+  medical: [/^Head Physio$/i, /^Chief Doctor$/i, /^Head of Sports Science$/i, /^Physio$/i, /^Doctor$/i, /^Sports Scientist$/i],
+  youth: [/^Head of Youth Development$/i, /^Loan Manager$/i, /^Coach$/i, /^Assistant Manager$/i],
+  pr: [/^Technical Director$/i, /^Assistant Manager$/i, /^Director$/i, /^Performance Analyst$/i, /^Coach$/i],
+};
+
+function pickClubStaff(
+  staffRows: any[],
+  excludeCoachUid: number | null,
+  fallbackPool: Record<string, any[]>,
+  clubRep: number,
+) {
+  const used = new Set<number>();
+  if (excludeCoachUid != null) used.add(excludeCoachUid);
+  const result: Record<string, any> = {};
   for (const role of ["chief_scout", "cfo", "medical", "youth", "pr"]) {
-    const member = club.staff[role];
-    console.log(
-      `  ${role.padEnd(12)} ${member.name.padEnd(22)} Lv${member.level}  ${member.trait}`,
-    );
-  }
-}
-
-(async () => {
-  const db: ImportDatabase = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
-  const staffRows: {
-    UID: number;
-    Name: string;
-    Clubs: string;
-    Employment: string;
-  }[] = JSON.parse(fs.readFileSync(STAFF_PATH, "utf8"));
-  const staffByUid = new Map(staffRows.map((row) => [row.UID, row]));
-  const clubs = new Map(db.clubs.map((club) => [club.club_id, club]));
-  if (clubs.size !== 6) throw new Error(`预期 6 支球队，实际 ${clubs.size}`);
-  const oldMarket = new Map(
-    db.transfer_market_pool.map((target) => [target.player_id, target]),
-  );
-  const oldFa = new Map(
-    db.free_agent_coaches.map((coach) => [coach.coach_id, coach]),
-  );
-
-  const targetUidList = TARGET_CONFIG.map((target) => target.uid);
-  const prospectUidList = Object.values(PROSPECT_POOL_CONFIG).flat();
-  const veteranUidList = [...VETERAN_FREE_AGENTS];
-  const allSourceUidList = [
-    ...targetUidList,
-    ...prospectUidList,
-    ...veteranUidList,
-  ];
-  const assertUniqueUids = (label, uids) => {
-    if (new Set(uids).size !== uids.length)
-      throw new Error(`${label}内存在重复球员 UID`);
-  };
-  assertUniqueUids("市场/球探/老将候选", allSourceUidList);
-  const targetUids = new Set(targetUidList);
-  const prospectUids = new Set(prospectUidList);
-  const veteranUids = new Set(veteranUidList);
-  const { byClub, youthByClub, targets, prospects, veterans, rows } =
-    await scanPlayers(targetUids, prospectUids, veteranUids);
-  if (rows < 100000) throw new Error(`players.json 扫描条数异常: ${rows}`);
-  if (targets.size !== targetUids.size)
-    throw new Error("部分市场目标未在 players.json 找到");
-  if (prospects.size !== prospectUids.size)
-    throw new Error("部分球探候选未在 players.json 找到");
-  if (veterans.size !== veteranUids.size)
-    throw new Error("部分自由身老将未在 players.json 找到");
-  const squadUidList = Object.values(byClub)
-    .flat()
-    .map((player) => player.uid);
-  const youthUidList = Object.values(youthByClub)
-    .flat()
-    .map((player) => player.uid);
-  assertUniqueUids("六队一线队名单", squadUidList);
-  assertUniqueUids("六队本队青训候选", youthUidList);
-  const overlapUid = [
-    ...allSourceUidList,
-    ...squadUidList,
-    ...youthUidList,
-  ].find((uid, index, list) => list.indexOf(uid) !== index);
-  if (overlapUid != null)
-    throw new Error(`候选池与六队名单 UID 重叠: ${overlapUid}`);
-
-  for (const [clubId, config] of Object.entries(CLUB_CONFIG)) {
-    const club = clubs.get(clubId);
-    if (!club) throw new Error(`缺少俱乐部 ${clubId}`);
-    const rawSquad = byClub[clubId];
-    if (!rawSquad.length) throw new Error(`${clubId} 未找到真实球员`);
-    const oldWageCap = club.finance.wage_cap_k;
-    const oldCurrentWage = club.finance.current_wage_k;
-    const oldRoom = round1(oldWageCap - oldCurrentWage);
-    const squad = rawSquad
-      .map(playerProfile)
-      .sort(
-        (a, b) =>
-          b.ability - a.ability ||
-          b.potential - a.potential ||
-          a.name.localeCompare(b.name),
+    const patterns = ROLE_JOB_PRIORITIES[role] || [];
+    const candidates = staffRows.filter((s) => !used.has(s.UID));
+    let chosen: any = null;
+    for (const pat of patterns) {
+      const matched = candidates.filter((s) => pat.test(String(s.Jobs || "")));
+      if (matched.length) {
+        matched.sort(
+          (a, b) => staffProfile(role, b).score - staffProfile(role, a).score,
+        );
+        chosen = matched[0];
+        break;
+      }
+    }
+    if (!chosen && candidates.length) {
+      candidates.sort(
+        (a, b) => staffProfile(role, b).score - staffProfile(role, a).score,
       );
-    const currentWage = round1(
-      squad.reduce((sum, player) => sum + player.wage_k, 0),
-    );
-    club.display_name = config.shortName;
-    club.core_squad = squad;
-    club.finance.current_wage_k = currentWage;
-    club.finance.wage_cap_k = round1(currentWage + oldRoom);
-
-    const oldCoach = club.current_coach;
-    const coachRaw = staffByUid.get(config.coach);
-    if (!coachRaw) throw new Error(`找不到教练 ${config.coach}`);
-    if (coachRaw.Clubs !== config.rawName)
-      throw new Error(`教练 ${coachRaw.Name} 的俱乐部不匹配`);
-    const coach = coachProfile(coachRaw);
-    club.current_coach = {
-      coach_id: oldCoach.coach_id,
-      source_uid: config.coach,
-      name: coachRaw.Name,
-      archetype_hint: config.coachHint,
-      tactic: oldCoach.tactic,
-      ability: coach.ability,
-      ambition: coach.ambition,
-      power: coach.power,
-      relation: oldCoach.relation,
-      kickback_risk: oldCoach.kickback_risk,
-      contract_years: oldCoach.contract_years,
-      release_clause_m: oldCoach.release_clause_m,
-    };
-
-    for (const [role, uid] of Object.entries(config.staff)) {
-      const row = staffByUid.get(uid);
-      if (!row) throw new Error(`找不到职员 ${role}/${uid}`);
-      if (row.Clubs !== config.rawName)
-        throw new Error(`职员 ${row.Name} 的俱乐部不匹配`);
-      const profile = staffProfile(role, row);
-      club.staff[role] = {
-        source_uid: uid,
-        name: profile.name,
-        level: profile.level,
-        trait: profile.trait,
+      chosen = candidates[0];
+    }
+    if (!chosen) {
+      // Fallback from free-agent staff pool (e.g. Ajax where FM only exported 1 staff row)
+      const fb = fallbackPool[role] || [];
+      chosen = fb.shift() || null;
+    }
+    if (chosen) {
+      used.add(chosen.UID);
+      const prof = staffProfile(role, chosen);
+      result[role] = {
+        source_uid: chosen.UID,
+        name: prof.name,
+        level: prof.level,
+        trait: prof.trait,
+      };
+    } else {
+      const lv = clubRep >= 7500 ? 3 : clubRep >= 6000 ? 2 : 1;
+      result[role] = {
+        source_uid: `auto_${role}`,
+        name: "俱乐部内部团队",
+        level: lv,
+        trait: lv >= 3 ? "综合 17.0 · 经验 16.5" : lv === 2 ? "综合 14.0 · 经验 13.5" : "综合 11.0 · 经验 11.0",
       };
     }
-    const youthCandidates = youthByClub[clubId]
-      .map(playerProfile)
-      .sort(
-        (a, b) =>
-          b.potential - a.potential ||
-          b.ability - a.ability ||
-          a.name.localeCompare(b.name),
-      );
-    if (!youthCandidates.length)
-      throw new Error(`${clubId} 未找到男足青训候选`);
-    club.youth_candidates = youthCandidates;
-    auditClub(club);
+  }
+  return result;
+}
+
+function ownerArchetypeFor(club: any, rankInLeague: number): string {
+  if (OWNER_BY_UID[club.uid]) return OWNER_BY_UID[club.uid];
+  if (club.league_name === "德甲") return "member_club";
+  if (club.league_name === "中超")
+    return club.uid % 2 === 0 ? "member_club" : "impatient_family";
+  if (club.league_name === "英冠" || club.league_name === "荷甲")
+    return rankInLeague <= 6 ? "smart_us" : club.uid % 3 === 0 ? "impatient_family" : "smart_us";
+  if (club.league_name === "葡超")
+    return rankInLeague <= 4 ? "member_club" : "smart_us";
+  const modes = ["smart_us", "member_club", "impatient_family"];
+  return modes[club.uid % modes.length];
+}
+
+function ownerStyleLabel(arch: string): string {
+  if (arch === "oil_tycoon") return "金元雄心·唯战绩论";
+  if (arch === "member_club") return "传统会员制·重青训";
+  if (arch === "impatient_family") return "家族控股·耐心有限";
+  return "理性美资·重盈利与年轻化";
+}
+
+function leagueBudgetFactor(league: string): number {
+  const m: Record<string, number> = {
+    英超: 1.0,
+    西甲: 0.85,
+    意甲: 0.72,
+    德甲: 0.82,
+    法甲: 0.75,
+    英冠: 0.55,
+    葡超: 0.52,
+    荷甲: 0.52,
+    中超: 0.42,
+  };
+  return m[league] || 0.6;
+}
+
+function deriveClubParams(
+  c: any,
+  rankInLeague: number,
+  leagueSize: number,
+  squad: any[],
+  coachRaw: any,
+  staffObj: Record<string, any>,
+) {
+  const displayName = cleanDisplayName(c.short_name);
+  const currentWage = round1(squad.reduce((sum, p) => sum + p.wage_k, 0));
+  const league = c.league_name;
+  const ownerArch = ownerArchetypeFor(c, rankInLeague);
+
+  // 目标与难度：按联赛规模与队内实力排名分层
+  let goalLabel: string;
+  let targetRank: number;
+  let sackRank: number;
+  let difficulty: string;
+  const relCount = leagueSize >= 20 ? 3 : 2;
+  const safeRank = leagueSize - relCount;
+  const topHalf = Math.ceil(leagueSize / 2);
+
+  if (rankInLeague === 1 || (rankInLeague === 2 && c.reputation >= 8500)) {
+    goalLabel = "联赛争冠（第1）";
+    targetRank = 1;
+    sackRank = Math.min(safeRank, 5);
+    difficulty = c.reputation >= 8800 ? "中低" : "中高";
+  } else if (league === "英冠" && rankInLeague <= 6) {
+    goalLabel = rankInLeague <= 2 ? "直接升级（前2）" : "升级附加区（前6）";
+    targetRank = rankInLeague <= 2 ? 2 : 6;
+    sackRank = Math.min(safeRank, rankInLeague <= 2 ? 9 : 14);
+    difficulty = rankInLeague <= 2 ? "中高" : "中等";
+  } else if (rankInLeague <= (league === "中超" ? 3 : 4)) {
+    goalLabel =
+      league === "中超"
+        ? "亚冠资格（前3）"
+        : league === "葡超" || league === "荷甲"
+          ? "欧战资格（前3）"
+          : "欧冠资格（前4）";
+    targetRank = league === "中超" || league === "葡超" || league === "荷甲" ? 3 : 4;
+    sackRank = Math.min(safeRank, targetRank + 5);
+    difficulty = "中高";
+  } else if (rankInLeague <= topHalf) {
+    goalLabel = `联赛上半区（前${topHalf}）`;
+    targetRank = topHalf;
+    sackRank = Math.min(leagueSize - 1, Math.max(topHalf + 5, safeRank));
+    difficulty = "中等";
+  } else {
+    goalLabel = `稳健保级（前${safeRank}）`;
+    targetRank = safeRank;
+    sackRank = leagueSize;
+    difficulty = rankInLeague >= leagueSize - 3 ? "困难" : "中等";
   }
 
-  db.transfer_market_pool = TARGET_CONFIG.map((config) => {
-    const raw = targets.get(config.uid);
-    const old = oldMarket.get(config.slot);
-    if (!old) throw new Error(`找不到旧市场槽位 ${config.slot}`);
-    if (
-      !["门将", "中卫", "边后卫", "后腰", "中场", "边锋", "前锋"].includes(
-        config.position,
-      )
-    ) {
-      throw new Error(
-        `市场目标位置不在游戏位置表内: ${raw.name} (${config.position})`,
-      );
+  // 预算/薪资帽/FFP/赞助
+  const factor = leagueBudgetFactor(league);
+  const tvM = Number(c.total_transfer_value || 0) / 1e6;
+  const rawBudget = (tvM * 0.075 + Math.max(0, c.reputation - 4500) * 0.012) * factor;
+  const transferBudget = round1(clamp(rawBudget, 8, 160));
+  const wageRoom = round1(Math.max(60, currentWage * 0.14));
+  const wageCap = round1(currentWage + wageRoom);
+  const ffpMargin = round1(clamp(transferBudget * 0.45 + 10, 14, 65));
+  const sponsorDeal = round1(clamp(transferBudget * 0.55 + 8, 10, 95));
+
+  const tactic = bestTacticForSquad(squad);
+  const cp = coachRaw
+    ? coachProfile(coachRaw)
+    : {
+        ability: clamp(Math.round(c.reputation / 110), 58, 84),
+        ambition: 72,
+        power: 36,
+      };
+  const coachName = coachRaw ? coachRaw.Name : `${displayName}代理主帅`;
+  const coachUid = coachRaw ? coachRaw.UID : `coach_auto_${c.uid}`;
+  const releaseClause = round1(clamp((cp.ability - 50) * 0.35 + 2, 2, 18));
+
+  const pal = PALETTE[c.uid % PALETTE.length];
+  const glyph = displayName.replace(/^[A-Za-z0-9.\s]+/, "").slice(0, 1) || displayName.slice(0, 1);
+  const shortLabel = displayName.length <= 4 ? displayName : displayName.slice(0, 4);
+  const code = `C${String(c.uid).slice(-3)}`;
+
+  const tierHint =
+    rankInLeague <= 2
+      ? "争冠劲旅"
+      : rankInLeague <= 6
+        ? "欧战/强队竞争者"
+        : rankInLeague <= topHalf
+          ? "联赛中游实力派"
+          : "保级挑战者";
+
+  return {
+    club_id: `club_${c.uid}`,
+    source_uid: c.uid,
+    league,
+    reputation: c.reputation,
+    display_name: displayName,
+    archetype_hint: `${league}${tierHint} · ${ownerStyleLabel(ownerArch)}`,
+    difficulty,
+    owner_archetype: ownerArch,
+    style: {
+      color: pal.color,
+      ink: pal.ink,
+      glyph,
+      short: shortLabel,
+      code,
+    },
+    board: {
+      goal_label: goalLabel,
+      target_max_rank: targetRank,
+      sack_trigger_rank: sackRank,
+      initial_trust: clamp(72 - Math.round((rankInLeague === 1 ? 6 : 0)), 58, 78),
+      owner_style: ownerStyleLabel(ownerArch),
+    },
+    finance: {
+      transfer_budget_m: transferBudget,
+      wage_cap_k: wageCap,
+      current_wage_k: currentWage,
+      ffp_margin_m: ffpMargin,
+      sponsor_deal_m: sponsorDeal,
+    },
+    locker_room_stability: clamp(Math.round(64 + (c.reputation % 15)), 58, 80),
+    current_coach: {
+      coach_id: `coach_${c.uid}`,
+      source_uid: coachUid,
+      name: coachName,
+      archetype_hint: `主攻${tactic}体系的现役一线队主帅`,
+      tactic,
+      ability: cp.ability,
+      ambition: cp.ambition,
+      power: cp.power,
+      relation: 66,
+      kickback_risk: round1(clamp(0.08 + (c.uid % 15) * 0.015, 0.06, 0.35)),
+      contract_years: 2,
+      release_clause_m: releaseClause,
+    },
+    staff: staffObj,
+    core_squad: squad,
+  };
+}
+
+async function main() {
+  console.log("源文件：", { CLUBS_PATH, PLAYERS_PATH, STAFF_PATH });
+
+  // 1. 读取 clubs.json（全库 7,827 队，并筛出目标 9 大联赛 172 队）
+  const allClubs: any[] = JSON.parse(fs.readFileSync(CLUBS_PATH, "utf8"));
+  const clubShortByUid = new Map<number, string>(
+    allClubs.map((c) => [c.uid, cleanDisplayName(c.short_name)]),
+  );
+  const clubObjByUid = new Map<number, any>(allClubs.map((c) => [c.uid, c]));
+
+  const selectedClubsRaw = allClubs.filter((c) =>
+    TARGET_LEAGUES.includes(c.league_name),
+  );
+  const selectedClubUidSet = new Set<number>(
+    selectedClubsRaw.map((c) => c.uid),
+  );
+  const legacyClubUidSet = new Set<number>(
+    Object.keys(LEGACY_CLUBS).map(Number),
+  );
+  console.log(`已选中 ${TARGET_LEAGUES.length} 大联赛共 ${selectedClubsRaw.length} 支俱乐部`);
+
+  // 2. 读取 fmsave-staff_men.json
+  const staffByUid = new Map<number, any>();
+  const staffByClubUid = new Map<number, any[]>();
+  const freeStaffAll: any[] = [];
+  for await (const s of readJsonArray(STAFF_PATH)) {
+    staffByUid.set(s.UID, s);
+    if (s.club_uid != null) {
+      if (!staffByClubUid.has(s.club_uid)) staffByClubUid.set(s.club_uid, []);
+      staffByClubUid.get(s.club_uid)!.push(s);
+    } else if (s.Employment === "Free agent") {
+      freeStaffAll.push(s);
     }
+  }
+  console.log(`已加载职员 ${staffByUid.size} 人（自由身 ${freeStaffAll.length} 人）`);
+
+  // 为缺失职员的俱乐部准备替补池 & 扩充游戏内真实制服组人才市场
+  const activeClubCoachUids = new Set<number>([
+    ...Object.values(LEGACY_CLUBS).map((x) => x.coach.uid),
+    ...selectedClubsRaw
+      .map((c) => c.head_coach && c.head_coach.uid)
+      .filter((u): u is number => Number.isFinite(u)),
+  ]);
+  const legacyFaCoachUids = new Set(LEGACY_FREE_AGENTS.map((x) => x.uid));
+  const qualifiedFreeManagers = freeStaffAll
+    .filter(
+      (s) =>
+        !legacyFaCoachUids.has(s.UID) &&
+        !activeClubCoachUids.has(s.UID) &&
+        s.Age >= 32 &&
+        s.Age <= 68 &&
+        staffValue(s, "Tactical") >= 11 &&
+        staffValue(s, "Attacking") >= 10 &&
+        staffValue(s, "Defending") >= 10 &&
+        staffValue(s, "People Management") >= 11 &&
+        staffValue(s, "Tactical Knowledge") >= 11 &&
+        staffValue(s, "Goalkeeping") <= 4 &&
+        staffValue(s, "Physiotherapy") <= 5,
+    )
+    .map((s) => ({ s, cp: coachProfile(s) }))
+    .sort((a, b) => b.cp.average - a.cp.average || a.s.UID - b.s.UID);
+  const topMgrs = qualifiedFreeManagers
+    .filter((x) => x.cp.average >= 14)
+    .slice(0, 10);
+  const midMgrs = qualifiedFreeManagers
+    .filter((x) => x.cp.average >= 12.5 && x.cp.average < 14)
+    .slice(0, 10);
+  const budgetMgrs = qualifiedFreeManagers
+    .filter((x) => x.cp.average < 12.5)
+    .slice(0, 8);
+  const pickedMgrIds = new Set(
+    [...topMgrs, ...midMgrs, ...budgetMgrs].map((x) => x.s.UID),
+  );
+  const extraFreeCoaches = [
+    ...topMgrs,
+    ...midMgrs,
+    ...budgetMgrs,
+    ...qualifiedFreeManagers.filter((x) => !pickedMgrIds.has(x.s.UID)),
+  ].slice(0, 28);
+
+  const reservedCoachUids = new Set<number>([
+    ...legacyFaCoachUids,
+    ...extraFreeCoaches.map((x) => x.s.UID),
+  ]);
+
+  // 选出 5 岗位真实自由身职员池（每岗先留 2 个供缺职员队如 Ajax 补缺，再各留 20 个进游戏 staff_pool）
+  const usedFreeStaffUids = new Set<number>([...reservedCoachUids]);
+  const ajaxFallbackPool: Record<string, any[]> = {
+    chief_scout: [],
+    cfo: [],
+    medical: [],
+    youth: [],
+    pr: [],
+  };
+  const staffPool: Record<string, any[]> = {
+    chief_scout: [],
+    cfo: [],
+    medical: [],
+    youth: [],
+    pr: [],
+  };
+  const ROLE_FLAVOR: Record<string, string> = {
+    chief_scout: "拥有多年欧洲与全球球探网络经验的真实在野球探专家。",
+    cfo: "熟悉俱乐部转会谈判与商业开发的真实财务经营管理者。",
+    medical: "履历扎实的运动医学与康复理疗专家，善于控制伤病风险。",
+    youth: "长期深耕青训学院的真实育才主管，擅长挖掘高潜新星。",
+    pr: "精通俱乐部管理协调与媒体公关节奏的资深足坛经理人。",
+  };
+
+  for (const role of ["chief_scout", "cfo", "medical", "youth", "pr"]) {
+    const ranked = freeStaffAll
+      .filter((s) => !usedFreeStaffUids.has(s.UID) && s.Age >= 28 && s.Age <= 68)
+      .map((s) => ({ s, prof: staffProfile(role, s) }))
+      .filter((x) => x.prof.level >= 2)
+      .sort((a, b) => b.prof.score - a.prof.score || a.s.UID - b.s.UID);
+    // 前 2 名作为缺职员球队（如 Ajax）的补缺池
+    for (const item of ranked.slice(0, 2)) {
+      usedFreeStaffUids.add(item.s.UID);
+      ajaxFallbackPool[role].push(item.s);
+    }
+    // 接下来的 20 名（均衡覆盖 3★ 与 2★）进入游戏真实制服组市场
+    const lv3 = ranked.filter((x) => !usedFreeStaffUids.has(x.s.UID) && x.prof.level === 3).slice(0, 8);
+    const lv2 = ranked.filter((x) => !usedFreeStaffUids.has(x.s.UID) && x.prof.level === 2).slice(0, 12);
+    const picked = [...lv3, ...lv2];
+    for (const { s, prof } of picked) {
+      usedFreeStaffUids.add(s.UID);
+      const fee =
+        prof.level === 3
+          ? round1(15 + Math.min(12, (prof.score - 16) * 2.5))
+          : round1(6 + Math.min(6, (prof.score - 11) * 1.1));
+      staffPool[role].push({
+        id: `real_st_${role}_${s.UID}`,
+        source_uid: s.UID,
+        role,
+        name: prof.name,
+        level: prof.level,
+        trait: prof.trait,
+        signing_fee_m: Math.max(3, fee),
+        flavor: ROLE_FLAVOR[role],
+        is_newgen: false,
+      });
+    }
+  }
+
+  // 3. 流式扫描 players_men.json（一次遍历抽取全部 172 队阵容/青训 + 市场/球探/老将候选）
+  const targetUidSet = new Set(TARGET_CONFIG.map((t) => t.uid));
+  const legacyProspectSet = new Set(Object.values(LEGACY_PROSPECT_UIDS).flat());
+  const legacyVeteranSet = new Set(LEGACY_VETERAN_UIDS);
+
+  const squadByClubUid = new Map<number, any[]>();
+  const youthByClubUid = new Map<number, any[]>();
+  for (const uid of selectedClubUidSet) {
+    squadByClubUid.set(uid, []);
+    youthByClubUid.set(uid, []);
+  }
+  const targetsMap = new Map<number, any>();
+  const legacyProspectsMap = new Map<number, any>();
+  const extraProspectCandidates: Record<string, any[]> = {
+    south_america: [],
+    eredivisie: [],
+    primeira: [],
+    championship: [],
+  };
+  const veteransMap = new Map<number, any>();
+  const extraVeteranCandidates: any[] = [];
+
+  let scannedRows = 0;
+  for await (const p of readJsonArray(PLAYERS_PATH)) {
+    scannedRows++;
+    if (targetUidSet.has(p.uid)) targetsMap.set(p.uid, p);
+    if (legacyProspectSet.has(p.uid)) legacyProspectsMap.set(p.uid, p);
+    if (legacyVeteranSet.has(p.uid)) veteransMap.set(p.uid, p);
+
+    if (p.club_uid != null && selectedClubUidSet.has(p.club_uid)) {
+      if (p.team_slot === 0 && p.team_club_uid === null) {
+        squadByClubUid.get(p.club_uid)!.push(p);
+      } else if (
+        p.contract_club_uid === p.club_uid &&
+        Number(p.age) <= 21
+      ) {
+        youthByClubUid.get(p.club_uid)!.push(p);
+      }
+    }
+
+    // 收集额外自由身老将候选（非原 6 队、无俱乐部、男足 CA>=115）
+    if (
+      p.club_uid == null &&
+      !legacyVeteranSet.has(p.uid) &&
+      !targetUidSet.has(p.uid) &&
+      !legacyProspectSet.has(p.uid) &&
+      Number(p.ability_current || 0) >= 115 &&
+      Number(p.age || 0) >= 25
+    ) {
+      extraVeteranCandidates.push(p);
+    }
+
+    // 收集额外 4 大球探区真实高潜 U23 候选（排除原 6 队一线队/市场/老将/原球探池）
+    const age = Number(p.age || 0);
+    const pa = Number(p.ability_potential || 0);
+    const ca = Number(p.ability_current || 0);
+    if (
+      age >= 18 &&
+      age <= 23 &&
+      pa >= 132 &&
+      ca >= 95 &&
+      p.club_uid != null &&
+      !legacyClubUidSet.has(p.club_uid) &&
+      !targetUidSet.has(p.uid) &&
+      !legacyProspectSet.has(p.uid) &&
+      !legacyVeteranSet.has(p.uid)
+    ) {
+      const cObj = clubObjByUid.get(p.club_uid);
+      if (cObj) {
+        if (SOUTH_AMERICA_NATIONS.has(cObj.nation_id)) {
+          extraProspectCandidates.south_america.push(p);
+        } else if (cObj.league_name === "荷甲") {
+          extraProspectCandidates.eredivisie.push(p);
+        } else if (cObj.league_name === "葡超") {
+          extraProspectCandidates.primeira.push(p);
+        } else if (cObj.league_name === "英冠") {
+          extraProspectCandidates.championship.push(p);
+        }
+      }
+    }
+  }
+  console.log(`已扫描 players_men.json ${scannedRows} 条记录`);
+
+  // 4. 组装全部 172 支俱乐部
+  // 先按联赛内实力排名（供自动目标与难度推导）
+  const leagueGroups = new Map<string, any[]>();
+  for (const lg of TARGET_LEAGUES) leagueGroups.set(lg, []);
+  for (const c of selectedClubsRaw) leagueGroups.get(c.league_name)!.push(c);
+
+  const builtClubs: any[] = [];
+  for (const lg of TARGET_LEAGUES) {
+    const group = leagueGroups.get(lg)!;
+    group.sort(
+      (a, b) =>
+        b.reputation * 0.6 +
+        b.top11_avg_ca * 40 -
+        (a.reputation * 0.6 + a.top11_avg_ca * 40) || a.uid - b.uid,
+    );
+    const leagueSize = group.length;
+
+    group.forEach((c, idx) => {
+      const rankInLeague = idx + 1;
+      const rawSquad = squadByClubUid.get(c.uid) || [];
+      const isLegacy = c.uid in LEGACY_CLUBS;
+      let squad = rawSquad
+        .map((p) => playerProfile(p, clubShortByUid))
+        .sort(
+          (a, b) =>
+            b.ability - a.ability ||
+            b.potential - a.potential ||
+            a.name.localeCompare(b.name),
+        );
+      // 非原 6 队若一线队超过 28 人，裁剪至 28 人（保底保留 2 名门将，溢出 U21 转入青训候选），避免开局即触发 30 人上限锁死引援
+      const overflowYouth: any[] = [];
+      if (!isLegacy && squad.length > 28) {
+        const gks = squad.filter((p) => p.position === "门将");
+        const keep = new Set<string>();
+        for (const gk of gks.slice(0, 2)) keep.add(gk.player_id);
+        for (const p of squad) {
+          if (keep.size >= 28) break;
+          keep.add(p.player_id);
+        }
+        const trimmed: any[] = [];
+        for (const p of squad) {
+          if (keep.has(p.player_id)) trimmed.push(p);
+          else if (p.age <= 21) overflowYouth.push(p);
+        }
+        squad = trimmed;
+      }
+      // 确保同队无同名球员（极少数重名追加年龄/后缀）
+      const seenNames = new Set<string>();
+      for (const p of squad) {
+        if (seenNames.has(p.name)) p.name = `${p.name} (${p.age})`;
+        seenNames.add(p.name);
+      }
+
+      const rawYouth = youthByClubUid.get(c.uid) || [];
+      const youthCap = isLegacy ? 24 : 12;
+      const youthCandidates = [
+        ...rawYouth.map((p) => playerProfile(p, clubShortByUid)),
+        ...overflowYouth,
+      ]
+        .sort(
+          (a, b) =>
+            b.potential - a.potential ||
+            b.ability - a.ability ||
+            a.name.localeCompare(b.name),
+        )
+        .slice(0, youthCap);
+
+      if (isLegacy) {
+        const cfg = LEGACY_CLUBS[c.uid];
+        const currentWage = round1(squad.reduce((sum, p) => sum + p.wage_k, 0));
+        const coachRaw = staffByUid.get(cfg.coach.uid);
+        if (!coachRaw) throw new Error(`找不到原6队教练 ${cfg.coach.uid}`);
+        const cp = coachProfile(coachRaw);
+        const staffObj: Record<string, any> = {};
+        for (const [role, suid] of Object.entries(cfg.staff)) {
+          const sr = staffByUid.get(suid);
+          if (!sr) throw new Error(`找不到原6队职员 ${role}/${suid}`);
+          const sp = staffProfile(role, sr);
+          staffObj[role] = {
+            source_uid: suid,
+            name: sp.name,
+            level: sp.level,
+            trait: sp.trait,
+          };
+        }
+        builtClubs.push({
+          club_id: cfg.club_id,
+          source_uid: c.uid,
+          league: lg,
+          reputation: c.reputation,
+          display_name: cfg.display_name,
+          archetype_hint: cfg.archetype_hint,
+          difficulty: cfg.difficulty,
+          owner_archetype: cfg.owner_archetype,
+          style: cfg.style,
+          board: cfg.board,
+          finance: {
+            transfer_budget_m: cfg.finance.transfer_budget_m,
+            wage_cap_k: round1(currentWage + cfg.finance.wage_room_k),
+            current_wage_k: currentWage,
+            ffp_margin_m: cfg.finance.ffp_margin_m,
+            sponsor_deal_m: cfg.finance.sponsor_deal_m,
+          },
+          locker_room_stability: cfg.locker_room_stability,
+          current_coach: {
+            coach_id: cfg.coach.coach_id,
+            source_uid: cfg.coach.uid,
+            name: coachRaw.Name,
+            archetype_hint: cfg.coach.hint,
+            tactic: cfg.coach.tactic,
+            ability: cp.ability,
+            ambition: cp.ambition,
+            power: cp.power,
+            relation: cfg.coach.relation,
+            kickback_risk: cfg.coach.kickback_risk,
+            contract_years: cfg.coach.contract_years,
+            release_clause_m: cfg.coach.release_clause_m,
+          },
+          staff: staffObj,
+          core_squad: squad,
+          youth_candidates: youthCandidates,
+        });
+      } else {
+        const clubStaffRows = staffByClubUid.get(c.uid) || [];
+        let coachRaw = c.head_coach ? staffByUid.get(c.head_coach.uid) : null;
+        if (!coachRaw && clubStaffRows.length) {
+          // 例如沃特福德（无 Manager 岗位）：从本队助教/教练里选最高执教分
+          const sorted = clubStaffRows
+            .slice()
+            .sort((a, b) => coachProfile(b).average - coachProfile(a).average);
+          coachRaw = sorted[0];
+        }
+        if (!coachRaw) {
+          // 例如阿贾克斯（职员库仅 1 人）：从高分在野主帅借调一位不与 free_agent_coaches 冲突的教练
+          const fallbackMgr = freeStaffAll
+            .filter((s) => !usedFreeStaffUids.has(s.UID) && s.Age >= 36 && s.Age <= 62)
+            .sort((a, b) => coachProfile(b).average - coachProfile(a).average)[0];
+          if (fallbackMgr) {
+            usedFreeStaffUids.add(fallbackMgr.UID);
+            coachRaw = fallbackMgr;
+          }
+        }
+        const staffObj = pickClubStaff(
+          clubStaffRows,
+          coachRaw ? coachRaw.UID : null,
+          ajaxFallbackPool,
+          c.reputation,
+        );
+        const built = deriveClubParams(
+          c,
+          rankInLeague,
+          leagueSize,
+          squad,
+          coachRaw,
+          staffObj,
+        );
+        builtClubs.push({
+          ...built,
+          youth_candidates: youthCandidates,
+        });
+      }
+    });
+  }
+
+  // 把原 6 队中的 eng_man_red 放首位保持默认 selectedClubId 兼容，其余按声望降序（联赛内已排序，大厅按需要再排）
+  builtClubs.sort((a, b) => {
+    if (a.club_id === "eng_man_red") return -1;
+    if (b.club_id === "eng_man_red") return 1;
+    return (b.reputation || 0) - (a.reputation || 0) || a.club_id.localeCompare(b.club_id);
+  });
+
+  const clubIdBySourceUid = new Map<number, string>(
+    builtClubs.map((c) => [c.source_uid, c.club_id]),
+  );
+  const featuredGiantClubIds = FEATURED_GIANT_UIDS.map((u) => {
+    const id = clubIdBySourceUid.get(u);
+    if (!id) throw new Error(`豪门速选 UID=${u} 未在 172 队中`);
+    return id;
+  });
+
+  // 5. 组装转会市场 8 个招牌目标
+  const transferMarketPool = TARGET_CONFIG.map((cfg) => {
+    const raw = targetsMap.get(cfg.uid);
+    if (!raw) throw new Error(`市场目标 ${cfg.uid} 未找到`);
     const ability = clamp(Math.round(Number(raw.ability_current) / 2), 1, 99);
     const potential = clamp(
       Math.max(ability, Math.round(Number(raw.ability_potential) / 2)),
@@ -723,15 +1558,17 @@ function auditClub(club) {
       wage_k: wageK,
       contract_years: contractYears(raw),
     };
-    if (!(marketValue > 0)) throw new Error(`市场目标 ${raw.name} 缺少身价`);
     const askingFee =
-      config.slot === "mkt_01" ? round1(marketValue * 1.35) : marketValue;
+      cfg.slot === "mkt_01" ? round1(marketValue * 1.35) : marketValue;
     return {
-      player_id: config.slot,
+      player_id: cfg.slot,
       source_uid: raw.uid,
-      source_club_name: raw.club_name || null,
+      source_club_name:
+        raw.club_uid != null
+          ? clubShortByUid.get(raw.club_uid) || raw.club_name || null
+          : null,
       name: raw.name,
-      position: config.position,
+      position: cfg.position,
       age: Number(raw.age),
       scouted_ability_range: `${Math.max(40, ability - 5)}–${Math.min(99, ability + 5)}`,
       true_ability: ability,
@@ -740,155 +1577,175 @@ function auditClub(club) {
       fair_value_m: marketValue,
       market_value_m: marketValue,
       desired_wage_k: wageK,
-      desired_role: config.role,
-      club_patience: old.club_patience,
-      agent_patience: old.agent_patience,
+      desired_role: cfg.role,
+      club_patience: cfg.club_patience,
+      agent_patience: cfg.agent_patience,
       tactic_tags: tacticTags(raw),
       traits: traitsFor(raw, derived),
-      ...(old.is_kickback_trap ? { is_kickback_trap: true } : {}),
-      ...(old.hidden_injury_risk ? { hidden_injury_risk: true } : {}),
-      note: config.note,
+      ...(cfg.is_kickback_trap ? { is_kickback_trap: true } : {}),
+      ...(cfg.hidden_injury_risk ? { hidden_injury_risk: true } : {}),
+      note: cfg.note,
     };
   });
 
-  db.free_agent_coaches = FREE_AGENTS.map((config) => {
-    const raw = staffByUid.get(config.uid);
-    const old = oldFa.get(config.coach_id);
-    if (!raw || raw.Employment !== "Free agent")
-      throw new Error(`不是自由身教练: ${config.uid}`);
-    const profile = coachProfile(raw);
-    return {
-      coach_id: config.coach_id,
+  // 6. 组装自由身名帅（原 4 名 + 扩充 28 名真实自由身教练 = 32 名）
+  const freeAgentCoaches: any[] = [];
+  for (const cfg of LEGACY_FREE_AGENTS) {
+    const raw = staffByUid.get(cfg.uid);
+    if (!raw) throw new Error(`找不到招牌自由身教练 ${cfg.uid}`);
+    const cp = coachProfile(raw);
+    freeAgentCoaches.push({
+      coach_id: cfg.coach_id,
       source_uid: raw.UID,
       name: raw.Name,
-      archetype_hint: config.hint,
-      tactic: config.tactic,
-      ability: profile.ability,
-      ambition: profile.ambition,
-      initial_power: profile.power,
-      kickback_risk: old.kickback_risk,
-      asking_wage_m_year: old.asking_wage_m_year,
-      release_clause_m: old.release_clause_m,
-    };
+      archetype_hint: cfg.hint,
+      tactic: cfg.tactic,
+      ability: cp.ability,
+      ambition: cp.ambition,
+      initial_power: cp.power,
+      kickback_risk: cfg.kickback_risk,
+      asking_wage_m_year: cfg.asking_wage_m_year,
+      release_clause_m: cfg.release_clause_m,
+    });
+  }
+  const EXTRA_COACH_HINTS = [
+    "战术体系成熟的欧洲在野名帅，重视攻守转换与纪律执行",
+    "执教经验丰富的实战派教练，擅长更衣室稳定与临场调度",
+    "崇尚高位压迫与主动控球的现代派教头，愿意提拔年轻才俊",
+    "以防反与杯赛淘汰赛见长的老辣主帅，短期提振战绩显著",
+  ];
+  extraFreeCoaches.forEach(({ s, cp }, idx) => {
+    const tactic = TACTICS[s.UID % TACTICS.length];
+    const wage = round1(clamp((cp.ability - 58) * 0.38 + 2.2, 2.2, 13.5));
+    freeAgentCoaches.push({
+      coach_id: `fa_real_${s.UID}`,
+      source_uid: s.UID,
+      name: s.Name,
+      archetype_hint: EXTRA_COACH_HINTS[idx % EXTRA_COACH_HINTS.length],
+      tactic,
+      ability: cp.ability,
+      ambition: cp.ambition,
+      initial_power: cp.power,
+      kickback_risk: round1(0.08 + (s.UID % 10) * 0.015),
+      asking_wage_m_year: wage,
+      release_clause_m: round1(wage * 1.25),
+    });
   });
 
-  db.prospect_pool = Object.fromEntries(
-    Object.entries(PROSPECT_POOL_CONFIG).map(([region, uids]) => [
-      region,
-      uids
-        .map((uid) => {
-          const raw = prospects.get(uid);
-          if (
-            Object.values(CLUB_CONFIG).some(
-              (config) => raw.club_uid === config.rawUid,
-            )
-          ) {
-            throw new Error(`球探候选仍在六队中: ${raw.name}`);
-          }
-          if (Number(raw.age) < 18 || Number(raw.age) > 24)
-            throw new Error(`球探候选年龄越界: ${raw.name}`);
-          // players.json 没有独立性别字段：女足球员 UID 位于 2000000000 段，这里是导入时的防御性校验。
-          if (raw.uid >= 2000000000)
-            throw new Error(`球探候选不是成年男足球员: ${raw.name}`);
-          return playerProfile(raw);
-        })
-        .sort(
-          (a, b) =>
-            b.potential - a.potential ||
-            b.ability - a.ability ||
-            a.name.localeCompare(b.name),
-        ),
-    ]),
-  );
+  // 7. 组装 4 大球探区候选池（每区 48 名真实男足 U23：保留原 16 人 + 补充 32 名高潜）
+  const usedProspectUids = new Set<number>();
+  const prospectPool: Record<string, any[]> = {};
+  for (const region of ["south_america", "eredivisie", "primeira", "championship"]) {
+    const baseList = LEGACY_PROSPECT_UIDS[region]
+      .map((uid) => {
+        const raw = legacyProspectsMap.get(uid);
+        if (!raw) throw new Error(`原球探候选缺失 ${uid}`);
+        usedProspectUids.add(uid);
+        return playerProfile(raw, clubShortByUid);
+      });
+    const extras = extraProspectCandidates[region]
+      .filter((p) => !usedProspectUids.has(p.uid))
+      .sort(
+        (a, b) =>
+          Number(b.ability_potential) - Number(a.ability_potential) ||
+          Number(b.ability_current) - Number(a.ability_current) ||
+          a.uid - b.uid,
+      )
+      .slice(0, 32)
+      .map((raw) => {
+        usedProspectUids.add(raw.uid);
+        return playerProfile(raw, clubShortByUid);
+      });
+    prospectPool[region] = [...baseList, ...extras].sort(
+      (a, b) =>
+        b.potential - a.potential ||
+        b.ability - a.ability ||
+        a.name.localeCompare(b.name),
+    );
+  }
 
-  db.veteran_free_agents = VETERAN_FREE_AGENTS.map((uid) => {
-    const raw = veterans.get(uid);
-    if (!raw) throw new Error(`找不到自由身老将 ${uid}`);
-    if (raw.club_uid != null) throw new Error(`老将 ${raw.name} 仍有俱乐部`);
-    if (raw.uid >= 2000000000)
-      throw new Error(`老将候选不是成年男足球员: ${raw.name}`);
-    const profile = playerProfile(raw);
+  // 8. 组装自由身老将池（原 11 人 + 补充 49 名 CA>=115 真实自由身 = 60 人）
+  const makeVeteran = (raw: any) => {
+    const prof = playerProfile(raw, clubShortByUid);
     const offerWage = Math.max(
-      20,
-      Math.min(90, Math.round(((profile.ability - 55) * 4) / 5) * 5),
+      15,
+      Math.min(90, Math.round(((prof.ability - 55) * 4) / 5) * 5),
     );
     return {
-      ...profile,
-      player_id: `free_${uid}`,
+      ...prof,
+      player_id: `free_${raw.uid}`,
       offer_wage_k: offerWage,
       free_agent_note:
         "自由身球员，数据库没有现行合同周薪；offer_wage_k 是游戏内一年期报价。",
     };
+  };
+  const legacyVets = LEGACY_VETERAN_UIDS.map((uid) => {
+    const raw = veteransMap.get(uid);
+    if (!raw) throw new Error(`找不到原自由身老将 ${uid}`);
+    return makeVeteran(raw);
   });
+  const extraVets = extraVeteranCandidates
+    .sort(
+      (a, b) =>
+        Number(b.ability_current) - Number(a.ability_current) ||
+        Number(b.reputation_world || 0) - Number(a.reputation_world || 0) ||
+        a.uid - b.uid,
+    )
+    .slice(0, 49)
+    .map(makeVeteran);
+  const veteranFreeAgents = [...legacyVets, ...extraVets];
 
-  db.notes = {
-    ...db.notes,
-    name_policy:
-      "真实球员、职员与主帅的姓名、年龄、能力、身价、周薪等资料取自项目提供的 players.json / fmsave-staff.json；随机新生代球员、职员与主帅由游戏程序生成，仅用于玩法，不对应真实人物。关系、话语权、引援风险等为玩法参数，故事与事件文案为游戏化演绎，不代表球员、职员或俱乐部官方立场。",
-    wage_room_policy:
-      "导入真实周薪后，薪资上限按「真实周薪合计 + 原玩法薪资空间」校准；其余玩法参数沿用。",
-    market_pricing_policy:
-      "市场目标身价、周薪、能力取自真实数据库；要价为游戏内谈判参数，其中 mkt_01 另含 35% 风险溢价。",
-    scouting_policy:
-      "球探池、青训池与自由身老将保留有限的真实男足球员，每局同一真实球员只出现一次；真实候选与程序生成的随机新生代交替提供。球探发掘完真实池后可继续考察新星，青训每季持续产出真实或新生代球员，制服组人才市场与选帅池每季也会刷新随机新生代职员和教练。",
-    veteran_wage_policy:
-      "自由身老将没有现行合同周薪，offer_wage_k 是按游戏内薪资结构给出的一年期报价；其余资料来自 players.json。",
-    source_files: ["players.json", "fmsave-staff.json"],
+  // 9. 写出 clubs_database.json
+  const outDb = {
+    schema_version: "2.3.0",
+    game_title: "足球总监模拟器",
+    notes: {
+      currency_unit:
+        "转会费与预算单位为百万欧元(M EUR)，周薪单位为千欧元(K EUR/周)",
+      name_policy:
+        "真实俱乐部、球员、职员与主帅资料取自清洗后的 clubs.json / players_men.json / fmsave-staff_men.json；随机新生代球员、职员与主帅由游戏程序生成，仅用于玩法，不对应真实人物。",
+      tactic_enum: TACTICS,
+      role_enum: ["绝对核心", "常规主力", "轮换奇兵", "未来之星"],
+      wage_room_policy:
+        "导入真实周薪后，薪资上限按真实一线队周薪合计 + 合理薪资空间校准。",
+      source_files: ["clubs.json", "players_men.json", "fmsave-staff_men.json"],
+      market_pricing_policy:
+        "市场目标身价、周薪、能力取自真实数据库；要价为游戏内谈判参数，其中 mkt_01 另含 35% 风险溢价。",
+      scouting_policy:
+        "球探池、青训池、自由身老将与制服组人才市场均优先提供真实数据库人选，并与随机新生代交替供给；每局同一真实 UID 只出现一次。",
+      veteran_wage_policy:
+        "自由身老将没有现行合同周薪，offer_wage_k 是按游戏内薪资结构给出的一年期报价；其余资料来自 players_men.json。",
+    },
+    leagues: TARGET_LEAGUES,
+    featured_giant_club_ids: featuredGiantClubIds,
+    clubs: builtClubs,
+    transfer_market_pool: transferMarketPool,
+    free_agent_coaches: freeAgentCoaches,
+    prospect_pool: prospectPool,
+    veteran_free_agents: veteranFreeAgents,
+    staff_pool: staffPool,
   };
 
-  const backupPath = path.join(
-    require("os").tmpdir(),
-    "clubs_database.pre-real-import.json",
+  fs.writeFileSync(DB_PATH, JSON.stringify(outDb) + "\n", "utf8");
+  const sizeMB = (fs.statSync(DB_PATH).size / 1048576).toFixed(2);
+  const totalSquadPlayers = builtClubs.reduce(
+    (s, c) => s + c.core_squad.length,
+    0,
   );
-  if (!fs.existsSync(backupPath)) fs.copyFileSync(DB_PATH, backupPath);
-  fs.writeFileSync(DB_PATH, `${JSON.stringify(db, null, 2)}\n`, "utf8");
+  const totalYouthPlayers = builtClubs.reduce(
+    (s, c) => s + c.youth_candidates.length,
+    0,
+  );
+  console.log(`\n[import-real-data] 已写入 ${DB_PATH} (${sizeMB} MB)`);
+  console.log(
+    `  俱乐部: ${builtClubs.length} 队（9 大联赛，20 豪门速选） | 一线队球员: ${totalSquadPlayers} | 青训候选: ${totalYouthPlayers}`,
+  );
+  console.log(
+    `  市场目标: ${transferMarketPool.length} | 球探四区: ${Object.values(prospectPool).reduce((s, a) => s + a.length, 0)} | 自由身老将: ${veteranFreeAgents.length} | 自由身主帅: ${freeAgentCoaches.length} | 真实制服组池: ${Object.values(staffPool).reduce((s, a) => s + a.length, 0)}`,
+  );
+}
 
-  console.log(`\n已写入 ${DB_PATH}`);
-  console.log("市场目标：");
-  for (const target of db.transfer_market_pool) {
-    console.log(
-      `  ${target.player_id} ${target.name} | ${target.position} ${target.age}岁 CA${target.true_ability} PA${target.potential} ` +
-        `| 身价 ${target.fair_value_m}M 周薪 ${target.desired_wage_k}K | ${target.tactic_tags.join("、")}`,
-    );
-  }
-  console.log("自由身教练：");
-  for (const coach of db.free_agent_coaches) {
-    console.log(
-      `  ${coach.coach_id} ${coach.name} | 能力 ${coach.ability} 野心 ${coach.ambition} 权力 ${coach.initial_power} | ${coach.tactic}`,
-    );
-  }
-  console.log("真实球探池：");
-  for (const [region, pool] of Object.entries(db.prospect_pool)) {
-    console.log(
-      `  ${region.padEnd(14)} ${pool.length}人 | ${pool
-        .slice(0, 4)
-        .map(
-          (p) =>
-            `${p.name}(${p.age}岁 ${p.position} ${p.ability}/${p.potential} ${p.wage_k}K)`,
-        )
-        .join("、")}`,
-    );
-  }
-  console.log("真实青训库：");
-  for (const club of db.clubs) {
-    console.log(
-      `  ${club.club_id.padEnd(16)} ${club.youth_candidates.length}人 | ` +
-        club.youth_candidates
-          .slice(0, 3)
-          .map(
-            (p) =>
-              `${p.name}(${p.age}岁 ${p.position} ${p.ability}/${p.potential} ${p.wage_k}K)`,
-          )
-          .join("、"),
-    );
-  }
-  console.log("真实自由身老将：");
-  for (const player of db.veteran_free_agents) {
-    console.log(
-      `  ${player.source_uid} ${player.name} | ${player.position} ${player.age}岁 ${player.ability}/${player.potential} | 报价 ${player.offer_wage_k}K`,
-    );
-  }
-})().catch((error) => {
+main().catch((error) => {
   console.error(error.stack || error);
   process.exitCode = 1;
 });

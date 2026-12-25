@@ -444,6 +444,7 @@ function renderStaffTab(s) {
         <div class="row-left">
           <strong>
             ${esc(c.name)}
+            <span class="tag ${c.is_newgen ? "emerald" : "royal"}">${c.is_newgen ? "新生代" : "真实自由身"}</span>
             <span class="tag ${starTagCls(c.level)}">${starsText(c.level)}</span>
             ${deltaTag}
           </strong>
@@ -521,11 +522,22 @@ function renderFinanceTab(s) {
   let body = "";
   if (App.financeSub === "table") {
     const rows = Engine.standings(s);
+    const totalTeams = rows.length;
+    const relCount = totalTeams >= 20 ? 3 : 2;
+    const relStart = totalTeams - relCount + 1;
+    const topZoneMax = s.league === "英冠" ? 2 : s.league === "中超" ? 3 : 4;
+    const secondZoneMax = s.league === "英冠" ? 6 : topZoneMax + 2;
     const sackRank = s.board.sack_trigger_rank;
     const trs = rows
       .map((r) => {
         const zoneCls =
-          r.rank <= 4 ? "ucl" : r.rank <= 6 ? "uel" : r.rank >= 18 ? "rel" : "";
+          r.rank <= topZoneMax
+            ? "ucl"
+            : r.rank <= secondZoneMax
+              ? "uel"
+              : r.rank >= relStart
+                ? "rel"
+                : "";
         const sackDivider =
           r.rank === sackRank
             ? `
@@ -533,29 +545,46 @@ function renderFinanceTab(s) {
           <td colspan="5"><div class="sack-line-label">换帅警戒线（目标 ${esc(shortGoal(s.board.goal_label))} · 第 ${sackRank} 名触发）</div></td>
         </tr>`
             : "";
+        const crestHtml = renderClubCrest(
+          r.clubId || r.sourceUid,
+          "xs",
+          r.name,
+        );
         return `${sackDivider}
         <tr class="${zoneCls} ${r.isPlayer ? "me" : ""}">
           <td class="mono">${r.rank}</td>
-          <td>${esc(r.isPlayer ? clubDisplayName(s.clubId, s.clubName) + "（你）" : r.name)}</td>
+          <td><span class="standings-club-cell">${crestHtml}<span>${esc(r.isPlayer ? clubDisplayName(s.clubId, s.clubName) + "（你）" : r.name)}</span></span></td>
           <td class="num mono">${r.p}</td>
           <td class="num mono">${r.gd > 0 ? "+" + r.gd : r.gd}</td>
           <td class="num mono"><strong>${r.pts}</strong></td>
         </tr>`;
       })
       .join("");
+    const topZoneLabel =
+      s.league === "英冠"
+        ? `直升区(1–${topZoneMax})`
+        : s.league === "中超"
+          ? `亚冠区(1–${topZoneMax})`
+          : `欧冠区(1–${topZoneMax})`;
+    const secondZoneLabel =
+      s.league === "英冠"
+        ? `附加赛(${topZoneMax + 1}–${secondZoneMax})`
+        : s.league === "中超"
+          ? `亚冠二级(${topZoneMax + 1}–${secondZoneMax})`
+          : `欧联区(${topZoneMax + 1}–${secondZoneMax})`;
     body = `
       <div class="standings-wrap">
         ${s.pointsDeducted ? `<div class="card rose-top"><p class="card-desc" style="color:var(--rose);">FFP 违规累计扣分：−${s.pointsDeducted} 分</p></div>` : ""}
         <div class="card standings-card">
           <table class="standings-table">
-            <thead><tr><th>#</th><th>俱乐部（FM27）</th><th class="num">赛</th><th class="num">净胜</th><th class="num">积分</th></tr></thead>
+            <thead><tr><th>#</th><th>俱乐部（${esc(s.league)}）</th><th class="num">赛</th><th class="num">净胜</th><th class="num">积分</th></tr></thead>
             <tbody>${trs}</tbody>
           </table>
           <div class="legend-bar">
-            <span><i class="sw" style="background:#3a7a61;"></i>欧冠区(1–4)</span>
-            <span><i class="sw" style="background:#4a7682;"></i>欧联区(5–6)</span>
+            <span><i class="sw" style="background:#3a7a61;"></i>${topZoneLabel}</span>
+            <span><i class="sw" style="background:#4a7682;"></i>${secondZoneLabel}</span>
             <span><i class="sw-dash"></i>换帅警戒线</span>
-            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(18–20)</span>
+            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(${relStart}–${totalTeams})</span>
           </div>
         </div>
       </div>`;

@@ -30,7 +30,49 @@ function upgradeStaff(s, key) {
 
 function coachMarket(s): CoachCandidate[] {
   const extra = s && Array.isArray(s.newgenCoaches) ? s.newgenCoaches : [];
-  return CLUBS_DB.free_agent_coaches.concat(extra);
+  const allReal = CLUBS_DB.free_agent_coaches || [];
+  if (allReal.length <= 4) return allReal.concat(extra);
+  const curUid =
+    s && s.coach && s.coach.source_uid != null
+      ? String(s.coach.source_uid)
+      : "";
+  const pool = allReal.filter(
+    (c) => !curUid || String(c.source_uid) !== curUid,
+  );
+  const club = s && s.clubId ? CLUB_BY_ID[s.clubId] : null;
+  const rep = Number((club && club.reputation) || 7000);
+  const season = (s && s.season) || 1;
+  const seed = (s && s.newgenSeed) || 1;
+  const rand = NEWGEN.stream(
+    `coach-pool|${seed}|${(s && s.clubId) || ""}|${season}`,
+  );
+  const sorted = pool
+    .slice()
+    .sort((a, b) => (b.ability || 0) - (a.ability || 0));
+  const topPool = sorted.slice(0, Math.min(12, sorted.length));
+  const midPool = sorted.slice(
+    Math.min(8, sorted.length),
+    Math.min(24, sorted.length),
+  );
+  const valuePool = sorted.slice(Math.max(0, sorted.length - 12));
+  const buckets =
+    rep >= 7800
+      ? [topPool, topPool, midPool, valuePool]
+      : rep >= 6300
+        ? [topPool, midPool, midPool, valuePool]
+        : [midPool, valuePool, valuePool, sorted];
+  const picked: CoachCandidate[] = [];
+  const used = new Set<string>();
+  const pickFrom = (arr: CoachCandidate[]) => {
+    const avail = arr.filter((c) => !used.has(c.coach_id));
+    if (!avail.length) return;
+    const chosen = avail[Math.floor(rand() * avail.length)];
+    used.add(chosen.coach_id);
+    picked.push(chosen);
+  };
+  for (const b of buckets) pickFrom(b);
+  while (picked.length < 4 && picked.length < pool.length) pickFrom(pool);
+  return picked.concat(extra);
 }
 
 function hireStaffCandidate(s, candidateId) {
@@ -51,7 +93,7 @@ function hireStaffCandidate(s, candidateId) {
     name: cand.name,
     level: cand.level,
     trait: cand.trait,
-    is_newgen: true,
+    is_newgen: !!cand.is_newgen,
   };
   onStaffReplacedEspionage(s, cand.role);
   s.staffMarket = market.filter((c) => c.role !== cand.role);

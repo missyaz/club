@@ -274,7 +274,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .alert-banner-btns { display: flex; gap: 5px; flex-shrink: 0; }
 
-/* 队徽小标 */
+/* 队徽小标与雪碧图 */
 .crest {
   width: 28px; height: 28px; border-radius: 8px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -282,6 +282,144 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   box-shadow: 0 2px 6px rgba(42, 48, 45, 0.16);
 }
 .crest-sm { width: 24px; height: 24px; border-radius: 7px; font-size: 11.5px; }
+.crest-xs { width: 18px; height: 18px; border-radius: 5px; font-size: 10px; }
+.crest-logo {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0; vertical-align: middle;
+}
+.crest-logo-xs { width: 22px; height: 16px; }
+.crest-logo-sm { width: 28px; height: 21px; }
+.crest-logo-md { width: 40px; height: 29px; }
+.crest-sprite {
+  display: block; width: 100%; height: 100%;
+  background-image: var(--club-logo-sprite);
+  background-repeat: no-repeat;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* ===== 首页豪门速选 TOP 20 与两步式联赛/球队选择器 ===== */
+.lobby-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 11px;
+}
+.lobby-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 8px; flex-wrap: wrap;
+}
+.lobby-section-title {
+  font-size: 12.5px; font-weight: 800; color: var(--navy);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.lobby-step-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 999px;
+  background: var(--navy); color: #fff;
+  font-size: 10.5px; font-weight: 800; flex-shrink: 0;
+}
+.lobby-section-sub {
+  font-size: 10.5px; color: var(--muted);
+}
+.giants-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.giant-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; padding: 6px 3px 5px;
+  border-radius: 9px; border: 1.5px solid var(--line);
+  background: var(--surface-sub); color: var(--text);
+  text-align: center; cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.giant-tile:hover {
+  border-color: var(--royal); background: var(--surface);
+}
+.giant-tile.active {
+  border-color: var(--navy); background: #eaf2ee;
+  box-shadow: 0 2px 8px rgba(45, 76, 65, 0.14);
+}
+.giant-name {
+  font-size: 10.5px; font-weight: 700; color: var(--navy);
+  line-height: 1.2; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.giant-lg {
+  font-size: 9px; color: var(--muted-light); line-height: 1;
+}
+
+/* 9 大联赛无滚动网格（窄屏 3×3，宽屏 9 列单排，零横向裁切、零切换抖动） */
+.league-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.league-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; padding: 7px 6px;
+  border-radius: 9px; border: 1.5px solid var(--line);
+  background: var(--surface-sub); color: var(--navy);
+  cursor: pointer; text-align: center;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.league-btn:hover {
+  border-color: var(--royal); background: var(--surface);
+}
+.league-btn.active {
+  background: var(--navy); border-color: var(--navy); color: #fff;
+  box-shadow: 0 2px 8px rgba(45, 76, 65, 0.18);
+}
+.league-btn-name {
+  font-size: 12px; font-weight: 800; line-height: 1.25;
+}
+.league-btn-cnt {
+  font-size: 10px; font-weight: 600; color: var(--muted); line-height: 1.1;
+}
+.league-btn.active .league-btn-cnt {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.lobby-clubs-stage {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.lobby-clubs-stage.has-league {
+  min-height: 240px;
+}
+.lobby-clubs-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 8px; flex-wrap: wrap;
+}
+.lobby-step-placeholder {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; gap: 4px;
+  padding: 18px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-sub);
+  color: var(--muted);
+}
+.lobby-step-placeholder strong {
+  font-size: 12.5px; color: var(--navy); font-weight: 800;
+}
+.lobby-step-placeholder span {
+  font-size: 11px; line-height: 1.45;
+}
+.lobby-search {
+  flex: 1 1 130px; min-width: 120px; max-width: 220px;
+  padding: 5px 10px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--surface-sub);
+  color: var(--text); font-size: 11.5px; outline: none;
+}
+.lobby-search:focus {
+  border-color: var(--navy); background: var(--surface);
+}
+.standings-club-cell {
+  display: inline-flex; align-items: center; gap: 6px; vertical-align: middle;
+}
 
 /* ===== 主内容区 + 非遮挡 Toast + 右侧垂直飘字队列 ===== */
 .workspace-wrap {
@@ -297,12 +435,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   scrollbar-gutter: stable;
   padding: 11px 12px 20px;
   display: flex;
   flex-direction: column;
   gap: 9px;
-  scroll-behavior: smooth;
 }
 
 /* 全局最高层 Toast（始终位于弹窗与遮罩栏上方，不被模糊遮挡） */
@@ -438,25 +576,35 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .club-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 9px;
+  gap: 8px;
 }
 .club-card {
   width: 100%; text-align: left; display: flex; flex-direction: column; height: 100%;
-  padding: 11px 12px; border-radius: 11px;
-  background: var(--surface); border: 1.5px solid var(--line);
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  padding: 9px 11px; border-radius: 10px;
+  background: var(--surface-sub); border: 1.5px solid var(--line);
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
-.club-card:hover { border-color: var(--line-strong); }
-.club-card.active { border-color: var(--royal); background: #edf3f2; box-shadow: 0 2px 8px rgba(62, 107, 110, 0.12); }
+.club-card:hover { border-color: var(--royal); background: var(--surface); }
+.club-card.active {
+  border-color: var(--navy); background: #eaf2ee;
+  box-shadow: 0 2px 8px rgba(45, 76, 65, 0.14);
+}
 .club-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-.club-card-name { font-size: 14px; font-weight: 800; color: var(--navy); display: inline-flex; align-items: center; gap: 7px; }
-.club-hint { font-size: 11.5px; color: var(--muted); margin: 5px 0 0; line-height: 1.42; text-wrap: balance; }
+.club-card-name {
+  font-size: 13.5px; font-weight: 800; color: var(--navy);
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0;
+}
+.club-hint {
+  font-size: 11px; color: var(--muted); margin: 5px 0 0;
+  line-height: 1.4;
+}
 .club-stats {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
-  margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line);
-  font-size: 10.5px; color: var(--muted);
+  margin-top: auto; padding: 6px 8px; border-radius: 7px;
+  background: rgba(255, 255, 255, 0.65); border: 1px solid var(--line);
+  font-size: 10px; color: var(--muted);
 }
-.club-card .club-hint + .club-stats { margin-top: 8px; }
+.club-card .club-hint + .club-stats { margin-top: 7px; }
 
 /* 通用响应式多栏布局容器（移动端单列纵向堆叠，PC 端自动展开多栏） */
 .inbox-layout, .inbox-main, .inbox-side, .news-list,
@@ -1077,7 +1225,27 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   }
   .club-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+    gap: 10px;
+  }
+  .giants-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .giant-tile {
+    padding: 7px 4px 6px;
+  }
+  .giant-name {
+    font-size: 11px;
+  }
+  .league-grid {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .league-btn {
+    padding: 8px 4px;
+  }
+  .lobby-clubs-stage.has-league {
+    min-height: 560px;
   }
   .inbox-layout {
     display: grid;

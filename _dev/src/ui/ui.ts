@@ -116,7 +116,8 @@ const App = {
   screen: "lobby",
   state: null,
   lobbyMode: "career", // 'career' | 'scenario'
-  lobbyLeague: "all",
+  lobbyLeague: null as string | null,
+  lobbySearch: "",
   selectedClubId: CLUBS_DB.clubs[0] ? CLUBS_DB.clubs[0].club_id : "eng_man_red",
   selectedScenarioId: Engine.SCENARIOS[0]
     ? Engine.SCENARIOS[0].id
@@ -164,6 +165,39 @@ function clubStyle(clubId) {
       code: "CLB",
     }
   );
+}
+function renderClubCrest(
+  clubIdOrUid: string | number | null | undefined,
+  size: "xs" | "sm" | "md" = "sm",
+  fallbackName?: string,
+) {
+  let sourceUid: number | string | null = null;
+  let clubId: string | null = null;
+  if (typeof clubIdOrUid === "string" && CLUB_BY_ID[clubIdOrUid]) {
+    clubId = clubIdOrUid;
+    sourceUid = CLUB_BY_ID[clubIdOrUid].source_uid ?? null;
+  } else if (clubIdOrUid != null) {
+    sourceUid = clubIdOrUid;
+    const byUid = CLUB_BY_UID[String(clubIdOrUid)];
+    if (byUid) clubId = byUid.club_id;
+  }
+  const slot = clubLogoSlot(sourceUid);
+  if (slot) {
+    const posX =
+      slot.cols > 1 ? ((slot.col / (slot.cols - 1)) * 100).toFixed(4) : "0";
+    const posY =
+      slot.rows > 1 ? ((slot.row / (slot.rows - 1)) * 100).toFixed(4) : "0";
+    return `<span class="crest-logo crest-logo-${size}" aria-hidden="true"><i class="crest-sprite" style="background-size:${slot.cols * 100}% ${slot.rows * 100}%;background-position:${posX}% ${posY}%;"></i></span>`;
+  }
+  const st = clubId
+    ? clubStyle(clubId)
+    : {
+        color: "#526a62",
+        ink: "#ffffff",
+        glyph: (fallbackName || "球").slice(0, 1),
+      };
+  const cls = size === "xs" ? "crest crest-xs" : "crest crest-sm";
+  return `<span class="${cls}" style="background:${st.color};color:${st.ink};">${esc(st.glyph)}</span>`;
 }
 function fmtEurSigned(v) {
   const n = round1(v);
@@ -646,6 +680,78 @@ function syncNegotiationDOM(root: HTMLElement) {
     });
 }
 
+function syncLobbySelectionDOM(root: HTMLElement) {
+  const selectedId = App.selectedClubId;
+  root
+    .querySelectorAll<HTMLElement>('[data-act="select-giant"],[data-act="select-club"]')
+    .forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.id === selectedId);
+    });
+  const cta = root.querySelector<HTMLElement>("#lobby-cta-btn");
+  const club = CLUB_BY_ID[selectedId] || CLUBS_DB.clubs[0];
+  if (cta && club) {
+    cta.dataset.id = club.club_id;
+    cta.innerHTML = renderLobbyCtaInner(club);
+  }
+}
+
+function syncLobbyBrowserDOM(root: HTMLElement) {
+  const activeLeague =
+    App.lobbyLeague && LEAGUES.includes(App.lobbyLeague)
+      ? App.lobbyLeague
+      : null;
+  const grid = root.querySelector<HTMLElement>("#lobby-league-grid");
+  if (grid) {
+    grid
+      .querySelectorAll<HTMLElement>('[data-act="lobby-league"]')
+      .forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.league === activeLeague);
+      });
+    const section = grid.closest(".lobby-section");
+    const sub = section && section.querySelector<HTMLElement>(".lobby-section-sub");
+    if (sub) {
+      sub.textContent = activeLeague
+        ? `当前已选：${activeLeague}`
+        : "请先选择联赛以展开球队";
+    }
+  }
+  const stage = root.querySelector<HTMLElement>("#lobby-clubs-stage");
+  if (stage) {
+    stage.classList.toggle("has-league", !!activeLeague);
+    stage.innerHTML = renderLobbyClubsStageHtml(
+      activeLeague,
+      App.selectedClubId,
+      App.lobbySearch,
+    );
+  } else {
+    render();
+  }
+}
+
+function syncLobbySearchDOM(root: HTMLElement) {
+  const activeLeague =
+    App.lobbyLeague && LEAGUES.includes(App.lobbyLeague)
+      ? App.lobbyLeague
+      : null;
+  if (!activeLeague) return;
+  const clubGrid = root.querySelector<HTMLElement>("#lobby-club-grid");
+  if (!clubGrid) return;
+  const clubs = lobbyLeagueClubs(activeLeague, App.lobbySearch);
+  const total = CLUBS_DB.clubs.filter((c) => c.league === activeLeague).length;
+  const q = String(App.lobbySearch || "").trim();
+  const cntEl = root.querySelector<HTMLElement>("#lobby-clubs-count");
+  if (cntEl) {
+    cntEl.textContent = q
+      ? `（命中 ${clubs.length} / ${total} 队）`
+      : `（${total} 支球队）`;
+  }
+  clubGrid.innerHTML = renderLobbyClubCardsHtml(
+    clubs,
+    App.selectedClubId,
+    App.lobbySearch,
+  );
+}
+
 function render(preparedPage?: string) {
   const root = document.getElementById("phone-frame");
   if (!root) return;
@@ -828,13 +934,22 @@ function bindEvents() {
       return;
     }
     if (act === "lobby-league") {
-      App.lobbyLeague = el.dataset.league;
-      render();
+      const nextLeague = el.dataset.league || null;
+      if (App.lobbyLeague !== nextLeague) {
+        App.lobbyLeague = nextLeague;
+        App.lobbySearch = "";
+        syncLobbyBrowserDOM(root);
+      }
       return;
     }
     if (act === "select-club") {
       App.selectedClubId = el.dataset.id;
-      render();
+      syncLobbySelectionDOM(root);
+      return;
+    }
+    if (act === "select-giant") {
+      App.selectedClubId = el.dataset.id;
+      syncLobbySelectionDOM(root);
       return;
     }
     if (act === "cancel-ai") {
@@ -1349,8 +1464,38 @@ function bindEvents() {
     }
   });
 
+  root.addEventListener("dblclick", (ev) => {
+    const el = (ev.target as HTMLElement).closest(
+      "[data-act='select-giant'],[data-act='select-club']",
+    ) as HTMLElement | null;
+    if (!el || App.screen !== "lobby") return;
+    const id = el.dataset.id;
+    if (!id || !CLUB_BY_ID[id]) return;
+    App.selectedClubId = id;
+    App.state = Engine.newGame(id);
+    App.state.eventIntensity = App.pref.eventIntensity || "normal";
+    App.screen = "game";
+    App.tab = "inbox";
+    App.modal = null;
+    App.apSub = null;
+    App.staffRoleKey = null;
+    App.resetScroll = true;
+    GameStorage.save(App.state);
+    render();
+    void narrateRound(App.state, App.aiConfig);
+    showToast(
+      `正式入职 ${clubDisplayName(App.state.clubId, App.state.clubName)} 体育总监！`,
+      "good",
+    );
+  });
+
   root.addEventListener("input", (ev) => {
     const el = ev.target as HTMLInputElement;
+    if (el && el.id === "lobby-search") {
+      App.lobbySearch = el.value;
+      syncLobbySearchDOM(root);
+      return;
+    }
     if (
       el &&
       el.dataset &&

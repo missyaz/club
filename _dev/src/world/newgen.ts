@@ -1008,6 +1008,52 @@ const NEWGEN = (() => {
         "Vincent",
       ],
     },
+    china: {
+      first: [
+        "王",
+        "李",
+        "张",
+        "刘",
+        "陈",
+        "杨",
+        "黄",
+        "赵",
+        "周",
+        "吴",
+        "徐",
+        "孙",
+        "朱",
+        "马",
+        "胡",
+        "郭",
+        "林",
+        "何",
+        "高",
+        "罗",
+      ],
+      last: [
+        "子涵",
+        "浩宇",
+        "宇轩",
+        "俊杰",
+        "明哲",
+        "博文",
+        "天佑",
+        "志远",
+        "泽宇",
+        "晨阳",
+        "思远",
+        "嘉豪",
+        "一帆",
+        "文轩",
+        "瑞霖",
+        "骏驰",
+        "昊然",
+        "启航",
+        "景行",
+        "峻熙",
+      ],
+    },
   };
   const CLUB_POOL = {
     eng_man_red: "england",
@@ -1017,6 +1063,26 @@ const NEWGEN = (() => {
     ger_dor_yellow: "germany",
     fra_par_crown: "france",
   };
+  const LEAGUE_POOL = {
+    英超: "england",
+    英冠: "england",
+    西甲: "spain",
+    意甲: "italy",
+    德甲: "germany",
+    法甲: "france",
+    葡超: "primeira",
+    荷甲: "eredivisie",
+    中超: "china",
+  };
+  function poolKeyForClub(s) {
+    if (s && CLUB_POOL[s.clubId]) return CLUB_POOL[s.clubId];
+    const lg =
+      (s && s.league) ||
+      (s && typeof CLUB_BY_ID !== "undefined" && CLUB_BY_ID[s.clubId]
+        ? CLUB_BY_ID[s.clubId].league
+        : "");
+    return LEAGUE_POOL[lg] || "england";
+  }
   const REGION_POOL = {
     south_america: "south_america",
     eredivisie: "eredivisie",
@@ -1136,9 +1202,15 @@ const NEWGEN = (() => {
       const first = pick(r, pool.first),
         last = pick(r, pool.last);
       name =
-        tries < 12
-          ? first + " " + last
-          : first + " " + String.fromCharCode(65 + (tries % 26)) + ". " + last;
+        poolKey === "china"
+          ? first + last
+          : tries < 12
+            ? first + " " + last
+            : first +
+              " " +
+              String.fromCharCode(65 + (tries % 26)) +
+              ". " +
+              last;
       if (!used.includes(name) && !real.has(name)) break;
     }
     if (used.includes(name)) name += " II";
@@ -1193,7 +1265,7 @@ const NEWGEN = (() => {
     const age = kind === "youth" ? randInt(r, 15, 18) : randInt(r, 18, 23);
     const poolKey =
       kind === "youth"
-        ? CLUB_POOL[s.clubId] || "england"
+        ? poolKeyForClub(s)
         : REGION_POOL[regionId] || "south_america";
     const name = makeName(s, r, poolKey);
     const allowed = TAGS_BY_POSITION[position];
@@ -1298,8 +1370,36 @@ const NEWGEN = (() => {
     const list = [];
     const roles =
       typeof STAFF_KEYS !== "undefined" ? STAFF_KEYS : Object.keys(STAFF_META);
+    const currentUids = new Set(
+      Object.values((s && s.staff) || {})
+        .map((m: any) => (m && m.source_uid != null ? String(m.source_uid) : ""))
+        .filter(Boolean),
+    );
+    const prevMarketIds = new Set(
+      (Array.isArray(s && s.staffMarket) ? s.staffMarket : [])
+        .map((m: any) => (m && m.id != null ? String(m.id) : ""))
+        .filter(Boolean),
+    );
+    const realStaffPool =
+      typeof CLUBS_DB !== "undefined" && CLUBS_DB && CLUBS_DB.staff_pool
+        ? CLUBS_DB.staff_pool
+        : {};
     for (const role of roles) {
-      for (let k = 0; k < 2; k++) {
+      // 每个岗位优先从真实职员池抽取 1 位未在职且非上季出现的人选，再补随机新生代至 2 位。
+      const baseCands = (realStaffPool[role] || []).filter(
+        (c) => !currentUids.has(String(c.source_uid)),
+      );
+      const freshCands = baseCands.filter((c) => !prevMarketIds.has(String(c.id)));
+      const realCands = freshCands.length ? freshCands : baseCands;
+      let need = 2;
+      if (realCands.length) {
+        s.newgenSeq = (s.newgenSeq || 0) + 1;
+        const rReal = rngFor(s, "staff-real|" + role + "|" + s.season);
+        const picked = realCands[Math.floor(rReal() * realCands.length)];
+        list.push({ ...picked });
+        need -= 1;
+      }
+      for (let k = 0; k < need; k++) {
         s.newgenSeq = (s.newgenSeq || 0) + 1;
         const id = "ng_s_" + s.newgenSeq;
         const r = rngFor(s, "staff|" + id);
@@ -1319,7 +1419,7 @@ const NEWGEN = (() => {
           id: id,
           source_uid: id,
           role: role,
-          name: makeName(s, r, CLUB_POOL[s.clubId] || "england"),
+          name: makeName(s, r, poolKeyForClub(s)),
           level: level,
           trait: trait,
           signing_fee_m: fee,
