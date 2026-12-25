@@ -19,13 +19,39 @@ const dataJs = read("_dev/data-base.ts").replace(
 );
 const newgenJs = read("_dev/newgen.ts");
 const directory = require("./catalog.ts")();
-const eventsJs = ["world", "academy", "director", "events"]
+const eventsJs = [
+  "world",
+  "academy",
+  "director",
+  "events-classic-a",
+  "events-classic-b",
+  "events",
+]
   .map((name) => read("_dev/" + name + ".ts"))
   .join("\n")
   .replace("/*__EVENT_DB__*/ null", () => JSON.stringify(directory));
-const engineJs = read("_dev/engine.ts");
+const engineJs = [
+  "economy",
+  "match",
+  "loan",
+  "scouting",
+  "actions",
+  "season",
+  "transfer",
+  "staff",
+  "engine",
+]
+  .map((name) => read("_dev/" + name + ".ts"))
+  .join("\n");
 const aiJs = read("_dev/ai.ts");
-const uiJs = ["journal", "career-ui", "ui"]
+const uiJs = [
+  "journal",
+  "career-ui",
+  "ui",
+  "ui-views",
+  "ui-tabs",
+  "ui-modals",
+]
   .map((name) => read("_dev/" + name + ".ts"))
   .join("\n");
 

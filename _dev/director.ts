@@ -53,7 +53,8 @@ function storyAllowed(s, row) {
   const n = row.no;
   if (row.handler === "follow") return false;
   if (n === 34 || n === 54) return s.receivables.length > 0;
-  if (n === 33) return s.receivables.some((r) => r.buyer.includes("二转"));
+  if (n === 33)
+    return s.receivables.some((r) => String(r.buyer || "").includes("二转"));
   if (n === 46 && !s.squad.some((p) => p.age >= 28)) return false;
   if (n === 84) return s.world.theme === "本土化运动";
   if (n === 52 && !s.sponsor) return false;
@@ -62,7 +63,9 @@ function storyAllowed(s, row) {
 }
 function closeThread(s, q, why) {
   const w = s.world;
-  w.queue.splice(w.queue.indexOf(q), 1);
+  const qi = w.queue.indexOf(q);
+  if (qi < 0) return;
+  w.queue.splice(qi, 1);
   w.closed++;
   remember(
     s,
@@ -84,6 +87,7 @@ function readyThread(s, q) {
     case 87:
       return (
         active &&
+        !!p.matchPay &&
         s.squad.some(
           (t) =>
             !q.roster.includes(t.player_id) &&
@@ -118,6 +122,12 @@ function storyCost(s, n, p) {
   if (n === 81 || n === 100) return calcMarketValue(p);
   if (n === 86) return p?.buyback || 0;
   if (n === 77) return calcMarketValue(p);
+  if (n === 33)
+    return round1(
+      s.receivables
+        .filter((r) => String(r.buyer || "").includes("二转"))
+        .reduce((sum, r) => sum + (r.amount || 0), 0) * 0.75,
+    );
   if (n === 34) return round1((s.receivables[0]?.amount || 0) * 0.9);
   return 0;
 }
@@ -125,7 +135,7 @@ function storyHint(row, o, args) {
   let hint = o.effects
     .map((e) => e.stat + (e.delta > 0 ? "+" : "") + e.delta)
     .join(" · ");
-  if (!o.idx && args.cost)
+  if (args.cost && ((!o.idx && row.no !== 33) || (o.idx === 1 && row.no === 33)))
     hint +=
       " · " +
       ([81, 100].includes(row.no) ? "回购支出" : "收款") +
@@ -157,11 +167,30 @@ function storyAction(s, n, j, args) {
   const p = storyPerson(s, args.pid);
   const a = p?.profile;
   if (j === 1) {
-    if (n === 33)
-      s.receivables = s.receivables.filter((r) => !r.buyer.includes("二转"));
+    if (n === 33) {
+      const bought = s.receivables.filter((r) =>
+        String(r.buyer || "").includes("二转"),
+      );
+      if (bought.length) {
+        s.receivables = s.receivables.filter(
+          (r) => !String(r.buyer || "").includes("二转"),
+        );
+        const ffpGain = round1(
+          bought
+            .filter(receivableNeedsFfp)
+            .reduce((sum, r) => sum + (r.amount || 0), 0) * 0.75,
+        );
+        s.cash = round1(s.cash + args.cost);
+        if (ffpGain > 0) s.ffpMargin = round1(s.ffpMargin + ffpGain);
+      }
+    }
     if (n === 90) delete a.mentor;
     if (n === 86) delete p.buyback;
     if (n === 87) delete p.matchPay;
+    // D-01：后续事件的「买断原协议 / 缩减规模 / 取消合作」选项主动放弃对应条款。
+    if (n === 93) delete w.contracts.exclusiveBrand;
+    if (n === 94) delete w.contracts.building;
+    if (n === 96) delete w.contracts.partner;
     return;
   }
   switch (n) {
@@ -174,9 +203,15 @@ function storyAction(s, n, j, args) {
       break;
     case 34:
       if (s.receivables.length) {
-        s.receivables.shift();
+        const r = s.receivables.shift();
         s.cash = round1(s.cash + args.cost);
-        s.ffpMargin = round1(s.ffpMargin + args.cost);
+        // 分期尾款在出售当季已按全价计入 FFP，提前折现只扣折损差额。
+        if (receivableNeedsFfp(r))
+          s.ffpMargin = round1(s.ffpMargin + args.cost);
+        else
+          s.ffpMargin = round1(
+            s.ffpMargin - Math.max(0, round1((r.amount || 0) - args.cost)),
+          );
       }
       break;
     case 35:
@@ -248,12 +283,18 @@ function storyAction(s, n, j, args) {
       p.position = p.position === "中场" ? "后腰" : "中场";
       a.converted = true;
       break;
-    case 77:
+    case 77: {
+      const yi = w.youth.indexOf(p);
+      if (yi < 0) break;
+      w.youth.splice(yi, 1);
+      delete p.loan;
       p.departureDeal = true;
-      w.youth.splice(w.youth.indexOf(p), 1);
       depart(s, p, "租借买断");
-      s.cash += args.cost;
+      s.cash = round1(s.cash + args.cost);
+      s.ffpMargin = round1(s.ffpMargin + args.cost);
+      s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
       break;
+    }
     case 78:
       p.loan.share = 0.8;
       p.loan.priority = true;
@@ -267,12 +308,17 @@ function storyAction(s, n, j, args) {
       break;
     case 81:
     case 100: {
+      const fi = w.former.indexOf(p);
+      if (fi < 0) break;
       s.cash = round1(s.cash - args.cost);
-      w.former.splice(w.former.indexOf(p), 1);
+      s.ffpMargin = round1(s.ffpMargin - args.cost);
+      s.seasonStats.bought = round1((s.seasonStats.bought || 0) + args.cost);
+      w.former.splice(fi, 1);
       p.contract_years = 3;
       delete p.isProspect;
       p.signedSeason = s.season;
       delete p.destination;
+      delete p.departed;
       delete p.loan;
       s.squad.push(p);
       joinClub(s, p, "旧将回购");
@@ -282,7 +328,9 @@ function storyAction(s, n, j, args) {
       for (const y of w.youth) y.profile.mentor = true;
       break;
     case 86:
-      s.cash += args.cost;
+      s.cash = round1(s.cash + args.cost);
+      s.ffpMargin = round1(s.ffpMargin + args.cost);
+      s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
       removePlayer(s, p.player_id);
       break;
     case 87:
@@ -295,6 +343,7 @@ function storyAction(s, n, j, args) {
       break;
     case 94:
       w.level = Math.min(5, w.level + 1);
+      delete w.contracts.building;
       break;
     case 98:
       a.breakthrough = true;
@@ -379,7 +428,8 @@ function makeStory(row): EventDefinition {
         const p = storyPerson(s, args.pid);
         if (args.pid && !p) return false;
         if (!o.idx && n === 78 && wageRoom(s) < p.wage_k * 0.3) return false;
-        if (o.idx === 0 && n === 77 && !p.loan) return false;
+        if (o.idx === 0 && n === 77 && (!p.loan || !s.world.youth.includes(p)))
+          return false;
         if (
           !o.idx &&
           [81, 100].includes(n) &&

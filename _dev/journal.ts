@@ -33,6 +33,39 @@ function factLine(f) {
     f.text.replace(/[\r\n]/g, " ")
   );
 }
+function journalComparable(text, archivedUpTo) {
+  const upTo = Math.max(0, Number(archivedUpTo) || 0);
+  // 归档只删掉已落盘的旧明细；头部计数与已归档行不参与自动区一致性比较。
+  return text
+    .split("\n")
+    .filter((line) => {
+      if (line.startsWith("# club-memory v1 ")) return false;
+      const m = line.match(/^- #(\d+) /);
+      return !m || Number(m[1]) > upTo;
+    })
+    .join("\n");
+}
+function mergeArchivedJournalBody(auto, body, archivedUpTo) {
+  const upTo = Math.max(0, Number(archivedUpTo) || 0);
+  if (!auto || !upTo) return body;
+  const bodyLines = body.split("\n");
+  const bodySet = new Set(bodyLines);
+  const archivedLines = auto.split("\n").filter((line) => {
+    const m = line.match(/^- #(\d+) /);
+    return m && Number(m[1]) <= upTo && !bodySet.has(line);
+  });
+  if (!archivedLines.length) return body;
+  // 按 #id 升序合并已归档行与现存行，防止内存裁剪后覆写丢弃磁盘历史。
+  const headIdx = bodyLines.findIndex((line) => line.startsWith("## "));
+  const prefix = headIdx >= 0 ? bodyLines.slice(0, headIdx + 1) : [];
+  const rest = headIdx >= 0 ? bodyLines.slice(headIdx + 1) : bodyLines;
+  const numbered = [...archivedLines, ...rest.filter((l) => /^- #\d+ /.test(l))].sort(
+    (a, b) =>
+      Number(a.match(/^- #(\d+) /)[1]) - Number(b.match(/^- #(\d+) /)[1]),
+  );
+  const trailing = rest.filter((l) => !/^- #\d+ /.test(l) && l !== "");
+  return [...prefix, ...numbered, ...trailing].join("\n");
+}
 function memoryFiles(s, combined = false) {
   const w = s.world;
   const groups = new Map<string, string[]>([
@@ -96,8 +129,17 @@ function importHistory(s, text) {
   if (!info || info[1] !== s.world.id || Number(info[2]) > s.world.seq)
     throw Error("已隔离其他存档或未来记录");
   const known = new Set(s.world.facts.map(factLine));
-  for (const line of auto.split("\n"))
-    if (known.has(line)) journalState(s).seen.add(line);
+  const archivedUpTo = Math.max(0, Number(s.world.archivedUpToSeq) || 0);
+  for (const line of auto.split("\n")) {
+    if (known.has(line)) {
+      // 仍保留在 w.facts 的永久旧记录（id 可能小于水位）也要正常纳入 seen。
+      journalState(s).seen.add(line);
+      continue;
+    }
+    const fm = line.match(/^- #(\d+) /);
+    // 已归档的旧行不再要求出现在 w.facts 中，避免归档被误判成外部改动。
+    if (fm && Number(fm[1]) <= archivedUpTo) continue;
+  }
 }
 function historyFor(s, pid = "") {
   const seen = journalState(s).seen;
@@ -166,34 +208,51 @@ async function flushJournal(s) {
     const notes = text.slice(auto.length) || notesBoundary;
     if (auto) importHistory(s, text);
     // 上次已写的自动区必须保持一致，手写区原样追加。
-    if (auto && auto !== body && auto !== j.content.get(path) && !j.rebuild) {
-      const oldLines = auto.split("\n");
-      const nextLines = body.split("\n");
+    const archivedUpTo = Math.max(0, Number(w.archivedUpToSeq) || 0);
+    const finalBody = mergeArchivedJournalBody(auto, body, archivedUpTo);
+    const oldComparable = journalComparable(auto, archivedUpTo);
+    const newComparable = journalComparable(finalBody, archivedUpTo);
+    if (
+      auto &&
+      oldComparable !== newComparable &&
+      auto !== j.content.get(path) &&
+      !j.rebuild
+    ) {
+      const oldLines = oldComparable.split("\n");
+      const nextLines = newComparable.split("\n");
       const index = oldLines.findIndex((line, i) => nextLines[i] !== line);
       const delta =
         "原文 " +
         (oldLines[index] || "空") +
         " → 存档 " +
         (nextLines[index] || "空");
-      j.conflict = { path, body: body + notes };
+      j.conflict = { path, body: finalBody + notes };
       throw Error(
         path +
           " 外部改动，保留原件 · " +
           (delta || "缺少本地条目").slice(0, 75),
       );
     }
-    if (body !== auto) {
+    if (finalBody !== auto) {
       const stream = await handle.createWritable();
-      await stream.write(body + notes);
+      await stream.write(finalBody + notes);
       await stream.close();
     }
-    j.content.set(path, body);
-    importHistory(s, body);
+    j.content.set(path, finalBody);
+    importHistory(s, finalBody);
   }
   j.conflict = null;
   w.synced = seq;
   j.status = "已同步至 #" + seq;
-  if (App.state === s) localStorage.setItem(SAVE_KEY, JSON.stringify(s));
+  if (App.state === s) {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(s));
+    } catch (e) {
+      j.status = "已同步至 #" + seq + "（存档写入失败）";
+      if (typeof document !== "undefined")
+        showToast("记忆已写入目录，但浏览器存档失败：" + e.message, "warn");
+    }
+  }
 }
 function scheduleJournal(s) {
   s.world.revision = (s.world.revision || 0) + 1;

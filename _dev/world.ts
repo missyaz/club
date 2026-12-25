@@ -31,6 +31,8 @@ function ensureWorld(s, fresh = false) {
       globalThis.crypto?.randomUUID?.() ||
       "save-" + s.newgenSeed + "-" + Date.now(),
     seq: 0,
+    archivedFactCount: 0,
+    archivedUpToSeq: 0,
     facts: [],
     promises: [],
     former: [],
@@ -45,6 +47,8 @@ function ensureWorld(s, fresh = false) {
     contracts: {},
     theme: "",
     synced: 0,
+    leaguePowers: {},
+    leaguePromoted: {},
   };
   for (const h of s.history || [])
     remember(
@@ -184,6 +188,90 @@ function startTheme(s, fresh = true) {
     "主线",
   );
 }
+// P-01b：w.facts 只保留近期明细与永久里程碑，旧明细归档到外部 Markdown。
+const FACT_PERMANENT_KINDS = new Set(["传奇", "退役", "季末", "主线"]);
+const FACT_ROLLING_SEASONS = 3;
+const FACT_ARCHIVE_LIMIT = 600;
+
+function isProtectedFact(s, f) {
+  const w = s.world;
+  if (FACT_PERMANENT_KINDS.has(f.kind)) return true;
+  if (
+    f.kind === "承诺" &&
+    (w.promises || []).some(
+      (q) =>
+        q.status === "进行中" &&
+        q.id === f.person &&
+        String(f.text || "").includes(q.condition),
+    )
+  )
+    return true;
+  // 未结线程从建立当季起的关联记录继续保留，避免选完选项就忘。
+  if (
+    f.person &&
+    (w.queue || []).some((q) => {
+      if (!q.pid) return false;
+      const p = storyPerson(s, q.pid);
+      const pk = p ? personKey(p) : q.pid;
+      return (
+        (f.person === pk || f.person === q.pid) &&
+        (Number(f.season) || 0) >= (Number(q.season) || 0)
+      );
+    })
+  )
+    return true;
+  return false;
+}
+
+function archiveWorldFacts(s) {
+  const w = s.world;
+  if (!w || !Array.isArray(w.facts)) return 0;
+  if (typeof w.archivedFactCount !== "number") w.archivedFactCount = 0;
+  if (typeof w.archivedUpToSeq !== "number") w.archivedUpToSeq = 0;
+  const before = w.facts.length;
+  if (!before) return 0;
+  const j = journalState(s);
+  // 目录模式下只清理已经同步到 Markdown 的旧事实；未同步的留到下次季末再归档。
+  const directoryMode = !!j.root;
+  const synced = Math.max(0, Number(w.synced) || 0);
+  const dropAllowed = (f) =>
+    !directoryMode || (Number(f.id) || 0) <= synced;
+  const protectedFacts = new Set<any>();
+  for (const f of w.facts)
+    if (isProtectedFact(s, f)) protectedFacts.add(f);
+  let kept = w.facts.filter(
+    (f) =>
+      protectedFacts.has(f) ||
+      (Number(f.season) || 0) >=
+        (Number(s.season) || 0) - (FACT_ROLLING_SEASONS - 1) ||
+      !dropAllowed(f),
+  );
+  if (kept.length > FACT_ARCHIVE_LIMIT) {
+    const excess = kept.length - FACT_ARCHIVE_LIMIT;
+    const drop = kept
+      .filter((f) => !protectedFacts.has(f) && dropAllowed(f))
+      .sort(
+        (a, b) =>
+          (Number(a.season) || 0) - (Number(b.season) || 0) ||
+          (Number(a.turn) || 0) - (Number(b.turn) || 0) ||
+          (Number(a.id) || 0) - (Number(b.id) || 0),
+      )
+      .slice(0, excess);
+    if (drop.length) {
+      const dropSet = new Set(drop);
+      kept = kept.filter((f) => !dropSet.has(f));
+    }
+  }
+  if (kept.length === before) return 0;
+  const keptSet = new Set(kept);
+  const removed = w.facts.filter((f) => !keptSet.has(f));
+  w.facts = kept;
+  w.archivedFactCount += removed.length;
+  for (const f of removed)
+    w.archivedUpToSeq = Math.max(w.archivedUpToSeq, Number(f.id) || 0);
+  return removed.length;
+}
+
 function finishTheme(s) {
   const w = s.world;
   const graduated = s.squad.some(
@@ -217,10 +305,8 @@ function finishTheme(s) {
     null,
     "季末",
   );
-  // 常规播报仅保留三季，基础决策、人物里程碑与未决事项完整保留。
-  w.facts = w.facts.filter(
-    (f) => f.kind !== "阶段" || f.season >= s.season - 2,
-  );
+  // 常规播报仅保留三季；永久里程碑、进行中承诺与未结线程关联记录单独保护。
+  archiveWorldFacts(s);
 }
 function careerRound(s) {
   const w = s.world;
@@ -270,10 +356,12 @@ function careerEnd(s) {
   for (const p of w.youth.slice()) {
     p.age++;
     if (p.age > 23) {
-      w.youth.splice(w.youth.indexOf(p), 1);
+      const yi = w.youth.indexOf(p);
+      if (yi >= 0) w.youth.splice(yi, 1);
       depart(s, p, "青年队超龄离队");
     }
   }
+  return tickLoans(s);
 }
 function induct(s, index) {
   const p = s.world.former[index];

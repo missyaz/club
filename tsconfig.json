@@ -19,10 +19,23 @@
     "_dev/director.ts",
     "_dev/journal.ts",
     "_dev/career-ui.ts",
+    "_dev/events-classic-a.ts",
+    "_dev/events-classic-b.ts",
     "_dev/events.ts",
+    "_dev/economy.ts",
+    "_dev/match.ts",
+    "_dev/loan.ts",
+    "_dev/scouting.ts",
+    "_dev/actions.ts",
+    "_dev/season.ts",
+    "_dev/transfer.ts",
+    "_dev/staff.ts",
     "_dev/engine.ts",
     "_dev/ai.ts",
     "_dev/ui.ts",
+    "_dev/ui-views.ts",
+    "_dev/ui-tabs.ts",
+    "_dev/ui-modals.ts",
     "_dev/types.d.ts"
   ]
 }

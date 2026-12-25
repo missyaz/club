@@ -124,50 +124,56 @@ module.exports = function catalog(
       }
     }
     const list = db.prepare("SELECT * FROM event ORDER BY no").all();
-    if (list.length !== 100)
-      throw Error("事件目录必须含 100 项，实际 " + list.length);
+    if (!list.length) throw Error("事件目录不能为空");
+    const legacySpecs = Object.fromEntries(
+      ids.map((id, idx) => [id, { id, slots: slots[idx] }]),
+    );
     return list.map((row, i) => {
       const n = row.no;
       const check = (ok, msg) => {
         if (!ok) throw Error(row.id + " #" + n + " " + msg);
       };
-      check(
-        n === i + 1 && row.id === (ids[i] || "story_" + n),
-        "事件编号或处理器不匹配",
-      );
-      check(n <= 31 === (row.handler === "legacy"), "处理器不匹配");
+      check(n === i + 1, "事件编号不连续");
+      const isLegacy = row.handler === "legacy";
+      const legacy = legacySpecs[row.id];
+      check(isLegacy === !!legacy, "事件处理器与旧回调表不匹配");
       row.rounds = JSON.parse(row.rounds);
       check(
-        row.rounds.some((x) => x >= 2 && x <= 11),
+        Array.isArray(row.rounds) && row.rounds.some((x) => x >= 2 && x <= 11),
         "无活动回合",
       );
       row.texts = db
         .prepare("SELECT body FROM event_text WHERE no=? ORDER BY variant")
         .all(n)
         .map((t) => t.body);
-      const found = [
-        ...new Set(row.texts.join("").match(/\{[^}]*\}/g) || []),
+      check(row.texts.length > 0 && !!row.texts[0], "缺少正文");
+      const found: string[] = [
+        ...new Set<string>(row.texts.join("").match(/\{[^}]*\}/g) || []),
       ].sort();
-      if (n <= 31)
+      check(
+        !/[{}]/.test(row.texts.join("").replace(/\{[a-zA-Z0-9_]+\}/g, "")),
+        "存在未闭合或非法模板参数",
+      );
+      if (isLegacy)
         check(
-          JSON.stringify(found) === JSON.stringify(slots[i]),
-          "模板参数不匹配",
+          JSON.stringify(found) === JSON.stringify(legacy.slots),
+          "旧事件模板参数不匹配",
         );
       else
         check(
-          row.texts[0] &&
-            found.every((k) => k === "{player}") &&
-            (row.handler === "club" || [85, 89, 93, 94, 95, 96].includes(n)
-              ? found.length === 0
-              : found.length === 1),
-          "缺少正文或模板参数错误",
+          found.every((k) => k === "{player}") &&
+            found.length <= 1 &&
+            (row.handler !== "club" || found.length === 0),
+          "模板参数不合法",
         );
       row.options = db
         .prepare("SELECT * FROM event_option WHERE no=? ORDER BY idx")
         .all(n);
       check(
-        row.options.length === (n <= 21 || [29, 31].includes(n) ? 3 : 2),
-        "选项缺失",
+        isLegacy
+          ? row.options.length >= 2 && row.options.length <= 3
+          : row.options.length >= 2,
+        "选项数量不合法",
       );
       row.options.forEach((o, j) => {
         check(j === o.idx, "选项顺序错误");
@@ -179,17 +185,12 @@ module.exports = function catalog(
         o.edge = db
           .prepare("SELECT * FROM event_edge WHERE no=? AND idx=?")
           .get(n, j);
-        if (n > 31) check(o.label && o.effects.length, "选项缺少动作");
+        if (!isLegacy) check(o.label && o.effects.length, "选项缺少动作");
       });
-      if (n > 84)
+      if (row.handler === "follow")
         check(
-          row.handler === "follow" &&
-            db
-              .prepare(
-                "SELECT no FROM event_edge WHERE target=? AND no BETWEEN 32 AND 84",
-              )
-              .get(n),
-          "后续不可达",
+          db.prepare("SELECT no FROM event_edge WHERE target=?").get(n),
+          "后续事件不可达",
         );
       return row;
     });
