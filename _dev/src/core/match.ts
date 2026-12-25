@@ -1,0 +1,634 @@
+/* ============================================================
+ * 足球总监模拟器 · 首发选择、联赛演进与赛段模拟模块（自 engine.ts 拆出）
+ * ============================================================ */
+/* ---------- 共享首发选择：比赛评分与出场记录必须使用同一套 XI ---------- */
+const XI_SLOTS = [
+  { key: "GK", label: "门将", accepts: ["门将"], adjacent: [] },
+  { key: "CB", label: "中卫", accepts: ["中卫"], adjacent: ["后腰", "边后卫"] },
+  {
+    key: "FB",
+    label: "边后卫",
+    accepts: ["边后卫"],
+    adjacent: ["边锋", "中卫"],
+  },
+  {
+    key: "CM",
+    label: "中场",
+    accepts: ["后腰", "中场"],
+    adjacent: ["中卫", "边后卫", "边锋"],
+  },
+  {
+    key: "W",
+    label: "边锋",
+    accepts: ["边锋"],
+    adjacent: ["中场", "边后卫", "前锋"],
+  },
+  { key: "ST", label: "前锋", accepts: ["前锋"], adjacent: ["边锋", "中场"] },
+];
+const XI_NEEDS = [1, 2, 2, 3, 2, 1];
+
+function xiCandidateScore(p) {
+  // 绝对核心仅作小幅战术权重；能力差距明显时依然由状态/能力竞争首发。
+  return p.ability + (p.role_promise === "绝对核心" ? 2 : 0);
+}
+
+function selectBestXI(s) {
+  const all = Array.isArray(s.squad) ? s.squad : [];
+  if (!all.length)
+    return {
+      xi: [],
+      bench: [],
+      slots: [],
+      outOfPositionCount: 0,
+      gkMissing: true,
+      poolSize: 0,
+    };
+  const healthy = all.filter((p) => !isPlayerOut(s, p));
+  const pool = (healthy.length ? healthy : all).slice().sort(byAbilityDesc);
+  const remaining = pool.slice();
+  const xi = [];
+  const slots = [];
+  let outOfPositionCount = 0;
+  let gkMissing = false;
+  for (let i = 0; i < XI_SLOTS.length; i++) {
+    const spec = XI_SLOTS[i];
+    for (let n = 0; n < XI_NEEDS[i]; n++) {
+      let chosen = null;
+      let kind = "missing";
+      if (remaining.length) {
+        kind = "exact";
+        let cands = remaining.filter((p) => spec.accepts.includes(p.position));
+        if (!cands.length) {
+          kind = "adjacent";
+          cands = remaining.filter((p) => spec.adjacent.includes(p.position));
+        }
+        if (!cands.length) {
+          kind = "fallback";
+          cands = remaining;
+        }
+        chosen = cands
+          .slice()
+          .sort(
+            (a, b) =>
+              xiCandidateScore(b) - xiCandidateScore(a) ||
+              b.ability - a.ability ||
+              (a.player_id < b.player_id ? -1 : 1),
+          )[0];
+      }
+      if (chosen) {
+        remaining.splice(remaining.indexOf(chosen), 1);
+        xi.push(chosen);
+        slots.push({
+          key: spec.key,
+          label: spec.label,
+          playerId: chosen.player_id,
+          exact: kind === "exact",
+        });
+        if (kind !== "exact") {
+          if (spec.key === "GK") gkMissing = true;
+          else outOfPositionCount++;
+        }
+      } else {
+        slots.push({
+          key: spec.key,
+          label: spec.label,
+          playerId: null,
+          exact: false,
+        });
+        if (spec.key === "GK") gkMissing = true;
+        else outOfPositionCount++;
+      }
+    }
+  }
+  return {
+    xi,
+    bench: remaining.slice().sort(byAbilityDesc),
+    slots,
+    outOfPositionCount,
+    gkMissing,
+    poolSize: pool.length,
+  };
+}
+
+function xiPowerParts(s, sel?) {
+  const picked = sel || selectBestXI(s);
+  const xiBase = picked.xi.length
+    ? picked.xi.reduce((a, p) => a + p.ability, 0) / picked.xi.length
+    : 0;
+  const topBench = picked.bench.slice(0, 5);
+  const benchAvg = topBench.length
+    ? topBench.reduce((a, p) => a + p.ability, 0) / topBench.length
+    : xiBase;
+  const benchBonus = topBench.length
+    ? round1(clamp((benchAvg - (xiBase - 12)) * 0.15, -3, 3))
+    : 0;
+  const posPenalty = round1(
+    -Math.min(10, (picked.gkMissing ? 6 : 0) + picked.outOfPositionCount * 1.5),
+  );
+  return {
+    sel: picked,
+    xiBase: round1(xiBase),
+    benchAvg: round1(benchAvg),
+    benchBonus,
+    posPenalty,
+  };
+}
+
+function teamPower(s) {
+  const parts = xiPowerParts(s);
+  if (!s.coach)
+    return round1((parts.xiBase + parts.benchBonus) * 0.82 + parts.posPenalty);
+  return round1(
+    (parts.xiBase + parts.benchBonus) *
+      (0.7 + 0.3 * tacticFit(s)) *
+      (0.8 + (0.2 * s.lockerRoom) / 100) +
+      s.coach.ability +
+      parts.posPenalty,
+  );
+}
+function powerBreakdown(s) {
+  const parts = xiPowerParts(s),
+    fit = tacticFit(s),
+    locker = s.lockerRoom;
+  const base = parts.xiBase,
+    benchAvg = parts.benchAvg,
+    benchBonus = parts.benchBonus,
+    posPenalty = parts.posPenalty;
+  if (!s.coach)
+    return {
+      base,
+      benchAvg,
+      benchBonus,
+      posPenalty,
+      outOfPositionCount: parts.sel.outOfPositionCount,
+      gkMissing: parts.sel.gkMissing,
+      fit,
+      locker,
+      coachAbility: 0,
+      power: round1((base + benchBonus) * 0.82 + posPenalty),
+      noCoach: true,
+    };
+  const ability = s.coach.ability;
+  const power = round1(
+    (base + benchBonus) * (0.7 + 0.3 * fit) * (0.8 + (0.2 * locker) / 100) +
+      ability +
+      posPenalty,
+  );
+  return {
+    base,
+    benchAvg,
+    benchBonus,
+    posPenalty,
+    outOfPositionCount: parts.sel.outOfPositionCount,
+    gkMissing: parts.sel.gkMissing,
+    fit,
+    locker,
+    coachAbility: ability,
+    power,
+    noCoach: false,
+  };
+}
+function bestFitTactic(s) {
+  let best = TACTICS[0],
+    score = -1;
+  for (const t of TACTICS) {
+    let v = 0;
+    for (const p of s.squad)
+      if (p.tactic_tags.includes(t)) v += p.ability * (p.age <= 23 ? 1.15 : 1);
+    if (v > score) {
+      score = v;
+      best = t;
+    }
+  }
+  return best;
+}
+
+/* ---------- 20 队双循环赛程与积分榜 ---------- */
+function buildSchedule(ids) {
+  const n = ids.length,
+    rest = ids.slice(1),
+    first = [];
+  for (let r = 0; r < n - 1; r++) {
+    const list = [ids[0], ...rest],
+      fixtures = [];
+    for (let j = 0; j < n / 2; j++) {
+      let h = list[j],
+        a = list[n - 1 - j];
+      if (j === 0 && r % 2 === 1) {
+        const tmp = h;
+        h = a;
+        a = tmp;
+      }
+      fixtures.push([h, a]);
+    }
+    first.push(fixtures);
+    rest.unshift(rest.pop());
+  }
+  return first.concat(first.map((rd) => rd.map(([h, a]) => [a, h])));
+}
+const PROMOTED_BY_LEAGUE = {
+  英超: [
+    ["伯恩利紫红", "伯恩利"],
+    ["谢菲联刀锋", "谢菲联"],
+    ["桑德兰黑猫", "桑德兰"],
+    ["诺维奇金丝雀", "诺维奇"],
+    ["沃特福德黄蜂", "沃特福德"],
+    ["米德尔斯堡河畔", "米堡"],
+  ],
+  西甲: [
+    ["拉科鲁尼亚蓝白", "拉科"],
+    ["希洪体育红白", "希洪"],
+    ["萨拉戈萨雄狮", "萨拉戈萨"],
+    ["马拉加蓝白", "马拉加"],
+    ["莱万特青蛙", "莱万特"],
+    ["拉斯帕尔马斯金丝雀", "拉斯帕尔"],
+  ],
+  意甲: [
+    ["桑普多利亚蓝白", "桑普"],
+    ["斯佩齐亚白黑", "斯佩齐亚"],
+    ["克雷莫纳灰红", "克雷莫纳"],
+    ["巴里红白", "巴里"],
+    ["巴勒莫粉黑", "巴勒莫"],
+    ["卡坦扎罗黄红", "卡坦扎罗"],
+  ],
+  德甲: [
+    ["沙尔克蓝白", "沙尔克"],
+    ["柏林赫塔蓝白", "赫塔"],
+    ["纽伦堡红黑", "纽伦堡"],
+    ["汉诺威红黑", "汉诺威"],
+    ["凯泽斯劳滕红魔", "凯泽"],
+    ["帕德博恩黑蓝", "帕德博恩"],
+  ],
+  法甲: [
+    ["波尔多红酒", "波尔多"],
+    ["阿雅克肖白红", "阿雅克肖"],
+    ["卡昂红蓝", "卡昂"],
+    ["第戎红黑", "第戎"],
+    ["格勒诺布尔蓝白", "格勒诺布尔"],
+    ["亚眠白黑", "亚眠"],
+  ],
+};
+
+function leaguePowerSeed(league, clubId?) {
+  const out = {};
+  let dbCount = 0;
+  for (const oc of CLUBS_DB.clubs)
+    if (oc.league === league && oc.club_id !== clubId) {
+      out["db_" + oc.club_id] = CLUB_START_POWER[oc.club_id];
+      dbCount++;
+    }
+  const rivals = RIVALS_BY_LEAGUE[league] || [];
+  rivals.forEach((r, i) => {
+    out["r_" + i] = r.power;
+  });
+  for (let i = rivals.length + dbCount; i < 19; i++) out["r_x" + i] = 122;
+  return out;
+}
+
+function ensureLeaguePowers(s) {
+  if (!s.world) return null;
+  if (!s.world.leaguePowers || typeof s.world.leaguePowers !== "object")
+    s.world.leaguePowers = {};
+  if (!s.world.leaguePromoted || typeof s.world.leaguePromoted !== "object")
+    s.world.leaguePromoted = {};
+  let map = s.world.leaguePowers[s.league];
+  if (!map || typeof map !== "object") {
+    map = leaguePowerSeed(s.league, s.clubId);
+    // 旧档升级：优先保留当前赛季榜单上的战力，避免中途读档改变对手强度。
+    if (Array.isArray(s.leagueTeams))
+      for (const t of s.leagueTeams)
+        if (!t.isPlayer && typeof t.power === "number") map[t.id] = t.power;
+    s.world.leaguePowers[s.league] = map;
+  }
+  const seed = leaguePowerSeed(s.league, s.clubId);
+  for (const id of Object.keys(seed))
+    if (typeof map[id] !== "number") map[id] = seed[id];
+  return map;
+}
+
+function leaguePowerMedian(values) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  if (!sorted.length) return 130;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function evolveLeaguePowers(s) {
+  const w = s.world;
+  if (!w) return;
+  const map = ensureLeaguePowers(s);
+  if (!map) return;
+  const rows = standings(s);
+  const rivals = rows.filter(
+    (r) => !r.isPlayer && typeof map[r.id] === "number",
+  );
+  if (!rivals.length) return;
+  const median = leaguePowerMedian(rivals.map((r) => map[r.id]));
+  const r = seasonRandom(s, "league");
+  for (const row of rivals) {
+    let power = map[row.id] + (median - map[row.id]) * 0.08 + (r() - 0.5) * 6;
+    if (row.rank <= 4) power += 0.8;
+    map[row.id] = round1(power);
+  }
+  // 倒数 3 名降级，由风格接近、实力相近的新升班马替换（沿用联盟席位 id，保存改名学生）。
+  const bottom = rivals
+    .slice()
+    .sort((a, b) => b.rank - a.rank)
+    .slice(0, 3);
+  if (bottom.length) {
+    const pool = PROMOTED_BY_LEAGUE[s.league] || PROMOTED_BY_LEAGUE["英超"];
+    const offset = Math.max(0, (s.season - 2) * 3) % pool.length;
+    const bottomAvg =
+      bottom.reduce((sum, row) => sum + map[row.id], 0) / bottom.length;
+    const promoted = (s.world.leaguePromoted[s.league] =
+      s.world.leaguePromoted[s.league] || {});
+    bottom.forEach((row, i) => {
+      const team = pool[(offset + i) % pool.length];
+      promoted[row.id] = { name: team[0], short: team[1] };
+      map[row.id] = round1(clamp(bottomAvg + (r() - 0.5) * 2.5, 115, 182));
+    });
+  }
+  for (const id of Object.keys(map)) map[id] = round1(clamp(map[id], 115, 182));
+}
+
+function buildLeague(s) {
+  const storedPowers =
+    (s.world && s.world.leaguePowers && s.world.leaguePowers[s.league]) || {};
+  const promoted =
+    (s.world && s.world.leaguePromoted && s.world.leaguePromoted[s.league]) ||
+    {};
+  const powerOf = (id, fallback) =>
+    typeof storedPowers[id] === "number" ? storedPowers[id] : fallback;
+  const rivals = [];
+  for (const oc of CLUBS_DB.clubs.filter(
+    (c) => c.league === s.league && c.club_id !== s.clubId,
+  )) {
+    const id = "db_" + oc.club_id;
+    const renamed = promoted[id];
+    rivals.push({
+      id,
+      name: renamed ? renamed.name : oc.display_name,
+      short: renamed ? renamed.short : CLUB_STYLE[oc.club_id].short,
+      power: powerOf(id, CLUB_START_POWER[oc.club_id]),
+      isPlayer: false,
+    });
+  }
+  (RIVALS_BY_LEAGUE[s.league] || []).forEach((r, i) => {
+    const id = "r_" + i;
+    const renamed = promoted[id];
+    rivals.push({
+      id,
+      name: renamed ? renamed.name : r.name,
+      short: renamed ? renamed.short : r.short,
+      power: powerOf(id, r.power),
+      isPlayer: false,
+    });
+  });
+  while (rivals.length < 19) {
+    const id = "r_x" + rivals.length;
+    const renamed = promoted[id];
+    rivals.push({
+      id,
+      name: renamed ? renamed.name : "联赛对手 " + (rivals.length + 1),
+      short: renamed ? renamed.short : "对手",
+      power: powerOf(id, 122),
+      isPlayer: false,
+    });
+  }
+  if (rivals.length > 19) rivals.length = 19;
+  s.leagueTeams = [
+    {
+      id: "player",
+      name: s.clubName,
+      short: (CLUB_STYLE[s.clubId] || { short: s.clubName.slice(0, 2) }).short,
+      isPlayer: true,
+    },
+    ...rivals,
+  ];
+  s.table = {};
+  for (const t of s.leagueTeams)
+    s.table[t.id] = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
+  s.schedule = buildSchedule(s.leagueTeams.map((t) => t.id));
+  s.rank = null;
+}
+function standings(s) {
+  const rows = s.leagueTeams.map((t) => {
+    const r = s.table[t.id] || { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
+    return {
+      id: t.id,
+      name: t.name,
+      short: t.short,
+      isPlayer: !!t.isPlayer,
+      power: t.power,
+      p: r.p,
+      w: r.w,
+      d: r.d,
+      l: r.l,
+      gf: r.gf,
+      ga: r.ga,
+      gd: r.gf - r.ga,
+      pts: r.pts,
+    };
+  });
+  rows.sort(
+    (a, b) =>
+      b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || (a.id < b.id ? -1 : 1),
+  );
+  rows.forEach((r, i) => {
+    r.rank = i + 1;
+  });
+  return rows;
+}
+function playerRank(s) {
+  const row = standings(s).find((r) => r.isPlayer);
+  return row ? row.rank : null;
+}
+function applyPointsDeduction(s, n) {
+  s.pointsDeducted = (s.pointsDeducted || 0) + n;
+  s.table.player.pts = Math.max(0, s.table.player.pts - n);
+  s.rank = playerRank(s);
+}
+function poisson(lambda) {
+  const L = Math.exp(-lambda);
+  let k = 0,
+    p = 1;
+  do {
+    k++;
+    p *= rng();
+  } while (p > L && k < 30);
+  return Math.min(k - 1, 9);
+}
+
+/* ---------- 赛段模拟 ---------- */
+function simulateWindow(s) {
+  const info = ROUND_INFO[s.round],
+    [from, to] = info.matches;
+  const beforeRank = s.rank;
+  const healthyAvailable = s.squad.filter((p) => !isPlayerOut(s, p)).length;
+  const fatiguePenalty =
+    [7, 10].includes(s.round) && healthyAvailable < 16 ? 2.5 : 0;
+  const playerPower =
+    teamPower(s) +
+    ((s.simMods.boost || 0) - (s.simMods.penalty || 0)) -
+    fatiguePenalty;
+  const results = [];
+  let w = 0,
+    d = 0,
+    l = 0,
+    gf = 0,
+    ga = 0,
+    pts = 0;
+
+  for (let rd = from; rd <= to; rd++) {
+    const fixtures = s.schedule[rd - 1] || [];
+    for (const [hid, aid] of fixtures) {
+      const ht = findTeam(s, hid),
+        at = findTeam(s, aid);
+      const pH =
+        (hid === "player" ? playerPower : ht.power) +
+        randf(-8, 8) +
+        Math.max(0, hid === "player" ? playerPower : ht.power) * 0.03;
+      const pA = (aid === "player" ? playerPower : at.power) + randf(-8, 8);
+      const diff = pH - pA;
+      const gh = poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2));
+      const gA = poisson(clamp(1.18 - diff * 0.052, 0.15, 4.2));
+      const th = s.table[hid],
+        ta = s.table[aid];
+      th.p++;
+      ta.p++;
+      th.gf += gh;
+      th.ga += gA;
+      ta.gf += gA;
+      ta.ga += gh;
+      if (gh > gA) {
+        th.w++;
+        ta.l++;
+        th.pts += 3;
+      } else if (gh < gA) {
+        ta.w++;
+        th.l++;
+        ta.pts += 3;
+      } else {
+        th.d++;
+        ta.d++;
+        th.pts++;
+        ta.pts++;
+      }
+
+      if (hid === "player" || aid === "player") {
+        const isHome = hid === "player",
+          opp = isHome ? at : ht;
+        const pg = isHome ? gh : gA,
+          og = isHome ? gA : gh;
+        const result = pg > og ? "W" : pg < og ? "L" : "D";
+        results.push({
+          round: rd,
+          opponent: opp.name,
+          oppShort: opp.short,
+          home: isHome,
+          gf: pg,
+          ga: og,
+          result,
+        });
+        if (result === "W") {
+          w++;
+          pts += 3;
+        } else if (result === "D") {
+          d++;
+          pts += 1;
+        } else l++;
+        gf += pg;
+        ga += og;
+      }
+    }
+  }
+  s.simMods = { boost: 0, penalty: 0 };
+  if (results.length) s.lastOpponent = results[results.length - 1].opponent;
+
+  // 伤缺倒计时恢复
+  for (const p of s.squad) {
+    if ((p.injuredRounds || 0) > 0) {
+      p.injuredRounds -= 1;
+      if (p.injuredRounds === 0)
+        addNews(
+          s,
+          "medical",
+          "伤愈复出",
+          `${p.name} 伤愈归队合练`,
+          "医疗组亮起绿灯，已恢复正式比赛出战资格。",
+          "good",
+        );
+    }
+  }
+
+  for (const r of results) {
+    if (r.result === "L") {
+      s.streak.lossStreak++;
+      s.streak.unbeaten = 0;
+    } else {
+      s.streak.lossStreak = 0;
+      if (r.result === "W") s.streak.unbeaten++;
+    }
+  }
+  s.rank = playerRank(s);
+  s.lastWindow = {
+    round: s.round,
+    from,
+    to,
+    results,
+    w,
+    d,
+    l,
+    gf,
+    ga,
+    pts,
+    rank: s.rank,
+    rankBefore: beforeRank,
+    fatiguePenalty,
+  };
+  s.roundResults = results;
+
+  const avg = pts / results.length;
+  let td = 0,
+    pd = 0,
+    rdlt = 0;
+  if (avg >= 2.0) {
+    td = 3;
+    pd = 2;
+    rdlt = 2;
+  } else if (avg <= 0.85) {
+    td = -4;
+    pd = -1;
+    rdlt = -2;
+  }
+  if (td < 0 && s.staff.pr.level >= 3) td = Math.min(0, td + 1);
+  s.trust = clamp(s.trust + td, 0, 100);
+  if (s.coach) {
+    const ambBonus = avg >= 2.0 && s.coach.ambition >= 80 ? 2 : 0;
+    s.coach.power = clamp(s.coach.power + pd + ambBonus, 0, 100);
+    s.coach.relation = clamp(s.coach.relation + rdlt, 0, 100);
+  }
+
+  const star = pickBestStar(s);
+  const headlineBody =
+    avg >= 2
+      ? `${star ? star.name + " 领衔爆发，" : ""}进 ${gf} 球失 ${ga} 球豪取 ${pts} 分，暂列第 ${s.rank} 名！`
+      : avg <= 0.85
+        ? `面对 ${s.lastOpponent || "强敌"} 等对手仅拿 ${pts} 分跌至第 ${s.rank} 名，${s.coach ? s.coach.name : "球队"} 与管理层双双承压！`
+        : `进 ${gf} 球失 ${ga} 球拿 ${pts} 分暂列第 ${s.rank} 名（目标：${s.board.goal_label}），积分榜胶着。`;
+
+  addNews(
+    s,
+    "match",
+    `第 ${from}–${to} 轮战报`,
+    `${w}胜 ${d}平 ${l}负 · 暂列第 ${s.rank} 名`,
+    headlineBody,
+    avg >= 2 ? "good" : avg <= 0.85 ? "bad" : "neutral",
+  );
+
+  evaluatePostMatch(s);
+  ownerMatchHook(s, avg);
+  tickAtmosphereAfterMatch(s, s.lastWindow);
+  syncDominion(s);
+  checkFailures(s);
+}

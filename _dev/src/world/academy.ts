@@ -1,0 +1,429 @@
+const academySizes = [0, 3, 4, 5, 6, 8];
+const styles = [
+  "创造者",
+  "战术执行者",
+  "身体突破手",
+  "组织核心",
+  "防线指挥官",
+  "本土焦点",
+  "远射专家",
+  "自律标兵",
+  "青训弃将",
+  "易伤天才",
+  "晚熟新星",
+  "逆境斗士",
+];
+const origins = [
+  "被原青训队淘汰",
+  "家庭经济困难",
+  "儿时球迷",
+  "退役球员子女",
+  "五人制转型",
+  "旧伤复健",
+];
+function facilityWeight(s) {
+  return (
+    [0, 0.7, 0.9, 1, 1.3, 1.6][s.world?.level || 1] *
+    (s.world?.theme === "黄金一代" ? 1.25 : 1)
+  );
+}
+function talentBand(r, weight = 1) {
+  // 按实际权重归一化，否则高等级设施会抽到最后一档以外。
+  const weights = [35, 38, 18, 7 * weight, 1.8 * weight, 0.2 * weight];
+  let x = r() * weights.reduce((a, b) => a + b, 0);
+  const bands = [
+    [55, 69],
+    [70, 79],
+    [80, 84],
+    [85, 89],
+    [90, 94],
+    [95, 99],
+  ];
+  const i = weights.findIndex(
+    (n, i) => i === weights.length - 1 || (x -= n) < 0,
+  );
+  return bands[i];
+}
+function curveIndex(r) {
+  const x = r();
+  return [0.4, 0.55, 0.7, 0.82, 0.92, 0.97, 1].findIndex((v) => x < v);
+}
+// 人格由人物身份决定，不依赖报告查询顺序。
+function profileOf(s, p) {
+  if (p.profile) return p.profile;
+  const r = NEWGEN.stream(s.newgenSeed + "|profile|" + personKey(p));
+  const roll = () => 1 + Math.floor(r() * 20);
+  const choices = styles
+    .filter(
+      (name) =>
+        name !== "防线指挥官" || ["门将", "中卫", "后腰"].includes(p.position),
+    )
+    .filter((name) => name !== "远射专家" || p.position !== "门将");
+  const style = choices[Math.floor(r() * choices.length)];
+  const origin =
+    style === "青训弃将"
+      ? origins[0]
+      : origins[Math.floor(r() * origins.length)];
+  const base = p.potential;
+  const profile = {
+    style,
+    origin,
+    curve: curveIndex(r),
+    limit: Math.max(
+      p.ability ?? p.true_ability,
+      Math.min(99, base + Math.floor(r() * 9)),
+    ),
+    pro: roll(),
+    ambition: roll(),
+    loyalty: roll(),
+    pressure: roll(),
+    steady: roll(),
+    adapt: roll(),
+    injury: roll(),
+    discipline: roll(),
+    lead: roll(),
+    money: roll(),
+    played: 0,
+    units: 0,
+    form: 0,
+    injuries: 0,
+    bond: 0,
+    fraction: 0,
+    breakthrough: false,
+  };
+  if (style === "组织核心") profile.lead = 18;
+  if (style === "逆境斗士") profile.pressure = 20;
+  if (style === "战术执行者") profile.discipline = 19;
+  if (style === "创造者") profile.ambition = 18;
+  if (style === "本土焦点") profile.loyalty = 18;
+  if (style === "身体突破手") profile.steady = 17;
+  if (style === "远射专家") profile.pressure = 18;
+  if (style === "晚熟新星") profile.adapt = 19;
+  if (style === "自律标兵") profile.pro = 20;
+  if (style === "防线指挥官") profile.lead = 20;
+  if (style === "易伤天才" || origin === origins[5]) profile.injury = 20;
+  if (origin === origins[1]) profile.money = 19;
+  if (origin === origins[2]) profile.loyalty = 20;
+  if (origin === origins[3]) profile.pro = 18;
+  if (origin === origins[4]) profile.adapt = 18;
+  // 潜力只给出线索，少量误报让球探口碑有不确定性。
+  if (p.is_newgen && (base >= 95 || r() < 0.01))
+    Object.assign(profile, { clue: true });
+  p.profile = profile;
+  return profile;
+}
+function scoutReport(p) {
+  const a = p.profile;
+  if (!a) return "";
+  return [
+    a.style,
+    a.origin,
+    a.pro > 15 ? "训练刻苦" : a.discipline < 6 ? "训练纪律成疑" : "训练正常",
+    a.ambition > a.loyalty ? "希望挑战豪门" : "重视归属感",
+    a.injury > 15 ? "需关注伤病" : "",
+    a.clue ? "球探紧急推荐 · 建议安排专属试训" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function academyList(s) {
+  return [s.youthProspect, ...(s.world?.batch || [])].filter(Boolean);
+}
+function recruitBatch(s) {
+  const w = s.world;
+  w.legacy = false;
+  w.batch = [];
+  for (let i = 0; i < academySizes[w.level]; i++) {
+    const p = generateYouthProspect(s);
+    const a = profileOf(s, p);
+
+    if (i === 0) s.youthProspect = p;
+    else w.batch.push(p);
+    remember(s, "青训考察 · " + scoutReport(p), p, "发现");
+  }
+}
+function youthWages(s) {
+  return (s.world?.youth || []).reduce(
+    (n, p) => n + p.wage_k * (p.loan?.share ?? 1),
+    0,
+  );
+}
+function academyAction(s, act, index) {
+  const w = s.world;
+  const cap = academySizes[w.level];
+  const fail = (message) => ({ ok: false, message });
+  if (s.gameOver) return fail("本局已结束");
+  if (act === "upgrade") {
+    if (w.level >= 5) return fail("设施已满级");
+    const buildDiscount = !!(w.contracts && w.contracts.building);
+    const baseCost = w.level * 5;
+    const cost = round1(baseCost * (buildDiscount ? 0.8 : 1));
+    if (usableCash(s) < cost)
+      return fail("可用预算还差 €" + round1(cost - usableCash(s)) + "M");
+    s.cash = round1(s.cash - cost);
+    if (buildDiscount) delete w.contracts.building;
+    w.level++;
+    remember(
+      s,
+      "青训设施升级至 Lv." + w.level + (buildDiscount ? "（扩建分期条款 −20%）" : ""),
+    );
+    return {
+      ok: true,
+      message:
+        "下次招新使用新规模" +
+        (buildDiscount ? `（已兑现分期扩建条款，省 €${round1(baseCost * 0.2)}M）` : ""),
+    };
+  }
+  const candidate = ["keep", "drop", "first"].includes(act);
+  const p = candidate
+    ? academyList(s)[index]
+    : act === "senior-trial"
+      ? s.squad[index]
+      : w.youth[index];
+  if (!p) return fail("人选已变动");
+  if (
+    s.inboxEvents.some(
+      (e) =>
+        e.args?.pid === p.player_id ||
+        (p === s.youthProspect && [12, 14].includes(e.no)),
+    )
+  )
+    return fail("请先解决相关事件");
+  if (act === "trial" || act === "senior-trial") {
+    if (!p.profile.clue || p.profile.trial || s.round >= 12 || p.loan)
+      return fail("专项试训不可用");
+    p.profile.trial = true;
+    s.inboxEvents.push({
+      uid: "trial" + s.season + "_" + ++s.eventSeq,
+      eventId: "academy_trial",
+      title: "天才专项试训",
+      tag: "球探加急",
+      text: p.name + " 在跨龄对抗中脱颖而出。是否安排专属技术指导？",
+      args: { pid: p.player_id },
+      options: [
+        { label: "专项培养", hint: "现金 −2M · 打开突破空间" },
+        { label: "按常规培养", hint: "保留预算" },
+      ],
+    });
+    return { ok: true, message: "试训报告已送达" };
+  }
+  if (act === "focus") {
+    if (!p.focus && w.youth.filter((q) => q.focus).length >= Math.ceil(cap / 3))
+      return fail("重点名额已满，请先释放一个");
+    p.focus = !p.focus;
+  } else if (act === "loan") {
+    if (p.loan || s.round >= 11) return fail("已外租或租期不足");
+    p.loan = {
+      club: "青年卫星队",
+      share: 0.5,
+      start: absTurn(s),
+      appearances: 0,
+      results: [],
+      target: 2,
+      valueAtLoan: p.market_value_m,
+      abilityAtLoan: p.ability,
+    };
+  } else if (act === "recall") {
+    if (
+      !p.loan ||
+      absTurn(s) <= p.loan.start ||
+      p.loan.appearances >= p.loan.target
+    )
+      return fail("未满足召回条件");
+    const increase = p.wage_k * (1 - p.loan.share);
+    if (wageRoom(s) < increase)
+      return fail("周薪预算还差 €" + round1(increase - wageRoom(s)) + "K");
+    delete p.loan;
+    pledgeCareer(s, p, "出场", 5);
+  } else if (["keep", "drop", "first", "promote", "release"].includes(act)) {
+    if (p.loan) return fail("须先召回");
+    if (act === "keep" && w.youth.length >= cap * 2)
+      return fail("青年队满员，需释放一个名额");
+    if (["first", "promote"].includes(act) && s.squad.length >= 30)
+      return fail("一队已满");
+    if (candidate && act !== "drop" && wageRoom(s) < p.wage_k)
+      return fail("周薪预算还差 €" + round1(p.wage_k - wageRoom(s)) + "K");
+    if (candidate) {
+      const rest = academyList(s).filter((q) => q !== p);
+      s.youthProspect = rest.shift() || null;
+      w.batch = rest;
+    } else w.youth.splice(index, 1);
+    if (act === "drop" || act === "release") depart(s, p, "未留队");
+    else {
+      p.signedSeason = s.season;
+      p.contract_years = 5;
+      delete p.isProspect;
+      if (act === "keep") w.youth.push(p);
+      else {
+        delete p.focus;
+        s.squad.push(p);
+        if (w.theme === "本土化运动") s.trust = clamp(s.trust + 3, 0, 100);
+        ownerYouthPromoteHook(s);
+      }
+      joinClub(s, p, act === "keep" ? "签约青年队" : "青训提拔");
+    }
+  } else return fail("未知培养操作");
+  const message = {
+    focus: p.focus ? "重点培养" : "释放名额",
+    loan: "外租至季末",
+    recall: "召回",
+    drop: "放弃",
+    keep: "签下",
+    release: "解约",
+    first: "提拔",
+    promote: "提拔",
+  }[act];
+  remember(s, message, p, "培养");
+  return { ok: true, message: message + " · " + p.name };
+}
+// 按比赛阶段估计参赛，不伪造逐场分钟数。
+function recordParticipation(s) {
+  const w = s.world;
+  if (w.theme === "更衣室政变" && s.coach)
+    s.coach.power = clamp(s.coach.power + 1, 0, 100);
+  // 与 teamPower 使用同一套首发 11 人，避免“评分阵容”和“出场记录”脱节。
+  const active = selectBestXI(s).xi;
+  const loanPool = Array.isArray(s.loanedPlayers) ? s.loanedPlayers : [];
+  for (const p of [...s.squad, ...w.youth, ...loanPool]) {
+    const a = profileOf(s, p);
+    const r = seasonRandom(s, "phase" + s.round + personKey(p));
+    if ((w.youth.includes(p) || loanPool.includes(p)) && p.injuredRounds > 0)
+      p.injuredRounds--;
+    if (r() < a.injury / 1000 + (w.theme === "伤病危机" ? 0.04 : 0))
+      p.injuredRounds = 2;
+    const plays =
+      !p.injuredRounds &&
+      (p.loan
+        ? r() < 0.35 + a.adapt / 50 + (p.loan.priority ? 0.2 : 0)
+        : active.includes(p) && !isPlayerOut(s, p));
+    if (p.injuredRounds) a.injuries++;
+    if (plays) {
+      a.units++;
+      if (p.loan) p.loan.appearances++;
+      else a.played++;
+      if (p.autoRenew && a.played >= p.autoRenew) {
+        p.contract_years++;
+        delete p.autoRenew;
+        remember(s, "出场续约达成", p);
+      }
+      const perf = p.loan
+        ? r() * 2
+        : s.lastWindow.pts / s.lastWindow.results.length;
+      a.form +=
+        perf * (0.75 + a.pressure / 40) + ((r() - 0.5) * (20 - a.steady)) / 10;
+      if (perf >= 2 && a.played === 1)
+        remember(s, "一队首次高光阶段", p, "表现");
+    }
+    if (w.youth.includes(p) && !p.loan && p.focus) a.form += 0.6;
+    if (p.loan) {
+      const result = p.injuredRounds ? "伤停" : plays ? "出场" : "替补";
+      p.loan.results.push(result);
+      remember(s, "外租报告 · " + result, p, "阶段");
+    }
+  }
+}
+function develop(s, p, away) {
+  const a = profileOf(s, p);
+  if (a.last === s.season) return;
+  a.last = s.season;
+  const r = seasonRandom(s, "growth" + personKey(p));
+  const age = p.age;
+  const curve = [
+    1,
+    age <= 21 ? 1.55 : 0.55,
+    age < 23 ? 0.45 : 1.65,
+    age === 19 + (a.pro % 6) ? 2.8 : 0.8,
+    0.25 + r() * 1.6,
+    age < 20 ? 1.6 : 0.35,
+    1.8,
+  ][a.curve];
+  const fit = p.tactic_tags.includes(s.coach?.tactic);
+  const training = away
+    ? 1
+    : p.loan
+      ? 0.9
+      : 0.65 +
+        (s.coach?.ability || 60) / 400 +
+        (fit ? 0.15 : 0) +
+        s.world.level * 0.04;
+  const rate =
+    curve *
+    training *
+    (0.45 + a.pro / 30 + a.discipline / 65) *
+    (away
+      ? 1.2
+      : 0.4 +
+        a.units * 0.26 +
+        a.form * 0.06 +
+        (p.focus ? 0.65 : 0) +
+        (a.mentor ? 0.4 : 0));
+  // 一般球员同样可以凭持续高表现获得一次突破机会。
+  if (
+    !away &&
+    !a.breakthrough &&
+    p.ability >= p.potential &&
+    a.limit > p.potential &&
+    a.units >= 4 &&
+    a.form >= 9 &&
+    a.pro >= 14
+  ) {
+    a.breakthrough = true;
+    remember(s, "连续高光表现，获得突破机会", p, "表现");
+  }
+  // 本季评估只消费一次，不让潜力下调反向扣除现有能力。
+  const suggestion = away ? null : s.world.growthPlan?.[personKey(p)];
+  const growth = suggestion?.growth;
+  const personality = suggestion?.personality;
+  if (growth) {
+    const delta = growth.pa > 0 && !a.breakthrough ? 0 : growth.pa;
+    p.potential = clamp(p.potential + delta, p.ability, a.limit);
+    remember(s, "成长方向 · " + growth.reason, p, "成长");
+  }
+  if (personality) {
+    a[personality.key] = clamp(a[personality.key] + personality.delta, 1, 20);
+    if (personality.trait && !p.traits.includes(personality.trait))
+      p.traits.push(personality.trait);
+    remember(s, "性格变化 · " + personality.reason, p, "成长");
+  }
+  const cap = a.breakthrough && !growth ? a.limit : p.potential;
+  const decline =
+    age >= 31
+      ? 1 + Math.floor(r() * 3) + (s.world.theme === "王朝末期" ? 1 : 0)
+      : 0;
+  const baseChange =
+    (age <= 27
+      ? Math.max(0, rate) * Math.min(1, Math.max(0, cap - p.ability) / 5)
+      : 0) -
+    a.injuries * 0.4 -
+    decline;
+  const change =
+    (baseChange > 0 ? baseChange * (growth?.multiplier ?? 1) : baseChange) +
+    a.fraction;
+  a.fraction = change - Math.trunc(change);
+  p.ability = clamp(
+    p.ability + Math.trunc(change),
+    1,
+    Math.max(cap, p.ability),
+  );
+  p.potential = Math.max(p.potential, p.ability);
+  p.market_value_m = calcMarketValue(p);
+  a.units = a.form = a.injuries = 0;
+}
+
+// 专项试训占独立培养决策位，不计为固定剧情。
+function resolveTrial(s, inst, index, option) {
+  const p = [...s.squad, ...s.world.youth].find(
+    (p) => p.player_id === inst.args.pid,
+  );
+  if (!p || ![0, 1].includes(option))
+    return { ok: false, message: "试训对象或选项无效" };
+  if (option === 0) {
+    if (usableCash(s) < 2) return { ok: false, message: "预算不足" };
+    s.cash = round1(s.cash - 2);
+    p.profile.breakthrough = true;
+  }
+  const message = inst.options[option].label;
+  remember(s, message, p, "试训");
+  s.inboxEvents.splice(index, 1);
+  return { ok: true, message };
+}
