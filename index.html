@@ -16689,6 +16689,7 @@ function academyAction(s, act, index) {
                 s.squad.push(p);
                 if (w.theme === "本土化运动")
                     s.trust = clamp(s.trust + 3, 0, 100);
+                ownerYouthPromoteHook(s);
             }
             joinClub(s, p, act === "keep" ? "签约青年队" : "青训提拔");
         }
@@ -17983,7 +17984,7 @@ const classicEventsA = [
                             text: eventRow(8).texts[1],
                             tone: "neutral",
                         };
-                    p.ability = Math.max(55, p.ability - 3);
+                    p.ability = Math.max(1, p.ability - 3);
                     p.market_value_m = round1(p.market_value_m * 0.65);
                     s.trust = clamp(s.trust + 3, 0, 100);
                     s.lockerRoom = clamp(s.lockerRoom - 4, 0, 100);
@@ -18244,7 +18245,7 @@ const classicEventsA = [
                         playerName: p.name,
                     });
                     if (rng() < 0.5) {
-                        p.ability = Math.max(55, p.ability - 4);
+                        p.ability = Math.max(1, p.ability - 4);
                         p.injuryRevealed = true;
                         if (s.staff.medical.level > 1)
                             s.staff.medical.level -= 1;
@@ -19372,7 +19373,7 @@ const classicEventsB = [
                     const p = a.pid ? findPlayer(s, a.pid) : null;
                     if (p) {
                         p.injuredRounds = 2;
-                        p.ability = Math.max(55, p.ability - 2);
+                        p.ability = Math.max(1, p.ability - 2);
                         p.injuryRevealed = true;
                     }
                     s.trust = clamp(s.trust - (a.cover ? 12 : 3), 0, 100);
@@ -20352,6 +20353,8 @@ function simulateWindow(s) {
             : `进 ${gf} 球失 ${ga} 球拿 ${pts} 分暂列第 ${s.rank} 名（目标：${s.board.goal_label}），积分榜胶着。`;
     addNews(s, "match", `第 ${from}–${to} 轮战报`, `${w}胜 ${d}平 ${l}负 · 暂列第 ${s.rank} 名`, headlineBody, avg >= 2 ? "good" : avg <= 0.85 ? "bad" : "neutral");
     evaluatePostMatch(s);
+    ownerMatchHook(s, avg);
+    tickAtmosphereAfterMatch(s, s.lastWindow);
     syncDominion(s);
     checkFailures(s);
 }
@@ -21149,6 +21152,8 @@ const ELITE_OFFER_TIERS = [
     },
 ];
 function eliteOffersFor(s) {
+    if (s.scenario)
+        return [];
     const rep = Number(s.career.reputation) || 0;
     const tiers = rep >= 85
         ? ELITE_OFFER_TIERS
@@ -21217,6 +21222,11 @@ function runAudit(s) {
             recordLedger(s, "超帽 FFP 罚金", -wgInfo.ffpPenaltyM);
         }
     }
+    const ownerAudit = ownerAuditHook(s, { finalRank, met });
+    if (ownerAudit.trustDelta)
+        trustDelta += ownerAudit.trustDelta;
+    for (const n of ownerAudit.notes)
+        notes.push(n);
     const prize = met ? (finalRank === 1 ? 32 : finalRank <= 4 ? 22 : 14) : 6;
     s.cash = round1(s.cash + prize);
     notes.push(`联赛分红奖金：现金 +€${prize}M`);
@@ -21355,6 +21365,14 @@ function runAudit(s) {
     }
     if (repAfter >= 75 && !s.career.achievements.includes("声望达到 75"))
         s.career.achievements.push("声望达到 75");
+    const scenarioResult = evaluateScenarioAudit(s, {
+        finalRank,
+        met,
+        fired,
+        netSpend,
+    });
+    if (scenarioResult)
+        notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
     addNews(s, "board", "赛季审计", `S${s.season} 结算：第 ${finalRank} 名 · 评级 ${grade}`, notes.join("；") + `。最终信任 ${newTrust}。`, fired ? "danger" : met ? "good" : "warn");
     if (fired)
         finishGameOver(s, "audit_fired", "赛季审计未通过 · 惨遭解雇", `目标「${s.board.goal_label}」最终第 ${finalRank} 名，信任 ${newTrust}，董事会解除你的职务。`);
@@ -21362,6 +21380,8 @@ function runAudit(s) {
 function nextSeason(s) {
     if (s.gameOver)
         return { ok: false, message: "本局已结束。" };
+    if (s.scenarioResult)
+        return { ok: false, message: "剧本已结束，请返回大厅重开或体验其他剧本。" };
     if (s.round !== 12 || !s.audit)
         return { ok: false, message: "尚未完成 T12 赛季审计。" };
     const audit = s.audit, c = clubDef(s);
@@ -21452,6 +21472,12 @@ function nextSeason(s) {
     }
     s.wageCap = nextWageCap;
     s.board = copy(c.board);
+    applyScenarioBoard(s);
+    initCupRun(s);
+    s.deadlineBoard = null;
+    s.bosmanTargets = [];
+    s.vipBoxReport = null;
+    const bosmanArrived = arrivePendingBosman(s);
     evolveLeaguePowers(s);
     buildLeague(s);
     NEWGEN.refreshMarkets(s);
@@ -21465,7 +21491,7 @@ function nextSeason(s) {
     }
     startTheme(s);
     recruitBatch(s);
-    addNews(s, "board", "新赛季", `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`, `留任开启新征程！${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`, "good");
+    addNews(s, "board", "新赛季", `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`, `留任开启新征程！${bosmanArrived.length ? "博斯曼免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`, "good");
     recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);
     recordLedger(s, "年度工资净额结算", settlement.wageNetDelta);
     if (settlement.levy > 0)
@@ -21867,16 +21893,18 @@ function finalizeSigning(s, feeOverride) {
         }
     }
     s.negotiation = null;
+    const ownerNote = ownerSigningHook(s, p, neg.years);
+    recordFanRoast(s, p, fee);
     const wgAfter = wageOverInfo(s);
     const wgNote = wgAfter.tier > 0
         ? `；${wgAfter.label}（签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K）`
         : "";
-    addNews(s, "transfer", "重磅官宣", `签下 ${p.name}（€${fee}M）`, `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${wgNote}。`, "good");
+    addNews(s, "transfer", "重磅官宣", `签下 ${p.name}（€${fee}M）`, `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`, "good");
     syncDominion(s);
     checkFailures(s);
     return {
         ok: true,
-        message: `签约达成！${p.name} 正式加盟（现金 −€${round1(fee + agentFee)}M）。${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
+        message: `签约达成！${p.name} 正式加盟（现金 −€${round1(fee + agentFee)}M）。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
     };
 }
 function finalizeRenewalOffer(s) {
@@ -21909,14 +21937,15 @@ function finalizeRenewalOffer(s) {
         s.coach.relation = clamp(s.coach.relation + 2, 0, 100);
     s.lockerRoom = clamp(s.lockerRoom + 2, 0, 100);
     s.negotiation = null;
+    const ownerNote = ownerRenewalHook(s, p, neg.years);
     const wgAfter = wageOverInfo(s);
     const wgNote = wgAfter.tier > 0
         ? `；${wgAfter.label}（续约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K）`
         : "";
-    addNews(s, "transfer", "续约完成", `${p.name} 续约 ${neg.years} 年`, `周薪由 €${oldWage}K 调整为 €${p.wage_k}K，定位「${p.role_promise}」${wgNote}。`, "good");
+    addNews(s, "transfer", "续约完成", `${p.name} 续约 ${neg.years} 年`, `周薪由 €${oldWage}K 调整为 €${p.wage_k}K，定位「${p.role_promise}」${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`, "good");
     return {
         ok: true,
-        message: `${p.name} 续约完成：周薪 €${p.wage_k}K，合同 ${neg.years} 年。${wgAfter.tier > 0 ? `注意：续约后周薪 €${wgAfter.total}K 超帽 ${(wgAfter.ratio * 100).toFixed(1)}%。` : ""}`,
+        message: `${p.name} 续约完成：周薪 €${p.wage_k}K，合同 ${neg.years} 年。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `注意：续约后周薪 €${wgAfter.total}K 超帽 ${(wgAfter.ratio * 100).toFixed(1)}%。` : ""}`,
     };
 }
 function buildDynamicContractHints(neg) {
@@ -22217,12 +22246,13 @@ function acceptListing(s, offerId) {
     }
     if (p.role_promise === "绝对核心")
         s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
-    addNews(s, "transfer", "球员转出", `${p.name} 转会 ${o.buyer}`, `${o.label}：现收入 €${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（已扣原东家二转分成 €${clawback}M）` : ""}。`, "neutral");
+    const ownerNote = ownerSaleHook(s, p, netFfp);
+    addNews(s, "transfer", "球员转出", `${p.name} 转会 ${o.buyer}`, `${o.label}：现收入 €${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（已扣原东家二转分成 €${clawback}M）` : ""}${ownerNote ? `；${ownerNote}` : ""}。`, "neutral");
     syncDominion(s);
     checkFailures(s);
     return {
         ok: true,
-        message: `${p.name} 售出！现金 +€${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（原东家二转分成 −€${clawback}M）` : ""}。`,
+        message: `${p.name} 售出！现金 +€${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（原东家二转分成 −€${clawback}M）` : ""}。${ownerNote ? `${ownerNote}。` : ""}`,
     };
 }
 function cancelListing(s) {
@@ -22278,6 +22308,7 @@ function hireStaffCandidate(s, candidateId) {
         trait: cand.trait,
         is_newgen: true,
     };
+    onStaffReplacedEspionage(s, cand.role);
     s.staffMarket = market.filter((c) => c.role !== cand.role);
     addNews(s, "finance", "制服组换血", `${meta.label}：${cand.name} 上任`, `接替 ${oldName}，Lv.${cand.level} · ${cand.trait}。签约投入 €${cand.signing_fee_m}M，本赛季本岗位不再接受其他市场人选。`, "good");
     return {
@@ -22531,6 +22562,1470 @@ function hireInterim(s) {
     return { ok: true, message: "已启用免费临时主帅过渡。" };
 }
 /* ============================================================
+ * 足球总监模拟器 v2.0 · 切片 1：四大老板性格原型 & 三大短剧本挑战
+ * - 老板原型真实改变耐心、引援/续约/卖人/青训奖惩与越级干预规则
+ * - 剧本挑战复用现有俱乐部底座，改写开局约束并结算专属通关条件
+ * ============================================================ */
+const OWNER_ARCHETYPES = {
+    oil_tycoon: {
+        id: "oil_tycoon",
+        name: "石油土豪",
+        short: "土豪",
+        tagCls: "amber",
+        ruleSummary: "缺耐心（低迷/连续失位扣信任）· 巨星加成 · 夺冠嘉奖",
+        detail: "签入能力≥84球星信任+3，夺冠审计+2；赛段低迷额外−2，连续2轮处于目标外催帅−2，季末未达标额外−2。",
+    },
+    smart_us: {
+        id: "smart_us",
+        name: "精明美资",
+        short: "美资",
+        tagCls: "royal",
+        ruleSummary: "偏妖星与盈利 · 反感老将高薪长约 · FFP重罚",
+        detail: "签入≤22岁新星或溢价卖人信任+2；签/续≥30岁高薪(≥120K)长约(≥3年)−4；FFP违规季末额外−3。",
+    },
+    member_club: {
+        id: "member_club",
+        name: "传统会员制",
+        short: "会员制",
+        tagCls: "emerald",
+        ruleSummary: "重青训归属 · 售卖青训/核心引众怒 · 低信任弹劾预警",
+        detail: "提拔青训进一队信任+3，季末本季有青训提拔+2；粗暴出售自家青训或绝对核心信任−3、氛围−2。",
+    },
+    impatient_family: {
+        id: "impatient_family",
+        name: "急躁家族老板",
+        short: "家族",
+        tagCls: "rose",
+        ruleSummary: "赢球大喜 · 每季偶发越级干预决策卡",
+        detail: "赛段爆发额外信任+2；每季 T03–T09 偶发一次家族越级干预（顺从加信任耗现金氛围 vs 拒绝扣信任保专业）。",
+    },
+};
+const DEFAULT_OWNER_BY_CLUB = {
+    fra_par_crown: "oil_tycoon",
+    esp_mad_white: "oil_tycoon",
+    eng_south_gulls: "smart_us",
+    ita_mil_inter: "smart_us",
+    ger_dor_yellow: "member_club",
+    eng_man_red: "impatient_family",
+};
+function ownerArchetypeId(sOrClubId) {
+    if (sOrClubId && typeof sOrClubId === "object") {
+        if (sOrClubId.ownerArchetype && OWNER_ARCHETYPES[sOrClubId.ownerArchetype])
+            return sOrClubId.ownerArchetype;
+        return DEFAULT_OWNER_BY_CLUB[sOrClubId.clubId] || "smart_us";
+    }
+    return DEFAULT_OWNER_BY_CLUB[sOrClubId] || "smart_us";
+}
+function ownerArchetype(sOrClubId) {
+    return OWNER_ARCHETYPES[ownerArchetypeId(sOrClubId)];
+}
+function ownerMatchHook(s, avg) {
+    const id = ownerArchetypeId(s);
+    const arch = OWNER_ARCHETYPES[id];
+    if (!s.rank)
+        return;
+    const offTarget = s.rank > s.board.target_max_rank;
+    s.ownerOutOfTargetStreak = offTarget ? (s.ownerOutOfTargetStreak || 0) + 1 : 0;
+    if (id === "oil_tycoon") {
+        if (avg <= 0.85) {
+            s.trust = clamp(s.trust - 2, 0, 100);
+            addNews(s, "board", arch.name, "石油老板不满低迷表现（信任 −2）", "战绩未达土豪预期，老板要求尽快重回争冠轨道。", "warn");
+        }
+        if (s.ownerOutOfTargetStreak >= 2) {
+            s.trust = clamp(s.trust - 2, 0, 100);
+            addNews(s, "board", arch.name, "连续掉出目标区 · 老板催帅警告（信任 −2）", `已连续 ${s.ownerOutOfTargetStreak} 赛段位列目标（前 ${s.board.target_max_rank}）之外，耐心正在加速流失。`, "danger");
+        }
+    }
+    else if (id === "impatient_family" && avg >= 2.0) {
+        s.trust = clamp(s.trust + 2, 0, 100);
+        addNews(s, "board", arch.name, "家族老板狂喜加奖（信任 +2）", "连胜势头让主席在包厢里笑容满面。", "good");
+    }
+    else if (id === "member_club" && offTarget && s.trust < 38) {
+        addNews(s, "board", arch.name, "会员弹劾警报", "球迷代表要求召开紧急会员大会质询管理层，请尽快稳住战绩与信任。", "danger");
+    }
+}
+function ownerSigningHook(s, p, years) {
+    if (!p)
+        return "";
+    const id = ownerArchetypeId(s);
+    if (id === "oil_tycoon" && p.ability >= 84) {
+        s.trust = clamp(s.trust + 3, 0, 100);
+        return "石油土豪满意巨星加盟（信任 +3）";
+    }
+    if (id === "smart_us") {
+        if (p.age <= 22) {
+            s.trust = clamp(s.trust + 2, 0, 100);
+            return "精明美资认可年轻资产（信任 +2）";
+        }
+        if (p.age >= 30 && years >= 3 && p.wage_k >= 120) {
+            s.trust = clamp(s.trust - 4, 0, 100);
+            return "精明美资反感老将高薪长约（信任 −4）";
+        }
+    }
+    return "";
+}
+function ownerRenewalHook(s, p, years) {
+    if (!p)
+        return "";
+    const id = ownerArchetypeId(s);
+    if (id === "smart_us" && p.age >= 30 && years >= 3 && p.wage_k >= 120) {
+        s.trust = clamp(s.trust - 4, 0, 100);
+        return "精明美资反感老将高薪长约（信任 −4）";
+    }
+    return "";
+}
+function ownerSaleHook(s, p, netFfp) {
+    if (!p)
+        return "";
+    const id = ownerArchetypeId(s);
+    if (id === "smart_us" && netFfp >= (p.market_value_m || 0) * 1.05) {
+        s.trust = clamp(s.trust + 2, 0, 100);
+        return "精明美资点赞高价变现（信任 +2）";
+    }
+    if (id === "member_club" &&
+        (hasTrait(p, "自家青训") ||
+            p.origin === "youth" ||
+            p.role_promise === "绝对核心")) {
+        s.trust = clamp(s.trust - 3, 0, 100);
+        s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
+        return "会员制董事会不满出售队内标志球员（信任 −3、氛围 −2）";
+    }
+    return "";
+}
+function ownerYouthPromoteHook(s) {
+    if (ownerArchetypeId(s) === "member_club") {
+        s.trust = clamp(s.trust + 3, 0, 100);
+        return "会员制董事会赞赏青训提拔（信任 +3）";
+    }
+    return "";
+}
+function ownerAuditHook(s, ctx) {
+    const id = ownerArchetypeId(s);
+    const arch = OWNER_ARCHETYPES[id];
+    const notes = [];
+    let trustDelta = 0;
+    if (id === "oil_tycoon") {
+        if (ctx.finalRank === 1) {
+            trustDelta += 2;
+            notes.push(`${arch.name}：夺冠额外嘉奖信任 +2`);
+        }
+        else if (!ctx.met) {
+            trustDelta -= 2;
+            notes.push(`${arch.name}：未达标耐心耗损，信任 −2`);
+        }
+    }
+    else if (id === "smart_us") {
+        if (s.ffpMargin < 0) {
+            trustDelta -= 3;
+            notes.push(`${arch.name}：FFP 违规额外信任 −3`);
+        }
+    }
+    else if (id === "member_club") {
+        const graduated = (s.squad || []).some((p) => p.origin === "youth" && p.signedSeason === s.season);
+        if (graduated) {
+            trustDelta += 2;
+            notes.push(`${arch.name}：本季提拔青训进一队，信任 +2`);
+        }
+    }
+    return { trustDelta, notes };
+}
+function ownerBeginRoundHook(s) {
+    if (ownerArchetypeId(s) !== "impatient_family" ||
+        s.gameOver ||
+        s.round < 3 ||
+        s.round > 9 ||
+        s.ownerInterventionSeason === s.season ||
+        s.inboxEvents.length >= 2)
+        return false;
+    if (rng() >= 0.25)
+        return false;
+    s.ownerInterventionSeason = s.season;
+    s.eventSeq = (s.eventSeq || 0) + 1;
+    const variants = [
+        {
+            title: "家族老板越级要求重用亲信",
+            text: "老板跳过主帅直接致电，要求安排赞助商推荐球员进入轮换并追加宣传资源。",
+            opt0: "顺从安排",
+            hint0: "信任 +4 · 现金 −€4M · 氛围 −4 · 关系 −4",
+            out0: "你妥协接下老板要求，主席很满意，但更衣室与主帅颇有微词。",
+            eff0: { trust: 4, cash: -4, locker: -4, relation: -4 },
+        },
+        {
+            title: "主席临时要求加办商业见面会",
+            text: "老板亲属牵线了一笔私下活动，希望赛前抽调主力配合拍片站台。",
+            opt0: "配合站台",
+            hint0: "信任 +4 · 现金 +€2M · 氛围 −4 · 战力 −1",
+            out0: "活动反响不错，老板心情大好，但队内对备战被打断颇有怨言。",
+            eff0: { trust: 4, cash: 2, locker: -4, boost: -1 },
+        },
+        {
+            title: "家族元老干预转会审批",
+            text: "董事会里的家族代表点名质疑球探方案，要求优先推进他们熟识经纪人的目标。",
+            opt0: "给足面子",
+            hint0: "信任 +4 · 现金 −€4M · 关系 −3",
+            out0: "你批出公关与考察预算暂缓冲突，家族派系满意点头。",
+            eff0: { trust: 4, cash: -4, relation: -3 },
+        },
+    ];
+    const v = variants[(s.season - 1) % variants.length];
+    // 走独立家族干预事件，不占用玩家的 AI 额外加戏额度。
+    s.inboxEvents.unshift({
+        uid: "ownev" + s.season + "_" + s.eventSeq,
+        eventId: "__custom__",
+        no: 99,
+        tag: "老板干预",
+        title: v.title,
+        text: v.text,
+        isAI: false,
+        isOwner: true,
+        args: {},
+        options: [
+            {
+                label: v.opt0,
+                hint: v.hint0,
+                outcome: v.out0,
+                tone: "warn",
+                effects: v.eff0,
+            },
+            {
+                label: "坚持专业路线",
+                hint: "信任 −6 · 关系 +2",
+                outcome: "你顶住压力拒绝越级插手，主帅认可你的担当，但老板脸色铁青。",
+                tone: "bad",
+                effects: { trust: -6, relation: 2 },
+            },
+        ],
+    });
+    return true;
+}
+/* ---------- 3 个短剧本挑战 ---------- */
+const SCENARIOS = [
+    {
+        id: "leverage_survival",
+        title: "《杠杆求生》",
+        clubId: "esp_mad_white",
+        ownerArchetype: "oil_tycoon",
+        seasonsLimit: 1,
+        difficulty: "高难",
+        summary: "开局 FFP −€14M、预算仅 €35M 且工资超帽，1 季内冲进前 2 并让账本转正。",
+        goalLabel: "前2 + FFP≥0 + 帽内",
+        targetRank: 2,
+        sackRank: 6,
+    },
+    {
+        id: "miracle_survival",
+        title: "《保级奇迹 12 周》",
+        clubId: "eng_south_gulls",
+        ownerArchetype: "smart_us",
+        seasonsLimit: 1,
+        difficulty: "刺激",
+        summary: "T08 冬窗空降联赛垫底区（20 轮已赛），仅 €15M 预算带队冲出降级区。",
+        goalLabel: "奇迹保级（前17）",
+        targetRank: 17,
+        sackRank: 20,
+    },
+    {
+        id: "selling_club_3y",
+        title: "《黑店三年计划》",
+        clubId: "ger_dor_yellow",
+        ownerArchetype: "member_club",
+        seasonsLimit: 3,
+        difficulty: "耐玩",
+        summary: "3 季内累计转会净盈利 ≥ €150M 且期间绝不降级（每季前 17）。",
+        goalLabel: "3季净赚€150M且保级",
+        targetRank: 12,
+        sackRank: 18,
+    },
+];
+function scenarioDef(id) {
+    return SCENARIOS.find((x) => x.id === id) || null;
+}
+function applyScenarioBoard(s) {
+    const sc = s && s.scenario ? scenarioDef(s.scenario.id) : null;
+    if (!sc)
+        return;
+    s.board.target_max_rank = sc.targetRank;
+    s.board.sack_trigger_rank = sc.sackRank;
+    s.board.goal_label = sc.goalLabel;
+}
+function seedMidSeasonRelegationTable(s) {
+    // 模拟前 20 轮赛果：让玩家稳居降级区，剩余 18 轮（T09–T11）真实演算。
+    const weakPower = Math.max(100, teamPower(s) - 24);
+    for (let rd = 1; rd <= 20; rd++) {
+        const fixtures = s.schedule[rd - 1] || [];
+        for (const [hid, aid] of fixtures) {
+            const ht = findTeam(s, hid), at = findTeam(s, aid);
+            const pH = (hid === "player" ? weakPower : ht.power) + randf(-6, 6) + 2.4;
+            const pA = (aid === "player" ? weakPower : at.power) + randf(-6, 6);
+            const diff = pH - pA;
+            const gh = poisson(clamp(1.32 + diff * 0.052, 0.2, 4.0));
+            const gA = poisson(clamp(1.18 - diff * 0.052, 0.15, 4.0));
+            const th = s.table[hid], ta = s.table[aid];
+            th.p++;
+            ta.p++;
+            th.gf += gh;
+            th.ga += gA;
+            ta.gf += gA;
+            ta.ga += gh;
+            if (gh > gA) {
+                th.w++;
+                ta.l++;
+                th.pts += 3;
+            }
+            else if (gh < gA) {
+                ta.w++;
+                th.l++;
+                ta.pts += 3;
+            }
+            else {
+                th.d++;
+                ta.d++;
+                th.pts++;
+                ta.pts++;
+            }
+        }
+    }
+    // 兜底保证空降开局处于降级区且积分为现实保级线以下。
+    const curRank = playerRank(s);
+    if (curRank < 18) {
+        const rows = standings(s);
+        const bar = rows[18] ? rows[18].pts : 16;
+        s.table.player.pts = Math.max(0, bar - 2);
+    }
+    s.rank = playerRank(s);
+}
+function startScenario(scenarioId) {
+    const sc = scenarioDef(scenarioId);
+    if (!sc)
+        throw new Error("未知剧本: " + scenarioId);
+    const s = newGame(sc.clubId);
+    s.ownerArchetype = sc.ownerArchetype;
+    s.scenario = {
+        id: sc.id,
+        title: sc.title,
+        seasonsLimit: sc.seasonsLimit,
+        summary: sc.summary,
+    };
+    s.scenarioProgress = { seasonsDone: 0, netProfit: 0, relegated: false };
+    s.scenarioResult = null;
+    applyScenarioBoard(s);
+    if (sc.id === "leverage_survival") {
+        s.cash = 35;
+        s.ffpMargin = -14;
+        s.trust = 55;
+        s.wageCap = round1(totalWage(s) * 0.95);
+        addNews(s, "board", "剧本挑战", "《杠杆求生》启动", "预算紧张、工资超帽且 FFP 亮红灯！本季必须冲进前 2、FFP≥0 且周薪回归帽内。", "danger");
+    }
+    else if (sc.id === "miracle_survival") {
+        s.cash = 15;
+        s.ffpMargin = 20;
+        s.trust = 52;
+        s.news = [];
+        s.newsSeq = 0;
+        s.inboxEvents = [];
+        s.windowKey = null;
+        s.round = 8;
+        seedMidSeasonRelegationTable(s);
+        beginRound(s);
+        addNews(s, "board", "剧本挑战", `《保级奇迹 12 周》 · 第 ${s.rank} 名空降`, `20 轮已赛仅积 ${s.table.player.pts} 分。冬窗仅此一轮，靠 €15M 预算带队逃出降级区！`, "danger");
+    }
+    else if (sc.id === "selling_club_3y") {
+        s.cash = 25;
+        s.ffpMargin = 35;
+        s.trust = 68;
+        addNews(s, "board", "剧本挑战", "《黑店三年计划》启动", "3 季内累计转会净盈利 ≥ €150M 且期间不降级（每季前 17）。", "info");
+    }
+    return s;
+}
+function evaluateScenarioAudit(s, ctx) {
+    if (!s.scenario)
+        return null;
+    const sc = scenarioDef(s.scenario.id);
+    if (!sc)
+        return null;
+    if (!s.scenarioProgress)
+        s.scenarioProgress = { seasonsDone: 0, netProfit: 0, relegated: false };
+    const prog = s.scenarioProgress;
+    prog.seasonsDone += 1;
+    prog.netProfit = round1((prog.netProfit || 0) + (ctx.netSpend || 0));
+    if (ctx.finalRank >= 18)
+        prog.relegated = true;
+    let result = null;
+    if (sc.id === "leverage_survival") {
+        const ffpOk = s.ffpMargin >= 0;
+        const wageOk = totalWage(s) <= s.wageCap;
+        const rankOk = ctx.finalRank <= 2;
+        const won = !ctx.fired && rankOk && ffpOk && wageOk;
+        result = {
+            won,
+            title: won ? "剧本通关 · 杠杆破局！" : "剧本失败 · 危机失控",
+            summary: `最终第 ${ctx.finalRank} 名（需前2）、FFP ${fmtSignM(s.ffpMargin)}（需≥0）、周薪 €${totalWage(s)}K / 帽 €${s.wageCap}K。`,
+        };
+    }
+    else if (sc.id === "miracle_survival") {
+        const won = !ctx.fired && ctx.finalRank <= 17;
+        result = {
+            won,
+            title: won ? "剧本通关 · 奇迹保级！" : "剧本失败 · 黯然降级",
+            summary: `最终第 ${ctx.finalRank} 名（需前 17 保级）。`,
+        };
+    }
+    else if (sc.id === "selling_club_3y") {
+        if (prog.relegated || ctx.fired) {
+            result = {
+                won: false,
+                title: "剧本失败 · 提前出局",
+                summary: prog.relegated
+                    ? `第 ${s.season} 季降级（第 ${ctx.finalRank} 名），累计净赚 €${prog.netProfit}M。`
+                    : `第 ${s.season} 季惨遭解雇，累计净赚 €${prog.netProfit}M。`,
+            };
+        }
+        else if (prog.seasonsDone >= sc.seasonsLimit) {
+            const won = prog.netProfit >= 150;
+            result = {
+                won,
+                title: won ? "剧本通关 · 欧洲第一黑店！" : "剧本失败 · 盈利未达标",
+                summary: `3 季累计转会净盈利 €${prog.netProfit}M（目标 €150M），全程成功保级。`,
+            };
+        }
+    }
+    if (result) {
+        s.scenarioResult = result;
+        addNews(s, "board", result.won ? "剧本通关" : "剧本失败", result.title, result.summary, result.won ? "good" : "danger");
+    }
+    return result;
+}
+function fmtSignM(v) {
+    const n = round1(v);
+    return n >= 0 ? `+€${n}M` : `−€${Math.abs(n)}M`;
+}
+/* ============================================================
+ * 足球总监模拟器 v2.0 · 切片 2：欧战奖金树 / 截止日多线情报板 / 博斯曼免签
+ * - 全部挂在既有 12 回合节奏内，非阻塞、确定性随机、不污染事件去重口径
+ * ============================================================ */
+const CUP_STAGES = [
+    { round: 6, label: "小组赛", rivalBoost: -12 },
+    { round: 7, label: "16强", rivalBoost: -5 },
+    { round: 9, label: "8强", rivalBoost: 1 },
+    { round: 10, label: "半决赛", rivalBoost: 6 },
+    { round: 11, label: "决赛", rivalBoost: 10 },
+];
+const CUP_RIVALS = [
+    "巴塞红蓝",
+    "慕尼黑星",
+    "北伦敦枪手",
+    "都灵斑马",
+    "马德里床单",
+    "默西河红军",
+    "里斯本雄鹰",
+    "阿姆斯特丹",
+    "贝加莫女神",
+    "萨克森红牛",
+];
+function ensureCompetitions(s) {
+    if (!s)
+        return;
+    if (!Array.isArray(s.pendingBosman))
+        s.pendingBosman = [];
+    if (!Array.isArray(s.bosmanTargets))
+        s.bosmanTargets = [];
+    if (!s.deadlineBoard || s.deadlineBoard.season !== s.season || s.deadlineBoard.round !== s.round) {
+        if (![4, 8].includes(s.round))
+            s.deadlineBoard = null;
+    }
+    if (!s.cupRun || s.cupRun.season !== s.season)
+        initCupRun(s);
+}
+function initCupRun(s) {
+    const prevClubSeason = (s.history || [])
+        .slice()
+        .reverse()
+        .find((h) => h && h.club === s.clubName);
+    const prevRank = prevClubSeason ? prevClubSeason.finalRank : null;
+    const isUCL = prevRank != null
+        ? prevRank <= 4
+        : (s.board && s.board.target_max_rank <= 4) || false;
+    const prizes = isUCL ? [6, 7, 8, 10, 16] : [3, 4, 5, 6, 10];
+    s.cupRun = {
+        season: s.season || 1,
+        name: isUCL ? "欧冠" : "欧联",
+        isUCL,
+        stageIdx: 0,
+        eliminated: false,
+        won: false,
+        earnedM: 0,
+        nodes: CUP_STAGES.map((st, idx) => ({
+            round: st.round,
+            label: st.label,
+            prizeM: prizes[idx],
+            status: "pending", // pending | won | lost
+            opponent: null,
+            score: null,
+        })),
+    };
+}
+function tickCupRound(s) {
+    ensureCompetitions(s);
+    const cup = s.cupRun;
+    if (!cup || cup.eliminated || cup.won)
+        return null;
+    const idx = cup.nodes.findIndex((n) => n.round === s.round && n.status === "pending");
+    if (idx < 0)
+        return null;
+    const node = cup.nodes[idx];
+    const st = CUP_STAGES[idx];
+    const r = seasonRandom(s, "cup-" + s.round);
+    const oppName = CUP_RIVALS[Math.floor(r() * CUP_RIVALS.length)];
+    const baseTarget = cup.isUCL ? 152 : 140;
+    const oppPower = baseTarget + st.rivalBoost + (r() - 0.5) * 8;
+    const pPower = teamPower(s) + (r() - 0.5) * 10 + 1.5;
+    const diff = pPower - oppPower;
+    const gf = cupGoals(r, clamp(1.3 + diff * 0.045, 0.35, 3.6));
+    const ga = cupGoals(r, clamp(1.2 - diff * 0.045, 0.25, 3.4));
+    let won = gf > ga;
+    let score = `${gf}-${ga}`;
+    if (gf === ga) {
+        won = diff >= 0 ? r() < 0.58 : r() < 0.42;
+        score += won ? "（点胜）" : "（点负）";
+    }
+    node.opponent = oppName;
+    node.score = score;
+    node.status = won ? "won" : "lost";
+    cup.stageIdx = idx + 1;
+    if (won) {
+        const prize = node.prizeM;
+        s.cash = round1(s.cash + prize);
+        s.ffpMargin = round1(s.ffpMargin + round1(prize * 0.7));
+        cup.earnedM = round1((cup.earnedM || 0) + prize);
+        recordLedger(s, `${cup.name}${node.label}奖金`, prize);
+        if (idx === cup.nodes.length - 1) {
+            cup.won = true;
+            s.trust = clamp(s.trust + 4, 0, 100);
+            const badge = `${cup.name}冠军`;
+            if (s.career && Array.isArray(s.career.achievements) && !s.career.achievements.includes(badge))
+                s.career.achievements.push(badge);
+            if (s.career && Array.isArray(s.career.milestones))
+                s.career.milestones.push({
+                    season: s.season,
+                    club: s.clubName,
+                    type: "cup",
+                    text: `S${s.season} ${s.clubName} ${badge}`,
+                });
+            addNews(s, "match", `${cup.name}夺冠`, `绝杀 ${oppName}（${score}），捧起${cup.name}奖杯！`, `决赛赢球与转播奖金 +€${prize}M（FFP +€${round1(prize * 0.7)}M），老板信任 +4！`, "good");
+        }
+        else {
+            addNews(s, "match", `${cup.name}晋级`, `${node.label}力克 ${oppName}（${score}）`, `晋级奖金实时到账 +€${prize}M（FFP +€${round1(prize * 0.7)}M），本季杯赛累计进账 €${cup.earnedM}M！`, "good");
+        }
+    }
+    else {
+        cup.eliminated = true;
+        addNews(s, "match", `${cup.name}出局`, `${node.label}惜败 ${oppName}（${score}）`, `止步${cup.name}${node.label}，本季杯赛累计带回 €${cup.earnedM}M 奖金。`, "warn");
+    }
+    return node;
+}
+function cupGoals(r, lambda) {
+    const L = Math.exp(-lambda);
+    let k = 0, p = 1;
+    do {
+        k++;
+        p *= r();
+    } while (p > L && k < 12);
+    return Math.min(k - 1, 6);
+}
+/* ---------- T04 / T08 6 小时多线截止日情报板 ---------- */
+function generateDeadlineBoard(s) {
+    if (![4, 8].includes(s.round) || s.gameOver) {
+        s.deadlineBoard = null;
+        return null;
+    }
+    if (s.deadlineBoard &&
+        s.deadlineBoard.season === s.season &&
+        s.deadlineBoard.round === s.round)
+        return s.deadlineBoard;
+    const r = seasonRandom(s, "deadline-" + s.round);
+    const avail = allMarketTargets(s).filter((t) => isTargetAvailable(s, t.player_id));
+    const focus = avail.length
+        ? avail[Math.floor(r() * avail.length)]
+        : NEWGEN.makeScoutProspect(s, "eredivisie");
+    const focusFee = round1(Math.max(8, (focus.asking_fee_m || focus.fair_value_m || 20) + 6));
+    const blindRaw = NEWGEN.makeScoutProspect(s, r() < 0.5 ? "south_america" : "primeira");
+    const blindFair = round1(Math.max(8, Number(blindRaw.market_value_m) || 16));
+    const blindFee = round1(blindFair * 0.65);
+    const blindAbility = clamp(blindRaw.ability + 6, 70, 88);
+    const blindPotential = Math.max(blindAbility, clamp(blindRaw.potential + 4, 76, 94));
+    const saleCands = s.squad
+        .filter((p) => !s.saleBlocked[p.player_id])
+        .sort((a, b) => b.market_value_m - a.market_value_m);
+    const sellTarget = saleCands[Math.min(1, saleCands.length - 1)] || saleCands[0];
+    const sellOffer = sellTarget
+        ? round1(Math.max(10, sellTarget.market_value_m * 1.35))
+        : 0;
+    const lines = [
+        {
+            id: "hijack",
+            kind: "hijack",
+            hours: 2,
+            title: "豪门截胡预警",
+            desc: `${focus.name}（${focus.position} · ${focus.age}岁）遭切尔西/皇马抬价，加价秒锁 €${focusFee}M（周薪 €${focus.desired_wage_k || focus.wage_k || 60}K）。`,
+            fee: focusFee,
+            target: {
+                player_id: focus.player_id,
+                source_uid: focus.source_uid ?? null,
+                name: focus.name,
+                position: focus.position,
+                age: focus.age,
+                ability: focus.true_ability ?? focus.ability,
+                potential: focus.potential,
+                market_value_m: focus.fair_value_m ?? focus.market_value_m ?? blindFair,
+                wage_k: focus.desired_wage_k ?? focus.wage_k ?? 60,
+                tactic_tags: (focus.tactic_tags || ["高位逼抢"]).slice(),
+                traits: (focus.traits || []).slice(),
+                is_newgen: !!focus.is_newgen,
+                potential_range: focus.potential_range || null,
+            },
+            acceptLabel: `溢价秒锁 €${focusFee}M`,
+            declineLabel: "果断止损",
+            status: "open",
+            outcome: "",
+        },
+        {
+            id: "blindbox",
+            kind: "blindbox",
+            hours: 2,
+            title: "半价盲盒大牌",
+            desc: `海外豪门急甩 ${blindRaw.name}（${blindRaw.position} · ${blindRaw.age}岁），估值 €${blindFair}M 现价仅 €${blindFee}M，但无暇深度体检。`,
+            fee: blindFee,
+            riskInjury: r() < 0.35,
+            target: {
+                player_id: `dl_${s.season}_${s.round}_bb`,
+                source_uid: null,
+                name: blindRaw.name,
+                position: blindRaw.position,
+                age: blindRaw.age,
+                ability: blindAbility,
+                potential: blindPotential,
+                market_value_m: blindFair,
+                wage_k: round1(Math.max(40, (blindRaw.wage_k || 40) * 1.15)),
+                tactic_tags: (blindRaw.tactic_tags || ["传控渗透"]).slice(),
+                traits: (blindRaw.traits || []).slice(),
+                is_newgen: true,
+                potential_range: blindRaw.potential_range || null,
+            },
+            acceptLabel: `压哨抄底 €${blindFee}M`,
+            declineLabel: "规避风险",
+            status: "open",
+            outcome: "",
+        },
+    ];
+    if (sellTarget && s.squad.length > 5) {
+        lines.push({
+            id: "bid",
+            kind: "bid",
+            hours: 2,
+            title: "压哨重金砸主力",
+            desc: `沙特/豪门压哨报价 €${sellOffer}M（溢价 35%）全款收购 ${sellTarget.name}（现估值 €${sellTarget.market_value_m}M）。`,
+            fee: sellOffer,
+            playerId: sellTarget.player_id,
+            playerName: sellTarget.name,
+            acceptLabel: `套现血赚 +€${sellOffer}M`,
+            declineLabel: "硬气留人",
+            status: "open",
+            outcome: "",
+        });
+    }
+    s.deadlineBoard = {
+        season: s.season,
+        round: s.round,
+        hoursLeft: 6,
+        lines,
+    };
+    return s.deadlineBoard;
+}
+function resolveDeadlineLine(s, lineId, accept) {
+    if (![4, 8].includes(s.round) || !s.deadlineBoard || s.gameOver)
+        return { ok: false, message: "当前不在截止日情报板窗口。" };
+    const board = s.deadlineBoard;
+    const line = board.lines.find((l) => l.id === lineId);
+    if (!line || line.status !== "open")
+        return { ok: false, message: "该战线已处理。" };
+    if (board.hoursLeft < line.hours)
+        return { ok: false, message: "剩余倒计时不足，窗口即将关闭。" };
+    if (!accept) {
+        line.status = "declined";
+        board.hoursLeft -= line.hours;
+        if (line.kind === "bid") {
+            s.trust = clamp(s.trust + 1, 0, 100);
+            if (s.coach)
+                s.coach.relation = clamp(s.coach.relation + 2, 0, 100);
+            line.outcome = `拒绝高价留住 ${line.playerName}（信任 +1 · 关系 +2）`;
+        }
+        else
+            line.outcome = `冷静止损，保留预算`;
+        return { ok: true, message: line.outcome };
+    }
+    if (line.kind === "hijack" || line.kind === "blindbox") {
+        if (powerStage(s) >= 3)
+            return { ok: false, message: "主帅全面夺权中，无法压哨引援。" };
+        if (s.squad.length >= 30)
+            return { ok: false, message: "一线队已满 30 人。" };
+        if (usableCash(s) + 0.001 < line.fee)
+            return { ok: false, message: `可用预算不足 €${line.fee}M。` };
+        const t = line.target;
+        const exists = s.squad.some((p) => p.player_id === t.player_id);
+        const pid = exists ? `${t.player_id}_dl_${s.season}` : t.player_id;
+        s.cash = round1(s.cash - line.fee);
+        s.ffpMargin = round1(s.ffpMargin - line.fee);
+        s.seasonStats.bought = round1((s.seasonStats.bought || 0) + line.fee);
+        recordLedger(s, `截止日签约·${t.name}`, -line.fee);
+        const p = {
+            player_id: pid,
+            source_uid: t.source_uid,
+            source_club_name: null,
+            name: t.name,
+            position: t.position,
+            age: t.age,
+            ability: t.ability,
+            potential: t.potential,
+            market_value_m: t.market_value_m,
+            wage_k: t.wage_k,
+            contract_years: 3,
+            role_promise: t.ability >= 82 ? "常规主力" : "轮换奇兵",
+            tactic_tags: t.tactic_tags.slice(),
+            traits: t.traits.slice(),
+            origin: "transfer",
+            signedSeason: s.season,
+            sellOnPercent: 0,
+            releaseClause: false,
+            bonusClause: false,
+            bonusAmount: 0,
+            hiddenInjury: !!line.riskInjury,
+            injuryRevealed: false,
+            injuredRounds: 0,
+            sourceId: pid,
+            is_newgen: !!t.is_newgen,
+            potential_range: t.potential_range || null,
+        };
+        if (s.market[t.player_id])
+            s.market[t.player_id].signed = true;
+        markSourceUidUsed(s, t.source_uid);
+        s.squad.push(p);
+        joinClub(s, p, "截止日压哨签约");
+        s.lastSigning = { name: p.name, fee: line.fee, pid: p.player_id };
+        if (line.riskInjury)
+            addDelayedFlag(s, "injury_bomb", 2, 0.72, { pid: p.player_id, playerName: p.name });
+        const ownerNote = ownerSigningHook(s, p, 3);
+        recordFanRoast(s, p, line.fee);
+        line.status = "accepted";
+        board.hoursLeft -= line.hours;
+        line.outcome = `压哨签下 ${p.name}（−€${line.fee}M）${line.riskInjury ? "，体检仓促似有隐患" : ""}${ownerNote ? " · " + ownerNote : ""}`;
+        addNews(s, "transfer", "截止日快讯", line.title + " · 官宣", line.outcome, "good");
+        syncDominion(s);
+        checkFailures(s);
+        return { ok: true, message: line.outcome };
+    }
+    // bid: sell core player at +35%
+    const p = findPlayer(s, line.playerId);
+    if (!p || s.squad.length <= 4)
+        return { ok: false, message: "该球员已不在阵中或人数不足。" };
+    if (powerStage(s) >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT))
+        return { ok: false, message: "权力瓜分阶段：禁止出售主帅嫡系。" };
+    p.destination = "压哨豪门";
+    removePlayer(s, p.player_id);
+    const sellOnPct = Number(p.sellOnPercent) || 0;
+    const clawback = sellOnPct > 0 ? round1((line.fee * sellOnPct) / 100) : 0;
+    const netCash = round1(line.fee - clawback);
+    s.cash = round1(s.cash + netCash);
+    s.ffpMargin = round1(s.ffpMargin + netCash);
+    s.seasonStats.sold = round1((s.seasonStats.sold || 0) + line.fee);
+    recordLedger(s, `截止日出售·${p.name}`, line.fee);
+    if (clawback > 0)
+        recordLedger(s, "原东家二转分成", -clawback);
+    s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+    const ownerNote = ownerSaleHook(s, p, netCash);
+    line.status = "accepted";
+    board.hoursLeft -= line.hours;
+    line.outcome = `压哨套现 ${p.name}（+€${netCash}M，氛围 −3）${ownerNote ? " · " + ownerNote : ""}`;
+    addNews(s, "transfer", "截止日快讯", line.title + " · 成交", line.outcome, "warn");
+    syncDominion(s);
+    checkFailures(s);
+    return { ok: true, message: line.outcome };
+}
+/* ---------- T08 博斯曼免签暗战 ---------- */
+function generateBosmanTargets(s) {
+    if (s.round !== 8 || s.gameOver)
+        return [];
+    if (s.bosmanSeason === s.season && s.bosmanTargets.length)
+        return s.bosmanTargets;
+    const r = seasonRandom(s, "bosman");
+    const regions = ["south_america", "eredivisie", "primeira", "championship"];
+    const list = [];
+    for (let i = 0; i < 3; i++) {
+        const raw = NEWGEN.makeScoutProspect(s, regions[(i + s.season) % regions.length]);
+        const age = 25 + Math.floor(r() * 5);
+        const ability = clamp(76 + Math.floor(r() * 10), 76, 86);
+        const potential = Math.max(ability, Math.min(90, ability + Math.floor(r() * 5)));
+        const wageK = round1(90 + (ability - 75) * 10 + Math.floor(r() * 20));
+        const signingBonusM = round1(3 + Math.floor((ability - 75) * 0.7));
+        list.push({
+            id: `bos_${s.season}_${i + 1}`,
+            name: raw.name,
+            position: raw.position,
+            age,
+            ability,
+            potential,
+            market_value_m: round1(Math.max(12, (ability - 60) * 1.9)),
+            wage_k: wageK,
+            signingBonusM,
+            tactic_tags: (raw.tactic_tags || ["高位逼抢"]).slice(),
+            traits: (raw.traits || []).slice(),
+            signed: false,
+        });
+    }
+    s.bosmanSeason = s.season;
+    s.bosmanTargets = list;
+    return list;
+}
+function signBosmanTarget(s, targetId) {
+    if (s.round !== 8 || s.gameOver)
+        return { ok: false, message: "博斯曼免签仅在 T08 冬窗开放。" };
+    if (powerStage(s) >= 3)
+        return { ok: false, message: "主帅全面夺权中，无法接触免签球星。" };
+    const t = (s.bosmanTargets || []).find((x) => x.id === targetId);
+    if (!t || t.signed)
+        return { ok: false, message: "该免签目标已不可用。" };
+    if (s.ap < 1)
+        return { ok: false, message: "本回合 AP 不足（需 1 AP）。" };
+    if (usableCash(s) + 0.001 < t.signingBonusM)
+        return { ok: false, message: `可用现金不足签字费 €${t.signingBonusM}M。` };
+    s.ap -= 1;
+    s.cash = round1(s.cash - t.signingBonusM);
+    s.ffpMargin = round1(s.ffpMargin - t.signingBonusM);
+    recordLedger(s, `博斯曼签字费·${t.name}`, -t.signingBonusM);
+    t.signed = true;
+    if (!Array.isArray(s.pendingBosman))
+        s.pendingBosman = [];
+    s.pendingBosman.push({ ...copy(t), arrivalSeason: s.season + 1 });
+    addNews(s, "transfer", "博斯曼免签", `提前锁定 ${t.name} 下季免签加盟！`, `支付签字费 €${t.signingBonusM}M（零转会费），${t.age}岁 ${t.position}（能力 ${t.ability}）将于第 ${s.season + 1} 季报道。`, "good");
+    return {
+        ok: true,
+        message: `已锁定 ${t.name}（签字费 −€${t.signingBonusM}M，第 ${s.season + 1} 季免转会费加盟）！`,
+    };
+}
+function arrivePendingBosman(s) {
+    if (!Array.isArray(s.pendingBosman) || !s.pendingBosman.length)
+        return [];
+    const arrived = [];
+    const remain = [];
+    for (const b of s.pendingBosman) {
+        if (b.arrivalSeason > s.season) {
+            remain.push(b);
+            continue;
+        }
+        if (s.squad.length >= 30) {
+            b.arrivalSeason = s.season + 1;
+            remain.push(b);
+            continue;
+        }
+        const p = {
+            player_id: b.id,
+            source_uid: null,
+            source_club_name: "博斯曼免签",
+            name: b.name,
+            position: b.position,
+            age: b.age,
+            ability: b.ability,
+            potential: b.potential,
+            market_value_m: b.market_value_m,
+            wage_k: b.wage_k,
+            contract_years: 3,
+            role_promise: b.ability >= 82 ? "常规主力" : "轮换奇兵",
+            tactic_tags: b.tactic_tags.slice(),
+            traits: (b.traits || []).slice(),
+            origin: "transfer",
+            signedSeason: s.season,
+            sellOnPercent: 0,
+            releaseClause: false,
+            bonusClause: false,
+            bonusAmount: 0,
+            hiddenInjury: false,
+            injuryRevealed: false,
+            injuredRounds: 0,
+            sourceId: b.id,
+            is_newgen: true,
+        };
+        s.squad.push(p);
+        joinClub(s, p, "博斯曼免签报到");
+        arrived.push(p.name);
+    }
+    s.pendingBosman = remain;
+    return arrived;
+}
+/* ============================================================
+ * 足球总监模拟器 v2.0 · 切片 3：去明牌内鬼潜伏 & 金丝雀钓鱼执法
+ * - 隐藏忠诚度不直接暴露数值，UI 仅展示模糊印象
+ * - 泄密仅提供 2 选 1 范围线索，消耗 1 AP 放假目标 A/B 下回合收网
+ * - 抓获后 3 选 1 处置（开除 / 雪藏 / 反间计），记录「钓鱼大师」成就
+ * ============================================================ */
+const CANARY_BAITS = [
+    "瓦伦西亚边锋卢克",
+    "荷甲中卫范德森",
+    "葡超后腰佩雷斯",
+    "南美前腰奥尔特加",
+    "英冠门将卡特",
+    "意乙中锋马里奥",
+];
+function ensureEspionage(s) {
+    if (!s || !s.staff)
+        return;
+    if (!s.espionage || typeof s.espionage !== "object") {
+        s.espionage = {
+            season: 0,
+            moleRole: null,
+            leakTriggeredSeason: 0,
+            leakActive: false,
+            suspects: [],
+            clueText: "",
+            canary: null,
+            caughtRole: null,
+        };
+    }
+    const esp = s.espionage;
+    if (!Array.isArray(esp.suspects))
+        esp.suspects = [];
+    for (const k of STAFF_KEYS) {
+        const st = s.staff[k];
+        if (!st)
+            continue;
+        if (typeof st._loyalty !== "number") {
+            const r = NEWGEN.stream(`${s.newgenSeed || s.clubId}|loyalty|${k}|${st.name || ""}`);
+            st._loyalty = Math.round(32 + r() * 60); // 32–92，非内鬼也可能偏低，避免伪去明牌
+        }
+    }
+    if (esp.season !== s.season) {
+        esp.season = s.season;
+        // 跨季清理上季未收网的钓鱼诱饵与过期线索，避免卡住新季泄密节奏。
+        esp.leakActive = false;
+        esp.suspects = [];
+        esp.clueText = "";
+        esp.canary = null;
+        if (esp.caughtRole)
+            return;
+        if (!esp.moleRole) {
+            const r = seasonRandom(s, "mole-roll");
+            if (r() < 0.45) {
+                // 低忠诚度权重更高，但并非绝对最低者，保留真实推理空间。
+                const weighted = STAFF_KEYS.flatMap((k) => {
+                    const loy = s.staff[k] ? s.staff[k]._loyalty : 70;
+                    const tickets = loy < 48 ? 3 : loy < 68 ? 2 : 1;
+                    return Array(tickets).fill(k);
+                });
+                esp.moleRole = weighted[Math.floor(r() * weighted.length)] || null;
+            }
+        }
+    }
+}
+function loyaltyImpression(s, key) {
+    const st = s && s.staff && s.staff[key];
+    const loy = st && typeof st._loyalty === "number" ? st._loyalty : 75;
+    if (loy >= 70)
+        return "稳固";
+    if (loy >= 48)
+        return "疏离";
+    return "难以捉摸";
+}
+function onStaffReplacedEspionage(s, roleKey) {
+    ensureEspionage(s);
+    const st = s.staff[roleKey];
+    if (st) {
+        const r = NEWGEN.stream(`${s.newgenSeed || s.clubId}|loyalty-new|${roleKey}|${st.name}|${s.season}`);
+        st._loyalty = Math.round(62 + r() * 30);
+    }
+    const esp = s.espionage;
+    if (esp.moleRole === roleKey) {
+        esp.moleRole = null;
+        esp.leakActive = false;
+        esp.suspects = [];
+        esp.clueText = "";
+        esp.canary = null;
+        esp.caughtRole = null;
+    }
+}
+function tickEspionageRound(s) {
+    ensureEspionage(s);
+    const esp = s.espionage;
+    if (s.gameOver)
+        return;
+    // 1) 金丝雀钓鱼下回合自动收网
+    if (esp.canary && absTurn(s) >= esp.canary.resolveTurn) {
+        const c = esp.canary;
+        esp.canary = null;
+        if (esp.moleRole === c.roleA || esp.moleRole === c.roleB) {
+            const bait = esp.moleRole === c.roleA ? c.baitA : c.baitB;
+            const roleLabel = STAFF_META[esp.moleRole].label;
+            esp.caughtRole = esp.moleRole;
+            esp.leakActive = false;
+            addNews(s, "board", "钓鱼收网", `锁定内鬼！假目标「${bait}」见报`, `名记头版爆出了只发给「${roleLabel}」的假引援目标！请立即前往「制服组」拍板处置方案。`, "good");
+        }
+        else {
+            addNews(s, "board", "钓鱼排查", "本轮金丝雀排查无果", `名记未报道「${c.baitA}」或「${c.baitB}」，${STAFF_META[c.roleA].label} 与 ${STAFF_META[c.roleB].label} 暂时排除嫌疑。`, "info");
+        }
+        return;
+    }
+    // 2) 未暴露内鬼在 T03–T10 触发 1 次泄密事件（非阻塞新闻 + 模糊 2 选 1 范围线索）
+    if (esp.moleRole &&
+        !esp.caughtRole &&
+        !esp.leakActive &&
+        !esp.canary &&
+        esp.leakTriggeredSeason !== s.season &&
+        s.round >= 3 &&
+        s.round <= 10) {
+        const r = seasonRandom(s, "leak-" + s.round);
+        if (r() < 0.28) {
+            esp.leakTriggeredSeason = s.season;
+            const mole = esp.moleRole;
+            const others = STAFF_KEYS.filter((k) => k !== mole);
+            const decoy = others[Math.floor(r() * others.length)];
+            const suspects = r() < 0.5 ? [mole, decoy] : [decoy, mole];
+            esp.leakActive = true;
+            esp.suspects = suspects;
+            esp.clueText = `内部密件显示泄密范围锁定在「${STAFF_META[suspects[0]].label}」或「${STAFF_META[suspects[1]].label}」环节`;
+            let impactText = "";
+            if (mole === "chief_scout") {
+                if (s.mediaBuffs && s.mediaBuffs.buyDiscount > 0)
+                    s.mediaBuffs.buyDiscount = 0;
+                impactText = "我方引援底价遭竞争对手提前洞悉";
+            }
+            else if (mole === "cfo") {
+                s.trust = clamp(s.trust - 2, 0, 100);
+                impactText = "财务风声被夸大递到老板案头（信任 −2）";
+            }
+            else if (mole === "medical") {
+                s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
+                impactText = "球员疲劳与伤病隐私外泄引发焦虑（氛围 −2）";
+            }
+            else if (mole === "youth") {
+                impactText = "青训梯队考察笔记流入外部经纪人手中";
+            }
+            else {
+                s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
+                if (s.coach)
+                    s.coach.power = clamp(s.coach.power + 2, 0, 100);
+                impactText = "更衣室矛盾被捅上热搜（氛围 −2 · 主帅话语权 +2）";
+            }
+            addNews(s, "board", "内部密件", "疑似内部泄密！", `${impactText}。${esp.clueText}，可消耗 1 AP 发动【金丝雀钓鱼执法】。`, "warn");
+        }
+    }
+}
+function launchCanaryTrap(s, roleA, roleB) {
+    ensureEspionage(s);
+    const esp = s.espionage;
+    if (s.gameOver || s.round >= 11)
+        return { ok: false, message: "临近赛季审计，当前阶段无法发动钓鱼执法。" };
+    if (esp.caughtRole)
+        return { ok: false, message: "已锁定内鬼，请先处置当前嫌疑人。" };
+    if (esp.canary)
+        return { ok: false, message: "金丝雀诱饵已放出，等待下回合收网。" };
+    if (!esp.leakActive)
+        return { ok: false, message: "当前暂无泄密线索，无需发动钓鱼执法。" };
+    if (s.ap < 1)
+        return { ok: false, message: "本回合 AP 不足（需 1 AP）。" };
+    const a = roleA || esp.suspects[0];
+    const b = roleB || esp.suspects[1];
+    if (!STAFF_META[a] || !STAFF_META[b] || a === b)
+        return { ok: false, message: "请选择两名不同的疑似职员。" };
+    s.ap -= 1;
+    const r = seasonRandom(s, "canary-" + s.round);
+    const idxA = Math.floor(r() * CANARY_BAITS.length);
+    const idxB = (idxA + 1 + Math.floor(r() * (CANARY_BAITS.length - 1))) % CANARY_BAITS.length;
+    esp.canary = {
+        roleA: a,
+        roleB: b,
+        baitA: CANARY_BAITS[idxA],
+        baitB: CANARY_BAITS[idxB],
+        resolveTurn: absTurn(s) + 1,
+    };
+    addNews(s, "board", "钓鱼执法", "金丝雀假情报已分别投送", `向「${STAFF_META[a].label}」释放「${esp.canary.baitA}」，向「${STAFF_META[b].label}」释放「${esp.canary.baitB}」，下回合揭晓谁走漏风声！`, "info");
+    return {
+        ok: true,
+        message: `金丝雀诱饵已投送（−1 AP），下回合自动收网！`,
+    };
+}
+function resolveCaughtMole(s, choice) {
+    ensureEspionage(s);
+    const esp = s.espionage;
+    const role = esp.caughtRole;
+    if (!role || !s.staff[role])
+        return { ok: false, message: "当前无已抓获的内鬼。" };
+    const label = STAFF_META[role].label;
+    const name = s.staff[role].name;
+    let msg = "";
+    if (choice === "fire") {
+        s.trust = clamp(s.trust + 4, 0, 100);
+        s.lockerRoom = clamp(s.lockerRoom + 3, 0, 100);
+        if (s.coach)
+            s.coach.power = clamp(s.coach.power - 5, 0, 100);
+        s.staff[role] = {
+            source_uid: `clean_${s.season}_${role}`,
+            name: `代理${label}`,
+            level: Math.max(1, s.staff[role].level - 1),
+            trait: "临危接任 · 忠诚可靠",
+            is_newgen: true,
+            _loyalty: 88,
+        };
+        msg = `公开开除 ${name}（免违约金）！信任 +4 · 氛围 +3 · 主帅话语权 −5。`;
+        addNews(s, "board", "谍战收网", `杀鸡儆猴：开除 ${label} ${name}`, msg, "good");
+    }
+    else if (choice === "sideline") {
+        s.trust = clamp(s.trust + 2, 0, 100);
+        s.staff[role].level = Math.max(1, s.staff[role].level - 1);
+        s.staff[role]._loyalty = 76;
+        msg = `秘密雪藏 ${name} 避免家丑外扬！信任 +2，该岗位暂降 1 星。`;
+        addNews(s, "board", "谍战收网", `暗中架空 ${label} ${name}`, msg, "warn");
+    }
+    else if (choice === "double_agent") {
+        s.cash = round1(s.cash + 8);
+        s.ffpMargin = round1(s.ffpMargin + 5);
+        s.trust = clamp(s.trust + 2, 0, 100);
+        s.staff[role]._loyalty = 72;
+        recordLedger(s, "反间计假情报套利", 8);
+        msg = `将计就计喂假目标成功诱敌！现金 +€8M · FFP +€5M · 信任 +2。`;
+        addNews(s, "board", "谍战收网", `反间计大捷！利用 ${name} 反向误导对手`, msg, "good");
+    }
+    else {
+        return { ok: false, message: "无效处置方案。" };
+    }
+    esp.moleRole = null;
+    esp.caughtRole = null;
+    esp.leakActive = false;
+    esp.suspects = [];
+    esp.clueText = "";
+    esp.canary = null;
+    if (s.career && Array.isArray(s.career.achievements) && !s.career.achievements.includes("钓鱼大师")) {
+        s.career.achievements.push("钓鱼大师");
+        if (Array.isArray(s.career.milestones))
+            s.career.milestones.push({
+                season: s.season,
+                club: s.clubName,
+                type: "espionage",
+                text: `S${s.season} ${s.clubName} 金丝雀钓鱼抓获内鬼`,
+            });
+    }
+    syncDominion(s);
+    checkFailures(s);
+    return { ok: true, message: msg };
+}
+/* ============================================================
+ * 足球总监模拟器 v2.1：回旋镖球迷热评 / VIP 包厢快报 / 复古头版海报
+ * - 纯本地模块化词库 + 纯前端 Canvas 导出，零外部依赖、非阻塞
+ * ============================================================ */
+const FAN_HANDLES = [
+    "@北看台老炮",
+    "@南门理性哥",
+    "@凌晨三点看球",
+    "@数据党小王",
+    "@球场卖热狗",
+    "@死忠二十年",
+];
+function ensureAtmosphere(s) {
+    if (!s)
+        return;
+    if (!Array.isArray(s.fanRoasts))
+        s.fanRoasts = [];
+    if (!Array.isArray(s.fanFeed))
+        s.fanFeed = [];
+    if (s.vipBoxReport === undefined)
+        s.vipBoxReport = null;
+}
+function pushFanComment(s, handle, text, kind, tag) {
+    ensureAtmosphere(s);
+    s.fanFeed.unshift({
+        season: s.season || 1,
+        round: s.round || 1,
+        handle,
+        text,
+        kind: kind || "normal", // normal | roast | boomerang | dunk
+        tag: tag || "热评",
+    });
+    if (s.fanFeed.length > 18)
+        s.fanFeed.length = 18;
+}
+function recordFanRoast(s, p, fee) {
+    if (!s || !p || (Number(fee) || 0) < 12)
+        return;
+    ensureAtmosphere(s);
+    const r = seasonRandom(s, `roast-${p.player_id}-${s.round}`);
+    const handle = FAN_HANDLES[Math.floor(r() * FAN_HANDLES.length)];
+    const msg = `€${round1(fee)}M 买了个 ${p.name}？别又是一份高薪摆设，年底看球说话！`;
+    s.fanRoasts.push({
+        pid: p.player_id,
+        name: p.name,
+        fee: round1(fee),
+        handle,
+        signedTurn: absTurn(s),
+        resolved: false,
+        verdict: null,
+    });
+    if (s.fanRoasts.length > 12)
+        s.fanRoasts.splice(0, s.fanRoasts.length - 12);
+    pushFanComment(s, handle, msg, "roast", "质疑");
+}
+function tickBoomerangComments(s, lw) {
+    ensureAtmosphere(s);
+    if (!lw || !Array.isArray(lw.results) || !lw.results.length)
+        return;
+    const avg = lw.pts / lw.results.length;
+    const curTurn = absTurn(s);
+    const xiIds = new Set(selectBestXI(s).xi.map((p) => p.player_id));
+    for (const roast of s.fanRoasts) {
+        if (roast.resolved || curTurn - roast.signedTurn < 2)
+            continue;
+        const p = findPlayer(s, roast.pid);
+        if (!p) {
+            roast.resolved = true;
+            continue;
+        }
+        const shining = avg >= 1.6 && (xiIds.has(p.player_id) || p.ability >= 80);
+        const flopping = avg <= 0.9;
+        if (shining) {
+            roast.resolved = true;
+            roast.verdict = "真香";
+            pushFanComment(s, roast.handle, `给总监磕一个！当初我骂 €${roast.fee}M 签 ${roast.name} 太大声了，现在真香！`, "boomerang", "回旋镖");
+        }
+        else if (flopping) {
+            roast.resolved = true;
+            roast.verdict = "补刀";
+            pushFanComment(s, roast.handle, `我说啥来着？€${roast.fee}M 砸给 ${roast.name}，到现在还是踢得发懵……`, "dunk", "锐评");
+        }
+    }
+    // 每赛段补充 1 条简洁风向热评
+    const r = seasonRandom(s, `fan-${s.round}`);
+    const handle = FAN_HANDLES[Math.floor(r() * FAN_HANDLES.length)];
+    const star = pickBestStar(s);
+    const line = avg >= 2.0
+        ? `连战连捷暂列第 ${s.rank}！${star ? star.name + " 状态火热，" : ""}总监这波操作我给满分！`
+        : avg <= 0.85
+            ? `才拿 ${lw.pts} 分掉到第 ${s.rank}，再这么踢北看台就要举牌子了！`
+            : `${lw.w}胜${lw.d}平${lw.l}负第 ${s.rank} 名，稳定压住节奏就是胜利。`;
+    pushFanComment(s, handle, line, "normal", avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : "热议");
+}
+function buildVipBoxReport(s, lw) {
+    if (![10, 11].includes(s.round) || !lw || !lw.results || !lw.results.length) {
+        s.vipBoxReport = null;
+        return null;
+    }
+    const best = lw.results
+        .slice()
+        .sort((a, b) => Math.abs(b.gf - b.ga) - Math.abs(a.gf - a.ga) || b.gf + b.ga - (a.gf + a.ga))[0];
+    const xi = selectBestXI(s).xi;
+    const star = xi[xi.length - 1] || pickBestStar(s);
+    const gk = xi[0] || star;
+    const arch = ownerArchetypeId(s);
+    const bossLine = best.result === "W"
+        ? {
+            oil_tycoon: "石油老板挥手让侍者再开两瓶香槟，心情极佳。",
+            smart_us: "美资代表在平板上默默调高了欧战分红预期。",
+            member_club: "会员制老主席高举围巾，和全场一起高唱队歌。",
+            impatient_family: "家族老板笑着拍了拍你的肩膀：“就该这么踢！”",
+        }[arch]
+        : best.result === "L"
+            ? {
+                oil_tycoon: "石油老板默默合上了香槟单，转身不再看你。",
+                smart_us: "美资代表眉头紧锁，反复翻看本季工资表。",
+                member_club: "老主席盯着看台上的横幅，轻轻叹了口气。",
+                impatient_family: "家族老板猛地把酒杯磕在桌上，脸色铁青。",
+            }[arch]
+            : {
+                oil_tycoon: "老板敲着扶手嘟囔：“平局可拿不了冠军。”",
+                smart_us: "美资代表点头：“客场拿 1 分，ROI 还能接受。”",
+                member_club: "老主席鼓掌安慰球员：“拼尽全力就够了。”",
+                impatient_family: "家族老板撇嘴：“下场必须给我赢回来。”",
+            }[arch];
+    const moments = [
+        `第 19' · ${gk ? gk.name : "门将"} 飞身扑出对手近距离低射，包厢一阵惊呼。`,
+        best.result === "W"
+            ? `第 63' · ${star ? star.name : "锋线核心"} 禁区冷静推射破门，客场球迷鸦雀无声！`
+            : best.result === "L"
+                ? `第 68' · 防线漏人丢球，${star ? star.name : "核心"} 摊手回望教练席。`
+                : `第 71' · 双方中场肉搏焦灼，比分咬在 ${best.gf}-${best.ga}。`,
+        best.result === "W"
+            ? `第 89' · 终场哨响锁定 ${best.gf}-${best.ga} 胜局，贵宾席爆发出欢呼！`
+            : best.result === "L"
+                ? `第 90+2' · 绝平单刀擦柱偏出，最终遗憾 ${best.gf}-${best.ga} 告负。`
+                : `第 88' · 压哨角球险些绝杀，惊险带走 ${best.gf}-${best.ga} 平局。`,
+    ];
+    const stageLabel = s.round === 11 ? "收官生死战" : "争冠/保级冲刺战";
+    s.vipBoxReport = {
+        season: s.season,
+        round: s.round,
+        stageLabel,
+        matchLabel: `R${best.round} ${best.home ? "主" : "客"}场 vs ${best.opponent}（${best.gf}-${best.ga}）`,
+        result: best.result,
+        moments,
+        bossLine,
+    };
+    return s.vipBoxReport;
+}
+function tickAtmosphereAfterMatch(s, lw) {
+    tickBoomerangComments(s, lw);
+    buildVipBoxReport(s, lw);
+}
+function buildPosterLines(s) {
+    const a = s.audit || {
+        season: s.season,
+        finalRank: s.rank || "—",
+        grade: "—",
+        met: false,
+        netSpend: 0,
+        reputation: (s.career && s.career.reputation) || 60,
+        boardComment: "赛季圆满落幕。",
+    };
+    const topFan = (s.fanFeed || []).find((f) => f.kind === "boomerang") ||
+        (s.fanFeed || [])[0] ||
+        null;
+    const cup = s.cupRun
+        ? `${s.cupRun.name}${s.cupRun.won ? "夺冠" : s.cupRun.eliminated ? "出局" : "在战"}（+€${s.cupRun.earnedM}M）`
+        : "无杯赛记录";
+    const signLine = s.lastSigning
+        ? `焦点引援：${s.lastSigning.name}（€${s.lastSigning.fee}M）`
+        : "本季稳守原班阵容";
+    const rep = Math.round(a.reputation || (s.career && s.career.reputation) || 60);
+    const nickname = a.finalRank === 1
+        ? "冠军掌舵人"
+        : (s.career && s.career.achievements && s.career.achievements.includes("钓鱼大师"))
+            ? "谍战清道夫"
+            : a.netSpend >= 20
+                ? "黑店操盘手"
+                : rep >= 80
+                    ? "欧洲名宿总监"
+                    : "冷峻经理人";
+    return {
+        masthead: "欧洲足球报 · 年度特刊",
+        issue: `第 ${a.season} 季 · ${s.clubName} · 评级 ${a.grade}`,
+        headline: a.finalRank === 1
+            ? `${s.clubName} 加冕联赛之王！`
+            : a.met
+                ? `${s.clubName} 第 ${a.finalRank} 名圆满达标`
+                : `${s.clubName} 第 ${a.finalRank} 名惊险收官`,
+        subline: `${signLine} ｜ ${cup}`,
+        metrics: [
+            `最终排名：第 ${a.finalRank} 名`,
+            `转会净收支：${a.netSpend >= 0 ? "+" : "−"}€${Math.abs(round1(a.netSpend || 0))}M`,
+            `总监声望：${rep}（${nickname}）`,
+            `老板原型：${ownerArchetype(s).name}`,
+        ],
+        quoteTitle: "董事会年度评语",
+        quote: String(a.boardComment || "年度审计完成。").slice(0, 96),
+        fanTitle: topFan ? `论坛热评 Top1 · ${topFan.handle}` : "论坛风向",
+        fanText: topFan ? topFan.text.slice(0, 68) : "下赛季继续冲击更高目标！",
+        fileName: `europe-football-S${a.season}-${s.clubId}.png`,
+    };
+}
+function wrapCanvasText(ctx, text, x, y, maxW, lineH, maxLines) {
+    let line = "";
+    let cy = y;
+    let lines = 0;
+    for (const ch of String(text || "")) {
+        const test = line + ch;
+        if (ctx.measureText(test).width > maxW && line) {
+            if (lines === maxLines - 1) {
+                let ell = line;
+                while (ell.length > 1 && ctx.measureText(ell + "…").width > maxW)
+                    ell = ell.slice(0, -1);
+                ctx.fillText(ell + "…", x, cy);
+                return cy + lineH;
+            }
+            ctx.fillText(line, x, cy);
+            line = ch;
+            cy += lineH;
+            lines++;
+        }
+        else {
+            line = test;
+        }
+    }
+    if (line && lines < maxLines)
+        ctx.fillText(line, x, cy);
+    return cy + lineH;
+}
+function exportNewspaperPoster(s) {
+    if (typeof document === "undefined")
+        return { ok: false, message: "当前环境不支持画布导出。" };
+    const canvas = document.createElement("canvas");
+    if (!canvas || !canvas.getContext)
+        return { ok: false, message: "浏览器不支持海报生成。" };
+    const ctx = canvas.getContext("2d");
+    if (!ctx)
+        return { ok: false, message: "无法初始化画布。" };
+    const d = buildPosterLines(s);
+    canvas.width = 720;
+    canvas.height = 1000;
+    // 暖砂复古报纸底色与森绿报头
+    ctx.fillStyle = "#F4F1EA";
+    ctx.fillRect(0, 0, 720, 1000);
+    ctx.strokeStyle = "#2D4C41";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(20, 20, 680, 960);
+    ctx.fillStyle = "#2D4C41";
+    ctx.fillRect(36, 36, 648, 122);
+    ctx.fillStyle = "#FCFAF6";
+    ctx.textAlign = "center";
+    ctx.font = "bold 46px serif";
+    ctx.fillText(d.masthead, 360, 102);
+    ctx.font = "20px sans-serif";
+    ctx.fillText(d.issue, 360, 140);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#1E2D27";
+    ctx.font = "bold 40px serif";
+    wrapCanvasText(ctx, d.headline, 48, 224, 624, 52, 2);
+    ctx.fillStyle = "#5B6B64";
+    ctx.font = "22px sans-serif";
+    wrapCanvasText(ctx, d.subline, 48, 322, 624, 34, 2);
+    ctx.strokeStyle = "#CFC6B4";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(48, 392);
+    ctx.lineTo(672, 392);
+    ctx.stroke();
+    // 核心指标卡
+    ctx.fillStyle = "#FCFAF6";
+    ctx.fillRect(48, 416, 624, 152);
+    ctx.strokeStyle = "#2D4C41";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(48, 416, 624, 152);
+    ctx.fillStyle = "#1E2D27";
+    ctx.font = "bold 23px sans-serif";
+    d.metrics.forEach((m, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        ctx.fillText(m, 72 + col * 304, 472 + row * 62);
+    });
+    // 董事会评语
+    ctx.fillStyle = "#2D4C41";
+    ctx.font = "bold 24px serif";
+    ctx.fillText(d.quoteTitle, 48, 624);
+    ctx.fillStyle = "#2C3A34";
+    ctx.font = "22px sans-serif";
+    wrapCanvasText(ctx, `“${d.quote}”`, 48, 666, 624, 36, 4);
+    // 球迷热评
+    ctx.fillStyle = "#ECE6D9";
+    ctx.fillRect(48, 804, 624, 118);
+    ctx.fillStyle = "#2D4C41";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText(d.fanTitle, 68, 840);
+    ctx.fillStyle = "#3A4943";
+    ctx.font = "21px sans-serif";
+    wrapCanvasText(ctx, d.fanText, 68, 876, 584, 32, 2);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#7D7565";
+    ctx.font = "16px sans-serif";
+    ctx.fillText("《足球总监模拟器》 · 纯本地复古Canvas头版纪念", 360, 956);
+    const link = document.createElement("a");
+    link.download = d.fileName;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    return { ok: true, message: `已导出头版海报 ${d.fileName}` };
+}
+/* ============================================================
  * 足球总监模拟器 v1.1 · 2. ENGINE（纯 JS 状态机，零 DOM 依赖）
  * - 条件权重导演系统（每回合动态 0–2 个随机事件 + 冷却防重）
  * - 每回合 2 点 AP 总监主动行动（定向挖宝 / 主动约谈 / 媒体操作 / 董事会汇报）
@@ -22687,6 +24182,12 @@ function ensureStateV11(s) {
             reputation: 60,
         };
     normalizeCareer(s.career);
+    s.ownerArchetype = ownerArchetypeId(s);
+    if (typeof s.ownerOutOfTargetStreak !== "number")
+        s.ownerOutOfTargetStreak = 0;
+    ensureCompetitions(s);
+    ensureEspionage(s);
+    ensureAtmosphere(s);
     for (const p of s.squad || []) {
         if (typeof p.injuredRounds !== "number")
             p.injuredRounds = 0;
@@ -23016,6 +24517,17 @@ function newGame(clubId, career, history) {
         league: c.league,
         difficulty: c.difficulty,
         archetype: c.archetype_hint,
+        ownerArchetype: ownerArchetypeId(c.club_id),
+        ownerOutOfTargetStreak: 0,
+        ownerInterventionSeason: null,
+        scenario: null,
+        scenarioProgress: null,
+        scenarioResult: null,
+        cupRun: null,
+        deadlineBoard: null,
+        bosmanSeason: 0,
+        bosmanTargets: [],
+        pendingBosman: [],
         season: 1,
         round: 1,
         ap: 2,
@@ -23394,6 +24906,14 @@ function beginRound(s) {
         simulateWindow(s);
         recordParticipation(s);
     }
+    if (!s.gameOver && [6, 7, 9, 10, 11].includes(s.round))
+        tickCupRound(s);
+    if (!s.gameOver && [4, 8].includes(s.round))
+        generateDeadlineBoard(s);
+    if (!s.gameOver && s.round === 8)
+        generateBosmanTargets(s);
+    if (!s.gameOver)
+        tickEspionageRound(s);
     if (s.round === 1) {
         addNews(s, "board", "董事会", `S${s.season} 赛季定调：${s.board.goal_label}`, `老板风格「${s.board.owner_style}」。${s.sponsor ? `既有胸前赞助（尾款 €${s.sponsor.tailAmount}M 待 T09 结算）继续生效，你可随时在「积分财报」主动重签赞助。` : "胸前赞助已到期，请签署新赛季赞助合同。"}`, "info");
         if (s.youthProspect) {
@@ -23447,6 +24967,7 @@ function beginRound(s) {
     }
     syncDominion(s);
     spawnEvents(s);
+    ownerBeginRoundHook(s);
     checkFailures(s);
 }
 function evaluatePostMatch(s) {
@@ -23699,6 +25220,29 @@ const Engine = {
     curveIndex,
     profileOf,
     develop,
+    OWNER_ARCHETYPES,
+    SCENARIOS,
+    ownerArchetype,
+    ownerArchetypeId,
+    startScenario,
+    scenarioDef,
+    evaluateScenarioAudit,
+    resolveDeadlineLine,
+    signBosmanTarget,
+    tickCupRound,
+    generateDeadlineBoard,
+    generateBosmanTargets,
+    loyaltyImpression,
+    launchCanaryTrap,
+    resolveCaughtMole,
+    tickEspionageRound,
+    ensureEspionage,
+    ensureAtmosphere,
+    recordFanRoast,
+    tickBoomerangComments,
+    buildVipBoxReport,
+    buildPosterLines,
+    exportNewspaperPoster,
     CLUBS_DB,
     EVENTS_DATA,
     SCOUT_REGIONS,
@@ -25048,8 +26592,12 @@ function icon(name, cls) {
 const App = {
     screen: "lobby",
     state: null,
+    lobbyMode: "career", // 'career' | 'scenario'
     lobbyLeague: "all",
     selectedClubId: CLUBS_DB.clubs[0] ? CLUBS_DB.clubs[0].club_id : "eng_man_red",
+    selectedScenarioId: Engine.SCENARIOS[0]
+        ? Engine.SCENARIOS[0].id
+        : "leverage_survival",
     tab: "inbox",
     transferSub: "squad", // 'squad' | 'market' | 'listed'
     marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
@@ -25619,6 +27167,51 @@ function bindEvents() {
             return;
         }
         // Screen 01 选队大厅交互
+        if (act === "export-poster") {
+            const res = Engine.exportNewspaperPoster(s);
+            showToast(res.message, res.ok ? "good" : "warn");
+            return;
+        }
+        if (act === "canary-trap") {
+            runAction(() => Engine.launchCanaryTrap(s));
+            return;
+        }
+        if (act === "mole-dispose") {
+            runAction(() => Engine.resolveCaughtMole(s, el.dataset.choice));
+            return;
+        }
+        if (act === "deadline-act") {
+            runAction(() => Engine.resolveDeadlineLine(s, el.dataset.line, el.dataset.accept === "1"));
+            return;
+        }
+        if (act === "sign-bosman") {
+            runAction(() => Engine.signBosmanTarget(s, el.dataset.id));
+            return;
+        }
+        if (act === "lobby-mode") {
+            App.lobbyMode = el.dataset.mode === "scenario" ? "scenario" : "career";
+            render();
+            return;
+        }
+        if (act === "select-scenario") {
+            App.selectedScenarioId = el.dataset.id;
+            render();
+            return;
+        }
+        if (act === "start-scenario") {
+            App.state = Engine.startScenario(el.dataset.id);
+            App.state.eventIntensity = App.pref.eventIntensity || "normal";
+            App.screen = "game";
+            App.tab = "inbox";
+            App.modal = null;
+            App.apSub = null;
+            App.staffRoleKey = null;
+            App.resetScroll = true;
+            GameStorage.save(App.state);
+            render();
+            showToast(`已开启剧本挑战 ${App.state.scenario.title}`, "good");
+            return;
+        }
         if (act === "lobby-league") {
             App.lobbyLeague = el.dataset.league;
             render();
@@ -26225,6 +27818,13 @@ function renderLobby() {
       </button>`;
         })()
         : "";
+    const isScenarioMode = App.lobbyMode === "scenario";
+    const selectedScenario = Engine.scenarioDef(App.selectedScenarioId) || Engine.SCENARIOS[0];
+    const modeStrip = `
+    <div class="filter-strip">
+      <button class="f-pill ${!isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="career">自由生涯（6 队）</button>
+      <button class="f-pill ${isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="scenario">剧本挑战（${Engine.SCENARIOS.length} 个）</button>
+    </div>`;
     const leaguePills = ["all", ...LEAGUES]
         .map((lg) => `
     <button class="f-pill ${App.lobbyLeague === lg ? "active" : ""}" data-act="lobby-league" data-league="${lg}">
@@ -26234,6 +27834,7 @@ function renderLobby() {
     const clubCards = visibleClubs
         .map((c) => {
         const st = clubStyle(c.club_id);
+        const arch = Engine.ownerArchetype(c.club_id);
         const active = c.club_id === selectedClub.club_id;
         const diffCls = c.difficulty === "困难"
             ? "rose"
@@ -26251,7 +27852,7 @@ function renderLobby() {
           </span>
           <span class="tag ${diffCls}">${esc(c.league)} · ${esc(c.difficulty)}</span>
         </div>
-        <p class="club-hint">${esc(c.archetype_hint)} · 主帅 ${esc(c.current_coach.name)}</p>
+        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(arch.ruleSummary)}</p>
         <div class="club-stats mono">
           <div>目标<strong>${esc(shortGoal(c.board.goal_label))}</strong></div>
           <div>预算<strong>€${c.finance.transfer_budget_m}M</strong></div>
@@ -26260,6 +27861,24 @@ function renderLobby() {
       </button>`;
     })
         .join("");
+    const scenarioCards = Engine.SCENARIOS.map((sc) => {
+        const c = CLUB_BY_ID[sc.clubId];
+        const st = clubStyle(sc.clubId);
+        const arch = Engine.OWNER_ARCHETYPES[sc.ownerArchetype];
+        const active = sc.id === selectedScenario.id;
+        return `
+      <button class="club-card ${active ? "active" : ""}" data-act="select-scenario" data-id="${sc.id}">
+        <div class="club-row">
+          <span class="club-card-name">
+            <span class="crest crest-sm" style="background:${st.color};color:${st.ink};">${st.glyph}</span>
+            ${esc(sc.title)}
+          </span>
+          <span class="tag amber">${sc.seasonsLimit} 季 · ${esc(sc.difficulty)}</span>
+        </div>
+        <p class="club-hint">${esc(sc.summary)}</p>
+        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(c ? c.display_name : "")} · 目标：${esc(sc.goalLabel)}</p>
+      </button>`;
+    }).join("");
     return `
     <header class="p-header">
       <div class="p-header-top">
@@ -26274,14 +27893,15 @@ function renderLobby() {
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
         ${savedBtn}
-        <div class="filter-strip">${leaguePills}</div>
-        <div class="club-grid">${clubCards}</div>
+        ${modeStrip}
+        ${isScenarioMode ? "" : `<div class="filter-strip">${leaguePills}</div>`}
+        <div class="club-grid">${isScenarioMode ? scenarioCards : clubCards}</div>
       </main>
     </div>
     <div class="p-cta">
-      <button class="cta-btn" data-act="start-club" data-id="${selectedClub.club_id}">
-        签约上任 · 接手 ${esc(selectedClub.display_name)} ${icon("arrowRight", "ico-sm")}
-      </button>
+      ${isScenarioMode
+        ? `<button class="cta-btn" data-act="start-scenario" data-id="${selectedScenario.id}">开启剧本 · ${esc(selectedScenario.title)} ${icon("arrowRight", "ico-sm")}</button>`
+        : `<button class="cta-btn" data-act="start-club" data-id="${selectedClub.club_id}">签约上任 · 接手 ${esc(selectedClub.display_name)} ${icon("arrowRight", "ico-sm")}</button>`}
     </div>`;
 }
 /* ============================================================
@@ -26317,6 +27937,13 @@ function renderHeaderAlerts(s) {
       <div class="alert-banner warn">
         <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("users", "ico-sm")} 主帅空缺 · 请任命新帅或助教过渡</div>
         <button class="mini-btn warn" data-act="open-modal" data-modal="hire">选帅</button>
+      </div>`;
+    }
+    if (s.espionage && !s.gameOver && (s.espionage.caughtRole || s.espionage.leakActive)) {
+        html += `
+      <div class="alert-banner warn">
+        <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("alert", "ico-sm")} ${s.espionage.caughtRole ? "钓鱼收网：已锁定内鬼，待拍板处置" : "疑似内部泄密 · 可用 1 AP 金丝雀钓鱼"}</div>
+        <button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去处理</button>
       </div>`;
     }
     return html;
@@ -26431,12 +28058,14 @@ function renderTopHeader(s) {
     const phaseSub = rd.matches
         ? `${rd.matches[0]}–${rd.matches[1]}轮`
         : rd.phase;
+    const arch = Engine.ownerArchetype(s);
     return `
     <header class="p-header">
       <div class="p-header-top">
         <div class="club-title">
           <span class="club-title-text">${esc(clubDisplayName(s.clubId, s.clubName))}</span>
           <span class="turn-pill mono">${rd.code} · ${esc(phaseSub)}</span>
+          <span class="tag ${arch.tagCls}" title="${esc(arch.detail)}">${esc(arch.short)}</span>
         </div>
         <div class="header-right">
           <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff">${esc(stageLabelText(stgIdx))}</button>
@@ -26698,13 +28327,27 @@ function renderAuditScreen(s) {
       </button>`;
     })
         .join("");
-    const eliteCardBlock = eliteOffers.length
-        ? `<div class="kv-row" style="margin-top:4px;"><span>② 接受跳槽邀约（${eliteOffers.length} 选 1）</span><span class="tag royal">按声望档位解锁</span></div>${eliteOfferCards}`
-        : `<button class="choice-btn" disabled>
+    const sr = s.scenarioResult;
+    const scenarioBanner = sr
+        ? `<div class="card ${sr.won ? "emerald-top" : "rose-top"}">
+        <div class="card-kicker"><span>剧本挑战终局</span><span class="tag ${sr.won ? "emerald" : "rose"}">${sr.won ? "挑战成功" : "挑战失败"}</span></div>
+        <div class="card-title">${esc(sr.title)}</div>
+        <p class="card-desc">${esc(sr.summary)}</p>
+      </div>`
+        : "";
+    const eliteCardBlock = s.scenario
+        ? `<button class="choice-btn" disabled>
+        ② 剧本挑战期间暂不开放跨队跳槽
+        <small>请先完成「${esc(s.scenario.title)}」挑战目标</small>
+      </button>`
+        : eliteOffers.length
+            ? `<div class="kv-row" style="margin-top:4px;"><span>② 接受跳槽邀约（${eliteOffers.length} 选 1）</span><span class="tag royal">按声望档位解锁</span></div>${eliteOfferCards}`
+            : `<button class="choice-btn" disabled>
         ② 接受欧洲豪门挖角跳槽
         <small>声望 ≥ 75 或带队超额达标解锁 · 按声望档位最多收到 3 份邀约</small>
       </button>`;
     return `
+    ${scenarioBanner}
     <div class="kv-grid mono">
       <div class="kv-box">
         <span>最终联赛排名</span>
@@ -26739,11 +28382,15 @@ function renderAuditScreen(s) {
       <div class="card royal-top">
         <div class="card-kicker"><span>生涯下一步选择</span><span class="tag royal">3 种走向</span></div>
         <div class="choice-list">
-          <button class="choice-btn" ${s.gameOver ? "disabled" : ""} data-act="next-season">
+          <button class="choice-btn" ${s.gameOver || s.scenarioResult ? "disabled" : ""} data-act="next-season">
             ① 留任加薪，带原班阵容开启第 ${s.season + 1} 季
-            <small>${s.gameOver ? "任期已终止，无法留任" : `下季基础预算 €${a.budgetNext}M + 工资结算 ${wsSign}€${Math.abs(ws.wageNetDelta)}M = 净拨款 €${ws.netInjection}M · 保留全部球员成长、青训与关系`}</small>
+            <small>${s.scenarioResult ? "剧本挑战已结束，请返回大厅" : s.gameOver ? "任期已终止，无法留任" : `下季基础预算 €${a.budgetNext}M + 工资结算 ${wsSign}€${Math.abs(ws.wageNetDelta)}M = 净拨款 €${ws.netInjection}M · 保留全部球员成长、青训与关系`}</small>
           </button>
           ${eliteCardBlock}
+          <button class="choice-btn" data-act="export-poster">
+            ④ 生成《欧洲足球报》复古年度头版海报
+            <small>纯本地导出 PNG 纪念海报（含排名、焦点引援、董事会评语与热评 Top1）</small>
+          </button>
           <button class="choice-btn" data-act="back-lobby">
             ③ 返回选队重开新档
             <small>保留生涯历史记录，或前往五大联赛重新选择起点</small>
@@ -26765,12 +28412,19 @@ function renderInboxTab(s) {
         const cls = n < s.round ? "done" : n === s.round ? "now" : "";
         return `<div class="round-dot ${isWin ? "win" : ""} ${cls}" title="T${n}"></div>`;
     }).join("");
-    let phaseCard = "";
+    const arch = Engine.ownerArchetype(s);
+    const scenarioStrip = s.scenario
+        ? `<div class="card amber-top">
+        <div class="card-kicker"><span>剧本挑战 · ${esc(s.scenario.title)}</span><span class="tag ${arch.tagCls}">${esc(arch.name)}</span></div>
+        <p class="card-desc">${esc(s.scenario.summary)}${s.scenario.id === "selling_club_3y" ? `（已完 ${(s.scenarioProgress && s.scenarioProgress.seasonsDone) || 0}/${s.scenario.seasonsLimit} 季，累计净赚 €${round1(((s.scenarioProgress && s.scenarioProgress.netProfit) || 0) + (s.seasonStats.sold || 0) - (s.seasonStats.bought || 0))}M）` : ""}</p>
+      </div>`
+        : "";
+    let phaseCard = scenarioStrip;
     if (!s.sponsor && s.round === 1) {
-        phaseCard = renderInlineSponsorCards(s, "原赞助已到期：请签署新赛季胸前赞助");
+        phaseCard += renderInlineSponsorCards(s, "原赞助已到期：请签署新赛季胸前赞助");
     }
     else if (s.round === 1 && s.sponsor && s.sponsor.isExisting) {
-        phaseCard = `
+        phaseCard += `
       <div class="card emerald-top">
         <div class="card-kicker"><span>T01 赛季筹备 · 非强制锁死</span><span class="tag emerald">原赞助存续中</span></div>
         <div class="card-title">${icon("briefcase")} 胸前赞助存续中（不阻断推进）</div>
@@ -26780,7 +28434,7 @@ function renderInboxTab(s) {
     }
     if (s.round === 2 && s.coach) {
         const w = Engine.coachWishes(s);
-        phaseCard = `
+        phaseCard += `
       <div class="card royal-top">
         <div class="card-kicker"><span>T02 备战评估 · 免强制选帅</span><span class="tag royal">${esc(s.coach.tactic)}</span></div>
         <div class="card-title">${icon("users")} 现任主帅备忘 · ${esc(s.coach.name)}</div>
@@ -26799,12 +28453,16 @@ function renderInboxTab(s) {
             ? null
             : EVENTS_DATA.find((x) => x.id === ev.eventId);
         const isFocused = App.focusEventUid === ev.uid;
-        const topCls = ev.isFlag
+        const topCls = ev.isFlag || ev.isOwner
             ? "rose-top"
             : ev.isAI
                 ? "royal-top"
                 : "amber-top";
-        const tagCls = ev.isFlag ? "rose" : ev.isAI ? "royal" : "amber";
+        const tagCls = ev.isFlag || ev.isOwner
+            ? "rose"
+            : ev.isAI
+                ? "royal"
+                : "amber";
         const opts = ev.options
             .map((o, idx) => {
             const defOpt = evDef ? evDef.options[idx] : null;
@@ -26835,7 +28493,7 @@ function renderInboxTab(s) {
       <div class="card ${topCls} ${isFocused ? "pulse-focus" : ""}" data-ev-uid="${ev.uid}">
         <div class="card-kicker">
           <span>随机事件 ${eIdx + 1}/${totalEv} · ${esc(ev.tag)}</span>
-          <span class="tag ${tagCls}">${ev.isFlag ? "因果伏笔爆发" : ev.isAI ? "AI 突发" : "条件权重触发"}</span>
+          <span class="tag ${tagCls}">${ev.isFlag ? "因果伏笔爆发" : ev.isOwner ? "老板越级干预" : ev.isAI ? "AI 突发" : "条件权重触发"}</span>
         </div>
         <div class="card-title">${esc(ev.title)}</div>
         <p class="card-desc">${esc(ev.text)}</p>
@@ -26926,18 +28584,80 @@ function renderInboxTab(s) {
       <div class="news-body">${esc(n.text)}</div>
     </div>`)
         .join("");
+    const deadlineCard = [4, 8].includes(s.round) && s.deadlineBoard && !s.gameOver
+        ? `<div class="card amber-top">
+          <div class="card-kicker"><span>${s.round === 8 ? "冬窗" : "夏窗"}截止日 · 多线情报板</span><span class="tag amber mono">剩余 ${s.deadlineBoard.hoursLeft}/6 小时</span></div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${s.deadlineBoard.lines
+            .map((l) => `
+              <div class="row-item sub" style="${l.status !== "open" ? "opacity:0.65;" : ""}">
+                <div class="row-left">
+                  <strong>${esc(l.title)} <span class="tag ${l.kind === "bid" ? "emerald" : l.kind === "blindbox" ? "amber" : "rose"}">-${l.hours}h</span></strong>
+                  <small>${esc(l.status === "open" ? l.desc : l.outcome)}</small>
+                </div>
+                ${l.status === "open"
+            ? `<div class="row-actions">
+                        <button class="mini-btn pri" ${s.deadlineBoard.hoursLeft < l.hours ? "disabled" : ""} data-act="deadline-act" data-line="${l.id}" data-accept="1">${esc(l.acceptLabel)}</button>
+                        <button class="mini-btn" ${s.deadlineBoard.hoursLeft < l.hours ? "disabled" : ""} data-act="deadline-act" data-line="${l.id}" data-accept="0">${esc(l.declineLabel)}</button>
+                      </div>`
+            : `<span class="tag">${l.status === "accepted" ? "已成交" : "已放弃"}</span>`}
+              </div>`)
+            .join("")}
+          </div>
+        </div>`
+        : "";
+    const cupCard = s.cupRun
+        ? `<div class="card emerald-top">
+        <div class="card-kicker"><span>${esc(s.cupRun.name)}晋级树</span><span class="tag ${s.cupRun.won ? "amber" : s.cupRun.eliminated ? "rose" : "emerald"} mono">${s.cupRun.won ? "夺冠" : s.cupRun.eliminated ? "已出局" : "进行中"} · 累计 +€${s.cupRun.earnedM}M</span></div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
+          ${s.cupRun.nodes
+            .map((n) => `<span class="tag ${n.status === "won" ? "emerald" : n.status === "lost" ? "rose" : ""}" title="${esc(n.opponent ? `${n.opponent} ${n.score}` : `T${String(n.round).padStart(2, "0")} · 奖金 €${n.prizeM}M`)}">${esc(n.label)} ${n.status === "won" ? "✓" : n.status === "lost" ? "✗" : `€${n.prizeM}M`}</span>`)
+            .join("")}
+        </div>
+      </div>`
+        : "";
+    const vipCard = [10, 11].includes(s.round) &&
+        s.vipBoxReport &&
+        s.vipBoxReport.season === s.season &&
+        s.vipBoxReport.round === s.round
+        ? `<div class="card ${s.vipBoxReport.result === "W" ? "emerald-top" : s.vipBoxReport.result === "L" ? "rose-top" : "amber-top"}">
+          <div class="card-kicker"><span>VIP 包厢督战 · ${esc(s.vipBoxReport.stageLabel)}</span><span class="tag royal mono">${esc(s.vipBoxReport.matchLabel)}</span></div>
+          <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+            ${s.vipBoxReport.moments.map((m) => `<div>• ${esc(m)}</div>`).join("")}
+          </div>
+          <p class="card-desc" style="margin-top:6px;font-style:italic;color:var(--navy);">包厢侧写：${esc(s.vipBoxReport.bossLine)}</p>
+        </div>`
+        : "";
+    const fanFeedCard = Array.isArray(s.fanFeed) && s.fanFeed.length
+        ? `<div class="card navy-top">
+          <div class="card-kicker"><span>球迷论坛 · 回旋镖热评</span><span class="tag">${s.fanFeed.length} 条</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${s.fanFeed
+            .slice(0, 4)
+            .map((f) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
+                  <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
+                  <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
+                </div>`)
+            .join("")}
+          </div>
+        </div>`
+        : "";
     return `
     <div class="inbox-layout">
       <div class="inbox-main">
         ${renderApBox(s)}
         ${phaseCard}
+        ${deadlineCard}
         ${eventCards}
         ${calmCard}
         ${matchCard}
+        ${vipCard}
         ${aiStrip}
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${cupCard}
+        ${fanFeedCard}
         ${careerPanel(s)}
         <div class="section-heading"><span>俱乐部动态与赛后简报</span><span class="mono">${s.news.length} 条</span></div>
         <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
@@ -27121,7 +28841,26 @@ function renderTransferTab(s) {
         </div>`;
         })
             .join("");
-        body = `<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
+        const bosmanCard = s.round === 8 && Array.isArray(s.bosmanTargets) && s.bosmanTargets.length
+            ? `<div class="card royal-top" style="margin-bottom:10px;">
+            <div class="card-kicker"><span>T08 博斯曼免签暗战（零转会费 · 下季加盟）</span><span class="tag royal mono">AP ${s.ap}/${s.maxAp}</span></div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
+              ${s.bosmanTargets
+                .map((bt) => `
+                <div class="row-item sub" style="${bt.signed ? "opacity:0.55;" : ""}">
+                  <div class="row-left">
+                    <strong>${esc(bt.name)} <span class="tag emerald">${esc(bt.position)} ${bt.age}岁</span></strong>
+                    <small class="mono">能力 ${bt.ability} / 潜 ${bt.potential} · 周薪 €${bt.wage_k}K · 签字费 €${bt.signingBonusM}M · 下季 €0 转会费</small>
+                  </div>
+                  <button class="mini-btn pri" ${bt.signed || s.ap < 1 || stage >= 3 || Engine.usableCash(s) + 0.001 < bt.signingBonusM ? "disabled" : ""} data-act="sign-bosman" data-id="${bt.id}">${bt.signed ? "已锁定" : "1 AP 抢签"}</button>
+                </div>`)
+                .join("")}
+            </div>
+          </div>`
+            : Array.isArray(s.pendingBosman) && s.pendingBosman.length
+                ? `<div class="card emerald-top" style="margin-bottom:10px;"><div class="card-kicker"><span>已锁定博斯曼免签</span><span class="tag emerald">${s.pendingBosman.length} 人待报到</span></div><p class="card-desc">${s.pendingBosman.map((b) => `${esc(b.name)}（${esc(b.position)} · 第${b.arrivalSeason}季报到）`).join("、")}</p></div>`
+                : "";
+        body = `${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
     }
     else {
         // SubTab 3: 挂牌与租借（收到报价 + 外租练级池）
@@ -27295,6 +29034,7 @@ function renderStaffTab(s) {
           </strong>
           <div class="attr-mini">
             <span>现任 <b>${esc(st.name)}</b></span>
+            <span class="tag" title="内部印象（非精确值）">${esc(Engine.loyaltyImpression(s, k))}</span>
             ${parts.map((pt) => `<span>${esc(pt)}</span>`).join("")}
             ${urgent ? `<span style="color:var(--rose);font-weight:700;">能力短板</span>` : ""}
           </div>
@@ -27339,9 +29079,33 @@ function renderStaffTab(s) {
         })
             .join("")
         : `<p class="card-desc">本赛季「${esc(roleMeta.label)}」岗位已完成换血，下赛季开启时自动刷新新一批候选人。</p>`;
+    const esp = s.espionage || {};
+    const espionageCard = esp.caughtRole
+        ? `<div class="card rose-top">
+        <div class="card-kicker"><span>内部密件 · 内鬼已锁定</span><span class="tag rose">待处置</span></div>
+        <p class="card-desc">假情报已证实「<strong>${esc(STAFF_META[esp.caughtRole].label)} · ${esc(s.staff[esp.caughtRole].name)}</strong>」走漏风声！选择处置方案（解锁「钓鱼大师」成就）：</p>
+        <div class="choice-list">
+          <button class="choice-btn" data-act="mole-dispose" data-choice="fire">① 公开开除杀鸡儆猴<small>免违约金 · 信任 +4 · 氛围 +3 · 话语权 −5 · 代理接任降 1★</small></button>
+          <button class="choice-btn" data-act="mole-dispose" data-choice="sideline">② 秘密架空雪藏<small>避免家丑外扬 · 信任 +2 · 该岗位暂降 1★</small></button>
+          <button class="choice-btn" data-act="mole-dispose" data-choice="double_agent">③ 将计就计反间计<small>诱骗对手高价接盘 · 现金 +€8M · FFP +€5M · 信任 +2</small></button>
+        </div>
+      </div>`
+        : esp.canary
+            ? `<div class="card amber-top">
+          <div class="card-kicker"><span>金丝雀钓鱼进行中</span><span class="tag amber">下回合收网</span></div>
+          <p class="card-desc">已向「${esc(STAFF_META[esp.canary.roleA].label)}」投放「${esc(esp.canary.baitA)}」，向「${esc(STAFF_META[esp.canary.roleB].label)}」投放「${esc(esp.canary.baitB)}」，静待名记爆料锁定真内鬼。</p>
+        </div>`
+            : esp.leakActive
+                ? `<div class="card amber-top">
+            <div class="card-kicker"><span>内部密件 · 泄密线索</span><span class="tag amber">待排查</span></div>
+            <p class="card-desc">${esc(esp.clueText)}。发动钓鱼将向两名嫌疑人投放不同假目标，下回合按见报内容锁定真内鬼。</p>
+            <button class="mini-btn pri block" ${s.ap < 1 || s.round >= 11 || s.gameOver ? "disabled" : ""} data-act="canary-trap">发动金丝雀钓鱼（−1 AP）${s.ap < 1 ? " · AP不足" : s.round >= 11 ? " · 临近审计" : ""}</button>
+          </div>`
+                : "";
     return `
     <div class="staff-layout">
       <div class="staff-col">
+        ${espionageCard}
         ${coachCard}
         <div class="card navy-top">
           <div class="card-kicker"><span>当前 5 大核心岗位</span><span class="tag royal">可随时更换</span></div>

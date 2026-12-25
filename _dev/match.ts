@@ -614,6 +614,8 @@ function simulateWindow(s) {
   );
 
   evaluatePostMatch(s);
+  ownerMatchHook(s, avg);
+  tickAtmosphereAfterMatch(s, s.lastWindow);
   syncDominion(s);
   checkFailures(s);
 }

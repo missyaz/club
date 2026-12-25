@@ -300,6 +300,8 @@ function finalizeSigning(s, feeOverride?: number) {
     }
   }
   s.negotiation = null;
+  const ownerNote = ownerSigningHook(s, p, neg.years);
+  recordFanRoast(s, p, fee);
   const wgAfter = wageOverInfo(s);
   const wgNote =
     wgAfter.tier > 0
@@ -310,14 +312,14 @@ function finalizeSigning(s, feeOverride?: number) {
     "transfer",
     "重磅官宣",
     `签下 ${p.name}（€${fee}M）`,
-    `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${wgNote}。`,
+    `${p.age}岁 ${p.position}，周薪 €${p.wage_k}K / ${p.contract_years}年，定位「${p.role_promise}」${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`,
     "good",
   );
   syncDominion(s);
   checkFailures(s);
   return {
     ok: true,
-    message: `签约达成！${p.name} 正式加盟（现金 −€${round1(fee + agentFee)}M）。${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
+    message: `签约达成！${p.name} 正式加盟（现金 −€${round1(fee + agentFee)}M）。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `${wgAfter.label}，签约后周薪 €${wgAfter.total}K / 薪资帽 €${wgAfter.cap}K。` : ""}`,
   };
 }
 function finalizeRenewalOffer(s) {
@@ -344,6 +346,7 @@ function finalizeRenewalOffer(s) {
   if (s.coach) s.coach.relation = clamp(s.coach.relation + 2, 0, 100);
   s.lockerRoom = clamp(s.lockerRoom + 2, 0, 100);
   s.negotiation = null;
+  const ownerNote = ownerRenewalHook(s, p, neg.years);
   const wgAfter = wageOverInfo(s);
   const wgNote =
     wgAfter.tier > 0
@@ -354,12 +357,12 @@ function finalizeRenewalOffer(s) {
     "transfer",
     "续约完成",
     `${p.name} 续约 ${neg.years} 年`,
-    `周薪由 €${oldWage}K 调整为 €${p.wage_k}K，定位「${p.role_promise}」${wgNote}。`,
+    `周薪由 €${oldWage}K 调整为 €${p.wage_k}K，定位「${p.role_promise}」${ownerNote ? `；${ownerNote}` : ""}${wgNote}。`,
     "good",
   );
   return {
     ok: true,
-    message: `${p.name} 续约完成：周薪 €${p.wage_k}K，合同 ${neg.years} 年。${wgAfter.tier > 0 ? `注意：续约后周薪 €${wgAfter.total}K 超帽 ${(wgAfter.ratio * 100).toFixed(1)}%。` : ""}`,
+    message: `${p.name} 续约完成：周薪 €${p.wage_k}K，合同 ${neg.years} 年。${ownerNote ? `${ownerNote}。` : ""}${wgAfter.tier > 0 ? `注意：续约后周薪 €${wgAfter.total}K 超帽 ${(wgAfter.ratio * 100).toFixed(1)}%。` : ""}`,
   };
 }
 function buildDynamicContractHints(neg) {
@@ -673,19 +676,20 @@ function acceptListing(s, offerId) {
   }
   if (p.role_promise === "绝对核心")
     s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+  const ownerNote = ownerSaleHook(s, p, netFfp);
   addNews(
     s,
     "transfer",
     "球员转出",
     `${p.name} 转会 ${o.buyer}`,
-    `${o.label}：现收入 €${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（已扣原东家二转分成 €${clawback}M）` : ""}。`,
+    `${o.label}：现收入 €${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（已扣原东家二转分成 €${clawback}M）` : ""}${ownerNote ? `；${ownerNote}` : ""}。`,
     "neutral",
   );
   syncDominion(s);
   checkFailures(s);
   return {
     ok: true,
-    message: `${p.name} 售出！现金 +€${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（原东家二转分成 −€${clawback}M）` : ""}。`,
+    message: `${p.name} 售出！现金 +€${netCash}M，FFP +€${netFfp}M${clawback > 0 ? `（原东家二转分成 −€${clawback}M）` : ""}。${ownerNote ? `${ownerNote}。` : ""}`,
   };
 }
 function cancelListing(s) {

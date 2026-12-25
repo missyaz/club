@@ -139,8 +139,12 @@ function icon(name: string, cls?: string) {
 const App = {
   screen: "lobby",
   state: null,
+  lobbyMode: "career", // 'career' | 'scenario'
   lobbyLeague: "all",
   selectedClubId: CLUBS_DB.clubs[0] ? CLUBS_DB.clubs[0].club_id : "eng_man_red",
+  selectedScenarioId: Engine.SCENARIOS[0]
+    ? Engine.SCENARIOS[0].id
+    : "leverage_survival",
   tab: "inbox",
   transferSub: "squad", // 'squad' | 'market' | 'listed'
   marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
@@ -749,6 +753,57 @@ function bindEvents() {
       return;
     }
     // Screen 01 选队大厅交互
+    if (act === "export-poster") {
+      const res = Engine.exportNewspaperPoster(s);
+      showToast(res.message, res.ok ? "good" : "warn");
+      return;
+    }
+    if (act === "canary-trap") {
+      runAction(() => Engine.launchCanaryTrap(s));
+      return;
+    }
+    if (act === "mole-dispose") {
+      runAction(() => Engine.resolveCaughtMole(s, el.dataset.choice));
+      return;
+    }
+    if (act === "deadline-act") {
+      runAction(() =>
+        Engine.resolveDeadlineLine(
+          s,
+          el.dataset.line,
+          el.dataset.accept === "1",
+        ),
+      );
+      return;
+    }
+    if (act === "sign-bosman") {
+      runAction(() => Engine.signBosmanTarget(s, el.dataset.id));
+      return;
+    }
+    if (act === "lobby-mode") {
+      App.lobbyMode = el.dataset.mode === "scenario" ? "scenario" : "career";
+      render();
+      return;
+    }
+    if (act === "select-scenario") {
+      App.selectedScenarioId = el.dataset.id;
+      render();
+      return;
+    }
+    if (act === "start-scenario") {
+      App.state = Engine.startScenario(el.dataset.id);
+      App.state.eventIntensity = App.pref.eventIntensity || "normal";
+      App.screen = "game";
+      App.tab = "inbox";
+      App.modal = null;
+      App.apSub = null;
+      App.staffRoleKey = null;
+      App.resetScroll = true;
+      GameStorage.save(App.state);
+      render();
+      showToast(`已开启剧本挑战 ${App.state.scenario.title}`, "good");
+      return;
+    }
     if (act === "lobby-league") {
       App.lobbyLeague = el.dataset.league;
       render();

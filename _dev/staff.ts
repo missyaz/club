@@ -53,6 +53,7 @@ function hireStaffCandidate(s, candidateId) {
     trait: cand.trait,
     is_newgen: true,
   };
+  onStaffReplacedEspionage(s, cand.role);
   s.staffMarket = market.filter((c) => c.role !== cand.role);
   addNews(
     s,

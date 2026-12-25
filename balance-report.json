@@ -1,0 +1,116 @@
+{
+  "careers": 200,
+  "clubs": [
+    "eng_man_red",
+    "eng_south_gulls",
+    "esp_mad_white",
+    "ita_mil_inter",
+    "ger_dor_yellow",
+    "fra_par_crown"
+  ],
+  "passive": {
+    "strategy": "passive",
+    "samples": 891,
+    "firstSeasonSurvival": 0.9,
+    "firstSeasonAuditStopRate": 0.1,
+    "stopped": 192,
+    "reasons": {
+      "赛季审计未通过 · 惨遭解雇": 184,
+      "老板信任归零 · 惨遭解雇": 5,
+      "全面架空 · 边缘化辞退": 3
+    },
+    "cash": [
+      326.5,
+      996.2
+    ],
+    "wages": [
+      1738.3,
+      3891.7
+    ],
+    "value": [
+      545.8000000000001,
+      1286.2999999999997
+    ],
+    "ffp": [
+      76.5,
+      129.2
+    ],
+    "debt": [
+      0,
+      0
+    ],
+    "history": [
+      71,
+      134
+    ],
+    "historyChars": [
+      1278,
+      2545
+    ],
+    "facts": [
+      129,
+      226
+    ],
+    "losses": 0.02244668911335578,
+    "transfers": 0,
+    "renewals": 0,
+    "sales": 0
+  },
+  "managed": {
+    "strategy": "managed",
+    "samples": 1920,
+    "firstSeasonSurvival": 1,
+    "firstSeasonAuditStopRate": 0,
+    "stopped": 56,
+    "reasons": {
+      "赛季审计未通过 · 惨遭解雇": 56
+    },
+    "cash": [
+      464.5,
+      1277.2
+    ],
+    "wages": [
+      2689.6,
+      5235.9
+    ],
+    "value": [
+      560.3999999999999,
+      1070.4999999999998
+    ],
+    "ffp": [
+      69.6,
+      125.9
+    ],
+    "debt": [
+      0,
+      0
+    ],
+    "history": [
+      111,
+      160
+    ],
+    "historyChars": [
+      2054,
+      3092
+    ],
+    "facts": [
+      192,
+      292
+    ],
+    "losses": 0.06770833333333333,
+    "transfers": 726,
+    "renewals": 8503,
+    "sales": 110
+  },
+  "deltas": {
+    "firstSeasonSurvival": 0.09999999999999998,
+    "stopped": -136,
+    "medianCash": 138,
+    "medianValue": 14.599999999999795,
+    "medianWages": 951.3,
+    "medianFfp": -6.900000000000006,
+    "historyMedian": 40,
+    "renewals": 8503,
+    "sales": 110
+  }
+}

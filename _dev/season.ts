@@ -34,6 +34,7 @@ const ELITE_OFFER_TIERS = [
 ];
 
 function eliteOffersFor(s) {
+  if (s.scenario) return [];
   const rep = Number(s.career.reputation) || 0;
   const tiers =
     rep >= 85
@@ -117,6 +118,10 @@ function runAudit(s) {
       recordLedger(s, "超帽 FFP 罚金", -wgInfo.ffpPenaltyM);
     }
   }
+
+  const ownerAudit = ownerAuditHook(s, { finalRank, met });
+  if (ownerAudit.trustDelta) trustDelta += ownerAudit.trustDelta;
+  for (const n of ownerAudit.notes) notes.push(n);
 
   const prize = met ? (finalRank === 1 ? 32 : finalRank <= 4 ? 22 : 14) : 6;
   s.cash = round1(s.cash + prize);
@@ -257,6 +262,14 @@ function runAudit(s) {
   if (repAfter >= 75 && !s.career.achievements.includes("声望达到 75"))
     s.career.achievements.push("声望达到 75");
 
+  const scenarioResult = evaluateScenarioAudit(s, {
+    finalRank,
+    met,
+    fired,
+    netSpend,
+  });
+  if (scenarioResult) notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
+
   addNews(
     s,
     "board",
@@ -276,6 +289,8 @@ function runAudit(s) {
 
 function nextSeason(s) {
   if (s.gameOver) return { ok: false, message: "本局已结束。" };
+  if (s.scenarioResult)
+    return { ok: false, message: "剧本已结束，请返回大厅重开或体验其他剧本。" };
   if (s.round !== 12 || !s.audit)
     return { ok: false, message: "尚未完成 T12 赛季审计。" };
   const audit = s.audit,
@@ -379,6 +394,12 @@ function nextSeason(s) {
   }
   s.wageCap = nextWageCap;
   s.board = copy(c.board);
+  applyScenarioBoard(s);
+  initCupRun(s);
+  s.deadlineBoard = null;
+  s.bosmanTargets = [];
+  s.vipBoxReport = null;
+  const bosmanArrived = arrivePendingBosman(s);
   evolveLeaguePowers(s);
   buildLeague(s);
   NEWGEN.refreshMarkets(s);
@@ -396,7 +417,7 @@ function nextSeason(s) {
     "board",
     "新赛季",
     `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`,
-    `留任开启新征程！${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
+    `留任开启新征程！${bosmanArrived.length ? "博斯曼免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
     "good",
   );
   recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);

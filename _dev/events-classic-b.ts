@@ -753,7 +753,7 @@ const classicEventsB: EventDefinition[] = [
           const p = a.pid ? findPlayer(s, a.pid) : null;
           if (p) {
             p.injuredRounds = 2;
-            p.ability = Math.max(55, p.ability - 2);
+            p.ability = Math.max(1, p.ability - 2);
             p.injuryRevealed = true;
           }
           s.trust = clamp(s.trust - (a.cover ? 12 : 3), 0, 100);

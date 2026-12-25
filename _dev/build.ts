@@ -39,6 +39,10 @@ const engineJs = [
   "season",
   "transfer",
   "staff",
+  "archetypes",
+  "competitions",
+  "espionage",
+  "atmosphere",
   "engine",
 ]
   .map((name) => read("_dev/" + name + ".ts"))
