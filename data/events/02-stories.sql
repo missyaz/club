@@ -11,7 +11,7 @@ INSERT INTO event_text VALUES (33, 0, '买家愿付一笔固定款，换走二�
 INSERT INTO event_option VALUES (33, 0, '保留分成', '');
 INSERT INTO event_effect VALUES (33, 0, '信任', -1);
 INSERT INTO event_option VALUES (33, 1, '一次结清', '');
-INSERT INTO event_effect VALUES (33, 1, '现金', 3);
+INSERT INTO event_effect VALUES (33, 1, '信任', 1);
 INSERT INTO event VALUES (34, 'story_34', 'story', '转会', '分期尾款提前折现', '[2,3,4,5,6,7,8,9,10,11]', 8, 0, 8, 'club');
 INSERT INTO event_text VALUES (34, 0, '对方愿提前付清尾款，但要打九折。');
 INSERT INTO event_option VALUES (34, 0, '折现尾款', '');

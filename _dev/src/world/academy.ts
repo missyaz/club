@@ -155,13 +155,24 @@ function academyAction(s, act, index) {
   if (s.gameOver) return fail("本局已结束");
   if (act === "upgrade") {
     if (w.level >= 5) return fail("设施已满级");
-    const cost = w.level * 5;
+    const buildDiscount = !!(w.contracts && w.contracts.building);
+    const baseCost = w.level * 5;
+    const cost = round1(baseCost * (buildDiscount ? 0.8 : 1));
     if (usableCash(s) < cost)
       return fail("可用预算还差 €" + round1(cost - usableCash(s)) + "M");
     s.cash = round1(s.cash - cost);
+    if (buildDiscount) delete w.contracts.building;
     w.level++;
-    remember(s, "青训设施升级至 Lv." + w.level);
-    return { ok: true, message: "下次招新使用新规模" };
+    remember(
+      s,
+      "青训设施升级至 Lv." + w.level + (buildDiscount ? "（扩建分期条款 −20%）" : ""),
+    );
+    return {
+      ok: true,
+      message:
+        "下次招新使用新规模" +
+        (buildDiscount ? `（已兑现分期扩建条款，省 €${round1(baseCost * 0.2)}M）` : ""),
+    };
   }
   const candidate = ["keep", "drop", "first"].includes(act);
   const p = candidate
@@ -203,11 +214,14 @@ function academyAction(s, act, index) {
   } else if (act === "loan") {
     if (p.loan || s.round >= 11) return fail("已外租或租期不足");
     p.loan = {
+      club: "青年卫星队",
       share: 0.5,
       start: absTurn(s),
       appearances: 0,
       results: [],
       target: 2,
+      valueAtLoan: p.market_value_m,
+      abilityAtLoan: p.ability,
     };
   } else if (act === "recall") {
     if (
@@ -266,18 +280,13 @@ function recordParticipation(s) {
   const w = s.world;
   if (w.theme === "更衣室政变" && s.coach)
     s.coach.power = clamp(s.coach.power + 1, 0, 100);
-  const active = effectiveSquad(s)
-    .slice()
-    .sort(
-      (a, b) =>
-        Number(b.role_promise === "绝对核心") -
-          Number(a.role_promise === "绝对核心") || byAbilityDesc(a, b),
-    )
-    .slice(0, 11);
-  for (const p of [...s.squad, ...w.youth, ...s.loanedPlayers]) {
+  // 与 teamPower 使用同一套首发 11 人，避免“评分阵容”和“出场记录”脱节。
+  const active = selectBestXI(s).xi;
+  const loanPool = Array.isArray(s.loanedPlayers) ? s.loanedPlayers : [];
+  for (const p of [...s.squad, ...w.youth, ...loanPool]) {
     const a = profileOf(s, p);
     const r = seasonRandom(s, "phase" + s.round + personKey(p));
-    if ((w.youth.includes(p) || p.loanClub) && p.injuredRounds > 0)
+    if ((w.youth.includes(p) || loanPool.includes(p)) && p.injuredRounds > 0)
       p.injuredRounds--;
     if (r() < a.injury / 1000 + (w.theme === "伤病危机" ? 0.04 : 0))
       p.injuredRounds = 2;

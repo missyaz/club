@@ -274,14 +274,20 @@ function decodeBundle(data, copy = false, fromDisk = false) {
           throw Error("消息序号或时间错误");
         Object.assign(appendMessage(s, r, r.role, r.people, r.conversation), r);
       } else if (!r.open) {
+        const fact = s.world.facts.find((f) => f.id === r.id);
+        // 已归档原文只存在 memory.md；仅接收归档水位以内的旧编号。
+        const archived =
+          !fact &&
+          Number.isInteger(r.id) &&
+          r.id > 0 &&
+          r.id <= s.world.archivedUpToSeq &&
+          r.id <= s.world.seq;
         if (
-          !s.world.facts.some(
-            (f) =>
-              f.id === r.id &&
-              f.text === r.text &&
-              f.turn === r.turn &&
-              f.person === r.person,
-          )
+          !archived &&
+          (!fact ||
+            fact.text !== r.text ||
+            fact.turn !== r.turn ||
+            fact.person !== r.person)
         )
           throw Error("记忆来源缺失");
         j.memory.push(r);

@@ -862,11 +862,15 @@ async function test(name, fn) {
     );
     const beforeSale = s.cash;
     s.youthProspect = generatedYouth;
-    assert(Engine.sellProspect(s).ok, "generated youth can be cashed in");
+    assert(Engine.sellProspect(s).ok, "generated youth can be released via unified academyAction");
     assert.strictEqual(
       s.cash,
-      Math.round((beforeSale + expectedValue) * 10) / 10,
-      "cashing in adds the disclosed range-based fee",
+      beforeSale,
+      "sellProspect is a drop wrapper: it no longer sells for cash",
+    );
+    assert(
+      s.world.former.includes(generatedYouth),
+      "dropping a youth prospect records them in the former list",
     );
 
     const promotedState = Engine.newGame("eng_man_red");
@@ -1351,8 +1355,30 @@ async function test(name, fn) {
     const loanRes = Engine.loanOutPlayer(s, young.player_id);
     assert(loanRes.ok && s.loanedPlayers.length === 1, loanRes.message);
     assert(
-      Engine.totalWage(s) < wageBeforeLoan,
-      "loaning player relieves active squad wage bill",
+      Math.abs(wageBeforeLoan - Engine.totalWage(s) - young.wage_k * 0.5) <
+        0.11,
+      "loaning player only relieves half of the wage (shared-loan model)",
+    );
+    const loan0 = s.loanedPlayers[0].loan;
+    assert(
+      loan0 &&
+        loan0.club &&
+        loan0.share === 0.5 &&
+        loan0.start === (s.season - 1) * 12 + s.round &&
+        loan0.appearances === 0 &&
+        loan0.target === 2 &&
+        loan0.results.length === 0 &&
+        loan0.valueAtLoan === valAtLoan &&
+        loan0.abilityAtLoan === young.ability,
+      "senior loan uses the unified loan contract shape",
+    );
+    assert(
+      !s.world.former.some((p) => p.player_id === young.player_id),
+      "loaning out is not recorded as a permanent departure",
+    );
+    assert(
+      !Engine.recallLoanPlayer(s, young.player_id).ok,
+      "recall is blocked before one full turn of the loan has elapsed",
     );
     s.round = 4;
     s.inboxEvents = [];
@@ -1361,17 +1387,33 @@ async function test(name, fn) {
       "match window simulates with loaned player",
     );
     assert(
-      s.loanedPlayers[0].market_value_m > valAtLoan,
-      "loaned player gains market value during match segment",
+      s.loanedPlayers[0].loan.results.length > 0,
+      "recordParticipation writes loan appearance reports",
     );
+    assert.strictEqual(
+      s.loanedPlayers[0].market_value_m,
+      valAtLoan,
+      "loan growth no longer bypasses develop during every match window",
+    );
+    const roundWage = (v) => Math.round(v * 10) / 10;
+    const loaneeWage = roundWage(s.loanedPlayers[0].wage_k * 0.5);
+    const capBeforeRecall = s.wageCap;
+    s.wageCap = roundWage(Engine.totalWage(s) + loaneeWage - 0.1);
+    assert(
+      !Engine.recallLoanPlayer(s, young.player_id).ok,
+      "recall is blocked when wage room cannot absorb the unshared wage",
+    );
+    s.wageCap = capBeforeRecall;
     assert(
       Engine.recallLoanPlayer(s, young.player_id).ok &&
         s.loanedPlayers.length === 0,
       "loaned player can be recalled",
     );
     assert(
-      s.squad.some((p) => p.player_id === young.player_id),
-      "recalled player back in squad",
+      s.squad.some(
+        (p) => p.player_id === young.player_id && p.loan === undefined,
+      ),
+      "recalled player back in squad and loan field is cleared",
     );
 
     // Season-end auto-return of remaining loaned players + cap preservation (no silent loss at 30)
@@ -1403,6 +1445,11 @@ async function test(name, fn) {
       1,
       "loanee exceeding 30-man cap stays loaned instead of being silently dropped",
     );
+    assert.strictEqual(
+      s.loanedPlayers[0].profile.last,
+      1,
+      "senior loan growth goes through the unified develop() path",
+    );
     s.squad.pop();
     s.round = 12;
     s.audit = {
@@ -1418,8 +1465,42 @@ async function test(name, fn) {
       "loaned players auto-return at season end when slot opens",
     );
     assert(
-      s.squad.some((p) => p.player_id === young.player_id),
-      "returned player is in squad",
+      s.squad.some(
+        (p) => p.player_id === young.player_id && p.loan === undefined,
+      ),
+      "returned player is in squad with loan field cleared",
+    );
+
+    // Legacy saves stored senior loans as flat fields: migrate into p.loan.
+    const legacyLoanState = Engine.newGame("eng_man_red");
+    legacyLoanState.round = 3;
+    const legacyYoung = legacyLoanState.squad.find((p) => p.age <= 24);
+    assert(
+      Engine.loanOutPlayer(legacyLoanState, legacyYoung.player_id).ok,
+      "seed legacy loan record",
+    );
+    const legacyLoanee = legacyLoanState.loanedPlayers[0];
+    legacyLoanee.loanClub = legacyLoanee.loan.club;
+    legacyLoanee.loanSeason = 1;
+    legacyLoanee.loanRound = 1;
+    legacyLoanee.valueAtLoan = legacyLoanee.loan.valueAtLoan;
+    legacyLoanee.abilityAtLoan = legacyLoanee.loan.abilityAtLoan;
+    delete legacyLoanee.loan;
+    Engine.ensureStateV11(legacyLoanState);
+    const migratedLoan = legacyLoanState.loanedPlayers[0].loan;
+    assert(
+      migratedLoan && !!migratedLoan.club,
+      "legacy loan record migrates to the unified loan object",
+    );
+    assert.strictEqual(migratedLoan.share, 0.5, "legacy loan gets share 0.5");
+    assert.strictEqual(migratedLoan.start, 1, "legacy loan restores start turn");
+    assert.strictEqual(migratedLoan.appearances, 0, "legacy loan gets appearances");
+    assert.strictEqual(migratedLoan.target, 2, "legacy loan gets target");
+    assert(
+      Array.isArray(migratedLoan.results) &&
+        legacyLoanee.loanClub === undefined &&
+        legacyLoanee.loanSeason === undefined,
+      "legacy flat loan fields are cleaned after migration",
     );
 
     // 3. Financial ledger records cash movements & resets cleanly

@@ -1,0 +1,379 @@
+/* ============================================================
+ * 足球总监模拟器 · 制服组任免、主帅反制与换帅（自 engine.ts 拆出）
+ * ============================================================ */
+/* ---------- 制服组、反夺权、换帅、死保、主动重签赞助 ---------- */
+function upgradeStaff(s, key) {
+  const meta = STAFF_META[key];
+  if (!meta || s.gameOver) return { ok: false, message: "无法升级。" };
+  const item = s.staff[key],
+    lv = item.level;
+  if (lv >= 3) return { ok: false, message: `${meta.label} 已满级。` };
+  const cost = STAFF_UPGRADE_COST[lv + 1];
+  if (usableCash(s) + 0.001 < cost)
+    return { ok: false, message: `可用现金不足 €${cost}M。` };
+  s.cash = round1(s.cash - cost);
+  item.level = lv + 1;
+  recordLedger(s, `升级${meta.label}`, -cost);
+  addNews(
+    s,
+    "finance",
+    "制服组升级",
+    `${meta.label} 晋升至 ${lv + 1} 星`,
+    `投入 €${cost}M 扩充 ${item.name} 团队，解锁高阶能力。`,
+    "good",
+  );
+  return {
+    ok: true,
+    message: `${meta.label} 升级至 Lv.${lv + 1}（现金 −€${cost}M）。`,
+  };
+}
+
+function coachMarket(s): CoachCandidate[] {
+  const extra = s && Array.isArray(s.newgenCoaches) ? s.newgenCoaches : [];
+  return CLUBS_DB.free_agent_coaches.concat(extra);
+}
+
+function hireStaffCandidate(s, candidateId) {
+  if (!s || s.gameOver) return { ok: false, message: "本局已结束。" };
+  const market = Array.isArray(s.staffMarket) ? s.staffMarket : [];
+  const cand = market.find((c) => c.id === candidateId);
+  if (!cand) return { ok: false, message: "该候选人已不在本期人才市场。" };
+  const meta = STAFF_META[cand.role];
+  if (!meta || !s.staff[cand.role])
+    return { ok: false, message: "未知的制服组岗位。" };
+  if (usableCash(s) + 0.001 < cand.signing_fee_m)
+    return { ok: false, message: `可用现金不足 €${cand.signing_fee_m}M。` };
+  const oldName = s.staff[cand.role].name;
+  s.cash = round1(s.cash - cand.signing_fee_m);
+  recordLedger(s, `聘任${meta.label}·${cand.name}`, -cand.signing_fee_m);
+  s.staff[cand.role] = {
+    source_uid: cand.source_uid || cand.id,
+    name: cand.name,
+    level: cand.level,
+    trait: cand.trait,
+    is_newgen: true,
+  };
+  s.staffMarket = market.filter((c) => c.role !== cand.role);
+  addNews(
+    s,
+    "finance",
+    "制服组换血",
+    `${meta.label}：${cand.name} 上任`,
+    `接替 ${oldName}，Lv.${cand.level} · ${cand.trait}。签约投入 €${cand.signing_fee_m}M，本赛季本岗位不再接受其他市场人选。`,
+    "good",
+  );
+  return {
+    ok: true,
+    message: `${cand.name} 出任${meta.label}（Lv.${cand.level}，签约费 −€${cand.signing_fee_m}M）。`,
+  };
+}
+
+function counterAvailability(s, kind) {
+  if (s.gameOver) return { ok: false, reason: "本局已结束" };
+  if (!s.coach) return { ok: false, reason: "帅位空缺" };
+  if (s.counterUses[kind]) return { ok: false, reason: "本回合已用过" };
+  if (kind === "media") {
+    if (usableCash(s) + 0.001 < 5)
+      return { ok: false, reason: "可用现金不足 €5M" };
+    const ch = [0, 0.38, 0.62, 0.84][s.staff.pr.level];
+    return {
+      ok: true,
+      chance: ch,
+      label: `花 €5M 向名记喂料 · 公关 Lv.${s.staff.pr.level}（胜率 ${Math.round(ch * 100)}%）`,
+    };
+  }
+  if (kind === "report") {
+    const lv = Math.max(s.staff.chief_scout.level, s.staff.cfo.level);
+    const ch = Math.min(0.92, 0.34 + 0.18 * lv);
+    return {
+      ok: true,
+      chance: ch,
+      label: `球探/财务数据制衡 · 最高 Lv.${lv}（胜率 ${Math.round(ch * 100)}%）`,
+    };
+  }
+  if (kind === "bet") {
+    if (powerStage(s) < 1)
+      return { ok: false, reason: "话语权 ≥ 50 时解锁对赌" };
+    if (s.bet && s.bet.active) return { ok: false, reason: "对赌协议生效中" };
+    if (s.squad.length >= 30)
+      return { ok: false, reason: "一线队核心池已满 30 人" };
+    if (usableCash(s) + 0.001 < 12)
+      return { ok: false, reason: "可用现金不足 €12M" };
+    if (!availableVeteranFreeAgents(s).length)
+      return { ok: false, reason: "真实自由身老将池已用完" };
+    return {
+      ok: true,
+      chance: null,
+      label: "€12M 签嫡系 + 战绩对赌：下赛段未达标则免费解雇主帅",
+    };
+  }
+  if (kind === "fire") {
+    if (s.cash + 0.001 < (s.coach.release_clause_m || 0))
+      return {
+        ok: false,
+        reason: `总现金不足违约金 €${s.coach.release_clause_m || 0}M`,
+      };
+    return {
+      ok: true,
+      chance: null,
+      label: `支付违约金 €${s.coach.release_clause_m || 0}M，立即解雇清空话语权`,
+    };
+  }
+  return { ok: false, reason: "未知操作" };
+}
+
+function doCounter(s, kind) {
+  const av = counterAvailability(s, kind);
+  if (!av.ok) return { ok: false, message: av.reason };
+  if (kind === "fire") return fireCoach(s);
+  if (kind === "media") {
+    s.counterUses.media = true;
+    s.cash = round1(s.cash - 5);
+    recordLedger(s, "媒体放风反制主帅", -5);
+    if (rng() < av.chance) {
+      const drop = 11 + 4 * s.staff.pr.level;
+      s.coach.power = clamp(s.coach.power - drop, 0, 100);
+      s.coach.relation = clamp(s.coach.relation - 8, 0, 100);
+      s.trust = clamp(s.trust + 2, 0, 100);
+      addNews(
+        s,
+        "coach",
+        "舆论反制",
+        "媒体放风奏效！",
+        `名记连发长文质疑战术僵化，${s.coach.name} 话语权 −${drop}。`,
+        "good",
+      );
+      syncDominion(s);
+      return {
+        ok: true,
+        message: `舆论战大捷！主帅话语权 −${drop}（现金 −€5M）。`,
+      };
+    }
+    s.coach.power = clamp(s.coach.power + 4, 0, 100);
+    s.lockerRoom = clamp(s.lockerRoom - 8, 0, 100);
+    s.trust = clamp(s.trust - 3, 0, 100);
+    if (s.staff.pr.level <= 2)
+      addDelayedFlag(s, "media_leak_backfire", 2, 0.72, {
+        reason: "低星公关放风反制主帅",
+      });
+    addNews(
+      s,
+      "coach",
+      "反噬",
+      "媒体放风遭反咬",
+      "公关粗糙被识破，更衣室 −8，且留下信源泄露隐患。",
+      "bad",
+    );
+    syncDominion(s);
+    return { ok: false, message: "放风被反咬！更衣室 −8、话语权 +4。" };
+  }
+  if (kind === "report") {
+    s.counterUses.report = true;
+    const lv = Math.max(s.staff.chief_scout.level, s.staff.cfo.level);
+    if (rng() < av.chance) {
+      const drop = 9 + 4 * lv;
+      s.coach.power = clamp(s.coach.power - drop, 0, 100);
+      s.coach.relation = clamp(s.coach.relation - 10, 0, 100);
+      s.trust = clamp(s.trust + 4, 0, 100);
+      addNews(
+        s,
+        "coach",
+        "制服组制衡",
+        "专业报告打动董事会",
+        `球探与财务联合数据报告生效：话语权 −${drop}，信任 +4。`,
+        "good",
+      );
+      syncDominion(s);
+      return { ok: true, message: `制衡成功！主帅话语权 −${drop}，信任 +4。` };
+    }
+    s.coach.power = clamp(s.coach.power + 3, 0, 100);
+    s.trust = clamp(s.trust - 4, 0, 100);
+    syncDominion(s);
+    return { ok: false, message: "报告被主帅反驳，老板信任 −4。" };
+  }
+  if (kind === "bet") {
+    const candidates = availableVeteranFreeAgents(s);
+    if (!candidates.length)
+      return { ok: false, message: "真实自由身老将池已用完。" };
+    s.counterUses.bet = true;
+    s.cash = round1(s.cash - 12);
+    s.ffpMargin = round1(s.ffpMargin - 12);
+    recordLedger(s, "战绩对赌签入嫡系", -12);
+    const src = pickOne(candidates);
+    s.betSeq = (s.betSeq || 0) + 1;
+    const p = makeRealPlayer(s, src, {
+      player_id: "bet_" + s.season + "_" + s.betSeq,
+      wage_k: src.offer_wage_k,
+      contract_years: 1,
+      role_promise: "轮换奇兵",
+      extraTraits: [COACH_TRUSTEE_TRAIT],
+    });
+    s.squad.push(p);
+    joinClub(s, p, "主帅引援");
+    markSourceUidUsed(s, src.source_uid);
+    s.coach.relation = clamp(s.coach.relation + 8, 0, 100);
+    s.bet = { active: true, createdRound: s.round };
+    addNews(
+      s,
+      "coach",
+      "捧杀对赌",
+      "战绩对赌协议生效",
+      `批准 €12M 签下主帅嫡系 ${src.name}（${src.position}，${src.age}岁，一年合同），下赛段未达标即可免费解雇主帅！`,
+      "warn",
+    );
+    syncDominion(s);
+    return {
+      ok: true,
+      message: "捧杀陷阱布下！下赛段战绩翻车即可零违约金换帅。",
+    };
+  }
+  return { ok: false, message: "未知操作。" };
+}
+
+function extendCoach(s) {
+  if (!s.coach || s.coach.isInterim || s.gameOver)
+    return { ok: false, message: "当前无正式主帅可续约。" };
+  if (s.coachExtendedThisSeason)
+    return { ok: false, message: "本赛季已续约过主帅。" };
+  if (usableCash(s) + 0.001 < 3)
+    return { ok: false, message: "可用现金不足 €3M 续约签字费。" };
+  s.cash = round1(s.cash - 3);
+  recordLedger(s, `主帅续约·${s.coach.name}`, -3);
+  s.coach.contract_years = (s.coach.contract_years || 1) + 2;
+  s.coach.relation = clamp(s.coach.relation + 12, 0, 100);
+  s.coach.power = clamp(s.coach.power - 4, 0, 100);
+  s.coachExtendedThisSeason = true;
+  addNews(
+    s,
+    "coach",
+    "主帅续约",
+    `与 ${s.coach.name} 提前续约 2 年`,
+    "投入 €3M 明确分工条款：主帅关系 +12，话语权 −4。",
+    "good",
+  );
+  syncDominion(s);
+  return {
+    ok: true,
+    message: `已与 ${s.coach.name} 续约 2 年（关系 +12，话语权 −4）。`,
+  };
+}
+
+function backCoach(s) {
+  if (!emergencySackUnlocked(s))
+    return { ok: false, message: "未触发帅位危机。" };
+  if (s.backedCoach)
+    return { ok: false, message: "已表态死保主帅，正在考察期。" };
+  const due = nextMatchRound(s);
+  if (!due) return { ok: false, message: "收官阶段无法设考察期。" };
+  s.coach.relation = clamp(s.coach.relation + 25, 0, 100);
+  s.coach.power = clamp(s.coach.power + 6, 0, 100);
+  s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
+  s.backedCoach = { dueRound: due, startRank: s.rank };
+  addNews(
+    s,
+    "coach",
+    "死保主帅",
+    `公开力保 ${s.coach.name}！`,
+    `省下违约金且主帅关系 +25，但若下一赛段仍无起色，老板怒火将烧向你！`,
+    "warn",
+  );
+  syncDominion(s);
+  return {
+    ok: true,
+    message: `已公开力保 ${s.coach.name}（关系 +25）！下赛段必须止跌。`,
+  };
+}
+
+function fireCoach(s) {
+  if (!s.coach || s.gameOver || s.audit)
+    return { ok: false, message: "当前无法解雇主帅。" };
+  const cost = round1(s.coach.release_clause_m || 0);
+  if (s.cash + 0.001 < cost)
+    return { ok: false, message: `总现金不足违约金 €${cost}M。` };
+  const nm = s.coach.name;
+  s.cash = round1(s.cash - cost);
+  s.coach = null;
+  s.bet = null;
+  s.backedCoach = null;
+  s.counterUses = {};
+  s.negotiation = null;
+  if (cost > 0) recordLedger(s, `解雇主帅违约金·${nm}`, -cost);
+  s.lockerRoom = clamp(s.lockerRoom - 4, 0, 100);
+  s.domino = { active: false, ticks: 0, sinceRound: null };
+  addNews(
+    s,
+    "coach",
+    "中途换帅",
+    `${nm} 黯然下课（违约金 €${cost}M）`,
+    "话语权危机清空，请立即任命新帅或启用临时主帅。",
+    "warn",
+  );
+  return { ok: true, message: `已解雇 ${nm}（−€${cost}M），请立即选帅。` };
+}
+function fireCoachToInterim(s) {
+  const r = fireCoach(s);
+  if (!r.ok) return r;
+  setInterimCoach(s);
+  addNews(
+    s,
+    "coach",
+    "临时接管",
+    "助教团免费出任临时主帅过渡至夏窗",
+    "话语权归零，省下名帅年薪，可从容等到夏窗再聘大牌。",
+    "warn",
+  );
+  return { ok: true, message: "已解雇原主帅并由助教团免费临时过渡！" };
+}
+function hireCoach(s, coachId) {
+  if (s.coach || s.gameOver)
+    return { ok: false, message: "请先解雇现任主帅。" };
+  const def =
+    COACH_BY_ID[coachId] ||
+    (s.newgenCoaches || []).find((c) => c.coach_id === coachId);
+  if (!def) return { ok: false, message: "未知主帅。" };
+  const cost = round1(def.asking_wage_m_year || 0);
+  if (s.cash + 0.001 < cost)
+    return { ok: false, message: `总现金不足首年年薪 €${cost}M。` };
+  s.cash = round1(s.cash - cost);
+  if (cost > 0) recordLedger(s, `聘任主帅·${def.name}`, -cost);
+  s.coach = {
+    ...copy(def),
+    power: def.initial_power,
+    relation: 62,
+    contract_years: 2,
+    isInterim: false,
+    hiredSeason: s.season,
+  };
+  if (s.round >= 5) {
+    s.simMods.boost = (s.simMods.boost || 0) + 3;
+    s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
+  }
+  s.bet = null;
+  s.backedCoach = null;
+  s.counterUses = {};
+  s.domino = { active: false, ticks: 0, sinceRound: null };
+  addNews(
+    s,
+    "coach",
+    "新帅上任",
+    `${def.name} 执掌教鞭！`,
+    `战术「${def.tactic}」，执教力 ${def.ability}，初始话语权 ${def.initial_power}。`,
+    "good",
+  );
+  syncDominion(s);
+  return { ok: true, message: `${def.name} 正式上任（年薪 −€${cost}M）！` };
+}
+function hireInterim(s) {
+  if (s.coach || s.gameOver)
+    return { ok: false, message: "当前无需临时主帅。" };
+  setInterimCoach(s);
+  addNews(
+    s,
+    "coach",
+    "临时接管",
+    "助教团免费出任临时主帅",
+    "低成本过渡，话语权仅 6。",
+    "warn",
+  );
+  return { ok: true, message: "已启用免费临时主帅过渡。" };
+}

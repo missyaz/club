@@ -24,12 +24,27 @@ const eventsJs = [
   "world/world",
   "world/academy",
   "events/director",
+  "events/events-classic-a",
+  "events/events-classic-b",
   "events/events",
 ]
   .map((name) => read("_dev/src/" + name + ".ts"))
   .join("\n")
   .replace("/*__EVENT_DB__*/ null", () => JSON.stringify(directory));
-const engineJs = read("_dev/src/core/engine.ts");
+// 按模块依赖拼接玩法逻辑，最后初始化引擎导出。
+const engineJs = [
+  "economy",
+  "match",
+  "loan",
+  "scouting",
+  "actions",
+  "season",
+  "transfer",
+  "staff",
+  "engine",
+]
+  .map((name) => read("_dev/src/core/" + name + ".ts"))
+  .join("\n");
 // 构建时只接受声明式技能，禁止由技能包注册可执行代码。
 function packSkills() {
   const base = "_dev/skills/";
@@ -133,7 +148,14 @@ const aiJs = ["harness", "simulation", "ai"]
   .map((n) => read("_dev/src/ai/" + n + ".ts"))
   .join("\n")
   .replace("/*__SKILLS__*/ null", () => JSON.stringify(packSkills()));
-const uiJs = ["storage/journal", "ui/career-ui", "ui/ui"]
+const uiJs = [
+  "storage/journal",
+  "ui/career-ui",
+  "ui/ui",
+  "ui/ui-views",
+  "ui/ui-tabs",
+  "ui/ui-modals",
+]
   .map((name) => read("_dev/src/" + name + ".ts"))
   .join("\n");
 

@@ -108,3 +108,5 @@ node _dev/tests/test-engine.ts
 | `code_artifact.md` | 游戏策划案 |
 | `v1_1.md` | v1.1 升级重构需求 |
 | `deepseek.md` | 初始开发提示词存档 |
+
+经营策略对比使用 `npm run balance:strategies`，保留被动与主动经营两套策略；结果写入 `_dev/reports/strategies/`，与 Harness 模式报告分开。可用 `CAREERS` 环境变量指定回放种子数量。

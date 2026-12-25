@@ -27,26 +27,25 @@ function academyPanel(s) {
           careerButton("release", "解约", i);
     return `<div class="career-row">
  <strong>${esc(p.name)}</strong> · ${p.age} 岁 · ${esc(p.position)} · 能力 ${p.ability} / 潜力 ${prospectPotentialText(p)}
- <p>${esc(scoutReport(p))} · 周薪 €${p.wage_k}K</p>${p.biography ? "<p>" + esc(p.biography) + "</p>" : ""}
+ <p>${esc(scoutReport(p))} · 周薪 €${p.wage_k}K</p>
  ${loan ? "母队承担 " + Math.round(loan.share * 100) + "% · " + loan.results.join(" / ") : ""}
  <div>${buttons}${!candidate && p.profile.clue && !p.profile.trial ? careerButton("trial", "专项试训", i) : ""}</div></div>`;
   }
+  const upgradeCost = w.level * 5 * (w.contracts?.building ? 0.8 : 1);
+  const upgradeLabel =
+    "升级 €" +
+    upgradeCost +
+    "M" +
+    (w.contracts?.building ? "（分期条款 −20%）" : "");
   return `<div class="card career-panel">
- <div class="card-head"><strong>青训中心 · Lv.${w.level}</strong>${w.level < 5 ? careerButton("upgrade", "升级 €" + w.level * 5 + "M") : "已满级"}</div>
+ <div class="card-head"><strong>青训中心 · Lv.${w.level}</strong>${w.level < 5 ? careerButton("upgrade", upgradeLabel) : "已满级"}</div>
  <p>可用 €${usableCash(s)}M · 周薪余量 €${wageRoom(s)}K · 签约免转会费</p>
  <p>青年队 ${w.youth.length}/${cap * 2} · 重点 ${w.youth.filter((p) => p.focus).length}/${Math.ceil(cap / 3)}</p>
  <p>外租至季末，各付一半工资。满一回合且出场不足两个阶段可召回，召回需承诺出场。</p>
- ${
-   !w.legacy
-     ? "<details open><summary>本季招新 · " +
-       academyList(s).length +
-       " 人</summary>" +
-       academyList(s)
-         .map((p, i) => row(p, i, true))
-         .join("") +
-       "</details>"
-     : ""
- }
+ ${w.legacy ? "<p>旧存档兼容：原有青训新星已纳入统一青训流程。</p>" : ""}
+ <details open><summary>本季招新 · ${academyList(s).length} 人</summary>${academyList(s)
+   .map((p, i) => row(p, i, true))
+   .join("")}</details>
  <details open><summary>培养名单</summary>${w.youth.map((p, i) => row(p, i, false)).join("")}</details></div>`;
 }
 function settingsAI(cfg) {
@@ -119,17 +118,17 @@ function careerPanel(s) {
  ${p.retired && p.profile.played && !w.hall.includes(personKey(p)) ? careerButton("hall", "提名", w.former.indexOf(p)) : ""}</details>`,
    )
    .join("")}
- <details><summary>全部历史</summary>${w.facts
+  <details><summary>全部历史${w.archivedFactCount ? "（另有 " + w.archivedFactCount + " 条已归档至 #" + w.archivedUpToSeq + "）" : ""}</summary>${w.facts
    .slice()
    .reverse()
    .map((f) => "<p>" + esc(factLine(f)) + "</p>")
    .join("")}</details></details>
  <details><summary>承诺与谈判 · ${w.promises.filter((q) => q.status === "进行中").length} 项待履行</summary>
- ${w.promises.map((q) => "<p>" + esc(q.name + " · " + q.condition + (q.names ? " · 主帅指定 " + q.names.join("、") : "") + " · T" + q.due + " · " + q.status) + "</p>").join("")}
+ ${w.promises.map((q) => "<p>" + esc(q.name + " · " + q.condition + " · T" + q.due + " · " + q.status) + "</p>").join("")}
  <select class="text-input" id="promise-player">${s.squad.map((p, i) => '<option value="' + i + '">' + esc(p.name) + "</option>").join("")}</select>
  <input class="text-input" id="promise-text" placeholder="例如，夺冠后明夏降低解约金"/>
  ${careerButton("parse", "预览自由条款")}${talkTerms.map((v, i) => careerButton("term", v, i)).join("")}
- <div id="promise-preview">${draftControls(s)}</div></details></section>`;
+ <div id="promise-preview"></div></details></section>`;
 }
 async function careerClick(s, action, i) {
   if (action === "retry") return scheduleJournal(s);

@@ -493,12 +493,7 @@ async function generateDynamicEvent(s, cfg) {
     s.aiBonusUsedRound === s.round
   )
     return fail("本轮不能加戏");
-  const pool = offlineCards(s).filter(
-    (e) =>
-      e.no > 31 ||
-      !s.eventCooldowns[e.id] ||
-      absTurn(s) >= s.eventCooldowns[e.id],
-  );
+  const pool = offlineCards(s);
   if (!pool.length) return fail("暂无新故事");
   const token = storyToken(s);
   let ev = pickOne(pool);
