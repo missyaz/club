@@ -474,7 +474,7 @@ function renderLobbySettingsModal() {
         <div class="card-kicker"><span>存档管理</span><span class="tag emerald">FM27 JSON</span></div>
         <div style="display:flex;gap:6px;">
           <button class="mini-btn" style="flex:1;" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
-          <button class="mini-btn danger" style="flex:1;" data-act="reset-save">清空本地存档</button>
+          <button class="mini-btn danger" style="flex:1;" data-act="reset-save" ${currentSave() ? "" : "disabled"}>删除当前存档</button>
         </div>
       </div>
     </div>`;

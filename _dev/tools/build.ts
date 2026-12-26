@@ -163,6 +163,9 @@ const engineJs = [
   "tour",
   "performance",
   "director",
+  "career-modes",
+  "promotion",
+  "league-rules",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))
@@ -286,6 +289,7 @@ const aiJs = ["harness", "simulation", "ai"]
 const uiJs = [
   "storage/journal",
   "ui/career-ui",
+  "ui/opening",
   "ui/ui",
   "ui/ui-views",
   "ui/senior",

@@ -566,6 +566,12 @@ function signBosmanTarget(
   const wage = offer?.wage ?? t.wage_k;
   if (!(bonus >= 0 && wage > 0) || usableCash(s) < bonus)
     return { ok: false, message: "请核对签字费和周薪" };
+  // 西甲预签按整批未报到的承诺工资计入，超帽前不消耗行动点和签字费。
+  if (s.league === "西甲") {
+    const reserved = s.pendingBosman.reduce((sum, b) => sum + b.wage_k, 0);
+    const restriction = ligaWageBlock(s, reserved + wage);
+    if (restriction) return { ok: false, message: restriction };
+  }
   if (s.ap < 1) return { ok: false, message: "本回合 AP 不足（需 1 AP）。" };
   s.ap -= 1;
   if (
@@ -610,6 +616,13 @@ function arrivePendingBosman(s) {
     // 旧档可能在预签后已从另一入口买入同一人，报到不能再造一份球员。
     if (alreadyRegistered(s, b)) continue;
     if (b.arrivalSeason > s.season || s.director.ban === currentWindowKey(s)) {
+      remain.push(b);
+      continue;
+    }
+    // 下季可能降帽，合同保留到下一次可注册的窗口，不重复收签字费。
+    const restriction = ligaWageBlock(s, b.wage_k);
+    if (restriction) {
+      addNews(s, "transfer", "待注册", b.name + " 暂缓报到", restriction, "warn");
       remain.push(b);
       continue;
     }

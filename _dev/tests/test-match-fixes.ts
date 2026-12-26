@@ -94,6 +94,80 @@ for (const injured of [false, true]) {
   );
 }
 
+// 联赛安全线是赛事规则而非董事会考核，赛季末的租入买断和解约金必须落在同一侧。
+E.setRng(() => 0.35);
+const safetyLines = {
+  英超: 17,
+  西甲: 17,
+  意甲: 17,
+  德甲: 16,
+  法甲: 16,
+  葡超: 16,
+  荷甲: 16,
+  中超: 14,
+  英冠: 21,
+};
+function auditAtRank(league, rank, deduct = false) {
+  const club = E.CLUBS_DB.clubs.find((c) => c.league === league);
+  const s = E.newGame(club.club_id);
+  s.round = 3;
+  s.cash = 500;
+  s.wageCap = 10000;
+  s.trust = 100;
+  s.ffpMargin = 100;
+  assert.ok(E.startNegotiation(s, "mkt_02").ok);
+  assert.ok(E.signIncoming(s, "safe").ok);
+  const loan = s.squad.find((p) => p.incoming);
+  const player = s.squad[0];
+  player.relegation = true;
+  player.contract_years = 4;
+  const price = Math.round(E.calcMarketValue(player) * 0.6 * 10) / 10;
+  s.round = 12;
+  // 相邻名次相差 4 分，玩家在两队中间，扣分前名次可精确指定。
+  const others = s.leagueTeams.filter((t) => !t.isPlayer);
+  others.forEach((t, i) => {
+    s.table[t.id].pts = 100 - 4 * i;
+  });
+  s.table.player.pts = 106 - 4 * rank;
+  if (deduct) s.ffpMargin = -10;
+  E.runAudit(s);
+  const bought = s.payables.some((p) => p.source === "buyout");
+  const finalRank = s.audit.finalRank;
+  const kept = s.squad.includes(loan);
+  const rolled = E.nextSeason(s);
+  assert.ok(rolled.ok, rolled.message);
+  return {
+    finalRank,
+    bought,
+    kept,
+    price,
+    actual: player.releasePrice,
+    clause: player.releaseClause,
+  };
+}
+
+for (const [league, line] of Object.entries(safetyLines)) {
+  const ranks = league === "英冠" ? [18, line, line + 1] : [line, line + 1];
+  for (const rank of ranks) {
+    const result = auditAtRank(league, rank);
+    const safe = rank <= line;
+    const label = league + "第" + rank + "名";
+    assert.equal(result.finalRank, rank, label);
+    assert.equal(result.bought, safe, label);
+    assert.equal(result.kept, safe, label);
+    assert.equal(result.clause, !safe, label);
+    assert.equal(result.actual, safe ? undefined : result.price, label);
+  }
+}
+
+// 德甲第 16 名本可保级，FFP 扣分跌入降级区后应归还租将并触发六折解约。
+const penalized = auditAtRank("德甲", 16, true);
+assert.ok(penalized.finalRank > 16);
+assert.equal(penalized.bought, false);
+assert.equal(penalized.kept, false);
+assert.equal(penalized.clause, true);
+assert.equal(penalized.actual, penalized.price);
+
 const windowState = setup();
 const absent = E.selectBestXI(windowState).xi[0];
 absent.injuredRounds = 1;

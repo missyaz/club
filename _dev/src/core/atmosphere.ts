@@ -204,7 +204,7 @@ function leagueVipStage(s, opponent, table) {
   const team = table.find((r) => r.isPlayer);
   // 直接竞争对手交锋，双方距榜首或保级线最多两场胜差。
   if (table[0].pts - Math.min(team.pts, rival.pts) <= 6) return "争冠关键战";
-  const line = table[table.length - 4].pts;
+  const line = table[safeLeagueRank(table.length) - 1].pts;
   if (Math.abs(team.pts - line) <= 6 && Math.abs(rival.pts - line) <= 6)
     return "保级六分战";
   return "";

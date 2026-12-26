@@ -90,6 +90,7 @@ function joinClub(s, p, reason, promoted = false) {
   }
   profileOf(s, p);
   remember(s, reason, p, "俱乐部", promoted ? "academy-promotion" : undefined);
+  if (promoted) careerYouthProgress(s, p);
 }
 function depart(s, p, reason) {
   profileOf(s, p);
@@ -486,10 +487,14 @@ function careerEnd(s) {
       );
     }
   }
+  // 与积分榜、保级买断使用同一赛季的降级线，在球员成长和联赛切换前兑现条款。
+  const relegated = s.audit.finalRank > safeLeagueRank(s.leagueTeams.length);
   // 外租球员由 tickLoans 单独成长，避免同季结算两次。
   for (const p of [...s.squad, ...w.youth]) {
-    if (p.relegation && s.audit.finalRank >= 18)
+    if (p.relegation && relegated) {
+      p.releaseClause = true;
       p.releasePrice = round1(calcMarketValue(p) * 0.6);
+    }
     develop(s, p, false);
     if (p.loan && !p.loanClub) {
       remember(s, "租期结束，回归青训", p);

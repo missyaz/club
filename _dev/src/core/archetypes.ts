@@ -342,7 +342,7 @@ const SCENARIOS = [
     ownerArchetype: "member_club",
     seasonsLimit: 3,
     difficulty: "耐玩",
-    summary: "每季转会净投入不得为正，3 季累计净赚 €150M 且每季前 17。",
+    summary: "每季转会净投入不得为正，3 季累计净赚 €150M 且每季前 16。",
     goalLabel: "3季净赚€150M且保级",
     targetRank: 12,
     sackRank: 18,
@@ -358,7 +358,8 @@ function applyScenarioBoard(s) {
   if (!sc) return;
   s.board.target_max_rank = sc.targetRank;
   s.board.sack_trigger_rank = sc.sackRank;
-  s.board.goal_label = sc.goalLabel;
+  // 董事会按排名考核。剧本的多项通关要求独立展示和结算。
+  s.board.goal_label = "联赛前" + sc.targetRank;
 }
 
 function seedMidSeasonRelegationTable(s) {
@@ -406,10 +407,7 @@ function seedMidSeasonRelegationTable(s) {
   s.rank = playerRank(s);
 }
 
-function startScenario(scenarioId) {
-  const sc = scenarioDef(scenarioId);
-  if (!sc) throw new Error("未知剧本: " + scenarioId);
-  const s: any = newGame(sc.clubId);
+function setupScenario(s, sc) {
   s.ownerArchetype = sc.ownerArchetype;
   s.scenario = {
     id: sc.id,
@@ -420,6 +418,15 @@ function startScenario(scenarioId) {
   s.scenarioProgress = { seasonsDone: 0, netProfit: 0, relegated: false };
   s.scenarioResult = null;
   applyScenarioBoard(s);
+}
+
+function startScenario(scenarioId) {
+  const sc = scenarioDef(scenarioId);
+  if (!sc) throw new Error("未知剧本: " + scenarioId);
+  const s: any = newGame(sc.clubId, undefined, undefined, {
+    mode: "scenario",
+    story: sc,
+  });
   if (sc.id === "defuse") {
     s.coach.power = 80;
     s.lockerRoom = 42;
@@ -442,6 +449,8 @@ function startScenario(scenarioId) {
     s.scenarioProgress.highWages = s.squad
       .filter((p) => hasTrait(p, "高薪包袱"))
       .map((p) => p.player_id);
+    // 新档只认成交时记下的开局名单球员。空串表示尚未成交，缺少字段的是旧档。
+    s.scenarioProgress.highWageSale = "";
     addNews(
       s,
       "board",
@@ -478,16 +487,59 @@ function startScenario(scenarioId) {
     s.cash = 25;
     s.ffpMargin = 35;
     s.trust = 68;
-    addNews(
-      s,
-      "board",
-      "剧本挑战",
-      "《黑店三年计划》启动",
-      "3 季内累计转会净盈利 ≥ €150M 且期间不降级（每季前 17）。",
-      "info",
-    );
+    addNews(s, "board", "剧本挑战", "《黑店三年计划》启动", sc.summary, "info");
   }
   return s;
+}
+
+// 旧版事件卖人只写“合同结束”。用当时紧随离队记录的卖人选项核实，
+// 不按姓名、队伍总收入或球员缺席推断，避免把到期、退租和其他人的成交算进去。
+function legacyHighWageSale(s) {
+  const options = [
+    [7, 1],
+    [8, 2],
+    [9, 0],
+    [13, 1],
+    [14, 0],
+    [29, 0],
+    [86, 0],
+  ];
+  const choices = new Set(
+    options.map(([no, index]) => {
+      const row = eventRow(no);
+      return row.title + " / " + row.options[index].label;
+    }),
+  );
+  const player = s.world.former.find((p) => {
+    if (
+      !s.scenarioProgress.highWages.includes(p.player_id) ||
+      p.departed !== s.season ||
+      !p.departureDeal ||
+      p.incoming ||
+      p.loan ||
+      p.contract_years <= 0
+    )
+      return false;
+    if (p.destination) return !p.destination.startsWith("球员互换·");
+    const key = personKey(p);
+    return s.world.facts.some((fact, i, facts) => {
+      if (
+        fact.kind !== "离队" ||
+        fact.person !== key ||
+        fact.season !== s.season
+      )
+        return false;
+      const decision = facts[i + 1];
+      // 赞助和 FFP 危机现场决定卖谁，旧版决策未单独存储人物编号。
+      return (
+        decision?.kind === "决策" &&
+        decision.turn === fact.turn &&
+        (!decision.person || decision.person === key) &&
+        choices.has(decision.choice)
+      );
+    });
+  });
+  return player?.player_id;
 }
 
 function evaluateScenarioAudit(s, ctx) {
@@ -499,7 +551,9 @@ function evaluateScenarioAudit(s, ctx) {
   const prog = s.scenarioProgress;
   prog.seasonsDone += 1;
   prog.netProfit = round1((prog.netProfit || 0) + (ctx.netSpend || 0));
-  if (ctx.finalRank >= 18) prog.relegated = true;
+  // 和积分榜使用同一条降级线，避免德甲倒数第二被判作保级成功。
+  if (ctx.finalRank > safeLeagueRank(s.leagueTeams.length))
+    prog.relegated = true;
 
   let result = null;
   if (sc.id === "defuse") {
@@ -513,12 +567,10 @@ function evaluateScenarioAudit(s, ctx) {
     const ffpOk = s.ffpMargin >= 0;
     const wageOk = totalWage(s) <= s.wageCap;
     const rankOk = ctx.finalRank <= 2;
-    // 已经开始的旧剧本沿用原目标，新增任务须有真实出售记录。
+    // 更早的剧本没有指定高薪名单，仍按当时的目标结算。
     const cleared =
       !prog.highWages ||
-      s.world.former.some(
-        (p) => prog.highWages.includes(p.player_id) && !!p.destination,
-      );
+      prog.highWages.includes(prog.highWageSale ?? legacyHighWageSale(s));
     const won = !ctx.fired && rankOk && ffpOk && wageOk && cleared;
     result = {
       won,

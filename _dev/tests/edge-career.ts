@@ -14,7 +14,7 @@ window.addEventListener("error", e => finish("ERROR "+e.message));
 window.addEventListener("unhandledrejection", e=>finish("ERROR "+e.reason));
 const observer = new MutationObserver(async () => {
   const pick = act => document.querySelector('[data-act="'+act+'"]:not(:disabled)');
-  if (!pick("start-club")) return;
+  if (!pick("lobby-league")) return;
   observer.disconnect();
   const click = act => {
     if (!pick(act)) throw Error("找不到 "+act+" "+document.body.innerText.slice(0,100));
@@ -25,11 +25,90 @@ const observer = new MutationObserver(async () => {
     tab("transfer");
     document.querySelector('[data-act="transfer-sub"][data-sub="market"]').click();
   };
+  // 不依赖默认球队。切换联赛、搜索无匹配和速选都要同步底部签约对象。
+  const select = (id, value) => {
+    const field = document.getElementById(id);
+    field.value = value;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const league = name =>
+    document.querySelector('[data-act="lobby-league"][data-league="' + name + '"]').click();
+  // 核对可见圆点总数和点亮数，覆盖开局以及实际消耗 AP 之后的状态。
+  const checkDots = (total, left) => {
+    const dots = document.querySelectorAll(".ap-dots .ap-dot");
+    const lit = document.querySelectorAll(".ap-dots .ap-dot:not(.used)");
+    if (dots.length !== total || lit.length !== left)
+      throw Error("行动点显示错误 " + lit.length + "/" + dots.length);
+  };
+  const spendPoint = () => {
+    if (!pick("ap-board"))
+      document.querySelector('[data-act="ap-sub"][data-sub="board"]').click();
+    click("ap-board");
+  };
+  if (pick("start-club")) throw Error("未选队就可以签约");
+  league("中超");
+  click("select-club");
+  if (!pick("start-club").textContent.includes("中超")) throw Error("未绑定中超球队");
+  league("英冠");
+  if (pick("start-club")) throw Error("联赛切换后仍能签约旧队");
+  click("select-club");
+  const search = document.getElementById("lobby-search");
+  search.value = "无此队";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  if (pick("start-club")) throw Error("搜索隐藏的球队仍能签约");
+
+  // 通过真实弹窗验证求职和自定义入口，独立测试目录中保留两份不同的存档。
+  click("open-career");
+  select("setup-mode", "unemployed");
+  const vacancy = Engine.jobVacancies()[0];
+  select("setup-club", vacancy.club_id);
+  click("apply-job");
+  const answers = () => document.querySelectorAll('[data-act="answer-job"]');
+  const right = Engine.jobInterview(vacancy.club_id).answers.findIndex(
+    (_, i) => Engine.interviewResult(vacancy.club_id, i).ok,
+  );
+  answers()[(right + 1) % answers().length].click();
+  if (pick("begin-opening")) throw Error("未获聘书就能入职");
+  answers()[right].click();
+  click("begin-opening");
+  const jobState = App.state;
+  if (jobState.clubId !== vacancy.club_id) throw Error("应聘球队不一致");
+  click("goto-settings");
+  click("back-lobby");
+  click("open-career");
+  select("setup-mode", "custom");
+  select("setup-club", "eng_man_red");
+  select("setup-budget", "0");
+  select("setup-owner", "member_club");
+  select("setup-challenge", "easy");
+  click("begin-opening");
+  if (App.state.cash !== 0 || App.state.ownerArchetype !== "member_club" ||
+      App.state.ap !== 3 || App.state.world.id === jobState.world.id)
+    throw Error("自定义开局或独立存档失败");
+  checkDots(3, 3);
+  spendPoint();
+  checkDots(3, 2);
+  click("goto-settings");
+  click("back-lobby");
+  click("open-career");
+  select("setup-mode", "custom");
+  select("setup-club", "eng_man_red");
+  select("setup-challenge", "hard");
+  click("begin-opening");
+  checkDots(1, 1);
+  spendPoint();
+  checkDots(1, 0);
+  click("goto-settings");
+  click("back-lobby");
+  document.querySelector('[data-act="select-giant"][data-id="eng_man_red"]').click();
+  if (pick("start-club").dataset.id !== "eng_man_red" || App.lobbyLeague !== "英超")
+    throw Error("速选与联赛不一致");
   // 虚拟时间只影响当前测试页面。大厅停留和暂停都不能占用交易时间。
   let now = Date.now();
   Date.now = () => now;
   Engine.setRng(()=>0.35);
   click("start-club");
+  checkDots(2, 2);
   tab("staff");
   tab("finance");
   market();

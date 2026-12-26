@@ -28,6 +28,30 @@ function journalState(s) {
 function loadCareer(obj) {
   const old = !obj.world;
   Engine.ensureStateV11(obj);
+  // 分开迁移排名栏与开场新闻，部分旧档已经修过排名但仍写着旧保级线。
+  if (obj.scenario && !obj.scenarioResult) {
+    const story = scenarioDef(obj.scenario.id);
+    if (story) obj.scenario.summary = story.summary;
+    if (story && obj.board.goal_label === story.goalLabel) {
+      applyScenarioBoard(obj);
+      const letter = obj.news.find(
+        (n) =>
+          n.kind === "board" &&
+          n.title.startsWith("S" + obj.season + " 赛季定调"),
+      );
+      if (letter) letter.title = seasonDirectiveTitle(obj);
+    }
+    // 只同步该剧本的系统启动信，保留其他消息、历史审计和已完成剧本。
+    if (story?.id === "selling_club_3y") {
+      const launch = obj.news.find(
+        (n) =>
+          n.kind === "board" &&
+          n.tag === "剧本挑战" &&
+          n.title === story.title + "启动",
+      );
+      if (launch) launch.text = story.summary;
+    }
+  }
   // 迁移只处理传入的快照，由调用方决定何时写入本地。
   if (old) obj.world.legacy = !!obj.youthProspect;
   // 仅在旧档迁移时识别旧引擎生成的完整固定记录，不扫描自由文本。

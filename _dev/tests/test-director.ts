@@ -58,22 +58,28 @@ const veteran = candidates[0];
 verifyDirector.ok(gameEngine.inspectTarget(seniors, reports[0]).ok);
 verifyDirector.ok(gameEngine.scoutView(seniors, veteran).known);
 verifyDirector.ok(gameEngine.startNegotiation(seniors, reports[0]).ok);
+// 英超买方基础索薪增加 5%，按 0.1K 取整。报价和球探筛选使用同一上限。
+const expectedWage = Math.round(veteran.desired_wage_k * 1.05 * 10) / 10;
+verifyDirector.equal(seniors.negotiation.wage, expectedWage);
 seniors.ap = 0;
 verifyDirector.ok(!gameEngine.seniorSearch(seniors, {}).ok);
 verifyDirector.equal(
   replaySearch({ fee: 0 }).director.reports[0].ids.length,
   0,
 );
-const exactSearch = replaySearch({
+const exactQuery = {
   position: "门将",
   minAge: veteran.age,
   maxAge: veteran.age,
   fee: veteran.asking_fee_m,
-  wage: veteran.desired_wage_k,
-});
+  wage: expectedWage,
+};
+const exactSearch = replaySearch(exactQuery);
 verifyDirector.ok(
   exactSearch.director.reports[0].ids.includes(veteran.player_id),
 );
+const belowLimit = replaySearch({ ...exactQuery, wage: expectedWage - 0.1 });
+verifyDirector.ok(!belowLimit.director.reports[0].ids.includes(veteran.player_id));
 console.log("旧档迁移和一线队搜寻回放通过");
 const touring = gameEngine.newGame("eng_man_red");
 touring.round = 2;

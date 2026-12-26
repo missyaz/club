@@ -299,6 +299,7 @@ function storyAction(s, n, j, args) {
       s.cash = round1(s.cash + args.cost);
       s.ffpMargin = round1(s.ffpMargin + args.cost);
       s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
+      recordLeagueSale(s, p, args.cost);
       break;
     }
     case 78:
@@ -337,7 +338,7 @@ function storyAction(s, n, j, args) {
       s.cash = round1(s.cash + args.cost);
       s.ffpMargin = round1(s.ffpMargin + args.cost);
       s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
-      removePlayer(s, p.player_id);
+      removePlayer(s, p.player_id, args.cost);
       break;
     case 87:
       p.wage_k = Math.max(...s.squad.map((t) => t.wage_k));
@@ -449,6 +450,10 @@ function makeStory(row): EventDefinition {
           return false;
         if (!o.idx && n === 86 && (p.incoming || s.squad.length <= 4))
           return false;
+        if (!o.idx && n === 87) {
+          const highest = Math.max(...s.squad.map((t) => t.wage_k));
+          if (ligaWageBlock(s, highest - p.wage_k)) return false;
+        }
         const spend =
           (!o.idx && [81, 100].includes(n) ? args.cost : 0) -
           Math.min(0, o.effects.find((e) => e.stat === "现金")?.delta || 0);

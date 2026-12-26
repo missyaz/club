@@ -522,7 +522,9 @@ const classicEventsB: EventDefinition[] = [
           !dealRestriction(s, 0) &&
           s.squad.length < 30 &&
           (CLUBS_DB.veteran_free_agents || []).some(
-            (p) => String(p.source_uid) === String(args.source_uid),
+            (p) =>
+              String(p.source_uid) === String(args.source_uid) &&
+              !ligaWageBlock(s, p.offer_wage_k),
           ),
         resolve(s, args) {
           const v = (CLUBS_DB.veteran_free_agents || []).find(
@@ -661,7 +663,9 @@ const classicEventsB: EventDefinition[] = [
           usableCash(s) >= 3 &&
           s.squad.length < 30 &&
           (clubDef(s).youth_candidates || []).some(
-            (p) => String(p.source_uid) === String(args.source_uid),
+            (p) =>
+              String(p.source_uid) === String(args.source_uid) &&
+              !ligaWageBlock(s, p.wage_k),
           ),
         resolve(s, args) {
           const y = (clubDef(s).youth_candidates || []).find(
@@ -800,7 +804,7 @@ const classicEventsB: EventDefinition[] = [
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(29).texts[1], tone: "neutral" };
-          removePlayer(s, a.pid);
+          removePlayer(s, a.pid, a.bid);
           s.cash = round1(s.cash + a.bid);
           s.ffpMargin = round1(s.ffpMargin + a.bid);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.bid);
@@ -815,7 +819,10 @@ const classicEventsB: EventDefinition[] = [
       {
         label: eventRow(29).options[1].label,
         hint: eventRow(29).options[1].hint,
-        can: (s, a) => !!findPlayer(s, a.pid),
+        can(s, a) {
+          const p = findPlayer(s, a.pid);
+          return !!p && !ligaWageBlock(s, round1(p.wage_k * 1.25) - p.wage_k);
+        },
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(29).texts[2], tone: "neutral" };

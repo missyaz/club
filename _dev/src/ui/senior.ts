@@ -111,7 +111,7 @@ function seniorPanel(s) {
     return `<div class="row-item"><div class="row-left">
       <strong>${esc(t.name)} · ${t.age}岁 ${esc(t.position)}</strong>
       <small>${esc(t.source_club_name)} · 能力 ${view.ability} / 潜力 ${view.potential}</small>
-      <small>报价 €${Engine.effectiveAskingFee(s, t)}M · 周薪 €${t.desired_wage_k}K</small>
+      <small>报价 €${Engine.effectiveAskingFee(s, t)}M · 期薪 €${marketWage(s, t.desired_wage_k)}K</small>
       <small>${Engine.fitsSystem(t, s.coach?.tactic) ? "适合现体系" : "需磨合"} · ${esc(view.note)}</small>
       <div class="btn-row">
         <button class="mini-btn" data-act="watch-player" data-id="${id}">${d.watched.includes(id) ? "取消收藏" : "收藏"}</button>

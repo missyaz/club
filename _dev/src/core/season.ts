@@ -39,7 +39,7 @@ const ELITE_OFFER_TIERS = [
   },
 ];
 
-function eliteOffersFor(s) {
+function eliteOffersFor(s, divisions = s.career.director.england) {
   if (s.scenario) return [];
   const rep = Number(s.career.reputation) || 0;
   const tiers =
@@ -56,7 +56,8 @@ function eliteOffersFor(s) {
   for (const tier of tiers) {
     let candidates = CLUBS_DB.clubs
       .filter((c) => {
-        if (usedIds.has(c.club_id)) return false;
+        if (usedIds.has(c.club_id) || !englishLeagueFor(divisions, c))
+          return false;
         const cr = Number(c.reputation) || 0;
         return cr >= tier.minRep && cr <= tier.maxRep;
       })
@@ -68,7 +69,12 @@ function eliteOffersFor(s) {
       );
     if (!candidates.length) {
       candidates = tier.fallback
-        .filter((id) => !usedIds.has(id) && CLUB_BY_ID[id])
+        .filter(
+          (id) =>
+            !usedIds.has(id) &&
+            CLUB_BY_ID[id] &&
+            englishLeagueFor(divisions, CLUB_BY_ID[id]),
+        )
         .map((id) => CLUB_BY_ID[id]);
     }
     if (!candidates.length) continue;
@@ -76,16 +82,19 @@ function eliteOffersFor(s) {
     const topSlice = candidates.slice(0, Math.min(8, candidates.length));
     const c = topSlice[Math.floor(r() * topSlice.length)] || candidates[0];
     usedIds.add(c.club_id);
+    // 邀约展示下赛季实际参加的联赛及对应考核目标。
+    const league = englishLeagueFor(divisions, c);
+    const board = boardForLeague(c, league, divisions);
     offers.push({
       clubId: c.club_id,
       name: c.display_name,
-      league: c.league,
+      league,
       tier: tier.key,
       tierLabel: tier.label,
       budget: c.finance.transfer_budget_m,
       wageCap: c.finance.wage_cap_k,
-      goal: c.board.goal_label,
-      target: c.board.target_max_rank,
+      goal: board.goal_label,
+      target: board.target_max_rank,
       difficulty: c.difficulty,
       ownerStyle: c.board.owner_style,
       ffp: c.finance.ffp_margin_m,
@@ -139,6 +148,8 @@ function runAudit(s) {
     notes.push("轻度违规，罚款 €" + fine + "M，下个夏窗净投入上限 €0M");
   }
   const finalRank = playerRank(s);
+  // 先完成财务扣分，再按最终名次结算升降级；读档和留任复用本次结果。
+  const promotion = resolveEnglishSeason(s);
   if (s.sponsor?.id === "balanced" && finalRank <= 4)
     tourRevenue(s, finalRank === 1 ? 18 : 8, "赞助成绩对赌");
   settlePersonalTerms(s, finalRank);
@@ -233,7 +244,7 @@ function runAudit(s) {
       newTrust >= 68 &&
       (finalRank <= Math.max(2, target) || finalRank === 1)) ||
     (met && repAfter >= 75);
-  const eliteOffers = offerUnlocked ? eliteOffersFor(s) : [];
+  const eliteOffers = offerUnlocked ? eliteOffersFor(s, promotion?.next) : [];
   const highlightSigning = s.lastSigning
     ? `转会窗签下的 ${s.lastSigning.name} 成为关键拼图，`
     : "";
@@ -246,6 +257,7 @@ function runAudit(s) {
   const wageCapNext = wageCapForNextSeason(s, { met, finalRank, ffpPenalty });
   s.audit = {
     season: s.season,
+    promotion,
     finalRank,
     target,
     met,
@@ -294,6 +306,8 @@ function runAudit(s) {
     if (!s.career.achievements.includes("联赛冠军"))
       s.career.achievements.push("联赛冠军");
   }
+  // 德甲看台分成计入本季夺冠带来的球迷反应。
+  s.audit.leagueReward = settleLeagueReward(s, promotion, notes);
   if (previousBest == null || finalRank < previousBest) {
     s.career.milestones.push({
       season: s.season,
@@ -308,6 +322,9 @@ function runAudit(s) {
   const reviews = annualSigningReviews(s);
   s.career.director.history.push({
     club: s.clubName,
+    league: s.league,
+    nextLeague: promotion?.nextLeague,
+    promotion: promotion?.summary,
     season: s.season,
     finalRank,
     netSpend,
@@ -336,6 +353,7 @@ function runAudit(s) {
   if (scenarioResult)
     notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
   finishDirectorYear(s);
+  if (!fired) settleCareerGoal(s);
 
   addNews(
     s,
@@ -430,6 +448,8 @@ function nextSeason(s) {
     return { ok: false, message: "尚未完成 T12 赛季审计。" };
   const audit = s.audit,
     c = clubDef(s);
+  // 兼容已抵达终审、尚未写入升降级结果的旧存档。
+  const promotion = audit.promotion ?? resolveEnglishSeason(s);
   // E-01：先以赛季结束时的阵容工资/薪资帽/现金结清年度工资，再进入阵容老化与重置。
   const settlement = annualWageSettlement(s, audit);
   const nextWageCap =
@@ -439,6 +459,8 @@ function nextSeason(s) {
   s.history.push({
     season: s.season,
     league: s.league,
+    nextLeague: promotion?.nextLeague,
+    promotion: promotion?.summary,
     club: s.clubName,
     finalRank: audit.finalRank,
     met: audit.met,
@@ -515,13 +537,30 @@ function nextSeason(s) {
   s.wageCap = nextWageCap;
   s.board = copy(c.board);
   applyScenarioBoard(s);
+  if (promotion) {
+    s.career.director.england = promotion.next;
+  } else {
+    evolveLeaguePowers(s);
+  }
+  buildLeague(s);
+  // 联赛模板只决定排名考核，自定义老板在本俱乐部任期内保持不变。
+  if (s.career.path?.mode === "custom" && s.career.path.clubId === s.clubId)
+    s.board.owner_style = ownerArchetype(s).name;
+  if (promotion && s.league !== s.history.at(-1).league) {
+    addNews(
+      s,
+      "board",
+      "升降级",
+      promotion.summary,
+      `本季参加${s.league}，共 ${s.schedule.length} 轮。董事会目标为${s.board.goal_label}。`,
+      s.league === "英超" ? "good" : "warn",
+    );
+  }
   initCupRun(s);
   s.deadlineBoard = null;
   s.bosmanTargets = [];
   s.vipBoxReport = null;
   const bosmanArrived = arrivePendingBosman(s);
-  evolveLeaguePowers(s);
-  buildLeague(s);
   NEWGEN.refreshMarkets(s);
   for (const t of allMarketTargets(s)) {
     const m = s.market[t.player_id];
@@ -580,6 +619,9 @@ function acceptEliteOffer(s, clubId?: string) {
   const dest = chosen.clubId;
   if (!CLUB_BY_ID[dest]) return { ok: false, message: "邀约俱乐部不存在。" };
   const career = normalizeCareer(copy(s.career));
+  // 旧版已发出聘书时没有升降级名单，不补抽赛果把邀约球队移出可玩联赛。
+  const promotion = s.audit.promotion;
+  if (promotion) career.director.england = copy(promotion.next);
 
   // 跳槽发生在赛季审计后、nextSeason 之前：把刚结束的赛季补进历季履历。
   const history = copy(s.history || []);
@@ -588,6 +630,8 @@ function acceptEliteOffer(s, clubId?: string) {
     history.push({
       season: s.season,
       league: s.league,
+      nextLeague: promotion?.nextLeague,
+      promotion: promotion?.summary,
       club: s.clubName,
       finalRank: s.audit.finalRank,
       met: s.audit.met,

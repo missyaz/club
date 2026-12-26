@@ -118,7 +118,7 @@ const App = {
   lobbyMode: "career", // 'career' | 'scenario'
   lobbyLeague: null as string | null,
   lobbySearch: "",
-  selectedClubId: CLUBS_DB.clubs[0] ? CLUBS_DB.clubs[0].club_id : "eng_man_red",
+  selectedClubId: "",
   selectedScenarioId: Engine.SCENARIOS[0]
     ? Engine.SCENARIOS[0].id
     : "leverage_survival",
@@ -213,9 +213,9 @@ function shortGoal(label) {
   return String(label || "")
     .replace("欧冠资格（前4）", "前4（欧冠）")
     .replace("联赛上半区（前10）", "上半区")
-    .replace("联赛争冠（第1）", "争冠")
+    .replace("联赛争冠（第1）", "必须夺冠")
     .replace("争冠 / 保底前2", "前2")
-    .replace("联赛绝对争冠（第1）", "争冠");
+    .replace("联赛绝对争冠（第1）", "必须夺冠");
 }
 function tinyGoal(label) {
   return shortGoal(label).replace(/（.*?）/g, "");
@@ -440,7 +440,7 @@ function renderGame() {
     ctaAct = "save-back-inbox";
     ctaIcon = "check";
   } else {
-    const nextRd = ROUND_INFO[s.round + 1];
+    const nextRd = roundInfoFor(s, s.round + 1);
     ctaLabel = `推进至 ${nextRd.code} · ${nextRd.title}`;
   }
 
@@ -478,6 +478,12 @@ function getActiveModalDescriptor(): {
 } {
   const s = App.state;
   if (App.screen === "lobby") {
+    if (App.modal === "opening")
+      return {
+        key: "opening",
+        subKey: openingForm.mode,
+        html: renderOpeningModal(),
+      };
     if (App.modal === "settings")
       return {
         key: "settings",
@@ -704,10 +710,11 @@ function syncLobbySelectionDOM(root: HTMLElement) {
     .forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.id === selectedId);
     });
-  const cta = root.querySelector<HTMLElement>("#lobby-cta-btn");
-  const club = CLUB_BY_ID[selectedId] || CLUBS_DB.clubs[0];
-  if (cta && club) {
-    cta.dataset.id = club.club_id;
+  const cta = root.querySelector<HTMLButtonElement>("#lobby-cta-btn");
+  const club = CLUB_BY_ID[selectedId];
+  if (cta) {
+    cta.disabled = !club;
+    cta.dataset.id = selectedId;
     cta.innerHTML = renderLobbyCtaInner(club);
   }
 }
@@ -755,6 +762,14 @@ function syncLobbySearchDOM(root: HTMLElement) {
   const clubGrid = root.querySelector<HTMLElement>("#lobby-club-grid");
   if (!clubGrid) return;
   const clubs = lobbyLeagueClubs(activeLeague, App.lobbySearch);
+  // 筛选后不允许签下已经从当前结果中消失的球队。
+  if (
+    App.selectedClubId &&
+    !clubs.some((c) => c.club_id === App.selectedClubId)
+  ) {
+    App.selectedClubId = "";
+    syncLobbySelectionDOM(root);
+  }
   const total = CLUBS_DB.clubs.filter((c) => c.league === activeLeague).length;
   const q = String(App.lobbySearch || "").trim();
   const cntEl = root.querySelector<HTMLElement>("#lobby-clubs-count");
@@ -926,6 +941,23 @@ function bindEvents() {
       return;
     }
     // Screen 01 选队大厅交互
+    if (act === "open-career") {
+      openingForm.mode = "free";
+      selectOpeningClub(App.selectedClubId);
+      App.modal = "opening";
+      render();
+      return;
+    }
+    if (act === "apply-job" || act === "answer-job") {
+      openingForm.applied = true;
+      if (act === "answer-job") openingForm.answer = Number(el.dataset.index);
+      render();
+      return;
+    }
+    if (act === "begin-opening") {
+      submitOpening();
+      return;
+    }
     if (act === "export-poster") {
       const res = Engine.exportNewspaperPoster(s);
       showToast(res.message, res.ok ? "good" : "warn");
@@ -991,17 +1023,7 @@ function bindEvents() {
       return;
     }
     if (act === "start-scenario") {
-      App.state = Engine.startScenario(el.dataset.id);
-      App.state.eventIntensity = App.pref.eventIntensity || "normal";
-      App.screen = "game";
-      App.tab = "inbox";
-      App.modal = null;
-      App.apSub = null;
-      App.staffRoleKey = null;
-      App.resetScroll = true;
-      GameStorage.save(App.state);
-      render();
-      showToast(`已开启剧本挑战 ${App.state.scenario.title}`, "good");
+      enterNewCareer(Engine.startScenario(el.dataset.id));
       return;
     }
     if (act === "lobby-league") {
@@ -1009,17 +1031,20 @@ function bindEvents() {
       if (App.lobbyLeague !== nextLeague) {
         App.lobbyLeague = nextLeague;
         App.lobbySearch = "";
+        App.selectedClubId = "";
         syncLobbyBrowserDOM(root);
+        syncLobbySelectionDOM(root);
       }
       return;
     }
-    if (act === "select-club") {
+    if (act === "select-club" || act === "select-giant") {
       App.selectedClubId = el.dataset.id;
-      syncLobbySelectionDOM(root);
-      return;
-    }
-    if (act === "select-giant") {
-      App.selectedClubId = el.dataset.id;
+      // 速选与联赛列表指向同一支球队，清除之前联赛的筛选词。
+      if (act === "select-giant") {
+        App.lobbyLeague = CLUB_BY_ID[App.selectedClubId].league;
+        App.lobbySearch = "";
+        syncLobbyBrowserDOM(root);
+      }
       syncLobbySelectionDOM(root);
       return;
     }
@@ -1030,21 +1055,7 @@ function bindEvents() {
       return;
     }
     if (act === "start-club") {
-      App.state = Engine.newGame(el.dataset.id);
-      App.state.eventIntensity = App.pref.eventIntensity || "normal";
-      App.screen = "game";
-      App.tab = "inbox";
-      App.modal = null;
-      App.apSub = null;
-      App.staffRoleKey = null;
-      App.resetScroll = true;
-      GameStorage.save(App.state);
-      render();
-      void narrateRound(App.state, App.aiConfig);
-      showToast(
-        `正式入职 ${clubDisplayName(App.state.clubId, App.state.clubName)} 体育总监！`,
-        "good",
-      );
+      enterNewCareer(Engine.newGame(App.selectedClubId));
       return;
     }
     if (act === "resume-save") {
@@ -1066,19 +1077,18 @@ function bindEvents() {
       return;
     }
     if (act === "restart-club" && s) {
-      App.state = Engine.newGame(s.clubId);
-      App.state.eventIntensity = App.pref.eventIntensity || "normal";
-      App.tab = "inbox";
-      App.modal = null;
-      App.apSub = null;
-      App.resetScroll = true;
-      GameStorage.save(App.state);
-      render();
-      void narrateRound(App.state, App.aiConfig);
+      const path = s.career.path;
+      const state = s.scenario
+        ? Engine.startScenario(s.scenario.id)
+        : path?.clubId === s.clubId
+          ? startCareer(s.clubId, path)
+          : Engine.newGame(s.clubId);
+      enterNewCareer(state);
       return;
     }
     if (act === "back-lobby") {
       invalidateAI();
+      App.state = null;
       App.screen = "lobby";
       App.modal = null;
       App.resetScroll = true;
@@ -1086,6 +1096,14 @@ function bindEvents() {
       return;
     }
     if (act === "reset-save") {
+      const saved = GameStorage.load();
+      if (
+        !saved ||
+        !window.confirm(
+          `确定删除 ${saved.clubName} 第 ${saved.season} 季 T${saved.round} 的存档？删除后无法撤销。`,
+        )
+      )
+        return;
       invalidateAI();
       await GameStorage.clear();
       App.state = null;
@@ -1631,21 +1649,7 @@ function bindEvents() {
     const id = el.dataset.id;
     if (!id || !CLUB_BY_ID[id]) return;
     App.selectedClubId = id;
-    App.state = Engine.newGame(id);
-    App.state.eventIntensity = App.pref.eventIntensity || "normal";
-    App.screen = "game";
-    App.tab = "inbox";
-    App.modal = null;
-    App.apSub = null;
-    App.staffRoleKey = null;
-    App.resetScroll = true;
-    GameStorage.save(App.state);
-    render();
-    void narrateRound(App.state, App.aiConfig);
-    showToast(
-      `正式入职 ${clubDisplayName(App.state.clubId, App.state.clubName)} 体育总监！`,
-      "good",
-    );
+    enterNewCareer(Engine.newGame(id));
   });
 
   root.addEventListener("input", (ev) => {
@@ -1671,6 +1675,22 @@ function bindEvents() {
 
   root.addEventListener("change", async (ev) => {
     const el = ev.target as HTMLInputElement;
+    if (el.id === "setup-mode") {
+      openingForm.mode = el.value as CareerMode;
+      const id = openingForm.clubId;
+      // 待业先申请职位，其余模式只沿用符合条件的球队。
+      const clear =
+        openingForm.mode === "unemployed" ||
+        careerEligibility(openingForm.mode, id);
+      selectOpeningClub(clear ? "" : id);
+      render();
+      return;
+    }
+    if (el.id === "setup-club") {
+      selectOpeningClub(el.value);
+      render();
+      return;
+    }
     if (el.id === "promise-player") talkRequest++;
     if (el.id === "save-file") {
       const file = el.files[0];

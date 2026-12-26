@@ -60,6 +60,8 @@ function signIncoming(s, mode: string) {
 }
 
 function closeIncoming(s, rank: number) {
+  // rank 已包含财务扣分，按本赛季参赛队数判断保级，不受下季升降级影响。
+  const stayedUp = rank <= safeLeagueRank(s.leagueTeams.length);
   for (const p of s.squad.slice()) {
     const loan = p.incoming;
     if (!loan) continue;
@@ -68,7 +70,7 @@ function closeIncoming(s, rank: number) {
       loan.mode === "required" ||
       (loan.mode === "option" && loan.exercise) ||
       (loan.mode === "games" && games >= 15) ||
-      (loan.mode === "safe" && rank <= s.leagueTeams.length - 3);
+      (loan.mode === "safe" && stayedUp);
     if (!buy) {
       p.destination = p.source_club_name;
       removePlayer(s, p.player_id);

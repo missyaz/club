@@ -11,7 +11,17 @@ function bootWechat() {
   ctx.scale(info.pixelRatio, info.pixelRatio);
   const files = wx.getFileSystemManager();
   const dir = wx.env.USER_DATA_PATH;
-  const savePath = dir + "/career.json";
+  // 原版 career.json 继续作为首档。只从实际存在的存档里恢复最近一次选择。
+  const names: string[] = files.readdirSync(dir);
+  const slots = new Set(
+    names.filter((name) => /^career(?:-\d+)?\.json$/.test(name)),
+  );
+  const recentPath = dir + "/active-career.txt";
+  let recent = names.includes("active-career.txt")
+    ? files.readFileSync(recentPath, "utf8")
+    : "career.json";
+  let activeSlot: string = slots.has(recent) ? recent : [...slots][0];
+  const slotLabels = new Map<string, string>();
   let s: any = null,
     tab = "办公桌",
     offset = 0,
@@ -20,18 +30,58 @@ function bootWechat() {
     last = Date.now();
   const tabs = ["办公桌", "球探", "阵容", "窗口", "治理"];
   let detail = "",
-    selectedId = "";
+    selectedId = "",
+    lobbyOffset = 0;
+  let options: CareerOptions;
   let query: SeniorQuery = {};
   let bosmanBid = { bonus: 0, wage: 0, role: "轮换奇兵" };
   function navigate(next: string, id = "") {
+    // 查看球队、剧本或职位后返回原页，方便继续比较相邻球队。
+    if (!s && !detail && next) lobbyOffset = offset;
     detail = next;
     selectedId = id;
     offset = 0;
   }
   type Item = { label: string; run?: () => any };
   let buttons: Item[] = [];
+  function readSlot(name: string) {
+    const data = JSON.parse(files.readFileSync(dir + "/" + name, "utf8"));
+    validateCareer(data);
+    return data;
+  }
+  function careerLabel(state) {
+    const mode =
+      state.scenario?.title ||
+      CAREER_MODES.find((m) => m.id === state.career?.path?.mode)?.name;
+    return [
+      state.clubName,
+      "第 " + state.season + " 季 " + ROUND_INFO[state.round].code,
+      mode,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  function slotLabel(name: string) {
+    // 翻页只重绘标签，某个坏档不应阻止查看其他生涯。
+    if (!slotLabels.has(name)) {
+      try {
+        slotLabels.set(name, careerLabel(readSlot(name)));
+      } catch (error) {
+        slotLabels.set(name, "读档失败 · " + error.message);
+      }
+    }
+    return slotLabels.get(name);
+  }
   const save = () => {
-    if (s) files.writeFileSync(savePath, JSON.stringify(s), "utf8");
+    if (!s) return;
+    files.writeFileSync(dir + "/" + activeSlot, JSON.stringify(s), "utf8");
+    slots.add(activeSlot);
+    slotLabels.set(activeSlot, careerLabel(s));
+    // 先写完进度，再更新「继续生涯」，切换失败时原档仍能打开。
+    if (activeSlot !== recent) {
+      files.writeFileSync(recentPath, activeSlot, "utf8");
+      recent = activeSlot;
+    }
   };
   function share() {
     const image = wx.createCanvas();
@@ -50,16 +100,27 @@ function bootWechat() {
   function open(state) {
     s = state;
     tab = "办公桌";
+    lobbyOffset = 0;
     navigate("");
     query = {};
     last = Date.now();
   }
+  // 只有开新生涯时才分配新文件，同一生涯内的跳槽沿用原档。
+  function startNewSlot(state) {
+    let n = 1;
+    activeSlot = "career.json";
+    while (slots.has(activeSlot)) {
+      n++;
+      activeSlot = "career-" + n + ".json";
+    }
+    open(state);
+  }
   // 在临时对象中校验、升级。读取失败时停留在大厅，不接管或覆盖原存档。
-  function restoreCareer() {
+  function restoreCareer(name: string) {
     try {
-      const data = JSON.parse(files.readFileSync(savePath, "utf8"));
-      validateCareer(data);
-      open(loadCareer(data));
+      const state = loadCareer(readSlot(name));
+      activeSlot = name;
+      open(state);
     } catch (error) {
       return {
         ok: false,
@@ -100,10 +161,54 @@ function bootWechat() {
         );
       }
     }
+    // 治理和季末审计共用引擎结算口径，升降级后以本季联赛为准。
+    function careerGoals() {
+      add("董事会考核 · " + s.board.goal_label);
+      const brief = careerBrief(s);
+      if (brief) add(brief);
+      if (s.scenario) {
+        const story = scenarioDef(s.scenario.id);
+        add(story.title + " · 通关目标 · " + story.goalLabel);
+      }
+      const rule = leagueRule(s.league);
+      add(s.league + " · " + rule.title + " · " + rule.summary);
+      add(leagueProgress(s));
+    }
     if (!s) {
-      if (detail === "球队") {
+      if (detail === "切档") {
+        go("‹ 返回大厅", "");
+        for (const name of slots) {
+          const number = name.match(/\d+/)?.[0] || "1";
+          add("档 " + number + " · " + slotLabel(name), () =>
+            restoreCareer(name),
+          );
+        }
+      } else if (detail === "待业") {
+        go("‹ 返回大厅", "");
+        add("选择职位，面试通过后签约上任");
+        for (const club of jobVacancies()) {
+          go(club.league + " · " + club.display_name, "面试", club.club_id);
+        }
+      } else if (detail === "面试") {
+        const interview = jobInterview(selectedId);
+        go("‹ 其他职位", "待业");
+        add(interview.question);
+        // 落选保留面试页，不能创建空生涯或改动当前档。
+        interview.answers.forEach((answer, index) => {
+          add(answer, () => {
+            const result = interviewResult(selectedId, index);
+            if (result.ok) {
+              startNewSlot(
+                startCareer(selectedId, { mode: "unemployed", answer: index }),
+              );
+            }
+            return result;
+          });
+        });
+      } else if (detail === "球队") {
         const c = CLUB_BY_ID[selectedId];
         const owner = ownerArchetype(c.club_id);
+        const rule = leagueRule(c.league);
         go("‹ 重新选队", "");
         add(c.league + " · " + c.display_name + " · " + c.difficulty);
         add(owner.name + " · " + owner.ruleSummary);
@@ -116,17 +221,88 @@ function bootWechat() {
             "M",
         );
         add("周薪帽 €" + c.finance.wage_cap_k + "K");
-        add("就任总监", () => open(newGame(c.club_id)));
+        add(rule.title + " · " + rule.summary);
+        add("生涯设置", () => {
+          options = {
+            mode: "free",
+            budget: clamp(Math.round(c.finance.transfer_budget_m), 0, 500),
+            owner: owner.id,
+            challenge: "normal",
+          };
+          navigate("生涯设置", c.club_id);
+        });
+        add("就任总监 · 自由生涯", () =>
+          startNewSlot(startCareer(c.club_id, { mode: "free" })),
+        );
+      } else if (detail === "生涯设置") {
+        go("‹ 返回球队", "球队", selectedId);
+        add(CLUB_BY_ID[selectedId].display_name + " · 选择开局方式");
+        for (const mode of CAREER_MODES) {
+          if (mode.id === "unemployed") continue;
+          const reason = careerEligibility(mode.id, selectedId);
+          if (reason) {
+            add(mode.name + " · " + reason);
+            continue;
+          }
+          add(mode.name, () => {
+            options.mode = mode.id;
+            navigate("开局", selectedId);
+          });
+        }
+      } else if (detail === "开局") {
+        const mode = CAREER_MODES.find((m) => m.id === options.mode);
+        go("‹ 生涯设置", "生涯设置", selectedId);
+        add(CLUB_BY_ID[selectedId].display_name + " · " + mode.name);
+        add(mode.description);
+        if (mode.id === "custom") {
+          // 触屏按档增减预算，保留每 €1M 的精度。
+          add("初始预算 €" + options.budget + "M（0–500）");
+          for (const change of [-100, -10, -1, 1, 10, 100]) {
+            add((change > 0 ? "+" : "") + change + "M", () => {
+              options.budget = clamp(options.budget + change, 0, 500);
+            });
+          }
+          const owners = Object.keys(OWNER_ARCHETYPES);
+          add("更换老板 · " + OWNER_ARCHETYPES[options.owner].name, () => {
+            const next = (owners.indexOf(options.owner) + 1) % owners.length;
+            options.owner = owners[next];
+          });
+          const levels = { easy: "轻松", normal: "标准", hard: "困难" };
+          const order = ["easy", "normal", "hard"] as const;
+          add("调整难度 · " + levels[options.challenge], () => {
+            const next = (order.indexOf(options.challenge) + 1) % order.length;
+            options.challenge = order[next];
+          });
+        }
+        add("确认上任 · " + mode.name, () => {
+          const setup = mode.id === "custom" ? options : { mode: mode.id };
+          startNewSlot(startCareer(selectedId, setup));
+        });
       } else if (detail === "剧本") {
         const story = Engine.SCENARIOS.find((x) => x.id === selectedId);
+        const club = CLUB_BY_ID[story.clubId];
         go("‹ 重新选队", "");
         add(story.title + " · " + story.difficulty);
+        add(
+          club.league +
+            " · " +
+            club.display_name +
+            " · " +
+            story.seasonsLimit +
+            " 季",
+        );
         add(story.summary);
-        add("目标 · " + story.goalLabel);
-        add("开启挑战", () => open(startScenario(story.id)));
+        add("董事会考核 · 联赛前" + story.targetRank);
+        add("通关目标 · " + story.goalLabel);
+        add("开启挑战", () => startNewSlot(startScenario(story.id)));
       } else {
-        if (files.readdirSync(dir).includes("career.json"))
-          add("继续生涯", restoreCareer);
+        if (slots.size) {
+          add("继续生涯 · " + slotLabel(activeSlot), () =>
+            restoreCareer(activeSlot),
+          );
+          if (slots.size > 1) go("切换生涯 · " + slots.size + " 档", "切档");
+        }
+        go("待业总监 · 查看职位", "待业");
         for (const scenario of Engine.SCENARIOS)
           go("剧本 · " + scenario.title, "剧本", scenario.id);
         for (const c of CLUBS_DB.clubs)
@@ -528,6 +704,14 @@ function bootWechat() {
     }
     if (detail === "积分") {
       go("‹ 返回完整战报", "战报");
+      add(
+        s.league +
+          " · 已赛 " +
+          s.table.player.p +
+          " / " +
+          s.schedule.length +
+          " 轮",
+      );
       standings(s).forEach((team, i) =>
         add(
           i +
@@ -547,9 +731,22 @@ function bootWechat() {
       );
       return list;
     }
+    if (detail === "升降级") {
+      // 反复查看附加赛只读取已结算的三场对阵，不重算胜负。
+      const movement = s.audit.promotion;
+      go("‹ 返回赛季审计", "");
+      add(s.clubName + " · " + movement.summary);
+      add("升入英超 · " + movement.upNames);
+      add("降入英冠 · " + movement.downNames);
+      for (const match of movement.playoffs) add(match);
+      return list;
+    }
     if (s.audit || s.gameOver) {
       add(s.gameOver?.title || "赛季审计 · 第 " + s.rank + " 名");
       go("完整战报与积分榜", "战报");
+      if (s.audit?.promotion) {
+        go("升降级与附加赛 · " + s.audit.promotion.summary, "升降级");
+      }
       go("成就墙", "成就");
       go("总监履历", "履历");
       go("本季引援评价", "引援");
@@ -566,6 +763,7 @@ function bootWechat() {
             "M",
         );
         add(s.audit.boardComment);
+        careerGoals();
       }
       if (s.scenarioResult)
         add(s.scenarioResult.title + " · " + s.scenarioResult.summary);
@@ -741,6 +939,8 @@ function bootWechat() {
     } else if (tab === "办公桌") {
       const ev = s.inboxEvents[0],
         tour = s.director.tour;
+      // 中超、英冠等赛段轮次不同，标题随本赛季赛程变化。
+      add(s.league + " · " + roundInfoFor(s).title);
       if (!s.coach) add("任命临时主帅", () => hireInterim(s));
       if (s.round === 1 && !s.sponsor) sponsors();
       if (s.round === 2 && !tour) {
@@ -859,8 +1059,8 @@ function bootWechat() {
           add(
             "报价 €" +
               effectiveAskingFee(s, p) +
-              "M · 周薪 €" +
-              p.desired_wage_k +
+              "M · 期薪 €" +
+              marketWage(s, p.desired_wage_k) +
               "K",
           );
           add(
@@ -1024,6 +1224,7 @@ function bootWechat() {
       go("制服组任免", "制服组");
       go("成就墙", "成就");
       go("总监履历", "履历");
+      careerGoals();
       add("董事会 · " + ownerDirective(s));
       add("周薪余额 €" + wageRoom(s) + "K · 可用 €" + usableCash(s) + "M");
       add("述职争取 FFP 支持 · 1 AP", () => apBoardReport(s, "ffp"));
@@ -1102,8 +1303,15 @@ function bootWechat() {
       const roster = s.director.internationals;
       if (roster?.length)
         go("国脚名单 · 第 " + roster[0].season + " 季", "国脚名单");
-      for (const p of s.squad)
-        go(p.position + " · " + p.name + " " + p.ability, "球员", p.player_id);
+      for (const p of s.squad) {
+        // 外援标记和实际首发限额共用国籍、青训判定。
+        const tag = s.league === "中超" && !isCslDomestic(p) ? " · 外援" : "";
+        go(
+          p.position + " · " + p.name + " " + p.ability + tag,
+          "球员",
+          p.player_id,
+        );
+      }
       for (const p of s.loanedPlayers)
         add("召回 · " + p.name, () => recallLoanPlayer(s, p.player_id));
     }
@@ -1257,11 +1465,23 @@ function bootWechat() {
       draw();
     } else updateClock();
   }, 1000);
+  // 只拦截大厅换页后原地连点。不同位置的确认、同页反复调预算仍即时生效。
+  let lobbyPageTap: { x: number; y: number; at: number } | null = null;
   wx.onTouchEnd((e) => {
     if (updateClock()) return;
     if (pendingVip()) tick();
     const { clientX: x, clientY: y } = e.changedTouches[0];
     if (x < 0 || x >= W || y < startY || y >= footer) return;
+    if (lobbyPageTap) {
+      const now = Date.now();
+      const distance = Math.hypot(x - lobbyPageTap.x, y - lobbyPageTap.y);
+      if (now - lobbyPageTap.at < 400 && distance <= 24) {
+        // 以最后一次触摸为准，避免第三次连点触发下层的签约按钮。
+        lobbyPageTap.at = now;
+        return;
+      }
+      lobbyPageTap = null;
+    }
     if (y >= footer - 50) {
       if (!canSwitch()) return;
       tab = tabs[Math.floor((tabs.length * x) / W)];
@@ -1274,11 +1494,15 @@ function bootWechat() {
       if (x < 12 || x > W - 12 || (y - startY) % 44 >= 39) return;
       const item = buttons[Math.floor((y - startY) / 44)];
       if (!item?.run) return;
+      const previousDetail = detail;
       const result = item.run();
       if (result?.state) open(result.state);
       message = result?.message || "";
       last = Date.now();
-      offset = 0;
+      if (!s && detail !== previousDetail) {
+        lobbyPageTap = { x, y, at: last };
+      }
+      offset = !s && !detail ? lobbyOffset : 0;
       save();
     }
     draw();

@@ -473,6 +473,8 @@ function newGame(
     achievements?: string[];
   },
   history?: any[],
+  opening?:
+    CareerOptions | { mode: "scenario"; story: (typeof SCENARIOS)[number] },
 ) {
   const c = CLUB_BY_ID[clubId];
   if (!c) throw new Error("未知俱乐部: " + clubId);
@@ -601,6 +603,14 @@ function newGame(
   // 返聘时先恢复队属及合同，再生成青训和首轮事件。
   ensureDirector(s);
   restoreClubObligations(s);
+  // 在首次招新、董事会发信前确定开局规则，避免沿用普通档目标。
+  if (opening?.mode === "scenario") {
+    // 杯赛仍按原俱乐部情况初始化，剧本只覆盖董事会考核。
+    initCupRun(s);
+    setupScenario(s, opening.story);
+  } else {
+    setupCareerMode(s, opening);
+  }
   recruitBatch(s);
   beginRound(s);
   return s;
@@ -951,6 +961,10 @@ function injectCustomEvent(s, spec) {
 }
 
 /* ---------- 回合开始 ---------- */
+function seasonDirectiveTitle(s) {
+  return `S${s.season} 赛季定调：${s.board.goal_label} · ${ownerDirective(s)}`;
+}
+
 function beginRound(s) {
   ensureStateV11(s);
   // 防止加载同一回合重复发款、发卡和恢复 AP。
@@ -1001,7 +1015,7 @@ function beginRound(s) {
       s,
       "board",
       "董事会",
-      `S${s.season} 赛季定调：${s.board.goal_label} · ${ownerDirective(s)}`,
+      seasonDirectiveTitle(s),
       `老板风格「${s.board.owner_style}」。${s.sponsor ? `既有胸前赞助（尾款 €${s.sponsor.tailAmount}M 待 T09 结算）继续生效，你可随时在「积分财报」主动重签赞助。` : "胸前赞助已到期，请签署新赛季赞助合同。"}`,
       "info",
     );
@@ -1319,7 +1333,7 @@ function advanceRound(s) {
     ok: true,
     message: s.gameOver
       ? s.gameOver.title
-      : `进入 ${ROUND_INFO[s.round].code} · ${ROUND_INFO[s.round].title}`,
+      : `进入 ${ROUND_INFO[s.round].code} · ${roundInfoFor(s).title}`,
   };
 }
 
@@ -1445,6 +1459,17 @@ function sellProspect(s) {
 
 /* ---------- 对外 API ---------- */
 const Engine = {
+  CAREER_MODES,
+  startCareer,
+  careerEligibility,
+  careerBrief,
+  jobVacancies,
+  jobInterview,
+  interviewResult,
+  leagueRule,
+  leagueProgress,
+  isCslDomestic,
+  roundInfoFor,
   specialties,
   chooseSpecialty,
   directorBadges,

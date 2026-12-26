@@ -48,6 +48,7 @@ function selectBestXI(s) {
   const remaining = pool.slice();
   const xi = [];
   const slots = [];
+  let foreignStarts = 0;
   let outOfPositionCount = 0;
   let gkMissing = false;
   for (let i = 0; i < XI_SLOTS.length; i++) {
@@ -55,16 +56,21 @@ function selectBestXI(s) {
     for (let n = 0; n < XI_NEEDS[i]; n++) {
       let chosen = null;
       let kind = "missing";
-      if (remaining.length) {
+      // 达到外援上限后，正选、相邻位置和临时补位都只从本土球员中挑选。
+      const eligible =
+        foreignStarts === CSL_FOREIGN_LIMIT
+          ? remaining.filter(isCslDomestic)
+          : remaining;
+      if (eligible.length) {
         kind = "exact";
-        let cands = remaining.filter((p) => spec.accepts.includes(p.position));
+        let cands = eligible.filter((p) => spec.accepts.includes(p.position));
         if (!cands.length) {
           kind = "adjacent";
-          cands = remaining.filter((p) => spec.adjacent.includes(p.position));
+          cands = eligible.filter((p) => spec.adjacent.includes(p.position));
         }
         if (!cands.length) {
           kind = "fallback";
-          cands = remaining;
+          cands = eligible;
         }
         chosen = cands
           .slice()
@@ -77,6 +83,7 @@ function selectBestXI(s) {
       }
       if (chosen) {
         remaining.splice(remaining.indexOf(chosen), 1);
+        if (s.league === "中超" && !isCslDomestic(chosen)) foreignStarts++;
         xi.push(chosen);
         slots.push({
           key: spec.key,
@@ -351,6 +358,22 @@ function matchWindowFor(s, roundNum?) {
   return [start, Math.max(start, end)];
 }
 
+// 所有端的标题与赛果取同一赛段，不修改其他存档共用的轮次表。
+function roundInfoFor(s, round = s.round) {
+  const info = ROUND_INFO[round];
+  const matches = matchWindowFor(s, round);
+  if (!matches) return info;
+  return {
+    ...info,
+    matches,
+    title: info.title + "（" + matches[0] + "–" + matches[1] + " 轮）",
+  };
+}
+
+function safeLeagueRank(count: number) {
+  return count - (count >= 20 ? 3 : 2);
+}
+
 function leaguePowerSeed(league, clubId?) {
   const out = {};
   const realPeers = CLUBS_DB.clubs.filter(
@@ -370,12 +393,86 @@ function leaguePowerSeed(league, clubId?) {
   return out;
 }
 
+// 赛程和积分以席位 id 为键。俱乐部升回时另带真实身份，避免继承原占位球队的队徽。
+function promotionCandidates(s) {
+  const pool = PROMOTED_BY_LEAGUE[s.league];
+  const count = s.leagueTeams.length - safeLeagueRank(s.leagueTeams.length);
+  const offset = (Math.max(0, s.season - 2) * count) % pool.length;
+  const guests = pool.slice(offset).concat(pool.slice(0, offset));
+  if (isEnglishLeague(s.league)) {
+    return guests.map(([name, short]) => ({ name, short, clubId: null }));
+  }
+
+  // 本季所有参赛队均排除在外，刚降级的球队也不能原地升回。
+  // 候补用尽后，从此前已降级的真实俱乐部中补足席位。旧档里的别名也占用该名额。
+  const active = new Set(
+    s.leagueTeams.flatMap((team) => [team.name, team.short]),
+  );
+  const clubs = CLUBS_DB.clubs.filter((club) => club.league === s.league);
+  const nativeNames = new Set(clubs.map((club) => club.display_name));
+  const available = guests
+    .filter(
+      ([name, short]) =>
+        !active.has(name) && !nativeNames.has(name) && !nativeNames.has(short),
+    )
+    .map(([name, short]) => ({ name, short, clubId: null }));
+  for (const c of clubs) {
+    if (!active.has(c.display_name)) {
+      available.push({
+        name: c.display_name,
+        short: CLUB_STYLE[c.club_id].short,
+        clubId: c.club_id,
+      });
+    }
+  }
+  return available;
+}
+
+function repairDuplicatePromotions(s) {
+  if (isEnglishLeague(s.league) || !s.leagueTeams) return;
+  // 旧版按赛季循环取名，可能再次抽到仍在联赛的升班马。玩家和真实球队优先保留。
+  const names = new Set(s.leagueTeams.map((team) => team.name));
+  const seen = new Map();
+  const duplicates = [];
+  for (const team of s.leagueTeams) {
+    // 旧候补“莱万特青蛙”等用真实队名作简称，不能与数据库中的莱万特同时参赛。
+    const key = !team.clubId && names.has(team.short) ? team.short : team.name;
+    const first = seen.get(key);
+    if (!first) {
+      seen.set(key, team);
+    } else if (team.isPlayer || (!first.clubId && team.clubId)) {
+      duplicates.push(first);
+      seen.set(key, team);
+    } else {
+      duplicates.push(team);
+    }
+  }
+  if (!duplicates.length) return;
+  const promoted = (s.world.leaguePromoted[s.league] ??= {});
+  const candidates = promotionCandidates(s);
+  duplicates.forEach((team, i) => {
+    // 只换重复的身份，不重建赛程、不碰该席位已有的积分、排名或实力。
+    const replacement = candidates[i];
+    promoted[team.id] = replacement;
+    Object.assign(team, replacement, {
+      sourceUid: CLUB_BY_ID[replacement.clubId]?.source_uid ?? null,
+    });
+  });
+}
+
 function ensureLeaguePowers(s) {
   if (!s.world) return null;
   if (!s.world.leaguePowers || typeof s.world.leaguePowers !== "object")
     s.world.leaguePowers = {};
   if (!s.world.leaguePromoted || typeof s.world.leaguePromoted !== "object")
     s.world.leaguePromoted = {};
+  repairDuplicatePromotions(s);
+  // 升降级后只能从当季参赛名单补表，静态库会把已降级的对手再加回来。
+  if (isEnglishLeague(s.league) && s.career.director.england) {
+    return (s.world.leaguePowers[s.league] ??= Object.fromEntries(
+      s.leagueTeams.filter((t) => !t.isPlayer).map((t) => [t.id, t.power]),
+    ));
+  }
   let map = s.world.leaguePowers[s.league];
   if (!map || typeof map !== "object") {
     map = leaguePowerSeed(s.league, s.clubId);
@@ -416,21 +513,19 @@ function evolveLeaguePowers(s) {
     map[row.id] = round1(power);
   }
   // 倒数 2–3 名降级（20/24 队降 3 队，16/18 队降 2 队），由风格接近的新升班马替换。
-  const relCount = rows.length >= 20 ? 3 : 2;
+  const relCount = rows.length - safeLeagueRank(rows.length);
   const bottom = rivals
     .slice()
     .sort((a, b) => b.rank - a.rank)
     .slice(0, relCount);
   if (bottom.length) {
-    const pool = PROMOTED_BY_LEAGUE[s.league] || PROMOTED_BY_LEAGUE["英超"];
-    const offset = Math.max(0, (s.season - 2) * relCount) % pool.length;
+    const candidates = promotionCandidates(s);
     const bottomAvg =
       bottom.reduce((sum, row) => sum + map[row.id], 0) / bottom.length;
     const promoted = (s.world.leaguePromoted[s.league] =
       s.world.leaguePromoted[s.league] || {});
     bottom.forEach((row, i) => {
-      const team = pool[(offset + i) % pool.length];
-      promoted[row.id] = { name: team[0], short: team[1] };
+      promoted[row.id] = candidates[i];
       map[row.id] = round1(clamp(bottomAvg + (r() - 0.5) * 2.5, 105, 182));
     });
   }
@@ -438,6 +533,41 @@ function evolveLeaguePowers(s) {
 }
 
 function buildLeague(s) {
+  const divisions: EnglishDivisions = s.career.director?.england;
+  if (divisions && isEnglishLeague(s.league)) {
+    // 换帅、返聘和留任均使用生涯中已经结算的名单，避免重新按初始联赛分组。
+    const club = clubDef(s);
+    const league = englishLeagueFor(divisions, club) as EnglishLeague;
+    s.league = league;
+    s.board = copy(boardForLeague(club, league, divisions));
+    const rivals = divisions[league]
+      .filter((id) => id !== s.clubId)
+      .map((id) => {
+        const c = englishClub(id);
+        return {
+          id: "db_" + id,
+          clubId: CLUB_BY_ID[id] ? id : null,
+          sourceUid: c.source_uid ?? null,
+          name: c.display_name,
+          short: c.style.short,
+          power: divisions.powers[id],
+          isPlayer: false,
+        };
+      });
+    if (s.world) {
+      const arrivals =
+        league === "英超" ? divisions.promoted : divisions.incoming;
+      s.world.leaguePowers[league] = Object.fromEntries(
+        rivals.map((t) => [t.id, t.power]),
+      );
+      s.world.leaguePromoted[league] = Object.fromEntries(
+        rivals
+          .filter((t) => arrivals.includes(t.id.slice(3)))
+          .map((t) => [t.id, { name: t.name, short: t.short }]),
+      );
+    }
+    return scheduleLeague(s, rivals);
+  }
   const storedPowers =
     (s.world && s.world.leaguePowers && s.world.leaguePowers[s.league]) || {};
   const promoted =
@@ -452,10 +582,11 @@ function buildLeague(s) {
   for (const oc of realPeers) {
     const id = "db_" + oc.club_id;
     const renamed = promoted[id];
+    const clubId = renamed ? (renamed.clubId ?? null) : oc.club_id;
     rivals.push({
       id,
-      clubId: renamed ? null : oc.club_id,
-      sourceUid: renamed ? null : (oc.source_uid ?? null),
+      clubId,
+      sourceUid: CLUB_BY_ID[clubId]?.source_uid ?? null,
       name: renamed ? renamed.name : oc.display_name,
       short: renamed
         ? renamed.short
@@ -495,6 +626,9 @@ function buildLeague(s) {
     }
     if (rivals.length > 19) rivals.length = 19;
   }
+  scheduleLeague(s, rivals);
+}
+function scheduleLeague(s, rivals) {
   const myClub = clubDef(s);
   s.leagueTeams = [
     {

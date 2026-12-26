@@ -18,24 +18,40 @@ function youthChoice(s, id: string, action: string) {
   const list = s.director.intake;
   const p = list?.find((x) => x.player_id === id);
   if (!p || s.round !== 9) return { ok: false, message: "该候选已处理" };
+  // 成交有真实收入和离队记录，不走无偿放弃流程，也不占用常规青训名额。
+  if (action === "sell") {
+    if (s.gameOver) return { ok: false, message: "本局已结束" };
+    const price = prospectSaleValue(p);
+    p.departureDeal = true;
+    depart(s, p, "青训出售 €" + price + "M");
+    tourRevenue(s, price, "青训出售 " + p.name);
+    recordLeagueSale(s, p, price);
+    s.seasonStats.sold = round1(s.seasonStats.sold + price);
+    s.director.intake = list.filter((x) => x !== p);
+    return { ok: true, message: "出售 " + p.name + " · 收入 €" + price + "M" };
+  }
   const index = academyList(s).length;
   s.world.batch.push(p);
-  const result = academyAction(s, action === "sell" ? "drop" : action, index);
-  if (!result.ok) {
-    s.world.batch.pop();
-    return result;
-  }
-  if (action === "sell") {
-    const price = prospectSaleValue(p);
-    tourRevenue(s, price, "青训出售 " + p.name);
-    s.seasonStats.sold = round1(s.seasonStats.sold + price);
-  }
-  s.director.intake = list.filter((x) => x !== p);
+  const result = academyAction(s, action, index);
+  if (result.ok) s.director.intake = list.filter((x) => x !== p);
+  else s.world.batch.pop();
   return result;
 }
 
 // 离队当日冻结成交净额，避免季末把售出球员按旧身价估算。
-function recordSigningSale(s, p, netFee: number) {
+function recordSigningSale(
+  s,
+  p,
+  netFee: number,
+  kind: "sale" | "swap" = "sale",
+) {
+  // 互换折价只用于复盘估值。剧本及人才输出要求真实成交，回购不会抹去已完成的出售。
+  if (kind === "sale" && netFee > 0) {
+    const progress = s.scenarioProgress;
+    if (progress?.highWages?.includes(p.player_id))
+      progress.highWageSale = p.player_id;
+    recordLeagueSale(s, p, netFee);
+  }
   if (p.signedSeason !== s.season || p.origin !== "transfer") return;
   (s.director.exits ??= []).push(signingReview(s, p, netFee));
 }

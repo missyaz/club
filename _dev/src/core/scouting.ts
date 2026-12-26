@@ -149,7 +149,9 @@ function availableVeteranFreeAgents(s) {
   const squadUids = new Set((s.squad || []).map(sourceUidOf).filter(Boolean));
   return pool.filter(
     (p) =>
-      !isSourceUidUsed(s, p.source_uid) && !squadUids.has(String(p.source_uid)),
+      !isSourceUidUsed(s, p.source_uid) &&
+      !squadUids.has(String(p.source_uid)) &&
+      !ligaWageBlock(s, p.offer_wage_k),
   );
 }
 function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
@@ -346,9 +348,10 @@ function sellYouthProspect(s, fee) {
   s.ffpMargin = round1(s.ffpMargin + f);
   s.seasonStats.sold = round1((s.seasonStats.sold || 0) + f);
   recordLedger(s, `青训套现 ${p.name}`, f);
+  recordLeagueSale(s, p, f);
   return f;
 }
-function removePlayer(s, pid) {
+function removePlayer(s, pid, eventFee?: number) {
   const i = s.squad.findIndex((p) => p.player_id === pid);
   if (i >= 0) {
     const p = s.squad.splice(i, 1)[0];
@@ -357,7 +360,13 @@ function removePlayer(s, pid) {
       delete s.director.captain;
     }
     p.departureDeal = true;
-    depart(s, p, p.destination ? "转会至 " + p.destination : "合同结束");
+    // 事件出售没有买家名，直接保存成交金额，避免在球员履历里误写成合同结束。
+    if (eventFee > 0) {
+      depart(s, p, `出售 €${eventFee}M`);
+      recordSigningSale(s, p, eventFee);
+    } else {
+      depart(s, p, p.destination ? "转会至 " + p.destination : "合同结束");
+    }
     return p;
   }
   return null;
@@ -434,7 +443,12 @@ function signTargetDirect(s, targetId, opt) {
     m = s.market[targetId];
   if (!t || !m || m.signed || m.gone) return null;
   const fee = round1(opt.fee);
-  if (dealRestriction(s, fee) || usableCash(s) + 0.001 < fee) return null;
+  if (
+    dealRestriction(s, fee) ||
+    ligaWageBlock(s, opt.wage) ||
+    usableCash(s) + 0.001 < fee
+  )
+    return null;
   const pinnedId = coachPinnedTargetId(s);
   const p = addSquadPlayerFromTarget(s, targetId, { ...opt, fee });
   if (!p) return null;

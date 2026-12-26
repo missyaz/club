@@ -169,11 +169,11 @@ function restoreClubObligations(s) {
 
 // 直接复用打包的 FM 一线队名单，避免在存档中复制全库。
 const seniorIndex = CLUBS_DB.clubs.flatMap((c) =>
-  c.core_squad.map((player) => ({ player, club: c.club_id, league: c.league })),
+  c.core_squad.map((player) => ({ player, club: c.club_id })),
 );
 const seniorOptions = {
   position: [...new Set(seniorIndex.map((x) => x.player.position))],
-  league: [...new Set(seniorIndex.map((x) => x.league))],
+  league: [...new Set(CLUBS_DB.clubs.map((c) => c.league))],
   tactic: [...new Set(TACTICS.map(tacticalFamily))],
 };
 
@@ -250,12 +250,20 @@ function deliverSeniorReports(s) {
         .filter(Boolean)
         .map(sourceUidOf),
     );
+    // 按交付时的联赛分组筛选，英冠以下的候补队不进入当前九个联赛的考察名单。
+    const eligibleClubs = new Set(
+      CLUBS_DB.clubs.filter((c) => {
+        if (c.club_id === s.clubId) return false;
+        const league = englishLeagueFor(s.career.director.england, c);
+        return league && (!q.league || q.league === league);
+      }).map((c) => c.club_id),
+    );
     const pool = [];
-    for (const { player: p, club, league } of seniorIndex) {
+    for (const { player: p, club } of seniorIndex) {
       const uid = sourceUidOf(p);
       if (
         !uid ||
-        club === s.clubId ||
+        !eligibleClubs.has(club) ||
         excluded.has(uid) ||
         d.transferred?.includes(uid)
       )
@@ -271,7 +279,6 @@ function deliverSeniorReports(s) {
         age < q.minAge ||
         age > q.maxAge ||
         (q.position && q.position !== p.position) ||
-        (q.league && q.league !== league) ||
         (q.tactic && !fitsSystem(p, q.tactic))
       )
         continue;
@@ -288,7 +295,10 @@ function deliverSeniorReports(s) {
         agent_patience: 3,
         sourceClub: club,
       };
-      if (effectiveAskingFee(s, t) > q.fee || t.desired_wage_k > q.wage)
+      if (
+        effectiveAskingFee(s, t) > q.fee ||
+        marketWage(s, t.desired_wage_k) > q.wage
+      )
         continue;
       const report = scoutView(s, t);
       const fit = fitsSystem(t, s.coach?.tactic);

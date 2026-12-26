@@ -1716,7 +1716,7 @@ const ROUND_INFO = [
         code: "T01",
         phase: "筹备",
         title: "赛季筹备与布局",
-        blurb: "核对董事会目标与既有胸前赞助（可在财报页随时主动更换赞助），利用 2 点 AP 抢先布局。",
+        blurb: "核对董事会目标与既有胸前赞助（可在财报页随时主动更换赞助），利用本轮 AP 抢先布局。",
         window: null,
         matches: null,
     },
@@ -1751,8 +1751,8 @@ const ROUND_INFO = [
         n: 5,
         code: "T05",
         phase: "联赛",
-        title: "联赛前期（1–8 轮）",
-        blurb: "新赛季揭幕，演算前 8 轮赛果。局势动荡时将动态触发更多突发危机事件。",
+        title: "联赛前期",
+        blurb: "新赛季揭幕，首阶段赛果已出。局势动荡时将动态触发更多突发危机事件。",
         window: null,
         matches: [1, 8],
     },
@@ -1760,7 +1760,7 @@ const ROUND_INFO = [
         n: 6,
         code: "T06",
         phase: "联赛",
-        title: "联赛中前期（9–15 轮）",
+        title: "联赛中前期",
         blurb: "新援磨合见分晓。若排名跌破换帅警戒线，可启动紧急解雇或死保主帅。",
         window: null,
         matches: [9, 15],
@@ -1769,7 +1769,7 @@ const ROUND_INFO = [
         n: 7,
         code: "T07",
         phase: "魔鬼",
-        title: "圣诞魔鬼赛程（16–20 轮）",
+        title: "圣诞魔鬼赛程",
         blurb: "伤病与旧伤高发期，考验医疗主管与板凳深度。下半程董事会汇报额度刷新。",
         window: null,
         matches: [16, 20],
@@ -1787,7 +1787,7 @@ const ROUND_INFO = [
         n: 9,
         code: "T09",
         phase: "联赛",
-        title: "下半程开局（21–26 轮）",
+        title: "下半程开局",
         blurb: "赞助尾款结算点；续约逼宫、更衣室风暴与前期争议开始发酵。",
         window: null,
         matches: [21, 26],
@@ -1796,7 +1796,7 @@ const ROUND_INFO = [
         n: 10,
         code: "T10",
         phase: "冲刺",
-        title: "赛季冲刺（27–32 轮）",
+        title: "赛季冲刺",
         blurb: "争冠、欧战与保级白热化。若主帅话语权失控，摊牌近在眼前。",
         window: null,
         matches: [27, 32],
@@ -1805,8 +1805,8 @@ const ROUND_INFO = [
         n: 11,
         code: "T11",
         phase: "收官",
-        title: "收官生死战（33–38 轮）",
-        blurb: "最后六轮决战：打封闭、德比丑闻与终极排名一锤定音。",
+        title: "收官生死战",
+        blurb: "收官决战，打封闭、德比风波与最终排名一锤定音。",
         window: null,
         matches: [33, 38],
     },
@@ -3460,6 +3460,8 @@ function joinClub(s, p, reason, promoted = false) {
     }
     profileOf(s, p);
     remember(s, reason, p, "俱乐部", promoted ? "academy-promotion" : undefined);
+    if (promoted)
+        careerYouthProgress(s, p);
 }
 function depart(s, p, reason) {
     profileOf(s, p);
@@ -3792,10 +3794,14 @@ function careerEnd(s) {
             remember(s, "旧将近况 · 能力 " + p.ability + " · " + (p.destination || "自由市场"), p, "阶段");
         }
     }
+    // 与积分榜、保级买断使用同一赛季的降级线，在球员成长和联赛切换前兑现条款。
+    const relegated = s.audit.finalRank > safeLeagueRank(s.leagueTeams.length);
     // 外租球员由 tickLoans 单独成长，避免同季结算两次。
     for (const p of [...s.squad, ...w.youth]) {
-        if (p.relegation && s.audit.finalRank >= 18)
+        if (p.relegation && relegated) {
+            p.releaseClause = true;
             p.releasePrice = round1(calcMarketValue(p) * 0.6);
+        }
         develop(s, p, false);
         if (p.loan && !p.loanClub) {
             remember(s, "租期结束，回归青训", p);
@@ -4565,6 +4571,7 @@ function storyAction(s, n, j, args) {
             s.cash = round1(s.cash + args.cost);
             s.ffpMargin = round1(s.ffpMargin + args.cost);
             s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
+            recordLeagueSale(s, p, args.cost);
             break;
         }
         case 78:
@@ -4605,7 +4612,7 @@ function storyAction(s, n, j, args) {
             s.cash = round1(s.cash + args.cost);
             s.ffpMargin = round1(s.ffpMargin + args.cost);
             s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
-            removePlayer(s, p.player_id);
+            removePlayer(s, p.player_id, args.cost);
             break;
         case 87:
             p.wage_k = Math.max(...s.squad.map((t) => t.wage_k));
@@ -4715,6 +4722,11 @@ function makeStory(row) {
                     return false;
                 if (!o.idx && n === 86 && (p.incoming || s.squad.length <= 4))
                     return false;
+                if (!o.idx && n === 87) {
+                    const highest = Math.max(...s.squad.map((t) => t.wage_k));
+                    if (ligaWageBlock(s, highest - p.wage_k))
+                        return false;
+                }
                 const spend = (!o.idx && [81, 100].includes(n) ? args.cost : 0) -
                     Math.min(0, o.effects.find((e) => e.stat === "现金")?.delta || 0);
                 return !spend || usableCash(s) >= spend;
@@ -5330,7 +5342,10 @@ const classicEventsA = [
             {
                 label: eventRow(7).options[0].label,
                 hint: eventRow(7).options[0].hint,
-                can: (s, a) => !!findPlayer(s, a.pid),
+                can(s, a) {
+                    const p = findPlayer(s, a.pid);
+                    return !!p && !ligaWageBlock(s, a.askWage - p.wage_k);
+                },
                 resolve(s, a) {
                     const p = findPlayer(s, a.pid);
                     if (!p)
@@ -5355,8 +5370,7 @@ const classicEventsA = [
                     const p = findPlayer(s, a.pid);
                     if (!p)
                         return { text: eventRow(7).texts[2], tone: "neutral" };
-                    removePlayer(s, a.pid);
-                    recordSigningSale(s, p, a.sellFee);
+                    removePlayer(s, a.pid, a.sellFee);
                     s.cash = round1(s.cash + a.sellFee);
                     s.ffpMargin = round1(s.ffpMargin + a.sellFee);
                     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.sellFee);
@@ -5380,7 +5394,9 @@ const classicEventsA = [
                             text: eventRow(7).texts[3],
                             tone: "neutral",
                         };
-                    if (rng() < 0.55) {
+                    // 留下拒绝涨薪的选项，超帽时仍能结束这起事件。
+                    const extra = round1(p.wage_k * 1.18) - p.wage_k;
+                    if (!ligaWageBlock(s, extra) && rng() < 0.55) {
                         p.wage_k = round1(p.wage_k * 1.18);
                         p.contract_years = 3;
                         s.trust = clamp(s.trust + 4, 0, 100);
@@ -5472,8 +5488,7 @@ const classicEventsA = [
                     const p = findPlayer(s, a.pid);
                     if (!p)
                         return { text: eventRow(8).texts[3], tone: "neutral" };
-                    removePlayer(s, a.pid);
-                    recordSigningSale(s, p, a.fee);
+                    removePlayer(s, a.pid, a.fee);
                     s.cash = round1(s.cash + a.fee);
                     s.ffpMargin = round1(s.ffpMargin + a.fee);
                     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.fee);
@@ -5515,8 +5530,7 @@ const classicEventsA = [
                     const p = findPlayer(s, a.pid);
                     if (!p)
                         return { text: eventRow(9).texts[1], tone: "neutral" };
-                    removePlayer(s, a.pid);
-                    recordSigningSale(s, p, a.fee);
+                    removePlayer(s, a.pid, a.fee);
                     s.cash = round1(s.cash + a.fee);
                     s.ffpMargin = round1(s.ffpMargin + a.fee);
                     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.fee);
@@ -5779,7 +5793,9 @@ const classicEventsA = [
             {
                 label: eventRow(12).options[0].label,
                 hint: eventRow(12).options[0].hint,
-                can: (s) => !!s.youthProspect && s.squad.length < 30,
+                can: (s) => !!s.youthProspect &&
+                    s.squad.length < 30 &&
+                    !ligaWageBlock(s, s.youthProspect.wage_k * 2),
                 resolve(s) {
                     if (!s.youthProspect)
                         return { text: eventRow(12).texts[1], tone: "neutral" };
@@ -5884,8 +5900,7 @@ const classicEventsA = [
                     const fee = round1(p.market_value_m * 0.9);
                     s.sponsor.collapsed = true;
                     s.sponsor.tailAmount = 0;
-                    removePlayer(s, p.player_id);
-                    recordSigningSale(s, p, fee);
+                    removePlayer(s, p.player_id, fee);
                     s.cash = round1(s.cash + fee);
                     s.ffpMargin = round1(s.ffpMargin + fee);
                     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + fee);
@@ -5949,8 +5964,7 @@ const classicEventsA = [
                     const p = cands[0];
                     if (!p)
                         return { text: eventRow(14).texts[1], tone: "neutral" };
-                    removePlayer(s, p.player_id);
-                    recordSigningSale(s, p, 25);
+                    removePlayer(s, p.player_id, 25);
                     s.cash = round1(s.cash + 25);
                     s.ffpMargin = round1(s.ffpMargin + 25);
                     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + 25);
@@ -6604,7 +6618,8 @@ const classicEventsB = [
                 },
                 can: (s, args) => !dealRestriction(s, 0) &&
                     s.squad.length < 30 &&
-                    (CLUBS_DB.veteran_free_agents || []).some((p) => String(p.source_uid) === String(args.source_uid)),
+                    (CLUBS_DB.veteran_free_agents || []).some((p) => String(p.source_uid) === String(args.source_uid) &&
+                        !ligaWageBlock(s, p.offer_wage_k)),
                 resolve(s, args) {
                     const v = (CLUBS_DB.veteran_free_agents || []).find((p) => String(p.source_uid) === String(args.source_uid));
                     if (!v)
@@ -6737,7 +6752,8 @@ const classicEventsB = [
                 can: (s, args) => !dealRestriction(s, 3) &&
                     usableCash(s) >= 3 &&
                     s.squad.length < 30 &&
-                    (clubDef(s).youth_candidates || []).some((p) => String(p.source_uid) === String(args.source_uid)),
+                    (clubDef(s).youth_candidates || []).some((p) => String(p.source_uid) === String(args.source_uid) &&
+                        !ligaWageBlock(s, p.wage_k)),
                 resolve(s, args) {
                     const y = (clubDef(s).youth_candidates || []).find((p) => String(p.source_uid) === String(args.source_uid));
                     if (!y)
@@ -6870,7 +6886,7 @@ const classicEventsB = [
                     const p = findPlayer(s, a.pid);
                     if (!p)
                         return { text: eventRow(29).texts[1], tone: "neutral" };
-                    removePlayer(s, a.pid);
+                    removePlayer(s, a.pid, a.bid);
                     s.cash = round1(s.cash + a.bid);
                     s.ffpMargin = round1(s.ffpMargin + a.bid);
                     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.bid);
@@ -6886,7 +6902,10 @@ const classicEventsB = [
             {
                 label: eventRow(29).options[1].label,
                 hint: eventRow(29).options[1].hint,
-                can: (s, a) => !!findPlayer(s, a.pid),
+                can(s, a) {
+                    const p = findPlayer(s, a.pid);
+                    return !!p && !ligaWageBlock(s, round1(p.wage_k * 1.25) - p.wage_k);
+                },
                 resolve(s, a) {
                     const p = findPlayer(s, a.pid);
                     if (!p)
@@ -7419,6 +7438,7 @@ function selectBestXI(s) {
     const remaining = pool.slice();
     const xi = [];
     const slots = [];
+    let foreignStarts = 0;
     let outOfPositionCount = 0;
     let gkMissing = false;
     for (let i = 0; i < XI_SLOTS.length; i++) {
@@ -7426,16 +7446,20 @@ function selectBestXI(s) {
         for (let n = 0; n < XI_NEEDS[i]; n++) {
             let chosen = null;
             let kind = "missing";
-            if (remaining.length) {
+            // 达到外援上限后，正选、相邻位置和临时补位都只从本土球员中挑选。
+            const eligible = foreignStarts === CSL_FOREIGN_LIMIT
+                ? remaining.filter(isCslDomestic)
+                : remaining;
+            if (eligible.length) {
                 kind = "exact";
-                let cands = remaining.filter((p) => spec.accepts.includes(p.position));
+                let cands = eligible.filter((p) => spec.accepts.includes(p.position));
                 if (!cands.length) {
                     kind = "adjacent";
-                    cands = remaining.filter((p) => spec.adjacent.includes(p.position));
+                    cands = eligible.filter((p) => spec.adjacent.includes(p.position));
                 }
                 if (!cands.length) {
                     kind = "fallback";
-                    cands = remaining;
+                    cands = eligible;
                 }
                 chosen = cands
                     .slice()
@@ -7445,6 +7469,8 @@ function selectBestXI(s) {
             }
             if (chosen) {
                 remaining.splice(remaining.indexOf(chosen), 1);
+                if (s.league === "中超" && !isCslDomestic(chosen))
+                    foreignStarts++;
                 xi.push(chosen);
                 slots.push({
                     key: spec.key,
@@ -7706,6 +7732,21 @@ function matchWindowFor(s, roundNum) {
     const end = Math.floor(((idx + 1) * totalRounds) / matchRounds.length);
     return [start, Math.max(start, end)];
 }
+// 所有端的标题与赛果取同一赛段，不修改其他存档共用的轮次表。
+function roundInfoFor(s, round = s.round) {
+    const info = ROUND_INFO[round];
+    const matches = matchWindowFor(s, round);
+    if (!matches)
+        return info;
+    return {
+        ...info,
+        matches,
+        title: info.title + "（" + matches[0] + "–" + matches[1] + " 轮）",
+    };
+}
+function safeLeagueRank(count) {
+    return count - (count >= 20 ? 3 : 2);
+}
 function leaguePowerSeed(league, clubId) {
     const out = {};
     const realPeers = CLUBS_DB.clubs.filter((oc) => oc.league === league && oc.club_id !== clubId);
@@ -7722,6 +7763,69 @@ function leaguePowerSeed(league, clubId) {
     }
     return out;
 }
+// 赛程和积分以席位 id 为键。俱乐部升回时另带真实身份，避免继承原占位球队的队徽。
+function promotionCandidates(s) {
+    const pool = PROMOTED_BY_LEAGUE[s.league];
+    const count = s.leagueTeams.length - safeLeagueRank(s.leagueTeams.length);
+    const offset = (Math.max(0, s.season - 2) * count) % pool.length;
+    const guests = pool.slice(offset).concat(pool.slice(0, offset));
+    if (isEnglishLeague(s.league)) {
+        return guests.map(([name, short]) => ({ name, short, clubId: null }));
+    }
+    // 本季所有参赛队均排除在外，刚降级的球队也不能原地升回。
+    // 候补用尽后，从此前已降级的真实俱乐部中补足席位。旧档里的别名也占用该名额。
+    const active = new Set(s.leagueTeams.flatMap((team) => [team.name, team.short]));
+    const clubs = CLUBS_DB.clubs.filter((club) => club.league === s.league);
+    const nativeNames = new Set(clubs.map((club) => club.display_name));
+    const available = guests
+        .filter(([name, short]) => !active.has(name) && !nativeNames.has(name) && !nativeNames.has(short))
+        .map(([name, short]) => ({ name, short, clubId: null }));
+    for (const c of clubs) {
+        if (!active.has(c.display_name)) {
+            available.push({
+                name: c.display_name,
+                short: CLUB_STYLE[c.club_id].short,
+                clubId: c.club_id,
+            });
+        }
+    }
+    return available;
+}
+function repairDuplicatePromotions(s) {
+    if (isEnglishLeague(s.league) || !s.leagueTeams)
+        return;
+    // 旧版按赛季循环取名，可能再次抽到仍在联赛的升班马。玩家和真实球队优先保留。
+    const names = new Set(s.leagueTeams.map((team) => team.name));
+    const seen = new Map();
+    const duplicates = [];
+    for (const team of s.leagueTeams) {
+        // 旧候补“莱万特青蛙”等用真实队名作简称，不能与数据库中的莱万特同时参赛。
+        const key = !team.clubId && names.has(team.short) ? team.short : team.name;
+        const first = seen.get(key);
+        if (!first) {
+            seen.set(key, team);
+        }
+        else if (team.isPlayer || (!first.clubId && team.clubId)) {
+            duplicates.push(first);
+            seen.set(key, team);
+        }
+        else {
+            duplicates.push(team);
+        }
+    }
+    if (!duplicates.length)
+        return;
+    const promoted = (s.world.leaguePromoted[s.league] ??= {});
+    const candidates = promotionCandidates(s);
+    duplicates.forEach((team, i) => {
+        // 只换重复的身份，不重建赛程、不碰该席位已有的积分、排名或实力。
+        const replacement = candidates[i];
+        promoted[team.id] = replacement;
+        Object.assign(team, replacement, {
+            sourceUid: CLUB_BY_ID[replacement.clubId]?.source_uid ?? null,
+        });
+    });
+}
 function ensureLeaguePowers(s) {
     if (!s.world)
         return null;
@@ -7729,6 +7833,11 @@ function ensureLeaguePowers(s) {
         s.world.leaguePowers = {};
     if (!s.world.leaguePromoted || typeof s.world.leaguePromoted !== "object")
         s.world.leaguePromoted = {};
+    repairDuplicatePromotions(s);
+    // 升降级后只能从当季参赛名单补表，静态库会把已降级的对手再加回来。
+    if (isEnglishLeague(s.league) && s.career.director.england) {
+        return (s.world.leaguePowers[s.league] ??= Object.fromEntries(s.leagueTeams.filter((t) => !t.isPlayer).map((t) => [t.id, t.power])));
+    }
     let map = s.world.leaguePowers[s.league];
     if (!map || typeof map !== "object") {
         map = leaguePowerSeed(s.league, s.clubId);
@@ -7772,20 +7881,18 @@ function evolveLeaguePowers(s) {
         map[row.id] = round1(power);
     }
     // 倒数 2–3 名降级（20/24 队降 3 队，16/18 队降 2 队），由风格接近的新升班马替换。
-    const relCount = rows.length >= 20 ? 3 : 2;
+    const relCount = rows.length - safeLeagueRank(rows.length);
     const bottom = rivals
         .slice()
         .sort((a, b) => b.rank - a.rank)
         .slice(0, relCount);
     if (bottom.length) {
-        const pool = PROMOTED_BY_LEAGUE[s.league] || PROMOTED_BY_LEAGUE["英超"];
-        const offset = Math.max(0, (s.season - 2) * relCount) % pool.length;
+        const candidates = promotionCandidates(s);
         const bottomAvg = bottom.reduce((sum, row) => sum + map[row.id], 0) / bottom.length;
         const promoted = (s.world.leaguePromoted[s.league] =
             s.world.leaguePromoted[s.league] || {});
         bottom.forEach((row, i) => {
-            const team = pool[(offset + i) % pool.length];
-            promoted[row.id] = { name: team[0], short: team[1] };
+            promoted[row.id] = candidates[i];
             map[row.id] = round1(clamp(bottomAvg + (r() - 0.5) * 2.5, 105, 182));
         });
     }
@@ -7793,6 +7900,36 @@ function evolveLeaguePowers(s) {
         map[id] = round1(clamp(map[id], 105, 182));
 }
 function buildLeague(s) {
+    const divisions = s.career.director?.england;
+    if (divisions && isEnglishLeague(s.league)) {
+        // 换帅、返聘和留任均使用生涯中已经结算的名单，避免重新按初始联赛分组。
+        const club = clubDef(s);
+        const league = englishLeagueFor(divisions, club);
+        s.league = league;
+        s.board = copy(boardForLeague(club, league, divisions));
+        const rivals = divisions[league]
+            .filter((id) => id !== s.clubId)
+            .map((id) => {
+            const c = englishClub(id);
+            return {
+                id: "db_" + id,
+                clubId: CLUB_BY_ID[id] ? id : null,
+                sourceUid: c.source_uid ?? null,
+                name: c.display_name,
+                short: c.style.short,
+                power: divisions.powers[id],
+                isPlayer: false,
+            };
+        });
+        if (s.world) {
+            const arrivals = league === "英超" ? divisions.promoted : divisions.incoming;
+            s.world.leaguePowers[league] = Object.fromEntries(rivals.map((t) => [t.id, t.power]));
+            s.world.leaguePromoted[league] = Object.fromEntries(rivals
+                .filter((t) => arrivals.includes(t.id.slice(3)))
+                .map((t) => [t.id, { name: t.name, short: t.short }]));
+        }
+        return scheduleLeague(s, rivals);
+    }
     const storedPowers = (s.world && s.world.leaguePowers && s.world.leaguePowers[s.league]) || {};
     const promoted = (s.world && s.world.leaguePromoted && s.world.leaguePromoted[s.league]) ||
         {};
@@ -7802,10 +7939,11 @@ function buildLeague(s) {
     for (const oc of realPeers) {
         const id = "db_" + oc.club_id;
         const renamed = promoted[id];
+        const clubId = renamed ? (renamed.clubId ?? null) : oc.club_id;
         rivals.push({
             id,
-            clubId: renamed ? null : oc.club_id,
-            sourceUid: renamed ? null : (oc.source_uid ?? null),
+            clubId,
+            sourceUid: CLUB_BY_ID[clubId]?.source_uid ?? null,
             name: renamed ? renamed.name : oc.display_name,
             short: renamed
                 ? renamed.short
@@ -7846,6 +7984,9 @@ function buildLeague(s) {
         if (rivals.length > 19)
             rivals.length = 19;
     }
+    scheduleLeague(s, rivals);
+}
+function scheduleLeague(s, rivals) {
     const myClub = clubDef(s);
     s.leagueTeams = [
         {
@@ -8443,7 +8584,9 @@ function availableVeteranFreeAgents(s) {
         ? CLUBS_DB.veteran_free_agents
         : [];
     const squadUids = new Set((s.squad || []).map(sourceUidOf).filter(Boolean));
-    return pool.filter((p) => !isSourceUidUsed(s, p.source_uid) && !squadUids.has(String(p.source_uid)));
+    return pool.filter((p) => !isSourceUidUsed(s, p.source_uid) &&
+        !squadUids.has(String(p.source_uid)) &&
+        !ligaWageBlock(s, p.offer_wage_k));
 }
 function makeRealPlayer(s, src, opt) {
     opt = opt || {};
@@ -8628,9 +8771,10 @@ function sellYouthProspect(s, fee) {
     s.ffpMargin = round1(s.ffpMargin + f);
     s.seasonStats.sold = round1((s.seasonStats.sold || 0) + f);
     recordLedger(s, `青训套现 ${p.name}`, f);
+    recordLeagueSale(s, p, f);
     return f;
 }
-function removePlayer(s, pid) {
+function removePlayer(s, pid, eventFee) {
     const i = s.squad.findIndex((p) => p.player_id === pid);
     if (i >= 0) {
         const p = s.squad.splice(i, 1)[0];
@@ -8640,7 +8784,14 @@ function removePlayer(s, pid) {
             delete s.director.captain;
         }
         p.departureDeal = true;
-        depart(s, p, p.destination ? "转会至 " + p.destination : "合同结束");
+        // 事件出售没有买家名，直接保存成交金额，避免在球员履历里误写成合同结束。
+        if (eventFee > 0) {
+            depart(s, p, `出售 €${eventFee}M`);
+            recordSigningSale(s, p, eventFee);
+        }
+        else {
+            depart(s, p, p.destination ? "转会至 " + p.destination : "合同结束");
+        }
         return p;
     }
     return null;
@@ -8710,7 +8861,9 @@ function signTargetDirect(s, targetId, opt) {
     if (!t || !m || m.signed || m.gone)
         return null;
     const fee = round1(opt.fee);
-    if (dealRestriction(s, fee) || usableCash(s) + 0.001 < fee)
+    if (dealRestriction(s, fee) ||
+        ligaWageBlock(s, opt.wage) ||
+        usableCash(s) + 0.001 < fee)
         return null;
     const pinnedId = coachPinnedTargetId(s);
     const p = addSquadPlayerFromTarget(s, targetId, { ...opt, fee });
@@ -8987,7 +9140,7 @@ const ELITE_OFFER_TIERS = [
         fallback: ["eng_man_red", "eng_south_gulls"],
     },
 ];
-function eliteOffersFor(s) {
+function eliteOffersFor(s, divisions = s.career.director.england) {
     if (s.scenario)
         return [];
     const rep = Number(s.career.reputation) || 0;
@@ -9005,7 +9158,7 @@ function eliteOffersFor(s) {
     for (const tier of tiers) {
         let candidates = CLUBS_DB.clubs
             .filter((c) => {
-            if (usedIds.has(c.club_id))
+            if (usedIds.has(c.club_id) || !englishLeagueFor(divisions, c))
                 return false;
             const cr = Number(c.reputation) || 0;
             return cr >= tier.minRep && cr <= tier.maxRep;
@@ -9015,7 +9168,9 @@ function eliteOffersFor(s) {
             a.club_id.localeCompare(b.club_id));
         if (!candidates.length) {
             candidates = tier.fallback
-                .filter((id) => !usedIds.has(id) && CLUB_BY_ID[id])
+                .filter((id) => !usedIds.has(id) &&
+                CLUB_BY_ID[id] &&
+                englishLeagueFor(divisions, CLUB_BY_ID[id]))
                 .map((id) => CLUB_BY_ID[id]);
         }
         if (!candidates.length)
@@ -9024,16 +9179,19 @@ function eliteOffersFor(s) {
         const topSlice = candidates.slice(0, Math.min(8, candidates.length));
         const c = topSlice[Math.floor(r() * topSlice.length)] || candidates[0];
         usedIds.add(c.club_id);
+        // 邀约展示下赛季实际参加的联赛及对应考核目标。
+        const league = englishLeagueFor(divisions, c);
+        const board = boardForLeague(c, league, divisions);
         offers.push({
             clubId: c.club_id,
             name: c.display_name,
-            league: c.league,
+            league,
             tier: tier.key,
             tierLabel: tier.label,
             budget: c.finance.transfer_budget_m,
             wageCap: c.finance.wage_cap_k,
-            goal: c.board.goal_label,
-            target: c.board.target_max_rank,
+            goal: board.goal_label,
+            target: board.target_max_rank,
             difficulty: c.difficulty,
             ownerStyle: c.board.owner_style,
             ffp: c.finance.ffp_margin_m,
@@ -9085,6 +9243,8 @@ function runAudit(s) {
         notes.push("轻度违规，罚款 €" + fine + "M，下个夏窗净投入上限 €0M");
     }
     const finalRank = playerRank(s);
+    // 先完成财务扣分，再按最终名次结算升降级；读档和留任复用本次结果。
+    const promotion = resolveEnglishSeason(s);
     if (s.sponsor?.id === "balanced" && finalRank <= 4)
         tourRevenue(s, finalRank === 1 ? 18 : 8, "赞助成绩对赌");
     settlePersonalTerms(s, finalRank);
@@ -9176,7 +9336,7 @@ function runAudit(s) {
         newTrust >= 68 &&
         (finalRank <= Math.max(2, target) || finalRank === 1)) ||
         (met && repAfter >= 75);
-    const eliteOffers = offerUnlocked ? eliteOffersFor(s) : [];
+    const eliteOffers = offerUnlocked ? eliteOffersFor(s, promotion?.next) : [];
     const highlightSigning = s.lastSigning
         ? `转会窗签下的 ${s.lastSigning.name} 成为关键拼图，`
         : "";
@@ -9188,6 +9348,7 @@ function runAudit(s) {
     const wageCapNext = wageCapForNextSeason(s, { met, finalRank, ffpPenalty });
     s.audit = {
         season: s.season,
+        promotion,
         finalRank,
         target,
         met,
@@ -9237,6 +9398,8 @@ function runAudit(s) {
         if (!s.career.achievements.includes("联赛冠军"))
             s.career.achievements.push("联赛冠军");
     }
+    // 德甲看台分成计入本季夺冠带来的球迷反应。
+    s.audit.leagueReward = settleLeagueReward(s, promotion, notes);
     if (previousBest == null || finalRank < previousBest) {
         s.career.milestones.push({
             season: s.season,
@@ -9250,6 +9413,9 @@ function runAudit(s) {
     const reviews = annualSigningReviews(s);
     s.career.director.history.push({
         club: s.clubName,
+        league: s.league,
+        nextLeague: promotion?.nextLeague,
+        promotion: promotion?.summary,
         season: s.season,
         finalRank,
         netSpend,
@@ -9277,6 +9443,8 @@ function runAudit(s) {
     if (scenarioResult)
         notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
     finishDirectorYear(s);
+    if (!fired)
+        settleCareerGoal(s);
     addNews(s, "board", "赛季审计", `S${s.season} 结算：第 ${finalRank} 名 · 评级 ${grade}`, notes.join("；") + `。最终信任 ${newTrust}。`, fired ? "danger" : met ? "good" : "warn");
     if (fired)
         finishGameOver(s, "audit_fired", "赛季审计未通过 · 惨遭解雇", `目标「${s.board.goal_label}」最终第 ${finalRank} 名，信任 ${newTrust}，董事会解除你的职务。`);
@@ -9346,6 +9514,8 @@ function nextSeason(s) {
     if (s.round !== 12 || !s.audit)
         return { ok: false, message: "尚未完成 T12 赛季审计。" };
     const audit = s.audit, c = clubDef(s);
+    // 兼容已抵达终审、尚未写入升降级结果的旧存档。
+    const promotion = audit.promotion ?? resolveEnglishSeason(s);
     // E-01：先以赛季结束时的阵容工资/薪资帽/现金结清年度工资，再进入阵容老化与重置。
     const settlement = annualWageSettlement(s, audit);
     const nextWageCap = typeof audit.wageCapNext === "number"
@@ -9354,6 +9524,8 @@ function nextSeason(s) {
     s.history.push({
         season: s.season,
         league: s.league,
+        nextLeague: promotion?.nextLeague,
+        promotion: promotion?.summary,
         club: s.clubName,
         finalRank: audit.finalRank,
         met: audit.met,
@@ -9418,13 +9590,24 @@ function nextSeason(s) {
     s.wageCap = nextWageCap;
     s.board = copy(c.board);
     applyScenarioBoard(s);
+    if (promotion) {
+        s.career.director.england = promotion.next;
+    }
+    else {
+        evolveLeaguePowers(s);
+    }
+    buildLeague(s);
+    // 联赛模板只决定排名考核，自定义老板在本俱乐部任期内保持不变。
+    if (s.career.path?.mode === "custom" && s.career.path.clubId === s.clubId)
+        s.board.owner_style = ownerArchetype(s).name;
+    if (promotion && s.league !== s.history.at(-1).league) {
+        addNews(s, "board", "升降级", promotion.summary, `本季参加${s.league}，共 ${s.schedule.length} 轮。董事会目标为${s.board.goal_label}。`, s.league === "英超" ? "good" : "warn");
+    }
     initCupRun(s);
     s.deadlineBoard = null;
     s.bosmanTargets = [];
     s.vipBoxReport = null;
     const bosmanArrived = arrivePendingBosman(s);
-    evolveLeaguePowers(s);
-    buildLeague(s);
     NEWGEN.refreshMarkets(s);
     for (const t of allMarketTargets(s)) {
         const m = s.market[t.player_id];
@@ -9473,6 +9656,10 @@ function acceptEliteOffer(s, clubId) {
     if (!CLUB_BY_ID[dest])
         return { ok: false, message: "邀约俱乐部不存在。" };
     const career = normalizeCareer(copy(s.career));
+    // 旧版已发出聘书时没有升降级名单，不补抽赛果把邀约球队移出可玩联赛。
+    const promotion = s.audit.promotion;
+    if (promotion)
+        career.director.england = copy(promotion.next);
     // 跳槽发生在赛季审计后、nextSeason 之前：把刚结束的赛季补进历季履历。
     const history = copy(s.history || []);
     const last = history[history.length - 1];
@@ -9480,6 +9667,8 @@ function acceptEliteOffer(s, clubId) {
         history.push({
             season: s.season,
             league: s.league,
+            nextLeague: promotion?.nextLeague,
+            promotion: promotion?.summary,
             club: s.clubName,
             finalRank: s.audit.finalRank,
             met: s.audit.met,
@@ -9541,6 +9730,10 @@ function gapFeedback(actual, target) {
         return { tier: "mid", label: "还差一点诚意，可以继续拉扯" };
     return { tier: "close", label: "非常接近底线，再微调即可成交" };
 }
+// 只按买方当前联赛计算一次基础索薪，跨季升降时沿用球员原始周薪重新报价。
+function marketWage(s, wage) {
+    return s.league === "英超" ? round1(wage * (1 + EPL_WAGE_PREMIUM)) : wage;
+}
 function contractBase(s, neg) {
     if (neg.mode === "buy") {
         const t = getTargetDef(s, neg.targetId);
@@ -9551,7 +9744,7 @@ function contractBase(s, neg) {
             position: t.position,
             age: t.age,
             ability: t.true_ability,
-            desiredWage: t.desired_wage_k,
+            desiredWage: marketWage(s, t.desired_wage_k),
             desiredRole: t.desired_role,
             askingFee: neg.lockedAskFee != null ? neg.lockedAskFee : effectiveAskingFee(s, t),
             fair: t.fair_value_m,
@@ -9682,6 +9875,9 @@ function negotiationView(s) {
             : 0;
     const projectedWageTotal = round1(totalWage(s) + (Number(neg.wage) || 0) - currentWage);
     const wageProjection = wageOverInfo(s, projectedWageTotal);
+    const wageBlock = ligaWageBlock(s, neg.wage - currentWage);
+    if (wageBlock)
+        wageProjection.label = wageBlock;
     const downPayment = neg.mode === "buy" ? buyDownPayment(neg) : 0;
     const deferredTotal = neg.mode === "buy"
         ? round1(Math.max(0, (neg.fixedFee || 0) - downPayment))
@@ -9763,7 +9959,7 @@ function startNegotiation(s, targetId) {
         sellOn: 0,
         bonus: false,
         bonusAmount: 0,
-        wage: t.desired_wage_k,
+        wage: marketWage(s, t.desired_wage_k),
         years: 3,
         role: t.desired_role,
         releaseClause: false,
@@ -9932,7 +10128,9 @@ function finalizeSigning(s, feeOverride) {
             ok: false,
             message: `可用现金不足 €${round1(down + agentFee + swapClawback)}M。`,
         };
-    const restriction = dealRestriction(s, fee);
+    // 体检复核可跨操作，确认强签或压价时重新按实时工资判断。
+    const restriction = dealRestriction(s, fee) ||
+        (neg.field === "medical" && ligaWageBlock(s, neg.wage - (swapP?.wage_k ?? 0)));
     if (restriction)
         return { ok: false, message: restriction };
     const pinnedId = coachPinnedTargetId(s);
@@ -9984,7 +10182,7 @@ function finalizeSigning(s, feeOverride) {
         }
         if (swapP.role_promise === "绝对核心")
             s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
-        recordSigningSale(s, swapP, round1(swapRawVal - swapClawback));
+        recordSigningSale(s, swapP, round1(swapRawVal - swapClawback), "swap");
         swapOwnerNote = ownerSaleHook(s, swapP, swapRawVal);
         if (isBelovedPlayer(swapP))
             shiftFanMood(s, -1, `互换送走 ${swapP.name}`);
@@ -10072,6 +10270,9 @@ function finalizeRenewalOffer(s) {
     if (usableCash(s) + 0.001 < agentFee)
         return { ok: false, message: `可用现金不足支付佣金 €${agentFee}M。` };
     const oldWage = p.wage_k;
+    const restriction = ligaWageBlock(s, neg.wage - oldWage);
+    if (restriction)
+        return { ok: false, message: restriction };
     s.cash = round1(s.cash - agentFee);
     if (agentFee > 0)
         recordLedger(s, `续约佣金·${p.name}`, -agentFee);
@@ -10153,6 +10354,10 @@ function submitContractOffer(s) {
     if (neg.mode === "buy") {
         const t = getTargetDef(s, neg.targetId);
         const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
+        // 先抵扣换出球员工资，超帽时保留体检时间和当前报价。
+        const restriction = ligaWageBlock(s, neg.wage - (swapP?.wage_k ?? 0));
+        if (restriction)
+            return { ok: false, message: restriction };
         const swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0;
         const swapClawback = swapP && Number(swapP.sellOnPercent) > 0
             ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
@@ -11175,7 +11380,7 @@ const SCENARIOS = [
         ownerArchetype: "member_club",
         seasonsLimit: 3,
         difficulty: "耐玩",
-        summary: "每季转会净投入不得为正，3 季累计净赚 €150M 且每季前 17。",
+        summary: "每季转会净投入不得为正，3 季累计净赚 €150M 且每季前 16。",
         goalLabel: "3季净赚€150M且保级",
         targetRank: 12,
         sackRank: 18,
@@ -11190,7 +11395,8 @@ function applyScenarioBoard(s) {
         return;
     s.board.target_max_rank = sc.targetRank;
     s.board.sack_trigger_rank = sc.sackRank;
-    s.board.goal_label = sc.goalLabel;
+    // 董事会按排名考核。剧本的多项通关要求独立展示和结算。
+    s.board.goal_label = "联赛前" + sc.targetRank;
 }
 function seedMidSeasonRelegationTable(s) {
     // 模拟前 20 轮赛果：让玩家稳居降级区，剩余 18 轮（T09–T11）真实演算。
@@ -11236,11 +11442,7 @@ function seedMidSeasonRelegationTable(s) {
     }
     s.rank = playerRank(s);
 }
-function startScenario(scenarioId) {
-    const sc = scenarioDef(scenarioId);
-    if (!sc)
-        throw new Error("未知剧本: " + scenarioId);
-    const s = newGame(sc.clubId);
+function setupScenario(s, sc) {
     s.ownerArchetype = sc.ownerArchetype;
     s.scenario = {
         id: sc.id,
@@ -11251,6 +11453,15 @@ function startScenario(scenarioId) {
     s.scenarioProgress = { seasonsDone: 0, netProfit: 0, relegated: false };
     s.scenarioResult = null;
     applyScenarioBoard(s);
+}
+function startScenario(scenarioId) {
+    const sc = scenarioDef(scenarioId);
+    if (!sc)
+        throw new Error("未知剧本: " + scenarioId);
+    const s = newGame(sc.clubId, undefined, undefined, {
+        mode: "scenario",
+        story: sc,
+    });
     if (sc.id === "defuse") {
         s.coach.power = 80;
         s.lockerRoom = 42;
@@ -11270,6 +11481,8 @@ function startScenario(scenarioId) {
         s.scenarioProgress.highWages = s.squad
             .filter((p) => hasTrait(p, "高薪包袱"))
             .map((p) => p.player_id);
+        // 新档只认成交时记下的开局名单球员。空串表示尚未成交，缺少字段的是旧档。
+        s.scenarioProgress.highWageSale = "";
         addNews(s, "board", "剧本挑战", "《杠杆求生》启动", "至少出售一名高薪包袱（" +
             s.squad
                 .filter((p) => s.scenarioProgress.highWages.includes(p.player_id))
@@ -11294,9 +11507,51 @@ function startScenario(scenarioId) {
         s.cash = 25;
         s.ffpMargin = 35;
         s.trust = 68;
-        addNews(s, "board", "剧本挑战", "《黑店三年计划》启动", "3 季内累计转会净盈利 ≥ €150M 且期间不降级（每季前 17）。", "info");
+        addNews(s, "board", "剧本挑战", "《黑店三年计划》启动", sc.summary, "info");
     }
     return s;
+}
+// 旧版事件卖人只写“合同结束”。用当时紧随离队记录的卖人选项核实，
+// 不按姓名、队伍总收入或球员缺席推断，避免把到期、退租和其他人的成交算进去。
+function legacyHighWageSale(s) {
+    const options = [
+        [7, 1],
+        [8, 2],
+        [9, 0],
+        [13, 1],
+        [14, 0],
+        [29, 0],
+        [86, 0],
+    ];
+    const choices = new Set(options.map(([no, index]) => {
+        const row = eventRow(no);
+        return row.title + " / " + row.options[index].label;
+    }));
+    const player = s.world.former.find((p) => {
+        if (!s.scenarioProgress.highWages.includes(p.player_id) ||
+            p.departed !== s.season ||
+            !p.departureDeal ||
+            p.incoming ||
+            p.loan ||
+            p.contract_years <= 0)
+            return false;
+        if (p.destination)
+            return !p.destination.startsWith("球员互换·");
+        const key = personKey(p);
+        return s.world.facts.some((fact, i, facts) => {
+            if (fact.kind !== "离队" ||
+                fact.person !== key ||
+                fact.season !== s.season)
+                return false;
+            const decision = facts[i + 1];
+            // 赞助和 FFP 危机现场决定卖谁，旧版决策未单独存储人物编号。
+            return (decision?.kind === "决策" &&
+                decision.turn === fact.turn &&
+                (!decision.person || decision.person === key) &&
+                choices.has(decision.choice));
+        });
+    });
+    return player?.player_id;
 }
 function evaluateScenarioAudit(s, ctx) {
     if (!s.scenario)
@@ -11309,7 +11564,8 @@ function evaluateScenarioAudit(s, ctx) {
     const prog = s.scenarioProgress;
     prog.seasonsDone += 1;
     prog.netProfit = round1((prog.netProfit || 0) + (ctx.netSpend || 0));
-    if (ctx.finalRank >= 18)
+    // 和积分榜使用同一条降级线，避免德甲倒数第二被判作保级成功。
+    if (ctx.finalRank > safeLeagueRank(s.leagueTeams.length))
         prog.relegated = true;
     let result = null;
     if (sc.id === "defuse") {
@@ -11323,9 +11579,9 @@ function evaluateScenarioAudit(s, ctx) {
         const ffpOk = s.ffpMargin >= 0;
         const wageOk = totalWage(s) <= s.wageCap;
         const rankOk = ctx.finalRank <= 2;
-        // 已经开始的旧剧本沿用原目标，新增任务须有真实出售记录。
+        // 更早的剧本没有指定高薪名单，仍按当时的目标结算。
         const cleared = !prog.highWages ||
-            s.world.former.some((p) => prog.highWages.includes(p.player_id) && !!p.destination);
+            prog.highWages.includes(prog.highWageSale ?? legacyHighWageSale(s));
         const won = !ctx.fired && rankOk && ffpOk && wageOk && cleared;
         result = {
             won,
@@ -11874,6 +12130,13 @@ function signBosmanTarget(s, targetId, offer) {
     const wage = offer?.wage ?? t.wage_k;
     if (!(bonus >= 0 && wage > 0) || usableCash(s) < bonus)
         return { ok: false, message: "请核对签字费和周薪" };
+    // 西甲预签按整批未报到的承诺工资计入，超帽前不消耗行动点和签字费。
+    if (s.league === "西甲") {
+        const reserved = s.pendingBosman.reduce((sum, b) => sum + b.wage_k, 0);
+        const restriction = ligaWageBlock(s, reserved + wage);
+        if (restriction)
+            return { ok: false, message: restriction };
+    }
     if (s.ap < 1)
         return { ok: false, message: "本回合 AP 不足（需 1 AP）。" };
     s.ap -= 1;
@@ -11912,6 +12175,13 @@ function arrivePendingBosman(s) {
         if (alreadyRegistered(s, b))
             continue;
         if (b.arrivalSeason > s.season || s.director.ban === currentWindowKey(s)) {
+            remain.push(b);
+            continue;
+        }
+        // 下季可能降帽，合同保留到下一次可注册的窗口，不重复收签字费。
+        const restriction = ligaWageBlock(s, b.wage_k);
+        if (restriction) {
+            addNews(s, "transfer", "待注册", b.name + " 暂缓报到", restriction, "warn");
             remain.push(b);
             continue;
         }
@@ -12408,7 +12678,7 @@ function leagueVipStage(s, opponent, table) {
     // 直接竞争对手交锋，双方距榜首或保级线最多两场胜差。
     if (table[0].pts - Math.min(team.pts, rival.pts) <= 6)
         return "争冠关键战";
-    const line = table[table.length - 4].pts;
+    const line = table[safeLeagueRank(table.length) - 1].pts;
     if (Math.abs(team.pts - line) <= 6 && Math.abs(rival.pts - line) <= 6)
         return "保级六分战";
     return "";
@@ -13269,6 +13539,8 @@ function signIncoming(s, mode) {
     return { ok: true, message: p.name + " 租借至赛季结束" };
 }
 function closeIncoming(s, rank) {
+    // rank 已包含财务扣分，按本赛季参赛队数判断保级，不受下季升降级影响。
+    const stayedUp = rank <= safeLeagueRank(s.leagueTeams.length);
     for (const p of s.squad.slice()) {
         const loan = p.incoming;
         if (!loan)
@@ -13277,7 +13549,7 @@ function closeIncoming(s, rank) {
         const buy = loan.mode === "required" ||
             (loan.mode === "option" && loan.exercise) ||
             (loan.mode === "games" && games >= 15) ||
-            (loan.mode === "safe" && rank <= s.leagueTeams.length - 3);
+            (loan.mode === "safe" && stayedUp);
         if (!buy) {
             p.destination = p.source_club_name;
             removePlayer(s, p.player_id);
@@ -13420,23 +13692,37 @@ function youthChoice(s, id, action) {
     const p = list?.find((x) => x.player_id === id);
     if (!p || s.round !== 9)
         return { ok: false, message: "该候选已处理" };
+    // 成交有真实收入和离队记录，不走无偿放弃流程，也不占用常规青训名额。
+    if (action === "sell") {
+        if (s.gameOver)
+            return { ok: false, message: "本局已结束" };
+        const price = prospectSaleValue(p);
+        p.departureDeal = true;
+        depart(s, p, "青训出售 €" + price + "M");
+        tourRevenue(s, price, "青训出售 " + p.name);
+        recordLeagueSale(s, p, price);
+        s.seasonStats.sold = round1(s.seasonStats.sold + price);
+        s.director.intake = list.filter((x) => x !== p);
+        return { ok: true, message: "出售 " + p.name + " · 收入 €" + price + "M" };
+    }
     const index = academyList(s).length;
     s.world.batch.push(p);
-    const result = academyAction(s, action === "sell" ? "drop" : action, index);
-    if (!result.ok) {
+    const result = academyAction(s, action, index);
+    if (result.ok)
+        s.director.intake = list.filter((x) => x !== p);
+    else
         s.world.batch.pop();
-        return result;
-    }
-    if (action === "sell") {
-        const price = prospectSaleValue(p);
-        tourRevenue(s, price, "青训出售 " + p.name);
-        s.seasonStats.sold = round1(s.seasonStats.sold + price);
-    }
-    s.director.intake = list.filter((x) => x !== p);
     return result;
 }
 // 离队当日冻结成交净额，避免季末把售出球员按旧身价估算。
-function recordSigningSale(s, p, netFee) {
+function recordSigningSale(s, p, netFee, kind = "sale") {
+    // 互换折价只用于复盘估值。剧本及人才输出要求真实成交，回购不会抹去已完成的出售。
+    if (kind === "sale" && netFee > 0) {
+        const progress = s.scenarioProgress;
+        if (progress?.highWages?.includes(p.player_id))
+            progress.highWageSale = p.player_id;
+        recordLeagueSale(s, p, netFee);
+    }
     if (p.signedSeason !== s.season || p.origin !== "transfer")
         return;
     (s.director.exits ??= []).push(signingReview(s, p, netFee));
@@ -13591,6 +13877,9 @@ function fitsSystem(p, tactic) {
 // 按每场实际入选阵容计数，进球归属使用独立随机流，不改变比分。
 function recordFixture(s, rd, goals) {
     const xi = selectBestXI(s).xi;
+    // 联赛轮次是数字，杯赛使用独立的字符串标识。
+    if (typeof rd === "number")
+        recordLeagueStarts(s, xi);
     const rng = seasonRandom(s, "fixture-" + rd);
     for (const p of s.squad) {
         if (p.terms && !isPlayerOut(s, p))
@@ -13765,10 +14054,10 @@ function restoreClubObligations(s) {
     initCupRun(s);
 }
 // 直接复用打包的 FM 一线队名单，避免在存档中复制全库。
-const seniorIndex = CLUBS_DB.clubs.flatMap((c) => c.core_squad.map((player) => ({ player, club: c.club_id, league: c.league })));
+const seniorIndex = CLUBS_DB.clubs.flatMap((c) => c.core_squad.map((player) => ({ player, club: c.club_id })));
 const seniorOptions = {
     position: [...new Set(seniorIndex.map((x) => x.player.position))],
-    league: [...new Set(seniorIndex.map((x) => x.league))],
+    league: [...new Set(CLUBS_DB.clubs.map((c) => c.league))],
     tactic: [...new Set(TACTICS.map(tacticalFamily))],
 };
 function scoutView(s, t) {
@@ -13832,11 +14121,18 @@ function deliverSeniorReports(s) {
         ]
             .filter(Boolean)
             .map(sourceUidOf));
+        // 按交付时的联赛分组筛选，英冠以下的候补队不进入当前九个联赛的考察名单。
+        const eligibleClubs = new Set(CLUBS_DB.clubs.filter((c) => {
+            if (c.club_id === s.clubId)
+                return false;
+            const league = englishLeagueFor(s.career.director.england, c);
+            return league && (!q.league || q.league === league);
+        }).map((c) => c.club_id));
         const pool = [];
-        for (const { player: p, club, league } of seniorIndex) {
+        for (const { player: p, club } of seniorIndex) {
             const uid = sourceUidOf(p);
             if (!uid ||
-                club === s.clubId ||
+                !eligibleClubs.has(club) ||
                 excluded.has(uid) ||
                 d.transferred?.includes(uid))
                 continue;
@@ -13848,7 +14144,6 @@ function deliverSeniorReports(s) {
                 age < q.minAge ||
                 age > q.maxAge ||
                 (q.position && q.position !== p.position) ||
-                (q.league && q.league !== league) ||
                 (q.tactic && !fitsSystem(p, q.tactic)))
                 continue;
             const t = known || {
@@ -13864,7 +14159,8 @@ function deliverSeniorReports(s) {
                 agent_patience: 3,
                 sourceClub: club,
             };
-            if (effectiveAskingFee(s, t) > q.fee || t.desired_wage_k > q.wage)
+            if (effectiveAskingFee(s, t) > q.fee ||
+                marketWage(s, t.desired_wage_k) > q.wage)
                 continue;
             const report = scoutView(s, t);
             const fit = fitsSystem(t, s.coach?.tactic);
@@ -13898,6 +14194,633 @@ function deliverSeniorReports(s) {
             ? "推荐 " + ids.length + " 人，请查看球探报告"
             : "暂无匹配，请调整条件", "info");
     }
+}
+// 开局方案只在首次签约时应用，履历与进度跟随总监，俱乐部债务留在原队。
+const CAREER_MODES = [
+    { id: "free", name: "自由生涯", description: "按俱乐部原有条件上任。" },
+    {
+        id: "grassroots",
+        name: "草根逆袭",
+        description: "从声望低于 6500 的球队出发。个人声望 40 起步，争取执掌声望至少 8100 的豪门。",
+    },
+    {
+        id: "revival",
+        name: "豪门复兴",
+        description: "接手声望至少 7800 的球队。预算减半，信任 40，更衣室稳定度 50，带领原队重夺联赛冠军。",
+    },
+    {
+        id: "academy",
+        name: "青训教父",
+        description: "三级青训设施，初始预算减半。累计提拔 3 名不同球员，青训出售收入达到 €20M。",
+    },
+    {
+        id: "rescue",
+        name: "财政救援",
+        description: "预算 €5M、FFP −€12M、工资帽为现有周薪的 95%。次季偿还 €12M，留队至偿债后通过财政审查。",
+    },
+    {
+        id: "custom",
+        name: "自定义生涯",
+        description: "自定首队预算、老板与难度。轻松每轮 3 AP、信任 +15，标准 2 AP，困难 1 AP、信任 −15。",
+    },
+    {
+        id: "unemployed",
+        name: "待业总监",
+        description: "先申请职位，按老板的经营偏好回答面试问题。收到录用通知后才能上任。",
+    },
+];
+// 各联赛提供一个非豪门职位。反复打开面试不会重抽喜好或改变比赛随机数。
+function jobVacancies() {
+    return LEAGUES.flatMap((league) => CLUBS_DB.clubs
+        .filter((c) => c.league === league && c.reputation < 7000)
+        .sort((a, b) => b.reputation - a.reputation)
+        .slice(0, 1));
+}
+function careerEligibility(mode, clubId) {
+    const club = CLUB_BY_ID[clubId];
+    if (!club)
+        return "请先选择俱乐部";
+    if (mode === "grassroots" && club.reputation >= 6500)
+        return "草根逆袭要求球队声望低于 6500";
+    if (mode === "revival" && club.reputation < 7800)
+        return "豪门复兴要求球队声望至少 7800";
+    if (mode === "unemployed" &&
+        !jobVacancies().some((c) => c.club_id === clubId))
+        return "这家俱乐部没有发布职位";
+    return "";
+}
+const INTERVIEW_PLANS = {
+    oil_tycoon: "引进即战力球星，优先保住短期排名",
+    smart_us: "低价签年轻球员，严控工资与净投入",
+    member_club: "提拔本土青训，留住球迷喜爱的核心",
+    impatient_family: "给老板指定的人选机会，及时汇报战绩",
+};
+function jobInterview(clubId) {
+    const club = CLUB_BY_ID[clubId];
+    const plans = Object.values(INTERVIEW_PLANS);
+    const offset = Math.floor(stableUnitHash(clubId) * plans.length);
+    return {
+        question: club.display_name +
+            " · " +
+            ownerArchetype(clubId).name +
+            "希望达到「" +
+            club.board.goal_label +
+            "」，你打算如何建队？",
+        answers: plans.slice(offset).concat(plans.slice(0, offset)),
+    };
+}
+function interviewResult(clubId, answer) {
+    const error = careerEligibility("unemployed", clubId);
+    if (error)
+        return { ok: false, message: error };
+    const owner = ownerArchetype(clubId);
+    const ok = jobInterview(clubId).answers[answer] === INTERVIEW_PLANS[owner.id];
+    return {
+        ok,
+        message: ok
+            ? CLUB_BY_ID[clubId].display_name + " 已发出录用通知"
+            : "面试未通过。老板偏好：" +
+                owner.ruleSummary +
+                "。可重新面试或申请其他职位。",
+    };
+}
+function startCareer(clubId, options) {
+    const { mode, budget, owner, challenge, answer } = options;
+    if (!CAREER_MODES.some((m) => m.id === mode))
+        throw Error("未知生涯模式");
+    if (mode === "unemployed") {
+        const result = interviewResult(clubId, answer);
+        if (!result.ok)
+            throw Error(result.message);
+    }
+    else {
+        const error = careerEligibility(mode, clubId);
+        if (error)
+            throw Error(error);
+    }
+    if (mode === "custom") {
+        if (!Number.isInteger(budget) || budget < 0 || budget > 500)
+            throw Error("预算须为 0 至 500 之间的整数（百万欧元）");
+        if (!Object.hasOwn(OWNER_ARCHETYPES, owner))
+            throw Error("请选择老板性格");
+        if (!["easy", "normal", "hard"].includes(challenge))
+            throw Error("请选择经营难度");
+    }
+    return newGame(clubId, undefined, undefined, options);
+}
+function setupCareerMode(s, options) {
+    if (options && options.mode !== "free") {
+        // 重开只继承起始设置，旧档的达成状态和累计交易不得进入新档。
+        const { mode, budget, owner, challenge, answer } = options;
+        s.career.path = { mode, clubId: s.clubId };
+        if (mode === "custom")
+            Object.assign(s.career.path, { budget, owner, challenge });
+        if (mode === "unemployed")
+            s.career.path.answer = answer;
+    }
+    const path = s.career.path;
+    if (!path)
+        return;
+    // 跳槽沿用总监难度，绝不再次注入初始资金或债务。
+    if (path.mode === "custom") {
+        const ap = { easy: 3, normal: 2, hard: 1 }[path.challenge];
+        s.maxAp = ap;
+        s.trust = clamp(s.trust + (ap - 2) * 15, 0, 100);
+        if (s.clubId === path.clubId) {
+            s.ownerArchetype = path.owner;
+            s.board.owner_style = OWNER_ARCHETYPES[path.owner].name;
+        }
+    }
+    if (!options) {
+        if (path.mode === "grassroots" && clubDef(s).reputation >= 8100)
+            completeCareerGoal(s);
+        return;
+    }
+    switch (path.mode) {
+        case "grassroots":
+            s.career.reputation = 40;
+            break;
+        case "revival":
+            s.cash = round1(s.cash / 2);
+            s.trust = 40;
+            s.lockerRoom = 50;
+            break;
+        case "academy":
+            s.world.level = 3;
+            s.cash = round1(s.cash / 2);
+            path.promoted = [];
+            path.sales = 0;
+            break;
+        case "rescue":
+            s.cash = 5;
+            s.ffpMargin = -12;
+            s.wageCap = round1(totalWage(s) * 0.95);
+            s.payables.push({
+                dueSeason: 2,
+                amount: 12,
+                ffpAmount: 0,
+                source: "rescue",
+                label: "财政救援 · 偿还旧债",
+            });
+            break;
+        case "custom":
+            s.cash = path.budget;
+            break;
+    }
+    remember(s, careerBrief(s), null, "生涯");
+}
+// 只在真实提拔与成交入口累计，查询界面和读档均不改变进度。
+function careerYouthProgress(s, p, fee) {
+    const path = s.career.path;
+    if (path?.mode !== "academy" || path.completed)
+        return;
+    if (fee !== undefined) {
+        path.sales = round1(path.sales + fee);
+    }
+    else if (!path.promoted.includes(personKey(p))) {
+        path.promoted.push(personKey(p));
+    }
+}
+function completeCareerGoal(s) {
+    const path = s.career.path;
+    if (path.completed)
+        return;
+    path.completed = true;
+    const name = CAREER_MODES.find((m) => m.id === path.mode).name;
+    s.career.achievements.push(name);
+    s.career.milestones.push({
+        season: s.season,
+        club: s.clubName,
+        type: "career",
+        text: name + " · 达成生涯目标",
+    });
+    remember(s, name + " · 达成生涯目标", null, "生涯");
+    addNews(s, "board", "生涯里程碑", name + " · 目标达成", "已记入总监履历，可继续执教。", "good");
+}
+function settleCareerGoal(s) {
+    const path = s.career.path;
+    if (!path || path.completed)
+        return;
+    const home = path.clubId === s.clubId;
+    const achieved = (path.mode === "revival" && home && s.audit.finalRank === 1) ||
+        (path.mode === "academy" &&
+            path.promoted.length >= 3 &&
+            path.sales >= 20) ||
+        (path.mode === "rescue" &&
+            home &&
+            s.season >= 2 &&
+            s.cash >= 0 &&
+            s.ffpMargin >= 0 &&
+            !s.audit.ffpPenalty &&
+            !s.audit.ffpLimited &&
+            !s.audit.wageOver &&
+            !s.payables.some((p) => p.source === "rescue"));
+    if (achieved)
+        completeCareerGoal(s);
+}
+function careerBrief(s) {
+    const path = s.career.path;
+    if (!path)
+        return "";
+    const name = CAREER_MODES.find((m) => m.id === path.mode).name;
+    if (path.completed)
+        return name + " · 已达成，继续自由执教";
+    const home = CLUB_BY_ID[path.clubId].display_name;
+    switch (path.mode) {
+        case "grassroots":
+            return (name +
+                " · 个人声望 " +
+                s.career.reputation +
+                "，目标执掌声望 ≥8100 的豪门");
+        case "revival":
+            return name + " · 带领" + home + "夺得联赛冠军";
+        case "academy":
+            return (name +
+                " · 已提拔 " +
+                path.promoted.length +
+                "/3 人，青训出售 €" +
+                path.sales +
+                "M / €20M");
+        case "rescue":
+            return (name +
+                " · " +
+                home +
+                "次季偿还 €12M。偿债后季末现金和 FFP 均不为负，工资合规");
+        case "custom":
+            return (name +
+                " · " +
+                { easy: "轻松", normal: "标准", hard: "困难" }[path.challenge] +
+                " · 每轮 " +
+                s.maxAp +
+                " AP · " +
+                ownerArchetype(s).name);
+        case "unemployed":
+            return name + " · 首份聘书来自" + home;
+    }
+}
+function isEnglishLeague(league) {
+    return league === "英超" || league === "英冠";
+}
+// 延用原有英甲候补队，降出英冠的对手进入候补池，可在以后赛季重新升级。
+const lowerClubs = Object.fromEntries(PROMOTED_BY_LEAGUE.英冠.map(([name, short], i) => [
+    "lower_" + i,
+    {
+        club_id: "lower_" + i,
+        display_name: name,
+        source_uid: null,
+        style: { short },
+    },
+]));
+function englishClub(id) {
+    return CLUB_BY_ID[id] || lowerClubs[id];
+}
+function englishLeagueFor(divisions, club) {
+    if (!divisions || !isEnglishLeague(club.league))
+        return club.league;
+    if (divisions.英超.includes(club.club_id))
+        return "英超";
+    if (divisions.英冠.includes(club.club_id))
+        return "英冠";
+    return null;
+}
+// 返聘与留任按同一套规则推导目标。升班马先保级，降班马争取重返升级附加区。
+function boardForLeague(club, league, divisions) {
+    const changed = divisions &&
+        (divisions.promoted.includes(club.club_id) ||
+            divisions.relegated.includes(club.club_id));
+    // 连续两年跨级的俱乐部也先执行升班马或降班马目标。
+    if (!changed && club.league === league)
+        return club.board;
+    return {
+        ...club.board,
+        ...(league === "英超"
+            ? {
+                goal_label: "英超保级（前17）",
+                target_max_rank: 17,
+                sack_trigger_rank: 20,
+            }
+            : {
+                goal_label: "升级附加区（前6）",
+                target_max_rank: 6,
+                sack_trigger_rank: 14,
+            }),
+    };
+}
+function initialEnglishDivisions() {
+    const ids = (league) => CLUBS_DB.clubs.filter((c) => c.league === league).map((c) => c.club_id);
+    return {
+        英超: ids("英超"),
+        英冠: ids("英冠"),
+        reserve: Object.keys(lowerClubs),
+        powers: {},
+        promoted: [],
+        relegated: [],
+        incoming: [],
+    };
+}
+function resolveEnglishSeason(s) {
+    if (s.scenario || !isEnglishLeague(s.league))
+        return null;
+    const current = s.career.director.england || initialEnglishDivisions();
+    const powers = { ...current.powers };
+    const random = seasonRandom(s, "england-leagues");
+    for (const id of [...current.英超, ...current.英冠]) {
+        powers[id] ??= CLUB_START_POWER[id];
+    }
+    // 早期六队库用 r_0、r_x18 等占位。按原赛程顺序分给尚未登场的球队，
+    // 保留其本季积分、战力和玩家名次，不改写已完成的比赛。
+    const existing = new Set(s.leagueTeams.map((t) => t.id));
+    const unused = current[s.league].filter((id) => id !== s.clubId && !existing.has("db_" + id));
+    const legacy = new Map(s.leagueTeams
+        .filter((t) => t.id.startsWith("r_"))
+        .map((t, i) => [t.id, unused[i]]));
+    const played = standings(s).map((row) => {
+        const id = row.isPlayer
+            ? s.clubId
+            : row.clubId ?? legacy.get(row.id) ?? row.id.slice(3);
+        powers[id] = row.isPlayer ? teamPower(s) : row.power;
+        return id;
+    });
+    // 未执教的另一组按本季种子踢双循环，积分相同依次比较净胜球、进球数和 ID。
+    function score(home, away, neutral = false) {
+        const gap = powers[home] - powers[away] + (neutral ? 0 : 4);
+        return [
+            cupGoals(random, clamp(1.25 + gap * 0.052, 0.2, 4.2)),
+            cupGoals(random, clamp(1.25 - gap * 0.052, 0.2, 4.2)),
+        ];
+    }
+    function rankDivision(ids) {
+        const table = Object.fromEntries(ids.map((id) => [id, { pts: 0, gf: 0, ga: 0 }]));
+        for (const fixtures of buildSchedule(ids)) {
+            for (const [home, away] of fixtures) {
+                const [h, a] = score(home, away);
+                const left = table[home];
+                const right = table[away];
+                left.gf += h;
+                left.ga += a;
+                right.gf += a;
+                right.ga += h;
+                left.pts += h > a ? 3 : h === a ? 1 : 0;
+                right.pts += a > h ? 3 : a === h ? 1 : 0;
+            }
+        }
+        return standings({ table, leagueTeams: ids.map((id) => ({ id })) }).map((team) => team.id);
+    }
+    const premier = s.league === "英超" ? played : rankDivision(current.英超);
+    const championship = s.league === "英冠" ? played : rankDivision(current.英冠);
+    const playoffs = [];
+    const name = (id) => englishClub(id).display_name;
+    // 第 3 对第 6、第 4 对第 5。半决赛低位队先主场，决赛单场中立场。
+    function knockOut(a, b, final = false) {
+        const [firstB, firstA] = final ? [0, 0] : score(b, a);
+        const [lastA, lastB] = score(a, b, final);
+        const goalsA = lastA + firstA;
+        const goalsB = lastB + firstB;
+        const tied = goalsA === goalsB;
+        const win = tied ? random() < 0.5 : goalsA > goalsB;
+        const winner = win ? a : b;
+        const stage = final ? "决赛" : "半决赛总比分";
+        playoffs.push(`${stage} · ${name(a)} ${goalsA}–${goalsB} ${name(b)} · ${name(winner)}${tied ? "点球" : ""}${final ? "升级" : "晋级"}`);
+        return winner;
+    }
+    const semiA = knockOut(championship[2], championship[5]);
+    const semiB = knockOut(championship[3], championship[4]);
+    const winner = knockOut(semiA, semiB, true);
+    const promoted = [...championship.slice(0, 2), winner];
+    const relegated = premier.slice(-3);
+    // 英甲没有可操作赛程。延续原本的英冠末位 AI 轮换，玩家的最低级别仍是英冠。
+    const outgoing = championship.filter((id) => id !== s.clubId).slice(-3);
+    const incoming = current.reserve.slice(0, 3);
+    for (const order of [premier, championship]) {
+        const median = leaguePowerMedian(order.map((id) => powers[id]));
+        order.forEach((id, index) => {
+            const drift = (median - powers[id]) * 0.08 + (random() - 0.5) * 6;
+            powers[id] = round1(clamp(powers[id] + drift + (index < 4 ? 0.8 : 0), 105, 182));
+        });
+    }
+    const bottom = leaguePowerMedian(outgoing.map((id) => powers[id]));
+    for (const id of incoming) {
+        powers[id] ??= round1(bottom + (random() - 0.5) * 2.5);
+    }
+    const next = {
+        英超: [...premier.slice(0, -3), ...promoted],
+        英冠: [
+            ...championship.filter((id) => !promoted.includes(id) && !outgoing.includes(id)),
+            ...relegated,
+            ...incoming,
+        ],
+        reserve: [...current.reserve.slice(3), ...outgoing],
+        promoted,
+        relegated,
+        incoming,
+        powers,
+    };
+    const nextLeague = next.英超.includes(s.clubId) ? "英超" : "英冠";
+    const summary = promoted.includes(s.clubId)
+        ? winner === s.clubId
+            ? "附加赛夺胜，升入英超"
+            : "直接升入英超"
+        : relegated.includes(s.clubId)
+            ? "降入英冠"
+            : championship.slice(2, 6).includes(s.clubId)
+                ? "附加赛出局，留在英冠"
+                : championship.slice(-3).includes(s.clubId)
+                    ? "英冠为最低可玩级别，下季留在英冠"
+                    : "留在" + nextLeague;
+    return {
+        next,
+        nextLeague,
+        summary,
+        promoted,
+        relegated,
+        playoffs,
+        upNames: promoted.map(name).join("、"),
+        downNames: relegated.map(name).join("、"),
+    };
+}
+// 联赛经营规则均为游戏参数。通用分红之外的奖励只在本季审计时入账。
+const CSL_FOREIGN_LIMIT = 5;
+const EPL_WAGE_PREMIUM = 0.05;
+const LEAGUE_RULES = {
+    英超: {
+        title: "转播分成",
+        summary: "买人谈判索薪提高 5%。转播保底 €4M，完成董事会目标再得 €2M，前六另得 €2M。",
+    },
+    西甲: {
+        title: "工资管控",
+        summary: "签约、加薪不得超帽。季末工资不超帽且 FFP 不为负，奖励 €3M。",
+    },
+    德甲: {
+        title: "青训与看台",
+        summary: "本季提拔自家青训奖 €2M，季末球迷狂热支持再奖 €2M。",
+    },
+    意甲: {
+        title: "战术与补强",
+        summary: "季末战术适配达到 70% 奖 €2M，租入或免签球员联赛首发满 10 人次另奖 €2M。",
+    },
+    法甲: {
+        title: "新星培养",
+        summary: "23 岁以下球员联赛首发满 20 人次奖 €2M，本季出售该年龄段球员净收入达 €5M 另奖 €2M。",
+    },
+    英冠: {
+        title: "冲超奖金",
+        summary: "前两名直接升级，第三至六名通过附加赛争夺最后一个升级名额。升入英超奖励 €15M。",
+    },
+    中超: {
+        title: "本土培养",
+        summary: "首发最多 5 名外援。无国籍资料的自家青训算本土，其他未知球员占外援名额。本土 U23 联赛首发满 10 人次奖 €2M。",
+    },
+    葡超: {
+        title: "转会增值",
+        summary: "出售引进成本不超过 €8M 的新援或自家青训，单笔净赚至少 €4M 奖 €4M。",
+    },
+    荷甲: {
+        title: "人才输出",
+        summary: "21 岁以下球员联赛首发满 10 人次奖 €2M，本季出售自家青训净收入达 €3M 另奖 €2M。",
+    },
+};
+function leagueRule(league) {
+    return LEAGUE_RULES[league];
+}
+// 旧存档可能没有国籍，按球员来源编号匹配原始名单。自家青训按本土培养计。
+const CSL_LOCAL_UIDS = new Set(CLUBS_DB.clubs
+    .flatMap((club) => club.core_squad)
+    .filter((p) => p.nation === 55)
+    .map((p) => String(p.source_uid)));
+function isCslDomestic(p) {
+    if (p.nation)
+        return p.nation === 55;
+    return (p.origin === "youth" ||
+        p.player_id.startsWith("trial_") ||
+        CSL_LOCAL_UIDS.has(String(p.source_uid)));
+}
+// 老合同、归队球员和降帽可能导致已超帽。仅阻止新增支出，保留降薪和等薪续约。
+function ligaWageBlock(s, change) {
+    if (s.league !== "西甲" || change <= 0)
+        return "";
+    const shortage = round1(change - wageRoom(s));
+    return shortage > 0 ? `西甲工资限制，周薪空间还差 €${shortage}K` : "";
+}
+// 逐场按实际首发计数，离队、归还租将和季末年龄变化均不追溯。
+function recordLeagueStarts(s, xi) {
+    let starts = 0;
+    switch (s.league) {
+        case "中超":
+            starts = xi.filter((p) => p.age < 23 && isCslDomestic(p)).length;
+            break;
+        case "意甲":
+            starts = xi.filter((p) => p.incoming ||
+                p.source_club_name === "博斯曼免签" ||
+                p.player_id.startsWith("freevet_")).length;
+            break;
+        case "法甲":
+        case "荷甲": {
+            const age = s.league === "法甲" ? 23 : 21;
+            starts = xi.filter((p) => p.age < age).length;
+            break;
+        }
+        default:
+            return;
+    }
+    const stats = s.seasonStats;
+    stats.leagueStarts = (stats.leagueStarts ?? 0) + starts;
+}
+// 按已成交净额记账，不用传闻报价、未兑现的未来分成或挂牌身价。
+function recordLeagueSale(s, p, netFee) {
+    const academy = p.origin === "youth" || p.isProspect;
+    if (academy)
+        careerYouthProgress(s, p, netFee);
+    const stats = s.seasonStats;
+    if (s.league === "葡超") {
+        const cost = academy ? 0 : p.cost;
+        if (cost <= 8) {
+            const profit = round1(netFee - cost - (p.paidBonuses ?? 0));
+            stats.leagueProfit = Math.max(stats.leagueProfit ?? 0, profit);
+        }
+    }
+    else if ((s.league === "法甲" && p.age < 23) ||
+        (s.league === "荷甲" && academy)) {
+        stats.leagueSales = round1((stats.leagueSales ?? 0) + netFee);
+    }
+}
+// 大厅之外的进度和结算共用这一份计算，不在渲染时写档或模拟附加赛。
+function leagueReward(s, promotion) {
+    const stats = s.seasonStats;
+    const starts = stats.leagueStarts ?? 0;
+    const sales = stats.leagueSales ?? 0;
+    const profit = stats.leagueProfit ?? 0;
+    const rank = s.rank ? `第 ${s.rank} 名` : "尚未开赛";
+    let detail;
+    let bonus;
+    switch (s.league) {
+        case "英超": {
+            const met = s.rank && s.rank <= s.board.target_max_rank;
+            const topSix = s.rank && s.rank <= 6;
+            detail = `${rank}，目标前 ${s.board.target_max_rank}`;
+            bonus = 4 + (met ? 2 : 0) + (topSix ? 2 : 0);
+            break;
+        }
+        case "西甲": {
+            const wage = totalWage(s);
+            detail = `周薪 €${wage}K / €${s.wageCap}K，FFP €${s.ffpMargin}M`;
+            bonus = wage <= s.wageCap && s.ffpMargin >= 0 ? 3 : 0;
+            break;
+        }
+        case "德甲": {
+            const promoted = s.world.facts.some((f) => f.season === s.season && f.event === "academy-promotion");
+            detail = `${promoted ? "已提拔" : "未提拔"}青训，球迷${fanMoodMeta(s).label}`;
+            bonus = (promoted ? 2 : 0) + (s.fanMood === "fervent" ? 2 : 0);
+            break;
+        }
+        case "意甲": {
+            const fit = Math.floor(tacticFit(s) * 100);
+            detail = `战术适配 ${fit}%，租入与免签首发 ${starts}/10 人次`;
+            bonus = (fit >= 70 ? 2 : 0) + (starts >= 10 ? 2 : 0);
+            break;
+        }
+        case "法甲":
+            detail = `U23 首发 ${starts}/20 人次，出售 €${sales}M / €5M`;
+            bonus = (starts >= 20 ? 2 : 0) + (sales >= 5 ? 2 : 0);
+            break;
+        case "英冠":
+            detail = rank;
+            bonus = promotion?.nextLeague === "英超" ? 15 : 0;
+            break;
+        case "中超": {
+            const foreign = selectBestXI(s).xi.filter((p) => !isCslDomestic(p));
+            detail = `外援首发 ${foreign.length}/${CSL_FOREIGN_LIMIT}，本土 U23 首发 ${starts}/10 人次`;
+            bonus = starts >= 10 ? 2 : 0;
+            break;
+        }
+        case "葡超":
+            detail = `最高单笔利润 €${profit}M / €4M`;
+            bonus = profit >= 4 ? 4 : 0;
+            break;
+        case "荷甲":
+            detail = `U21 首发 ${starts}/10 人次，青训出售 €${sales}M / €3M`;
+            bonus = (starts >= 10 ? 2 : 0) + (sales >= 3 ? 2 : 0);
+            break;
+    }
+    return { detail, bonus };
+}
+function leagueProgress(s) {
+    if (s.audit)
+        return s.audit.leagueReward?.message ?? "本赛季已结算";
+    const { detail, bonus } = leagueReward(s);
+    if (s.league === "英冠")
+        return `${detail}，赛季末确认升级资格`;
+    return `${detail}，预计 €${bonus}M`;
+}
+function settleLeagueReward(s, promotion, notes) {
+    const { detail, bonus } = leagueReward(s, promotion);
+    const label = s.league + leagueRule(s.league).title;
+    if (bonus) {
+        s.cash = round1(s.cash + bonus);
+        recordLedger(s, label, bonus);
+    }
+    const message = `${detail}，${bonus ? `到账 €${bonus}M` : "未获奖金"}`;
+    notes.push(`${label} · ${message}`);
+    return { bonus, message };
 }
 /* ============================================================
  * 足球总监模拟器 v1.1 · 2. ENGINE（纯 JS 状态机，零 DOM 依赖）
@@ -14354,7 +15277,7 @@ function addNews(s, kind, tag, title, text, tone) {
 function freshSeasonStats() {
     return { bought: 0, sold: 0 };
 }
-function newGame(clubId, career, history) {
+function newGame(clubId, career, history, opening) {
     const c = CLUB_BY_ID[clubId];
     if (!c)
         throw new Error("未知俱乐部: " + clubId);
@@ -14482,6 +15405,15 @@ function newGame(clubId, career, history) {
     // 返聘时先恢复队属及合同，再生成青训和首轮事件。
     ensureDirector(s);
     restoreClubObligations(s);
+    // 在首次招新、董事会发信前确定开局规则，避免沿用普通档目标。
+    if (opening?.mode === "scenario") {
+        // 杯赛仍按原俱乐部情况初始化，剧本只覆盖董事会考核。
+        initCupRun(s);
+        setupScenario(s, opening.story);
+    }
+    else {
+        setupCareerMode(s, opening);
+    }
     recruitBatch(s);
     beginRound(s);
     return s;
@@ -14814,6 +15746,9 @@ function injectCustomEvent(s, spec) {
     };
 }
 /* ---------- 回合开始 ---------- */
+function seasonDirectiveTitle(s) {
+    return `S${s.season} 赛季定调：${s.board.goal_label} · ${ownerDirective(s)}`;
+}
 function beginRound(s) {
     ensureStateV11(s);
     // 防止加载同一回合重复发款、发卡和恢复 AP。
@@ -14861,7 +15796,7 @@ function beginRound(s) {
     if (!s.gameOver)
         networkRound(s);
     if (s.round === 1) {
-        addNews(s, "board", "董事会", `S${s.season} 赛季定调：${s.board.goal_label} · ${ownerDirective(s)}`, `老板风格「${s.board.owner_style}」。${s.sponsor ? `既有胸前赞助（尾款 €${s.sponsor.tailAmount}M 待 T09 结算）继续生效，你可随时在「积分财报」主动重签赞助。` : "胸前赞助已到期，请签署新赛季赞助合同。"}`, "info");
+        addNews(s, "board", "董事会", seasonDirectiveTitle(s), `老板风格「${s.board.owner_style}」。${s.sponsor ? `既有胸前赞助（尾款 €${s.sponsor.tailAmount}M 待 T09 结算）继续生效，你可随时在「积分财报」主动重签赞助。` : "胸前赞助已到期，请签署新赛季赞助合同。"}`, "info");
         if (s.youthProspect) {
             addNews(s, "youth", "青训营", `青训新星 ${s.youthProspect.name} 冒头`, `${s.youthProspect.position}，${s.youthProspect.age}岁，${s.youthProspect.potential_range ? "潜力评估" : "潜力"} ${prospectPotentialText(s.youthProspect)}，可在「制服组」提拔或套现。`, "good");
         }
@@ -15063,7 +15998,7 @@ function advanceRound(s) {
         ok: true,
         message: s.gameOver
             ? s.gameOver.title
-            : `进入 ${ROUND_INFO[s.round].code} · ${ROUND_INFO[s.round].title}`,
+            : `进入 ${ROUND_INFO[s.round].code} · ${roundInfoFor(s).title}`,
     };
 }
 /* ---------- 决策卡结算 ---------- */
@@ -15171,6 +16106,17 @@ function sellProspect(s) {
 }
 /* ---------- 对外 API ---------- */
 const Engine = {
+    CAREER_MODES,
+    startCareer,
+    careerEligibility,
+    careerBrief,
+    jobVacancies,
+    jobInterview,
+    interviewResult,
+    leagueRule,
+    leagueProgress,
+    isCslDomestic,
+    roundInfoFor,
     specialties,
     chooseSpecialty,
     directorBadges,
@@ -17648,6 +18594,27 @@ function journalState(s) {
 function loadCareer(obj) {
     const old = !obj.world;
     Engine.ensureStateV11(obj);
+    // 分开迁移排名栏与开场新闻，部分旧档已经修过排名但仍写着旧保级线。
+    if (obj.scenario && !obj.scenarioResult) {
+        const story = scenarioDef(obj.scenario.id);
+        if (story)
+            obj.scenario.summary = story.summary;
+        if (story && obj.board.goal_label === story.goalLabel) {
+            applyScenarioBoard(obj);
+            const letter = obj.news.find((n) => n.kind === "board" &&
+                n.title.startsWith("S" + obj.season + " 赛季定调"));
+            if (letter)
+                letter.title = seasonDirectiveTitle(obj);
+        }
+        // 只同步该剧本的系统启动信，保留其他消息、历史审计和已完成剧本。
+        if (story?.id === "selling_club_3y") {
+            const launch = obj.news.find((n) => n.kind === "board" &&
+                n.tag === "剧本挑战" &&
+                n.title === story.title + "启动");
+            if (launch)
+                launch.text = story.summary;
+        }
+    }
     // 迁移只处理传入的快照，由调用方决定何时写入本地。
     if (old)
         obj.world.legacy = !!obj.youthProspect;
@@ -18394,6 +19361,140 @@ async function careerClick(s, action, i) {
     }
     return runAction(() => academyAction(s, action, i));
 }
+// 只在独立弹窗里设置玩法，关闭后仍回到原来的联赛与选队位置。
+const openingForm = {
+    mode: "free",
+    clubId: "",
+    applied: false,
+    answer: undefined,
+};
+function selectOpeningClub(id) {
+    openingForm.clubId = id;
+    openingForm.applied = false;
+    openingForm.answer = undefined;
+}
+function renderOpeningModal() {
+    const { mode, clubId, applied, answer } = openingForm;
+    const current = CAREER_MODES.find((m) => m.id === mode);
+    const job = mode === "unemployed";
+    const clubs = job
+        ? jobVacancies()
+        : CLUBS_DB.clubs.filter((c) => !careerEligibility(mode, c.club_id));
+    const club = CLUB_BY_ID[clubId];
+    const custom = mode === "custom" && club;
+    const offer = applied && answer !== undefined ? interviewResult(clubId, answer) : null;
+    const interview = applied ? jobInterview(clubId) : null;
+    const modeOptions = CAREER_MODES.map((m) => `<option value="${m.id}" ${mode === m.id ? "selected" : ""}>${m.name}</option>`).join("");
+    const teamOptions = clubs
+        .map((c) => `<option value="${esc(c.club_id)}" ${c.club_id === clubId ? "selected" : ""}>${esc(c.league)} · ${esc(c.display_name)} · 声望 ${c.reputation}</option>`)
+        .join("");
+    const rule = club && leagueRule(club.league);
+    return `
+    <div class="modal-head">
+      <div class="modal-title">生涯设置</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <section class="card navy-top">
+        <label>开局方式<select id="setup-mode" class="text-input">${modeOptions}</select></label>
+        <p class="card-desc">${esc(current.description)}</p>
+        <label>${job ? "招聘职位" : "执教球队"}
+          <select id="setup-club" class="text-input">
+            <option value="">${job ? "选择要申请的职位" : "选择符合条件的球队"}</option>
+            ${teamOptions}
+          </select>
+        </label>
+        ${club ? `<p class="card-desc">董事会目标 · ${esc(club.board.goal_label)}<br>${esc(club.league + " · " + rule.title)}　${esc(rule.summary)}</p>` : ""}
+      </section>
+      ${custom
+        ? `
+        <section class="card">
+          <label>预算（百万欧元）
+            <input class="text-input" id="setup-budget" type="number" required min="0" max="500" step="1" value="${Math.round(club.finance.transfer_budget_m)}">
+          </label>
+          <label>老板性格
+            <select id="setup-owner" class="text-input">
+              ${Object.values(OWNER_ARCHETYPES)
+            .map((owner) => `<option value="${owner.id}" ${owner.id === ownerArchetypeId(clubId) ? "selected" : ""}>${owner.name}</option>`)
+            .join("")}
+            </select>
+          </label>
+          <label>经营难度
+            <select id="setup-challenge" class="text-input">
+              <option value="easy">轻松 · 每轮 3 AP</option>
+              <option value="normal" selected>标准 · 每轮 2 AP</option>
+              <option value="hard">困难 · 每轮 1 AP</option>
+            </select>
+          </label>
+        </section>`
+        : ""}
+      ${interview
+        ? `
+        <section class="card emerald-top">
+          <strong>${esc(interview.question)}</strong>
+          ${offer?.ok
+            ? ""
+            : interview.answers
+                .map((text, i) => `<button class="choice-btn" data-act="answer-job" data-index="${i}">${esc(text)}</button>`)
+                .join("")}
+          ${offer ? `<p class="card-desc" role="status">${esc(offer.message)}</p>` : ""}
+        </section>`
+        : ""}
+      ${job && !applied
+        ? `<button class="cta-btn" data-act="apply-job" ${!club ? "disabled" : ""}>申请职位</button>`
+        : `<button class="cta-btn" data-act="begin-opening" ${!club || (job && !offer?.ok) ? "disabled" : ""}>
+           ${job ? "接受聘书" : "签约上任"}${club ? " · " + esc(club.display_name) : ""}
+         </button>`}
+    </div>`;
+}
+function submitOpening() {
+    const { mode, clubId, answer } = openingForm;
+    const options = { mode };
+    if (mode === "custom") {
+        const budget = document.querySelector("#setup-budget");
+        if (!budget.reportValidity())
+            return;
+        options.budget = budget.valueAsNumber;
+        options.owner =
+            document.querySelector("#setup-owner").value;
+        options.challenge = document.querySelector("#setup-challenge").value;
+    }
+    if (mode === "unemployed")
+        options.answer = answer;
+    enterNewCareer(startCareer(clubId, options));
+}
+// 点击签约、双击球队和特殊开局都从这里保存，防止跨模式继承弹窗或旧的事件状态。
+function enterNewCareer(state) {
+    invalidateAI();
+    state.eventIntensity = App.pref.eventIntensity || "normal";
+    Object.assign(App, {
+        state,
+        screen: "game",
+        tab: "inbox",
+        modal: null,
+        apSub: null,
+        staffRoleKey: null,
+        resetScroll: true,
+        aiBusy: false,
+    });
+    GameStorage.save(state);
+    render();
+    if (!state.scenario)
+        void narrateRound(state, App.aiConfig);
+    showToast(state.scenario
+        ? "已开启剧本挑战 " + state.scenario.title
+        : "正式入职 " + state.clubName + " 体育总监！", "good");
+}
+function renderCareerProgress(s) {
+    const rule = leagueRule(s.league);
+    const brief = careerBrief(s);
+    return `<section class="card emerald-top">
+    ${brief ? `<strong>${esc(brief)}</strong>` : ""}
+    <div class="card-kicker"><span>${esc(s.league + " · " + rule.title)}</span></div>
+    <p class="card-desc">${esc(rule.summary)}</p>
+    <p class="card-desc">${esc(leagueProgress(s))}</p>
+  </section>`;
+}
 /* ============================================================
  * 足球总监模拟器 v1.3 · 4. UI & 5. STORAGE
  * 对齐《足球总监模拟器》产品原型图 v1.3（FM27 JSON · 暖砂森绿护眼风）
@@ -18495,7 +19596,7 @@ const App = {
     lobbyMode: "career", // 'career' | 'scenario'
     lobbyLeague: null,
     lobbySearch: "",
-    selectedClubId: CLUBS_DB.clubs[0] ? CLUBS_DB.clubs[0].club_id : "eng_man_red",
+    selectedClubId: "",
     selectedScenarioId: Engine.SCENARIOS[0]
         ? Engine.SCENARIOS[0].id
         : "leverage_survival",
@@ -18583,9 +19684,9 @@ function shortGoal(label) {
     return String(label || "")
         .replace("欧冠资格（前4）", "前4（欧冠）")
         .replace("联赛上半区（前10）", "上半区")
-        .replace("联赛争冠（第1）", "争冠")
+        .replace("联赛争冠（第1）", "必须夺冠")
         .replace("争冠 / 保底前2", "前2")
-        .replace("联赛绝对争冠（第1）", "争冠");
+        .replace("联赛绝对争冠（第1）", "必须夺冠");
 }
 function tinyGoal(label) {
     return shortGoal(label).replace(/（.*?）/g, "");
@@ -18818,7 +19919,7 @@ function renderGame() {
         ctaIcon = "check";
     }
     else {
-        const nextRd = ROUND_INFO[s.round + 1];
+        const nextRd = roundInfoFor(s, s.round + 1);
         ctaLabel = `推进至 ${nextRd.code} · ${nextRd.title}`;
     }
     return `
@@ -18850,6 +19951,12 @@ function renderGame() {
 function getActiveModalDescriptor() {
     const s = App.state;
     if (App.screen === "lobby") {
+        if (App.modal === "opening")
+            return {
+                key: "opening",
+                subKey: openingForm.mode,
+                html: renderOpeningModal(),
+            };
         if (App.modal === "settings")
             return {
                 key: "settings",
@@ -19032,9 +20139,10 @@ function syncLobbySelectionDOM(root) {
         btn.classList.toggle("active", btn.dataset.id === selectedId);
     });
     const cta = root.querySelector("#lobby-cta-btn");
-    const club = CLUB_BY_ID[selectedId] || CLUBS_DB.clubs[0];
-    if (cta && club) {
-        cta.dataset.id = club.club_id;
+    const club = CLUB_BY_ID[selectedId];
+    if (cta) {
+        cta.disabled = !club;
+        cta.dataset.id = selectedId;
         cta.innerHTML = renderLobbyCtaInner(club);
     }
 }
@@ -19076,6 +20184,12 @@ function syncLobbySearchDOM(root) {
     if (!clubGrid)
         return;
     const clubs = lobbyLeagueClubs(activeLeague, App.lobbySearch);
+    // 筛选后不允许签下已经从当前结果中消失的球队。
+    if (App.selectedClubId &&
+        !clubs.some((c) => c.club_id === App.selectedClubId)) {
+        App.selectedClubId = "";
+        syncLobbySelectionDOM(root);
+    }
     const total = CLUBS_DB.clubs.filter((c) => c.league === activeLeague).length;
     const q = String(App.lobbySearch || "").trim();
     const cntEl = root.querySelector("#lobby-clubs-count");
@@ -19212,6 +20326,24 @@ function bindEvents() {
             return;
         }
         // Screen 01 选队大厅交互
+        if (act === "open-career") {
+            openingForm.mode = "free";
+            selectOpeningClub(App.selectedClubId);
+            App.modal = "opening";
+            render();
+            return;
+        }
+        if (act === "apply-job" || act === "answer-job") {
+            openingForm.applied = true;
+            if (act === "answer-job")
+                openingForm.answer = Number(el.dataset.index);
+            render();
+            return;
+        }
+        if (act === "begin-opening") {
+            submitOpening();
+            return;
+        }
         if (act === "export-poster") {
             const res = Engine.exportNewspaperPoster(s);
             showToast(res.message, res.ok ? "good" : "warn");
@@ -19267,17 +20399,7 @@ function bindEvents() {
             return;
         }
         if (act === "start-scenario") {
-            App.state = Engine.startScenario(el.dataset.id);
-            App.state.eventIntensity = App.pref.eventIntensity || "normal";
-            App.screen = "game";
-            App.tab = "inbox";
-            App.modal = null;
-            App.apSub = null;
-            App.staffRoleKey = null;
-            App.resetScroll = true;
-            GameStorage.save(App.state);
-            render();
-            showToast(`已开启剧本挑战 ${App.state.scenario.title}`, "good");
+            enterNewCareer(Engine.startScenario(el.dataset.id));
             return;
         }
         if (act === "lobby-league") {
@@ -19285,17 +20407,20 @@ function bindEvents() {
             if (App.lobbyLeague !== nextLeague) {
                 App.lobbyLeague = nextLeague;
                 App.lobbySearch = "";
+                App.selectedClubId = "";
                 syncLobbyBrowserDOM(root);
+                syncLobbySelectionDOM(root);
             }
             return;
         }
-        if (act === "select-club") {
+        if (act === "select-club" || act === "select-giant") {
             App.selectedClubId = el.dataset.id;
-            syncLobbySelectionDOM(root);
-            return;
-        }
-        if (act === "select-giant") {
-            App.selectedClubId = el.dataset.id;
+            // 速选与联赛列表指向同一支球队，清除之前联赛的筛选词。
+            if (act === "select-giant") {
+                App.lobbyLeague = CLUB_BY_ID[App.selectedClubId].league;
+                App.lobbySearch = "";
+                syncLobbyBrowserDOM(root);
+            }
             syncLobbySelectionDOM(root);
             return;
         }
@@ -19306,18 +20431,7 @@ function bindEvents() {
             return;
         }
         if (act === "start-club") {
-            App.state = Engine.newGame(el.dataset.id);
-            App.state.eventIntensity = App.pref.eventIntensity || "normal";
-            App.screen = "game";
-            App.tab = "inbox";
-            App.modal = null;
-            App.apSub = null;
-            App.staffRoleKey = null;
-            App.resetScroll = true;
-            GameStorage.save(App.state);
-            render();
-            void narrateRound(App.state, App.aiConfig);
-            showToast(`正式入职 ${clubDisplayName(App.state.clubId, App.state.clubName)} 体育总监！`, "good");
+            enterNewCareer(Engine.newGame(App.selectedClubId));
             return;
         }
         if (act === "resume-save") {
@@ -19339,19 +20453,18 @@ function bindEvents() {
             return;
         }
         if (act === "restart-club" && s) {
-            App.state = Engine.newGame(s.clubId);
-            App.state.eventIntensity = App.pref.eventIntensity || "normal";
-            App.tab = "inbox";
-            App.modal = null;
-            App.apSub = null;
-            App.resetScroll = true;
-            GameStorage.save(App.state);
-            render();
-            void narrateRound(App.state, App.aiConfig);
+            const path = s.career.path;
+            const state = s.scenario
+                ? Engine.startScenario(s.scenario.id)
+                : path?.clubId === s.clubId
+                    ? startCareer(s.clubId, path)
+                    : Engine.newGame(s.clubId);
+            enterNewCareer(state);
             return;
         }
         if (act === "back-lobby") {
             invalidateAI();
+            App.state = null;
             App.screen = "lobby";
             App.modal = null;
             App.resetScroll = true;
@@ -19359,6 +20472,10 @@ function bindEvents() {
             return;
         }
         if (act === "reset-save") {
+            const saved = GameStorage.load();
+            if (!saved ||
+                !window.confirm(`确定删除 ${saved.clubName} 第 ${saved.season} 季 T${saved.round} 的存档？删除后无法撤销。`))
+                return;
             invalidateAI();
             await GameStorage.clear();
             App.state = null;
@@ -19875,18 +20992,7 @@ function bindEvents() {
         if (!id || !CLUB_BY_ID[id])
             return;
         App.selectedClubId = id;
-        App.state = Engine.newGame(id);
-        App.state.eventIntensity = App.pref.eventIntensity || "normal";
-        App.screen = "game";
-        App.tab = "inbox";
-        App.modal = null;
-        App.apSub = null;
-        App.staffRoleKey = null;
-        App.resetScroll = true;
-        GameStorage.save(App.state);
-        render();
-        void narrateRound(App.state, App.aiConfig);
-        showToast(`正式入职 ${clubDisplayName(App.state.clubId, App.state.clubName)} 体育总监！`, "good");
+        enterNewCareer(Engine.newGame(id));
     });
     root.addEventListener("input", (ev) => {
         const el = ev.target;
@@ -19908,6 +21014,21 @@ function bindEvents() {
     });
     root.addEventListener("change", async (ev) => {
         const el = ev.target;
+        if (el.id === "setup-mode") {
+            openingForm.mode = el.value;
+            const id = openingForm.clubId;
+            // 待业先申请职位，其余模式只沿用符合条件的球队。
+            const clear = openingForm.mode === "unemployed" ||
+                careerEligibility(openingForm.mode, id);
+            selectOpeningClub(clear ? "" : id);
+            render();
+            return;
+        }
+        if (el.id === "setup-club") {
+            selectOpeningClub(el.value);
+            render();
+            return;
+        }
         if (el.id === "promise-player")
             talkRequest++;
         if (el.id === "save-file") {
@@ -20124,6 +21245,8 @@ function renderLobbyClubsStageHtml(league, selectedClubId, searchQuery) {
     <div id="lobby-club-grid" class="club-grid">${renderLobbyClubCardsHtml(clubs, selectedClubId, searchQuery)}</div>`;
 }
 function renderLobbyCtaInner(selectedClub) {
+    if (!selectedClub)
+        return "请选择要执教的俱乐部";
     return `${renderClubCrest(selectedClub.club_id, "xs", selectedClub.display_name)} 签约上任 · 接手 ${esc(selectedClub.display_name)}（${esc(selectedClub.league)}） ${icon("arrowRight", "ico-sm")}`;
 }
 function renderLobby() {
@@ -20131,7 +21254,7 @@ function renderLobby() {
     const activeLeague = App.lobbyLeague && LEAGUES.includes(App.lobbyLeague)
         ? App.lobbyLeague
         : null;
-    const selectedClub = CLUB_BY_ID[App.selectedClubId] || CLUBS_DB.clubs[0];
+    const selectedClub = CLUB_BY_ID[App.selectedClubId];
     const savedBtn = saved
         ? (() => {
             const rd = ROUND_INFO[saved.round] || { code: "T01" };
@@ -20150,6 +21273,7 @@ function renderLobby() {
     <div class="filter-strip">
       <button class="f-pill ${!isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="career">自由生涯（${CLUBS_DB.clubs.length} 队）</button>
       <button class="f-pill ${isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="scenario">剧本挑战（${Engine.SCENARIOS.length} 个）</button>
+      <button class="f-pill" data-act="open-career">生涯设置</button>
     </div>`;
     // 上方：20 支豪门快速选择区
     const giantClubs = FEATURED_GIANT_IDS.map((id) => CLUB_BY_ID[id]).filter(Boolean);
@@ -20162,7 +21286,7 @@ function renderLobby() {
       <div class="giants-grid">
         ${giantClubs
         .map((c) => {
-        const active = c.club_id === selectedClub.club_id;
+        const active = c.club_id === App.selectedClubId;
         return `
           <button class="giant-tile ${active ? "active" : ""}" data-act="select-giant" data-id="${c.club_id}" title="${esc(c.display_name)}（${esc(c.league)} · 预算 €${c.finance.transfer_budget_m}M）">
             ${renderClubCrest(c.club_id, "sm", c.display_name)}
@@ -20195,7 +21319,7 @@ function renderLobby() {
       </div>
       <div id="lobby-league-grid" class="league-grid">${leagueButtons}</div>
       <div id="lobby-clubs-stage" class="lobby-clubs-stage ${activeLeague ? "has-league" : ""}">
-        ${renderLobbyClubsStageHtml(activeLeague, selectedClub.club_id, App.lobbySearch)}
+        ${renderLobbyClubsStageHtml(activeLeague, App.selectedClubId, App.lobbySearch)}
       </div>
     </section>`;
     const scenarioCards = Engine.SCENARIOS.map((sc) => {
@@ -20212,7 +21336,7 @@ function renderLobby() {
           <span class="tag amber">${sc.seasonsLimit} 季 · ${esc(sc.difficulty)}</span>
         </div>
         <p class="club-hint">${esc(sc.summary)}</p>
-        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(c ? c.display_name : "")} · 目标：${esc(sc.goalLabel)}</p>
+        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(c ? c.display_name : "")} · 董事会前${sc.targetRank} · 通关要求 ${esc(sc.goalLabel)}</p>
       </button>`;
     }).join("");
     return `
@@ -20236,7 +21360,7 @@ function renderLobby() {
     <div class="p-cta">
       ${isScenarioMode
         ? `<button class="cta-btn" data-act="start-scenario" data-id="${selectedScenario.id}">开启剧本 · ${esc(selectedScenario.title)} ${icon("arrowRight", "ico-sm")}</button>`
-        : `<button id="lobby-cta-btn" class="cta-btn" data-act="start-club" data-id="${selectedClub.club_id}">${renderLobbyCtaInner(selectedClub)}</button>`}
+        : `<button id="lobby-cta-btn" class="cta-btn" data-act="start-club" data-id="${App.selectedClubId}" ${selectedClub ? "" : "disabled"}>${renderLobbyCtaInner(selectedClub)}</button>`}
     </div>`;
 }
 /* ============================================================
@@ -20380,7 +21504,7 @@ function renderTopHeader(s) {
       </header>`;
     }
     // Screen 02: 待办消息工作台深森绿 Header
-    const rd = ROUND_INFO[s.round];
+    const rd = roundInfoFor(s);
     const stgIdx = Engine.powerStage(s);
     const stgCls = stgIdx === 3
         ? "dead"
@@ -20393,7 +21517,7 @@ function renderTopHeader(s) {
     const coachPower = s.coach ? Math.round(s.coach.power) : 0;
     const coachRel = s.coach ? Math.round(s.coach.relation) : 0;
     const rankOffTarget = !!s.rank && s.rank > s.board.target_max_rank;
-    const winRange = Engine.matchWindowFor(s);
+    const winRange = rd.matches;
     const phaseSub = winRange ? `${winRange[0]}–${winRange[1]}轮` : rd.phase;
     const arch = Engine.ownerArchetype(s);
     return `
@@ -20601,6 +21725,8 @@ function renderApBox(s) {
         </div>
       </div>`;
     }
+    // 圆点总数跟随当前存档的难度，未使用的行动点从左侧开始点亮。
+    const dots = Array.from({ length: s.maxAp }, (_, index) => `<i class="ap-dot${index < s.ap ? "" : " used"}"></i>`).join("");
     return `
     <div class="ap-box">
       <div class="ap-head">
@@ -20608,10 +21734,7 @@ function renderApBox(s) {
           <span class="ap-title">${icon("bolt", "ico-sm")} 总监主动行动（AP：<span class="mono">${s.ap}/${s.maxAp}</span>）</span>
           ${activeBuffs.map((b) => `<span class="tag royal">${esc(b)}</span>`).join("")}
         </div>
-        <div class="ap-dots">
-          <i class="ap-dot ${s.ap < 1 ? "used" : ""}"></i>
-          <i class="ap-dot ${s.ap < 2 ? "used" : ""}"></i>
-        </div>
+        <div class="ap-dots" aria-hidden="true">${dots}</div>
       </div>
       <div class="grid-2">
         <button class="ap-btn ${App.apSub === "scout" ? "active" : ""}" data-act="ap-sub" data-sub="scout">
@@ -20635,6 +21758,23 @@ function renderApBox(s) {
  * ============================================================ */
 function renderAuditScreen(s) {
     const a = s.audit;
+    // 终审中展示已结算的比分，展开与收起不会重新模拟附加赛。
+    const movement = a.promotion;
+    const leagueReport = movement
+        ? `<section class="card royal-top">
+        <div class="card-kicker">
+          <span>英格兰升降级</span>
+          <span class="tag royal">下季 · ${esc(movement.nextLeague)}</span>
+        </div>
+        <strong>${esc(s.clubName)} · ${esc(movement.summary)}</strong>
+        <p class="card-desc">升入英超 · ${esc(movement.upNames)}</p>
+        <p class="card-desc">降入英冠 · ${esc(movement.downNames)}</p>
+        <details${s.league === "英冠" && a.finalRank >= 3 && a.finalRank <= 6 ? " open" : ""}>
+          <summary>英冠升级附加赛</summary>
+          ${movement.playoffs.map((line) => `<p class="card-desc">${esc(line)}</p>`).join("")}
+        </details>
+      </section>`
+        : "";
     const repDelta = a.repDelta != null ? a.repDelta : a.met ? 12 : -8;
     const repVal = a.reputation != null
         ? a.reputation
@@ -20688,6 +21828,8 @@ function renderAuditScreen(s) {
       </button>`;
     return `
     ${scenarioBanner}
+    ${leagueReport}
+    ${renderCareerProgress(s)}
     <section class="card emerald-top">
       <strong>总监专精 · 剩余 ${s.career.director.points} 点</strong>
       ${Object.entries(Engine.specialties)
@@ -20695,7 +21837,7 @@ function renderAuditScreen(s) {
         .join("")}
       <details><summary>履历与成就 · ${Engine.directorBadges(s).filter(([name]) => s.career.achievements.includes(name)).length}/20</summary>
         ${s.career.director.history
-        .map((a) => `<p>S${a.season} ${esc(a.club)} · 第 ${a.finalRank} 名 · ${a.cup || ""} · 净收益 €${a.netSpend}M<br>
+        .map((a) => `<p>S${a.season} ${esc(a.club)} · ${esc(a.league || "")}第 ${a.finalRank} 名${a.promotion ? " · " + esc(a.promotion) : ""} · ${a.cup || ""} · 净收益 €${a.netSpend}M<br>
           最佳 ${esc(a.best?.name || "—")} · 最差 ${esc(a.worst?.name || "—")}</p>`)
         .join("")}
         ${Engine.directorBadges(s)
@@ -20761,7 +21903,7 @@ function renderAuditScreen(s) {
 function renderInboxTab(s) {
     if (s.round === 12 && s.audit)
         return renderAuditScreen(s);
-    const rd = ROUND_INFO[s.round];
+    const rd = roundInfoFor(s);
     const dots = Array.from({ length: 12 }, (_, idx) => {
         const n = idx + 1;
         const isWin = [3, 4, 8].includes(n);
@@ -20772,6 +21914,7 @@ function renderInboxTab(s) {
     const scenarioStrip = s.scenario
         ? `<div class="card amber-top">
         <div class="card-kicker"><span>剧本挑战 · ${esc(s.scenario.title)}</span><span class="tag ${arch.tagCls}">${esc(arch.name)}</span></div>
+        <strong>董事会考核 · 联赛前${s.board.target_max_rank}　剧本通关另计</strong>
         <p class="card-desc">${esc(s.scenario.summary)}${s.scenario.id === "selling_club_3y" ? `（已完 ${(s.scenarioProgress && s.scenarioProgress.seasonsDone) || 0}/${s.scenario.seasonsLimit} 季，累计净赚 €${round1(((s.scenarioProgress && s.scenarioProgress.netProfit) || 0) + (s.seasonStats.sold || 0) - (s.seasonStats.bought || 0))}M）` : ""}</p>
       </div>`
         : "";
@@ -20868,7 +22011,7 @@ function renderInboxTab(s) {
     <div class="card emerald-top">
       <div class="card-kicker"><span>本回合局势平稳</span><span class="tag emerald">0 突发危机</span></div>
       <div class="card-title">${icon("check")} 自由运营窗口</div>
-      <p class="card-desc">俱乐部运行顺畅。你可以使用上方 2 点 AP 定向挖宝、约谈核心或操盘舆论，也可直接推进至下一赛程节点。</p>
+      <p class="card-desc">俱乐部运行顺畅。你可以使用剩余 AP 定向挖宝、约谈核心或操盘舆论，也可直接推进至下一赛程节点。</p>
     </div>`
         : "";
     let matchCard = "";
@@ -21063,6 +22206,7 @@ function renderInboxTab(s) {
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${renderCareerProgress(s)}
         ${cupCard}
         ${fanFeedCard}
         <details class="card"><summary>俱乐部内部密件 · ${privateNews.length}</summary>
@@ -21167,7 +22311,7 @@ function seniorPanel(s) {
         return `<div class="row-item"><div class="row-left">
       <strong>${esc(t.name)} · ${t.age}岁 ${esc(t.position)}</strong>
       <small>${esc(t.source_club_name)} · 能力 ${view.ability} / 潜力 ${view.potential}</small>
-      <small>报价 €${Engine.effectiveAskingFee(s, t)}M · 周薪 €${t.desired_wage_k}K</small>
+      <small>报价 €${Engine.effectiveAskingFee(s, t)}M · 期薪 €${marketWage(s, t.desired_wage_k)}K</small>
       <small>${Engine.fitsSystem(t, s.coach?.tactic) ? "适合现体系" : "需磨合"} · ${esc(view.note)}</small>
       <div class="btn-row">
         <button class="mini-btn" data-act="watch-player" data-id="${id}">${d.watched.includes(id) ? "取消收藏" : "收藏"}</button>
@@ -21259,6 +22403,7 @@ function renderTransferTab(s) {
           <div class="row-left">
             <strong>
               ${esc(p.name)}
+              ${s.league === "中超" && !isCslDomestic(p) ? '<span class="tag royal">外援</span>' : ""}
               ${badgeHtml}
               ${p.signedSeason === s.season && p.origin === "transfer" ? `<small>${Engine.signingReview(s, p).label} · ROI €${Engine.signingReview(s, p).profit}M · ${p.stats?.games || 0}场 ${p.stats?.goals || 0}球 ${p.stats?.assists || 0}助</small>` : ""}
               ${injured ? `<span class="tag rose">伤缺${p.injuredRounds}段</span>` : ""}
@@ -21371,7 +22516,7 @@ function renderTransferTab(s) {
             <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M</small>
             ${!visible.known && !m.gone && !m.signed ? inspectButton(t) : ""}
             <small class="mono" style="color:${range.isOverpriced ? "var(--rose)" : isWonderkid ? "var(--royal)" : "var(--muted)"};">
-              ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${t.desired_wage_k}K
+              ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${marketWage(s, t.desired_wage_k)}K
             </small>
             <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
               <span style="font-size:10.5px;color:var(--muted-light);">耐心</span>${pipsHtml(m.clubPatience, t.club_patience)}
@@ -21713,8 +22858,7 @@ function renderFinanceTab(s) {
     if (App.financeSub === "table") {
         const rows = Engine.standings(s);
         const totalTeams = rows.length;
-        const relCount = totalTeams >= 20 ? 3 : 2;
-        const relStart = totalTeams - relCount + 1;
+        const relStart = safeLeagueRank(totalTeams) + 1;
         const topZoneMax = s.league === "英冠" ? 2 : s.league === "中超" ? 3 : 4;
         const secondZoneMax = s.league === "英冠" ? 6 : topZoneMax + 2;
         const sackRank = s.board.sack_trigger_rank;
@@ -21766,7 +22910,7 @@ function renderFinanceTab(s) {
             <span><i class="sw" style="background:#3a7a61;"></i>${topZoneLabel}</span>
             <span><i class="sw" style="background:#4a7682;"></i>${secondZoneLabel}</span>
             <span><i class="sw-dash"></i>换帅警戒线</span>
-            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(${relStart}–${totalTeams})</span>
+            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(${relStart}–${totalTeams})${s.league === "英冠" ? " · 仅其他球队降级" : ""}</span>
           </div>
         </div>
       </div>`;
@@ -22370,7 +23514,7 @@ function renderLobbySettingsModal() {
         <div class="card-kicker"><span>存档管理</span><span class="tag emerald">FM27 JSON</span></div>
         <div style="display:flex;gap:6px;">
           <button class="mini-btn" style="flex:1;" data-act="open-modal" data-modal="saveio">导入 / 下载存档</button>
-          <button class="mini-btn danger" style="flex:1;" data-act="reset-save">清空本地存档</button>
+          <button class="mini-btn danger" style="flex:1;" data-act="reset-save" ${currentSave() ? "" : "disabled"}>删除当前存档</button>
         </div>
       </div>
     </div>`;

@@ -34,6 +34,8 @@ function fitsSystem(p, tactic) {
 // 按每场实际入选阵容计数，进球归属使用独立随机流，不改变比分。
 function recordFixture(s, rd: number | string, goals: number) {
   const xi = selectBestXI(s).xi;
+  // 联赛轮次是数字，杯赛使用独立的字符串标识。
+  if (typeof rd === "number") recordLeagueStarts(s, xi);
   const rng = seasonRandom(s, "fixture-" + rd);
   for (const p of s.squad) {
     if (p.terms && !isPlayerOut(s, p)) p.terms.available++;

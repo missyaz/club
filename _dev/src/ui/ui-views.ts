@@ -99,6 +99,7 @@ function renderLobbyClubsStageHtml(
 }
 
 function renderLobbyCtaInner(selectedClub: DbClubRecord) {
+  if (!selectedClub) return "请选择要执教的俱乐部";
   return `${renderClubCrest(selectedClub.club_id, "xs", selectedClub.display_name)} 签约上任 · 接手 ${esc(selectedClub.display_name)}（${esc(selectedClub.league)}） ${icon("arrowRight", "ico-sm")}`;
 }
 
@@ -108,7 +109,7 @@ function renderLobby() {
     App.lobbyLeague && LEAGUES.includes(App.lobbyLeague)
       ? App.lobbyLeague
       : null;
-  const selectedClub = CLUB_BY_ID[App.selectedClubId] || CLUBS_DB.clubs[0];
+  const selectedClub = CLUB_BY_ID[App.selectedClubId];
 
   const savedBtn = saved
     ? (() => {
@@ -130,6 +131,7 @@ function renderLobby() {
     <div class="filter-strip">
       <button class="f-pill ${!isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="career">自由生涯（${CLUBS_DB.clubs.length} 队）</button>
       <button class="f-pill ${isScenarioMode ? "active" : ""}" data-act="lobby-mode" data-mode="scenario">剧本挑战（${Engine.SCENARIOS.length} 个）</button>
+      <button class="f-pill" data-act="open-career">生涯设置</button>
     </div>`;
 
   // 上方：20 支豪门快速选择区
@@ -145,7 +147,7 @@ function renderLobby() {
       <div class="giants-grid">
         ${giantClubs
           .map((c) => {
-            const active = c.club_id === selectedClub.club_id;
+            const active = c.club_id === App.selectedClubId;
             return `
           <button class="giant-tile ${active ? "active" : ""}" data-act="select-giant" data-id="${c.club_id}" title="${esc(c.display_name)}（${esc(c.league)} · 预算 €${c.finance.transfer_budget_m}M）">
             ${renderClubCrest(c.club_id, "sm", c.display_name)}
@@ -180,7 +182,7 @@ function renderLobby() {
       </div>
       <div id="lobby-league-grid" class="league-grid">${leagueButtons}</div>
       <div id="lobby-clubs-stage" class="lobby-clubs-stage ${activeLeague ? "has-league" : ""}">
-        ${renderLobbyClubsStageHtml(activeLeague, selectedClub.club_id, App.lobbySearch)}
+        ${renderLobbyClubsStageHtml(activeLeague, App.selectedClubId, App.lobbySearch)}
       </div>
     </section>`;
 
@@ -198,7 +200,7 @@ function renderLobby() {
           <span class="tag amber">${sc.seasonsLimit} 季 · ${esc(sc.difficulty)}</span>
         </div>
         <p class="club-hint">${esc(sc.summary)}</p>
-        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(c ? c.display_name : "")} · 目标：${esc(sc.goalLabel)}</p>
+        <p class="club-hint"><span class="tag ${arch.tagCls}">${esc(arch.name)}</span> ${esc(c ? c.display_name : "")} · 董事会前${sc.targetRank} · 通关要求 ${esc(sc.goalLabel)}</p>
       </button>`;
   }).join("");
 
@@ -224,7 +226,7 @@ function renderLobby() {
       ${
         isScenarioMode
           ? `<button class="cta-btn" data-act="start-scenario" data-id="${selectedScenario.id}">开启剧本 · ${esc(selectedScenario.title)} ${icon("arrowRight", "ico-sm")}</button>`
-          : `<button id="lobby-cta-btn" class="cta-btn" data-act="start-club" data-id="${selectedClub.club_id}">${renderLobbyCtaInner(selectedClub)}</button>`
+          : `<button id="lobby-cta-btn" class="cta-btn" data-act="start-club" data-id="${App.selectedClubId}" ${selectedClub ? "" : "disabled"}>${renderLobbyCtaInner(selectedClub)}</button>`
       }
     </div>`;
 }
@@ -384,7 +386,7 @@ function renderTopHeader(s) {
   }
 
   // Screen 02: 待办消息工作台深森绿 Header
-  const rd = ROUND_INFO[s.round];
+  const rd = roundInfoFor(s);
   const stgIdx = Engine.powerStage(s);
   const stgCls =
     stgIdx === 3
@@ -398,7 +400,7 @@ function renderTopHeader(s) {
   const coachPower = s.coach ? Math.round(s.coach.power) : 0;
   const coachRel = s.coach ? Math.round(s.coach.relation) : 0;
   const rankOffTarget = !!s.rank && s.rank > s.board.target_max_rank;
-  const winRange = Engine.matchWindowFor(s);
+  const winRange = rd.matches;
   const phaseSub = winRange ? `${winRange[0]}–${winRange[1]}轮` : rd.phase;
 
   const arch = Engine.ownerArchetype(s);
@@ -609,6 +611,11 @@ function renderApBox(s) {
       </div>`;
   }
 
+  // 圆点总数跟随当前存档的难度，未使用的行动点从左侧开始点亮。
+  const dots = Array.from(
+    { length: s.maxAp },
+    (_, index) => `<i class="ap-dot${index < s.ap ? "" : " used"}"></i>`,
+  ).join("");
   return `
     <div class="ap-box">
       <div class="ap-head">
@@ -616,10 +623,7 @@ function renderApBox(s) {
           <span class="ap-title">${icon("bolt", "ico-sm")} 总监主动行动（AP：<span class="mono">${s.ap}/${s.maxAp}</span>）</span>
           ${activeBuffs.map((b) => `<span class="tag royal">${esc(b)}</span>`).join("")}
         </div>
-        <div class="ap-dots">
-          <i class="ap-dot ${s.ap < 1 ? "used" : ""}"></i>
-          <i class="ap-dot ${s.ap < 2 ? "used" : ""}"></i>
-        </div>
+        <div class="ap-dots" aria-hidden="true">${dots}</div>
       </div>
       <div class="grid-2">
         <button class="ap-btn ${App.apSub === "scout" ? "active" : ""}" data-act="ap-sub" data-sub="scout">
@@ -644,6 +648,23 @@ function renderApBox(s) {
  * ============================================================ */
 function renderAuditScreen(s) {
   const a = s.audit;
+  // 终审中展示已结算的比分，展开与收起不会重新模拟附加赛。
+  const movement = a.promotion;
+  const leagueReport = movement
+    ? `<section class="card royal-top">
+        <div class="card-kicker">
+          <span>英格兰升降级</span>
+          <span class="tag royal">下季 · ${esc(movement.nextLeague)}</span>
+        </div>
+        <strong>${esc(s.clubName)} · ${esc(movement.summary)}</strong>
+        <p class="card-desc">升入英超 · ${esc(movement.upNames)}</p>
+        <p class="card-desc">降入英冠 · ${esc(movement.downNames)}</p>
+        <details${s.league === "英冠" && a.finalRank >= 3 && a.finalRank <= 6 ? " open" : ""}>
+          <summary>英冠升级附加赛</summary>
+          ${movement.playoffs.map((line) => `<p class="card-desc">${esc(line)}</p>`).join("")}
+        </details>
+      </section>`
+    : "";
   const repDelta = a.repDelta != null ? a.repDelta : a.met ? 12 : -8;
   const repVal =
     a.reputation != null
@@ -702,6 +723,8 @@ function renderAuditScreen(s) {
 
   return `
     ${scenarioBanner}
+    ${leagueReport}
+    ${renderCareerProgress(s)}
     <section class="card emerald-top">
       <strong>总监专精 · 剩余 ${s.career.director.points} 点</strong>
       ${Object.entries(Engine.specialties)
@@ -715,7 +738,7 @@ function renderAuditScreen(s) {
           .map(
             (
               a,
-            ) => `<p>S${a.season} ${esc(a.club)} · 第 ${a.finalRank} 名 · ${a.cup || ""} · 净收益 €${a.netSpend}M<br>
+            ) => `<p>S${a.season} ${esc(a.club)} · ${esc(a.league || "")}第 ${a.finalRank} 名${a.promotion ? " · " + esc(a.promotion) : ""} · ${a.cup || ""} · 净收益 €${a.netSpend}M<br>
           最佳 ${esc(a.best?.name || "—")} · 最差 ${esc(a.worst?.name || "—")}</p>`,
           )
           .join("")}
@@ -785,7 +808,7 @@ function renderAuditScreen(s) {
  * ============================================================ */
 function renderInboxTab(s) {
   if (s.round === 12 && s.audit) return renderAuditScreen(s);
-  const rd = ROUND_INFO[s.round];
+  const rd = roundInfoFor(s);
   const dots = Array.from({ length: 12 }, (_, idx) => {
     const n = idx + 1;
     const isWin = [3, 4, 8].includes(n);
@@ -797,6 +820,7 @@ function renderInboxTab(s) {
   const scenarioStrip = s.scenario
     ? `<div class="card amber-top">
         <div class="card-kicker"><span>剧本挑战 · ${esc(s.scenario.title)}</span><span class="tag ${arch.tagCls}">${esc(arch.name)}</span></div>
+        <strong>董事会考核 · 联赛前${s.board.target_max_rank}　剧本通关另计</strong>
         <p class="card-desc">${esc(s.scenario.summary)}${s.scenario.id === "selling_club_3y" ? `（已完 ${(s.scenarioProgress && s.scenarioProgress.seasonsDone) || 0}/${s.scenario.seasonsLimit} 季，累计净赚 €${round1(((s.scenarioProgress && s.scenarioProgress.netProfit) || 0) + (s.seasonStats.sold || 0) - (s.seasonStats.bought || 0))}M）` : ""}</p>
       </div>`
     : "";
@@ -906,7 +930,7 @@ function renderInboxTab(s) {
     <div class="card emerald-top">
       <div class="card-kicker"><span>本回合局势平稳</span><span class="tag emerald">0 突发危机</span></div>
       <div class="card-title">${icon("check")} 自由运营窗口</div>
-      <p class="card-desc">俱乐部运行顺畅。你可以使用上方 2 点 AP 定向挖宝、约谈核心或操盘舆论，也可直接推进至下一赛程节点。</p>
+      <p class="card-desc">俱乐部运行顺畅。你可以使用剩余 AP 定向挖宝、约谈核心或操盘舆论，也可直接推进至下一赛程节点。</p>
     </div>`
       : "";
 
@@ -1147,6 +1171,7 @@ function renderInboxTab(s) {
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${renderCareerProgress(s)}
         ${cupCard}
         ${fanFeedCard}
         <details class="card"><summary>俱乐部内部密件 · ${privateNews.length}</summary>

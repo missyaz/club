@@ -70,6 +70,7 @@ function renderTransferTab(s) {
           <div class="row-left">
             <strong>
               ${esc(p.name)}
+              ${s.league === "中超" && !isCslDomestic(p) ? '<span class="tag royal">外援</span>' : ""}
               ${badgeHtml}
               ${p.signedSeason === s.season && p.origin === "transfer" ? `<small>${Engine.signingReview(s, p).label} · ROI €${Engine.signingReview(s, p).profit}M · ${p.stats?.games || 0}场 ${p.stats?.goals || 0}球 ${p.stats?.assists || 0}助</small>` : ""}
               ${injured ? `<span class="tag rose">伤缺${p.injuredRounds}段</span>` : ""}
@@ -189,7 +190,7 @@ function renderTransferTab(s) {
             <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M</small>
             ${!visible.known && !m.gone && !m.signed ? inspectButton(t) : ""}
             <small class="mono" style="color:${range.isOverpriced ? "var(--rose)" : isWonderkid ? "var(--royal)" : "var(--muted)"};">
-              ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${t.desired_wage_k}K
+              ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${marketWage(s, t.desired_wage_k)}K
             </small>
             <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
               <span style="font-size:10.5px;color:var(--muted-light);">耐心</span>${pipsHtml(m.clubPatience, t.club_patience)}
@@ -569,8 +570,7 @@ function renderFinanceTab(s) {
   if (App.financeSub === "table") {
     const rows = Engine.standings(s);
     const totalTeams = rows.length;
-    const relCount = totalTeams >= 20 ? 3 : 2;
-    const relStart = totalTeams - relCount + 1;
+    const relStart = safeLeagueRank(totalTeams) + 1;
     const topZoneMax = s.league === "英冠" ? 2 : s.league === "中超" ? 3 : 4;
     const secondZoneMax = s.league === "英冠" ? 6 : topZoneMax + 2;
     const sackRank = s.board.sack_trigger_rank;
@@ -630,7 +630,7 @@ function renderFinanceTab(s) {
             <span><i class="sw" style="background:#3a7a61;"></i>${topZoneLabel}</span>
             <span><i class="sw" style="background:#4a7682;"></i>${secondZoneLabel}</span>
             <span><i class="sw-dash"></i>换帅警戒线</span>
-            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(${relStart}–${totalTeams})</span>
+            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(${relStart}–${totalTeams})${s.league === "英冠" ? " · 仅其他球队降级" : ""}</span>
           </div>
         </div>
       </div>`;

@@ -11,6 +11,11 @@ function gapFeedback(actual, target) {
   return { tier: "close", label: "非常接近底线，再微调即可成交" };
 }
 
+// 只按买方当前联赛计算一次基础索薪，跨季升降时沿用球员原始周薪重新报价。
+function marketWage(s, wage: number) {
+  return s.league === "英超" ? round1(wage * (1 + EPL_WAGE_PREMIUM)) : wage;
+}
+
 function contractBase(s, neg) {
   if (neg.mode === "buy") {
     const t = getTargetDef(s, neg.targetId);
@@ -20,7 +25,7 @@ function contractBase(s, neg) {
       position: t.position,
       age: t.age,
       ability: t.true_ability,
-      desiredWage: t.desired_wage_k,
+      desiredWage: marketWage(s, t.desired_wage_k),
       desiredRole: t.desired_role,
       askingFee:
         neg.lockedAskFee != null ? neg.lockedAskFee : effectiveAskingFee(s, t),
@@ -152,6 +157,8 @@ function negotiationView(s) {
     totalWage(s) + (Number(neg.wage) || 0) - currentWage,
   );
   const wageProjection = wageOverInfo(s, projectedWageTotal);
+  const wageBlock = ligaWageBlock(s, neg.wage - currentWage);
+  if (wageBlock) wageProjection.label = wageBlock;
   const downPayment = neg.mode === "buy" ? buyDownPayment(neg) : 0;
   const deferredTotal =
     neg.mode === "buy"
@@ -241,7 +248,7 @@ function startNegotiation(s, targetId) {
     sellOn: 0,
     bonus: false,
     bonusAmount: 0,
-    wage: t.desired_wage_k,
+    wage: marketWage(s, t.desired_wage_k),
     years: 3,
     role: t.desired_role,
     releaseClause: false,
@@ -403,7 +410,9 @@ function finalizeSigning(s, feeOverride?: number) {
       ok: false,
       message: `可用现金不足 €${round1(down + agentFee + swapClawback)}M。`,
     };
-  const restriction = dealRestriction(s, fee);
+  // 体检复核可跨操作，确认强签或压价时重新按实时工资判断。
+  const restriction = dealRestriction(s, fee) ||
+    (neg.field === "medical" && ligaWageBlock(s, neg.wage - (swapP?.wage_k ?? 0)));
   if (restriction) return { ok: false, message: restriction };
   const pinnedId = coachPinnedTargetId(s);
   // 最终注册可能因同一 UID 已被其他交易锁定而失败。成功前不做互换或记账。
@@ -453,7 +462,7 @@ function finalizeSigning(s, feeOverride?: number) {
     }
     if (swapP.role_promise === "绝对核心")
       s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
-    recordSigningSale(s, swapP, round1(swapRawVal - swapClawback));
+    recordSigningSale(s, swapP, round1(swapRawVal - swapClawback), "swap");
     swapOwnerNote = ownerSaleHook(s, swapP, swapRawVal);
     if (isBelovedPlayer(swapP)) shiftFanMood(s, -1, `互换送走 ${swapP.name}`);
   }
@@ -548,6 +557,8 @@ function finalizeRenewalOffer(s) {
   if (usableCash(s) + 0.001 < agentFee)
     return { ok: false, message: `可用现金不足支付佣金 €${agentFee}M。` };
   const oldWage = p.wage_k;
+  const restriction = ligaWageBlock(s, neg.wage - oldWage);
+  if (restriction) return { ok: false, message: restriction };
   s.cash = round1(s.cash - agentFee);
   if (agentFee > 0) recordLedger(s, `续约佣金·${p.name}`, -agentFee);
   p.wage_k = neg.wage;
@@ -626,6 +637,9 @@ function submitContractOffer(s) {
   if (neg.mode === "buy") {
     const t = getTargetDef(s, neg.targetId);
     const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
+    // 先抵扣换出球员工资，超帽时保留体检时间和当前报价。
+    const restriction = ligaWageBlock(s, neg.wage - (swapP?.wage_k ?? 0));
+    if (restriction) return { ok: false, message: restriction };
     const swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0;
     const swapClawback =
       swapP && Number(swapP.sellOnPercent) > 0

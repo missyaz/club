@@ -544,7 +544,10 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(7).options[0].label,
         hint: eventRow(7).options[0].hint,
-        can: (s, a) => !!findPlayer(s, a.pid),
+        can(s, a) {
+          const p = findPlayer(s, a.pid);
+          return !!p && !ligaWageBlock(s, a.askWage - p.wage_k);
+        },
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(7).texts[1], tone: "neutral" };
@@ -567,8 +570,7 @@ const classicEventsA: EventDefinition[] = [
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(7).texts[2], tone: "neutral" };
-          removePlayer(s, a.pid);
-          recordSigningSale(s, p, a.sellFee);
+          removePlayer(s, a.pid, a.sellFee);
           s.cash = round1(s.cash + a.sellFee);
           s.ffpMargin = round1(s.ffpMargin + a.sellFee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.sellFee);
@@ -591,7 +593,9 @@ const classicEventsA: EventDefinition[] = [
               text: eventRow(7).texts[3],
               tone: "neutral",
             };
-          if (rng() < 0.55) {
+          // 留下拒绝涨薪的选项，超帽时仍能结束这起事件。
+          const extra = round1(p.wage_k * 1.18) - p.wage_k;
+          if (!ligaWageBlock(s, extra) && rng() < 0.55) {
             p.wage_k = round1(p.wage_k * 1.18);
             p.contract_years = 3;
             s.trust = clamp(s.trust + 4, 0, 100);
@@ -682,8 +686,7 @@ const classicEventsA: EventDefinition[] = [
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(8).texts[3], tone: "neutral" };
-          removePlayer(s, a.pid);
-          recordSigningSale(s, p, a.fee);
+          removePlayer(s, a.pid, a.fee);
           s.cash = round1(s.cash + a.fee);
           s.ffpMargin = round1(s.ffpMargin + a.fee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.fee);
@@ -725,8 +728,7 @@ const classicEventsA: EventDefinition[] = [
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(9).texts[1], tone: "neutral" };
-          removePlayer(s, a.pid);
-          recordSigningSale(s, p, a.fee);
+          removePlayer(s, a.pid, a.fee);
           s.cash = round1(s.cash + a.fee);
           s.ffpMargin = round1(s.ffpMargin + a.fee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.fee);
@@ -996,7 +998,10 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(12).options[0].label,
         hint: eventRow(12).options[0].hint,
-        can: (s) => !!s.youthProspect && s.squad.length < 30,
+        can: (s) =>
+          !!s.youthProspect &&
+          s.squad.length < 30 &&
+          !ligaWageBlock(s, s.youthProspect.wage_k * 2),
         resolve(s) {
           if (!s.youthProspect)
             return { text: eventRow(12).texts[1], tone: "neutral" };
@@ -1104,8 +1109,7 @@ const classicEventsA: EventDefinition[] = [
           const fee = round1(p.market_value_m * 0.9);
           s.sponsor.collapsed = true;
           s.sponsor.tailAmount = 0;
-          removePlayer(s, p.player_id);
-          recordSigningSale(s, p, fee);
+          removePlayer(s, p.player_id, fee);
           s.cash = round1(s.cash + fee);
           s.ffpMargin = round1(s.ffpMargin + fee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + fee);
@@ -1169,8 +1173,7 @@ const classicEventsA: EventDefinition[] = [
           );
           const p = cands[0];
           if (!p) return { text: eventRow(14).texts[1], tone: "neutral" };
-          removePlayer(s, p.player_id);
-          recordSigningSale(s, p, 25);
+          removePlayer(s, p.player_id, 25);
           s.cash = round1(s.cash + 25);
           s.ffpMargin = round1(s.ffpMargin + 25);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + 25);

@@ -2476,6 +2476,24 @@ function ownerArchetypesAndScenarios() {
 
   const sel = E.startScenario("selling_club_3y");
   assert.equal(sel.board.target_max_rank, 12);
+  // 旧档可能已经迁移董事会排名，但开局信仍在说德甲前 17 可以保级。
+  const launch = (s) => s.news.find((n) => n.title === "《黑店三年计划》启动");
+  const oldText = "3 季内累计转会净盈利 ≥ €150M 且期间不降级（每季前 17）。";
+  for (const oldBoard of [true, false]) {
+    const old = JSON.parse(JSON.stringify(sel));
+    if (oldBoard) old.board.goal_label = "3季净赚€150M且保级";
+    old.scenario.summary = oldText;
+    launch(old).text = oldText;
+    old.news.push({ ...launch(old), title: "上赛季回顾" });
+    const migrated = C.loadCareer(old);
+    assert.match(migrated.scenario.summary, /每季前 16/);
+    assert.equal(launch(migrated).text, sel.scenario.summary);
+    assert.equal(migrated.board.goal_label, sel.board.goal_label);
+    assert.equal(
+      migrated.news.find((n) => n.title === "上赛季回顾").text,
+      oldText,
+    );
+  }
   sel.round = 12;
   sel.table.player.pts = 200;
   sel.seasonStats.sold = 80;
