@@ -725,6 +725,18 @@ function renderApBox(s) {
               </div>`
             : ""
         }
+        <div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line);">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:5px;"><strong>庭前游说 5 席抢票（-1 AP · 每轮 1 席 · 每席限 2 次）</strong>：提前把摇摆董事锁成铁票，对冲主帅暗中拉票！</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${(Object.entries(Engine.SEAT_LOBBY_META) as [string, any][])
+              .map(([sid, sm]) => {
+                const cnt = rv.lobbyCounts?.[sid] || 0;
+                const dis = noAp || !!s.apUsesThisRound?.lobby_seat || cnt >= 2;
+                return `<button class="mini-btn ${cnt >= 2 ? "" : "pri"}" ${dis ? "disabled" : ""} title="${esc(sm.desc)}" data-act="ap-lobby-seat" data-seat="${sid}">${esc(sm.name)} (${cnt}/2)</button>`;
+              })
+              .join("")}
+          </div>
+        </div>
       </div>`;
   } else if (App.apSub === "board") {
     const half = s.round <= 6 ? "H1" : "H2";
@@ -840,6 +852,35 @@ function renderLeverageBox(s, compact?: boolean) {
       <span class="tag amber mono">${cards.length} / ${Engine.LEVERAGE_CAP}</span>
     </div>
     ${itemsHtml}
+  </div>`;
+}
+
+/* ---------- 5 席董事会实时风向雷达（非听证会期也能随时盯盘抢票） ---------- */
+function renderBoardSeatsRadar(s) {
+  const seats = Engine.previewBoardSeats(s);
+  if (!seats.length) return "";
+  const votesFor = Engine.hearingVotesFor(seats);
+  const rv = Engine.ensureRival(s);
+  return `<div class="card navy-top">
+    <div class="card-kicker">
+      <span>${icon("users", "ico-sm")} 5 席董事会实时风向</span>
+      <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">支持 ${votesFor}/5 票</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+      ${seats
+        .map((st) => {
+          const cls =
+            st.stance === "for" ? "emerald" : st.stance === "against" ? "rose" : "amber";
+          const txt =
+            st.stance === "for" ? "支持你" : st.stance === "against" ? "倒向主帅" : "摇摆";
+          const b = rv.seatBias?.[st.id] || 0;
+          return `<div class="kv-row" style="padding:2px 0;">
+            <span><strong>${esc(st.name)}</strong> <small style="color:var(--muted-light);">${esc(st.note)}</small></span>
+            <span class="tag ${cls}">${txt}${b !== 0 ? ` (${b > 0 ? "+" + b : b})` : ""}</span>
+          </div>`;
+        })
+        .join("")}
+    </div>
   </div>`;
 }
 
@@ -1536,22 +1577,80 @@ function renderInboxTab(s) {
           </div>`;
         })()
       : "";
+  const sabPlayer = Engine.sabotagedPlayer(s);
+  const sabotageCard = sabPlayer
+    ? (() => {
+        const favorCard = Engine.listLeverage(s).find(
+          (c) => c.code === "favor_coach_owe" || c.code === "favor_locker_owe",
+        );
+        return `<div class="card rose-top">
+          <div class="card-kicker">
+            <span>${icon("alert", "ico-sm")} 主帅用人使绊 · 新援遭雪藏</span>
+            <span class="tag rose">待破局</span>
+          </div>
+          <div class="card-title" style="font-size:13px;">${esc(s.coach.name)} 正刻意雪藏你签下的 ${esc(sabPlayer.name)}！</div>
+          <p class="card-desc" style="margin-bottom:6px;">该新援当前无法进入比赛阵容并正沦为对手的“水货引援”黑料素材，请选择破局方式：</p>
+          <div class="choice-list" style="margin-top:0;">
+            <button class="choice-btn ${favorCard ? "leverage-choice" : ""}" ${favorCard ? "" : "disabled"} data-act="resolve-sabotage" data-mode="card">
+              ① 亮牌无损解禁${favorCard ? `（消耗「${esc(favorCard.title)}」）` : "（需持有主帅投名状或更衣室誓言）"}
+              <small>0 AP · 强制解禁首发 · 更衣室 +4 · 不伤老板信任</small>
+            </button>
+            <button class="choice-btn" ${s.ap < 1 ? "disabled" : ""} data-act="resolve-sabotage" data-mode="media">
+              ② 公关反咬主帅浪费俱乐部资产（−1 AP）
+              <small>立刻解禁 + 顺手销毁主帅手里 1 张水货黑料 · 主帅话语权 −6 · 关系 −10</small>
+            </button>
+            <button class="choice-btn" ${s.ap < 1 ? "disabled" : ""} data-act="resolve-sabotage" data-mode="board">
+              ③ 请主席出面强压解禁（−1 AP）
+              <small>立刻解禁新援 · 老板信任 −4 · 主帅关系 −8</small>
+            </button>
+          </div>
+        </div>`;
+      })()
+    : "";
+
+  const openProposals = Engine.isWindowOpen(s)
+    ? Engine.ensurePoliticalProposals(s).filter((x) => x.status === "open")
+    : [];
+  const proposalPromptCard = openProposals.length
+    ? `<div class="card amber-top">
+        <div class="card-kicker">
+          <span>${icon("briefcase", "ico-sm")} 本窗政治转会提案待批</span>
+          <span class="tag amber mono">${openProposals.length} 份未表态</span>
+        </div>
+        <p class="card-desc" style="margin-bottom:6px;">包含主帅钦点、主席点名、球探遗珠、经纪暗门与队内清洗。<strong>关窗前若对主帅/主席提案装瞎不表态，将自动触发冷处理追责！</strong></p>
+        <button class="mini-btn pri block" data-act="goto-proposals">前往政治提案桌拍板 ${icon("arrowRight", "ico-sm")}</button>
+      </div>`
+    : "";
+
+  const grudge = s.career?.director?.grudgeClub;
+  const grudgeCard =
+    grudge && grudge.clubId !== s.clubId && grudge.settledSeason !== s.season
+      ? `<div class="card rose-top">
+          <div class="card-kicker"><span>跨队宿敌恩怨</span><span class="tag rose">待复仇</span></div>
+          <p class="card-desc" style="margin:0;">曾将你罢免的旧主 <strong>${esc(grudge.clubName)}</strong> 仍在足坛版图中。联赛正面击败老东家将触发「复仇德比大捷」（声望 +5 · 信任 +4 · 看台升档）！</p>
+        </div>`
+      : "";
+
   const urgentItemsCount =
     s.inboxEvents.length +
     (deadlineCard ? 1 : 0) +
     (urgentNetwork ? 1 : 0) +
     (intakeCard ? 1 : 0) +
-    (conflictCard ? 1 : 0);
+    (conflictCard ? 1 : 0) +
+    (sabotageCard ? 1 : 0);
 
   return `
     <div class="inbox-layout">
       <div class="inbox-main">
         ${rivalBriefCard}
+        ${sabotageCard}
+        ${proposalPromptCard}
+        ${grudgeCard}
         ${renderApBox(s)}
         ${phaseCard}
 
         <div class="inbox-tier-hd">
-          <span>${icon("inbox", "ico-sm")} 本回合待办与赛场要闻</span>
+          <span>${icon("inbox", "ico-sm")} 今日桌案 · 核心待办与赛果</span>
           <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待处理` : "局势平稳"}</span>
         </div>
         ${deadlineCard}
@@ -1563,21 +1662,23 @@ function renderInboxTab(s) {
         ${calmCard}
         ${matchCard}
         ${vipCard}
-        ${aiStrip}
 
         <div class="inbox-tier-hd">
-          <span>${icon("handshake", "ico-sm")} 人脉外交与人事筹划</span>
-          <span class="tag">常驻工具</span>
+          <span>${icon("handshake", "ico-sm")} 常驻工具 · 外交 / 备胎 / 智囊</span>
+          <span class="tag">默认收起 · 按需展开</span>
         </div>
         ${renderNetworkTools(s)}
         ${coachContactCard(s)}
+        ${
+          aiStrip
+            ? `<details class="card ui-fold" data-fold="inbox-ai"><summary><span class="fold-left">${icon("sparkle", "ico-sm")} <span>可选 AI 总监智囊与办公室面谈</span><span class="tag royal">${App.aiConfig.enabled && App.aiConfig.apiKey ? "LLM 实时" : "离线雷达"}</span></span></summary><div class="fold-body">${aiStrip}</div></details>`
+            : ""
+        }
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${renderBoardSeatsRadar(s)}
         ${renderLeverageBox(s, true)}
-        ${renderCareerProgress(s)}
-        ${cupCard}
-        ${fanFeedCard}
         <details class="card ui-fold"><summary><span class="fold-left">${icon("lock", "ico-sm")} <span>俱乐部内部密件</span><span class="tag ${privateNews.length ? "amber" : ""}">${privateNews.length} 条</span></span></summary>
           <div class="fold-body">
             ${
@@ -1592,8 +1693,21 @@ function renderInboxTab(s) {
           </div>
         </details>
         ${careerPanel(s)}
-        <div class="section-heading"><span>俱乐部动态与赛后简报</span><span class="mono">${s.news.length} 条</span></div>
-        <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
+        <details class="card ui-fold" data-fold="inbox-news">
+          <summary>
+            <span class="fold-left">
+              ${icon("inbox", "ico-sm")}
+              <span>论坛、杯赛、进度与历史动态</span>
+              <span class="tag mono">${s.news.length} 条</span>
+            </span>
+          </summary>
+          <div class="fold-body" style="display:flex;flex-direction:column;gap:8px;">
+            ${renderCareerProgress(s)}
+            ${cupCard}
+            ${fanFeedCard}
+            <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
+          </div>
+        </details>
       </div>
     </div>`;
 }

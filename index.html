@@ -16481,6 +16481,18 @@ function ownerBeginRoundHook(s) {
                 tone: "bad",
                 effects: { trust: -6, relation: 2 },
             },
+            ...(s.coach
+                ? [
+                    {
+                        label: `联合主帅 ${s.coach.name} 共同抵制越级干预（将帅结盟）`,
+                        hint: "主帅关系 +15 · 更衣室 +5 · 销毁主帅 1 张你的黑料 & 解除使绊 · 老板信任 −8",
+                        outcome: `你与 ${s.coach.name} 临时达成统一战线联手挡回主席越级插手！将帅化干戈为玉帛，但老板对你俩抱团极为不满。`,
+                        tone: "good",
+                        isCoachAlly: true,
+                        effects: { trust: -8, relation: 15, locker: 5 },
+                    },
+                ]
+                : []),
         ],
     });
     return true;
@@ -22914,9 +22926,26 @@ function intrigueDesk(s, _page, add) {
         add(`对手主帅：${s.coach.name}（${pMeta.name}）· 警觉 ${rv.heat}/100 · 手握你 ${rv.dirt.length} 份黑料`);
         if (rv.lastMove)
             add(`最新动向：${rv.lastMove.headline}`);
+        const sab = sabotagedPlayer(s);
+        if (sab) {
+            add(`⚠ 新援 ${sab.name} 遭主帅刻意雪藏！`);
+            if (cards.some((c) => c.code === "favor_coach_owe" || c.code === "favor_locker_owe")) {
+                add("亮牌无损解禁（消耗投名状/更衣室誓言）", () => resolveSabotage(s, "card"));
+            }
+            add("公关反咬解禁并毁其水货黑料 · 1 AP", () => resolveSabotage(s, "media"));
+            add("请主席强压解禁 · 1 AP（信任 −4）", () => resolveSabotage(s, "board"));
+        }
         add("侦查主帅底牌 · 1 AP", () => apScoutCoachDirt(s));
         if (rv.dirt.length)
             add("公关灭火销毁 1 份黑料 · 1 AP €2M", () => apCleanseOwnDirt(s));
+    }
+    const previewSeats = previewBoardSeats(s);
+    if (previewSeats.length) {
+        add(`庭前游说 5 席抢票（当前支持 ${hearingVotesFor(previewSeats)}/5 票 · 1 AP）`);
+        for (const [sid, sm] of Object.entries(SEAT_LOBBY_META)) {
+            const cnt = rv.lobbyCounts?.[sid] || 0;
+            add(`游说 ${sm.name}（${cnt}/2）· 1 AP`, () => apLobbySeat(s, sid));
+        }
     }
     if (h) {
         const ch = h.charges[h.roundIndex];
@@ -27341,14 +27370,14 @@ function executeCoachMove(s, move) {
         }
     }
     else if (move.move === "lobby_seat" && move.seat) {
-        r.seatBias[move.seat] = clamp((r.seatBias[move.seat] || 0) - 1, -2, 0);
+        r.seatBias[move.seat] = clamp((r.seatBias[move.seat] || 0) - 1, -2, 2);
         addNews(s, "coach", "暗中拉票", move.headline, move.detail, "info");
     }
     else if (move.move === "preempt_media") {
         r.lastPreemptTurn = absTurn(s);
         s.trust = clamp(s.trust - 3, 0, 100);
         s.coach.power = clamp(s.coach.power + 4, 0, 100);
-        r.seatBias.fans = clamp((r.seatBias.fans || 0) - 1, -2, 0);
+        r.seatBias.fans = clamp((r.seatBias.fans || 0) - 1, -2, 2);
         r.heat = clamp(r.heat - 15, 0, 100);
         addNews(s, "coach", "先发制人", move.headline, move.detail, "danger");
     }
@@ -27393,6 +27422,179 @@ function tickRivalCoachRound(s, externalOverride) {
     const move = decideCoachMove(s, externalOverride);
     return executeCoachMove(s, move);
 }
+/* ---------- 断点 B：主帅「用人使绊（sabotage_signing）」3 选 1 专属破局 ---------- */
+function sabotagedPlayer(s) {
+    const pid = s.director?.rival?.sabotagedPid;
+    if (!pid || !s.coach || (s.coach.relation || 0) >= 68)
+        return null;
+    return findPlayer(s, pid) || null;
+}
+function resolveSabotage(s, mode, cardId) {
+    const rv = ensureRival(s);
+    const p = sabotagedPlayer(s);
+    if (!p)
+        return { ok: false, message: "当前没有遭主帅刻意雪藏的新援。" };
+    if (mode === "card") {
+        const cards = ensureLeverage(s).cards;
+        const pick = cardId
+            ? cards.find((c) => c.id === cardId &&
+                (c.code === "favor_coach_owe" || c.code === "favor_locker_owe"))
+            : cards.find((c) => c.code === "favor_coach_owe" || c.code === "favor_locker_owe");
+        if (!pick)
+            return {
+                ok: false,
+                message: "需要持有【主帅投名状】或【更衣室誓言】方可无损强制解禁。",
+            };
+        consumeLeverage(s, pick.id);
+        delete rv.sabotagedPid;
+        s.lockerRoom = clamp(s.lockerRoom + 4, 0, 100);
+        const msg = `你动用【${pick.title}】迫使 ${s.coach.name} 撤销针对 ${p.name} 的雪藏，新援重回首发竞争（更衣室 +4）！`;
+        addNews(s, "coach", "破局解禁", `亮牌解禁 ${p.name}`, msg, "good");
+        return { ok: true, message: msg };
+    }
+    const pay = consumeAp(s, 1, 0);
+    if (!pay.ok)
+        return pay;
+    if (mode === "board") {
+        delete rv.sabotagedPid;
+        s.trust = clamp(s.trust - 4, 0, 100);
+        s.coach.relation = clamp(s.coach.relation - 8, 0, 100);
+        const msg = `你请动主席直接下达用人指示，${s.coach.name} 被迫解禁 ${p.name}（老板信任 −4，主帅关系 −8）。`;
+        addNews(s, "board", "主席施压", `强令解禁 ${p.name}`, msg, "warn");
+        syncDominion(s);
+        checkFailures(s);
+        return { ok: true, message: msg };
+    }
+    // media：公关反咬主帅浪费俱乐部引援资产，顺手销毁主帅手里那张 c_flop 水货黑料！
+    delete rv.sabotagedPid;
+    s.coach.power = clamp(s.coach.power - 6, 0, 100);
+    s.coach.relation = clamp(s.coach.relation - 10, 0, 100);
+    const flopIdx = rv.dirt.findIndex((d) => d.code === "c_flop");
+    let clearedText = "";
+    if (flopIdx >= 0) {
+        const [removed] = rv.dirt.splice(flopIdx, 1);
+        clearedText = `，并当众拆穿销毁了主帅准备好的【${removed.title}】`;
+    }
+    const msg = `公关团队放风披露“主帅刻意冷落高价新援 ${p.name} 浪费俱乐部资产”，${s.coach.name} 被迫让步解禁（话语权 −6，关系 −10${clearedText}）！`;
+    addNews(s, "coach", "舆论反咬", `公关解禁 ${p.name}`, msg, "good");
+    syncDominion(s);
+    return { ok: true, message: msg };
+}
+/* ---------- 三方合纵 ①：总监主动游说 5 席董事会票仓（与主帅抢票） ---------- */
+const SEAT_LOBBY_META = {
+    owner: {
+        name: "俱乐部主席",
+        action: "闭门战略汇报",
+        desc: "向主席汇报建队进展，拉拢主席席（+1 偏向，信任 +1）",
+    },
+    finance: {
+        name: "财务股东代表",
+        action: "账本合规吹风",
+        desc: "展示薪资管控与转会增值，拉拢财务席（+1 偏向）",
+    },
+    fans: {
+        name: "看台球迷代表",
+        action: "球迷代表座谈",
+        desc: "倾听北看台诉求、承诺青训与战意，拉拢看台席（+1 偏向，球迷 +2）",
+    },
+    locker: {
+        name: "更衣室队长团",
+        action: "私宴老队长",
+        desc: "稳住队长与更衣室核心，拉拢队长席（+1 偏向，氛围 +2）",
+    },
+    elder: {
+        name: "体育元老委员",
+        action: "拜访俱乐部元老",
+        desc: "共话现代总监制传统，拉拢体育元老席（+1 偏向）",
+    },
+};
+function apLobbySeat(s, seatId) {
+    if (!SEAT_LOBBY_META[seatId])
+        return { ok: false, message: "未知董事会席位。" };
+    if (s.gameOver || s.round >= 12)
+        return { ok: false, message: "当前阶段无法进行庭前游说。" };
+    if (s.apUsesThisRound?.lobby_seat)
+        return { ok: false, message: "本回合已游说 1 个董事会席位，下回合可继续抢票。" };
+    const rv = ensureRival(s);
+    rv.lobbyCounts ??= {};
+    if ((rv.lobbyCounts[seatId] || 0) >= 2)
+        return {
+            ok: false,
+            message: `本赛季对「${SEAT_LOBBY_META[seatId].name}」游说次数已达上限（2 次）。`,
+        };
+    const pay = consumeAp(s, 1, 0);
+    if (!pay.ok)
+        return pay;
+    s.apUsesThisRound.lobby_seat = true;
+    rv.lobbyCounts[seatId] = (rv.lobbyCounts[seatId] || 0) + 1;
+    rv.seatBias[seatId] = clamp((rv.seatBias[seatId] || 0) + 1, -2, 2);
+    if (seatId === "owner")
+        s.trust = clamp(s.trust + 1, 0, 100);
+    else if (seatId === "locker")
+        s.lockerRoom = clamp(s.lockerRoom + 2, 0, 100);
+    else if (seatId === "fans")
+        s.director.fans = clamp((s.director.fans ?? 60) + 2, 0, 100);
+    const meta = SEAT_LOBBY_META[seatId];
+    const msg = `「${meta.action}」奏效！成功拉拢【${meta.name}】倒向总监阵营（当前席位偏移 ${rv.seatBias[seatId] >= 0 ? "+" : ""}${rv.seatBias[seatId]}，−1 AP）。`;
+    addNews(s, "board", "庭前拉票", `游说 ${meta.name}`, msg, "good");
+    return { ok: true, seatId, bias: rv.seatBias[seatId], message: msg };
+}
+function previewBoardSeats(s) {
+    if (typeof initBoardSeats === "function")
+        return initBoardSeats(s, "annual");
+    return [];
+}
+/* ---------- 断点 C：旧主复仇德比（grudgeClub 跨队恩怨闭环） ---------- */
+function checkGrudgeMatch(s) {
+    const grudge = s.career?.director?.grudgeClub;
+    if (!grudge ||
+        grudge.clubId === s.clubId ||
+        grudge.settledSeason === s.season ||
+        !s.lastWindow ||
+        s.lastWindow.round !== s.round) {
+        return null;
+    }
+    const clubDefGrudge = CLUB_BY_ID[grudge.clubId];
+    const shortName = CLUB_STYLE[grudge.clubId]?.short ||
+        clubDefGrudge?.display_name ||
+        grudge.clubName;
+    const hit = (s.lastWindow.results || []).find((r) => r.opponent === grudge.clubName ||
+        r.oppShort === shortName ||
+        (r.homeId && r.homeId === grudge.clubId) ||
+        (r.awayId && r.awayId === grudge.clubId));
+    if (!hit)
+        return null;
+    grudge.settledSeason = s.season;
+    if (hit.result === "W") {
+        s.career.reputation = clamp((s.career.reputation || 60) + 5, 0, 100);
+        s.trust = clamp(s.trust + 4, 0, 100);
+        if (typeof shiftFanMood === "function")
+            shiftFanMood(s, 1, `复仇老东家 ${grudge.clubName}`);
+        const text = `复仇德比大捷！你带领 ${s.clubName} ${hit.gf}–${hit.ga} 力克曾罢免你的旧主 ${grudge.clubName}，赛后《欧洲足球报》头版盛赞完美打脸（声望 +5，信任 +4）！`;
+        addNews(s, "board", "旧主复仇", `复仇 ${grudge.clubName} 成功！`, text, "good");
+        if (Array.isArray(s.career.milestones)) {
+            s.career.milestones.push({
+                season: s.season,
+                club: s.clubName,
+                type: "revenge",
+                text: `S${s.season} 率 ${s.clubName} 复仇击败旧主 ${grudge.clubName}`,
+            });
+        }
+        if (typeof pushFanComment === "function") {
+            pushFanComment(s, "@北看台老球迷", `当初 ${grudge.clubName} 董事会把总监扫地出门，今天被人家带新东家亲手教做人！`, "boomerang", "复仇打脸");
+        }
+        return { result: "W", text };
+    }
+    if (hit.result === "L") {
+        s.trust = clamp(s.trust - 2, 0, 100);
+        const text = `复仇德比受挫：${s.clubName} ${hit.gf}–${hit.ga} 负于旧主 ${grudge.clubName}，对手球迷看台嘲讽旧帅旧事（信任 −2）。`;
+        addNews(s, "board", "旧主恩怨", `不敌旧主 ${grudge.clubName}`, text, "warn");
+        return { result: "L", text };
+    }
+    const text = `复仇德比握手言和（${hit.gf}–${hit.ga} 战平旧主 ${grudge.clubName}），恩怨留待下次交锋再算！`;
+    addNews(s, "board", "旧主恩怨", `战平旧主 ${grudge.clubName}`, text, "info");
+    return { result: "D", text };
+}
 const SEAT_META = {
     owner: { name: "俱乐部主席", focus: "老板原型与排位目标" },
     finance: { name: "财务股东代表", focus: "FFP、工资帽与引援 ROI" },
@@ -27428,7 +27630,7 @@ function initBoardSeats(s, mode) {
     const met = rank <= target;
     const wg = wageOverInfo(s);
     const ffp = s.ffpMargin || 0;
-    const rv = s.coach && typeof ensureRival === "function" ? ensureRival(s) : null;
+    const rv = typeof ensureRival === "function" ? ensureRival(s) : null;
     const bias = rv?.seatBias || {};
     const debts = ensureLeverage(s).cards.filter((c) => c.kind === "debt");
     const calc = (id, rawScore, note) => {
@@ -27440,7 +27642,11 @@ function initBoardSeats(s, mode) {
             name: SEAT_META[id].name,
             focus: SEAT_META[id].focus,
             stance,
-            note: b < 0 ? `${note}（遭主帅提前游说）` : note,
+            note: b < 0
+                ? `${note}（遭主帅提前游说）`
+                : b > 0
+                    ? `${note}（总监已游说拉拢）`
+                    : note,
         };
     };
     const ownerScore = (s.trust || 50) + (met ? 15 : -12) - debts.filter((d) => d.target === "owner").length * 16;
@@ -28157,7 +28363,7 @@ function ensurePoliticalProposals(s) {
     ensureDirector(s);
     if (!isWindowOpen(s) || s.gameOver || footballWorld(s)?.unemployed)
         return [];
-    const wk = `${currentWindowKey(s)}_r${s.round}`;
+    const wk = currentWindowKey(s);
     const cached = s.director.proposals;
     if (cached && cached.windowKey === wk && Array.isArray(cached.items) && cached.items.length) {
         return cached.items;
@@ -28429,6 +28635,50 @@ function actOnProposal(s, proposalId, action) {
     }
     prop.outcome = `已批准并开启 ${prop.playerName} 的转会谈判。`;
     return { ok: true, opened: "negotiation", message: prop.outcome };
+}
+// 关窗冷处理结算：装瞎不表态的「主帅钦点 / 老板点名」提案将在关窗时触发敷衍追责。
+function settleIgnoredProposals(s) {
+    const cached = s.director?.proposals;
+    if (!cached || !Array.isArray(cached.items) || !cached.items.length)
+        return [];
+    // 只结算当前窗口（夏窗 T04 结束或冬窗 T08 结束）仍未决断的提案。
+    if (cached.windowKey !== currentWindowKey(s))
+        return [];
+    const notes = [];
+    for (const prop of cached.items) {
+        if (prop.status !== "open")
+            continue;
+        if (prop.slot === "coach_pick" && s.coach) {
+            prop.status = "rejected";
+            prop.outcome = "关窗前始终未表态，被主帅视为冷处理敷衍。";
+            s.coach.relation = clamp(s.coach.relation - 5, 0, 100);
+            const msg = `整个转会窗对主帅力荐的 ${prop.playerName} 置之不理，${s.coach.name} 心生芥蒂（关系 −5）。`;
+            addNews(s, "coach", "冷处理追责", `无视主帅提案：${prop.playerName}`, msg, "warn");
+            notes.push(msg);
+        }
+        else if (prop.slot === "owner_wish") {
+            prop.status = "rejected";
+            prop.outcome = "关窗前未回应主席点名，老板颇为不满。";
+            s.trust = clamp(s.trust - 4, 0, 100);
+            if (s.coach && typeof grantCoachDirt === "function") {
+                grantCoachDirt(s, "c_broken_promise", {
+                    title: `无视主席点名·${prop.playerName}`,
+                    summary: `你整个窗口对董事会点名的 ${prop.playerName} 避而不答，被主帅抓去向老板打小报告。`,
+                    clueLabel: "董事会关系线",
+                    seatTarget: "owner",
+                    strength: 1,
+                });
+            }
+            const msg = `关窗前始终未回应主席点名的 ${prop.playerName}，老板信任 −4！`;
+            addNews(s, "board", "冷处理追责", `无视主席点名：${prop.playerName}`, msg, "warn");
+            notes.push(msg);
+        }
+    }
+    if (notes.length) {
+        syncDominion(s);
+        checkFailures(s);
+    }
+    return notes;
 }
 /* ============================================================
  * 足球总监模拟器 v1.1 · 2. ENGINE（纯 JS 状态机，零 DOM 依赖）
@@ -29616,6 +29866,7 @@ function evaluatePostMatch(s) {
             addNews(s, "board", "问责转向", "死保主帅失败：怒火烧向总监！", `球队仍停留在第 ${s.rank} 名，董事会信任 −18！`, "danger");
         }
     }
+    checkGrudgeMatch(s);
 }
 function checkFailures(s) {
     if (s.gameOver)
@@ -29714,6 +29965,9 @@ function advanceRound(s) {
     if (!s.coach && s.round !== 1)
         return { ok: false, message: "帅位空缺：请先签约主帅或启用临时主帅。" };
     if (s.round === 4 || s.round === 8) {
+        settleIgnoredProposals(s);
+        if (s.gameOver)
+            return { ok: true, message: s.gameOver.title };
         if (Array.isArray(s.negotiations)) {
             s.negotiations = s.negotiations.filter((n) => n?.mode !== "buy");
         }
@@ -29795,6 +30049,17 @@ function resolveEvent(s, uid, optionIndex) {
         if (inst.isOwner && optionIndex === 0) {
             grantLeverage(s, "favor_owner_owe", {
                 summary: `你顺从处理了「${inst.title}」，主席欠你一次政治庇护。`,
+            });
+        }
+        if (opt.isCoachAlly && s.coach) {
+            const rv = ensureRival(s);
+            rv.dirt.shift();
+            delete rv.sabotagedPid;
+            rv.heat = clamp(rv.heat - 25, 0, 100);
+            grantLeverage(s, "favor_coach_owe", {
+                actorId: s.coach.coach_id,
+                summary: `你联手 ${s.coach.name} 共同顶回主席越级干预，达成将帅临时同盟。`,
+                silent: true,
             });
         }
         if (inst.isBlackmail && optionIndex === 0) {
@@ -30195,6 +30460,12 @@ const Engine = {
     decideCoachMove,
     executeCoachMove,
     tickRivalCoachRound,
+    sabotagedPlayer,
+    resolveSabotage,
+    SEAT_LOBBY_META,
+    apLobbySeat,
+    previewBoardSeats,
+    checkGrudgeMatch,
     SEAT_META,
     hearingVotesFor,
     activeHearing,
@@ -30207,6 +30478,7 @@ const Engine = {
     hearingSackCoachFree,
     ensurePoliticalProposals,
     actOnProposal,
+    settleIgnoredProposals,
 };
 if (typeof globalThis !== "undefined") {
     globalThis.FD_ENGINE = Engine;
@@ -35939,6 +36211,21 @@ function bindEvents() {
             runAction(() => Engine.apCleanseOwnDirt(s, el.dataset.id));
             return;
         }
+        if (act === "ap-lobby-seat") {
+            runAction(() => Engine.apLobbySeat(s, el.dataset.seat));
+            return;
+        }
+        if (act === "resolve-sabotage") {
+            runAction(() => Engine.resolveSabotage(s, el.dataset.mode, el.dataset.card));
+            return;
+        }
+        if (act === "goto-proposals") {
+            App.tab = "transfer";
+            App.transferSub = "market";
+            App.resetScroll = true;
+            render();
+            return;
+        }
         if (act === "leverage-discard") {
             runAction(() => Engine.discardLeverage(s, el.dataset.id));
             return;
@@ -36984,6 +37271,18 @@ function renderApBox(s) {
                 </button>
               </div>`
             : ""}
+        <div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line);">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:5px;"><strong>庭前游说 5 席抢票（-1 AP · 每轮 1 席 · 每席限 2 次）</strong>：提前把摇摆董事锁成铁票，对冲主帅暗中拉票！</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${Object.entries(Engine.SEAT_LOBBY_META)
+            .map(([sid, sm]) => {
+            const cnt = rv.lobbyCounts?.[sid] || 0;
+            const dis = noAp || !!s.apUsesThisRound?.lobby_seat || cnt >= 2;
+            return `<button class="mini-btn ${cnt >= 2 ? "" : "pri"}" ${dis ? "disabled" : ""} title="${esc(sm.desc)}" data-act="ap-lobby-seat" data-seat="${sid}">${esc(sm.name)} (${cnt}/2)</button>`;
+        })
+            .join("")}
+          </div>
+        </div>
       </div>`;
     }
     else if (App.apSub === "board") {
@@ -37089,6 +37388,33 @@ function renderLeverageBox(s, compact) {
       <span class="tag amber mono">${cards.length} / ${Engine.LEVERAGE_CAP}</span>
     </div>
     ${itemsHtml}
+  </div>`;
+}
+/* ---------- 5 席董事会实时风向雷达（非听证会期也能随时盯盘抢票） ---------- */
+function renderBoardSeatsRadar(s) {
+    const seats = Engine.previewBoardSeats(s);
+    if (!seats.length)
+        return "";
+    const votesFor = Engine.hearingVotesFor(seats);
+    const rv = Engine.ensureRival(s);
+    return `<div class="card navy-top">
+    <div class="card-kicker">
+      <span>${icon("users", "ico-sm")} 5 席董事会实时风向</span>
+      <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">支持 ${votesFor}/5 票</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+      ${seats
+        .map((st) => {
+        const cls = st.stance === "for" ? "emerald" : st.stance === "against" ? "rose" : "amber";
+        const txt = st.stance === "for" ? "支持你" : st.stance === "against" ? "倒向主帅" : "摇摆";
+        const b = rv.seatBias?.[st.id] || 0;
+        return `<div class="kv-row" style="padding:2px 0;">
+            <span><strong>${esc(st.name)}</strong> <small style="color:var(--muted-light);">${esc(st.note)}</small></span>
+            <span class="tag ${cls}">${txt}${b !== 0 ? ` (${b > 0 ? "+" + b : b})` : ""}</span>
+          </div>`;
+    })
+        .join("")}
+    </div>
   </div>`;
 }
 /* ============================================================
@@ -37712,20 +38038,72 @@ function renderInboxTab(s) {
           </div>`;
         })()
         : "";
+    const sabPlayer = Engine.sabotagedPlayer(s);
+    const sabotageCard = sabPlayer
+        ? (() => {
+            const favorCard = Engine.listLeverage(s).find((c) => c.code === "favor_coach_owe" || c.code === "favor_locker_owe");
+            return `<div class="card rose-top">
+          <div class="card-kicker">
+            <span>${icon("alert", "ico-sm")} 主帅用人使绊 · 新援遭雪藏</span>
+            <span class="tag rose">待破局</span>
+          </div>
+          <div class="card-title" style="font-size:13px;">${esc(s.coach.name)} 正刻意雪藏你签下的 ${esc(sabPlayer.name)}！</div>
+          <p class="card-desc" style="margin-bottom:6px;">该新援当前无法进入比赛阵容并正沦为对手的“水货引援”黑料素材，请选择破局方式：</p>
+          <div class="choice-list" style="margin-top:0;">
+            <button class="choice-btn ${favorCard ? "leverage-choice" : ""}" ${favorCard ? "" : "disabled"} data-act="resolve-sabotage" data-mode="card">
+              ① 亮牌无损解禁${favorCard ? `（消耗「${esc(favorCard.title)}」）` : "（需持有主帅投名状或更衣室誓言）"}
+              <small>0 AP · 强制解禁首发 · 更衣室 +4 · 不伤老板信任</small>
+            </button>
+            <button class="choice-btn" ${s.ap < 1 ? "disabled" : ""} data-act="resolve-sabotage" data-mode="media">
+              ② 公关反咬主帅浪费俱乐部资产（−1 AP）
+              <small>立刻解禁 + 顺手销毁主帅手里 1 张水货黑料 · 主帅话语权 −6 · 关系 −10</small>
+            </button>
+            <button class="choice-btn" ${s.ap < 1 ? "disabled" : ""} data-act="resolve-sabotage" data-mode="board">
+              ③ 请主席出面强压解禁（−1 AP）
+              <small>立刻解禁新援 · 老板信任 −4 · 主帅关系 −8</small>
+            </button>
+          </div>
+        </div>`;
+        })()
+        : "";
+    const openProposals = Engine.isWindowOpen(s)
+        ? Engine.ensurePoliticalProposals(s).filter((x) => x.status === "open")
+        : [];
+    const proposalPromptCard = openProposals.length
+        ? `<div class="card amber-top">
+        <div class="card-kicker">
+          <span>${icon("briefcase", "ico-sm")} 本窗政治转会提案待批</span>
+          <span class="tag amber mono">${openProposals.length} 份未表态</span>
+        </div>
+        <p class="card-desc" style="margin-bottom:6px;">包含主帅钦点、主席点名、球探遗珠、经纪暗门与队内清洗。<strong>关窗前若对主帅/主席提案装瞎不表态，将自动触发冷处理追责！</strong></p>
+        <button class="mini-btn pri block" data-act="goto-proposals">前往政治提案桌拍板 ${icon("arrowRight", "ico-sm")}</button>
+      </div>`
+        : "";
+    const grudge = s.career?.director?.grudgeClub;
+    const grudgeCard = grudge && grudge.clubId !== s.clubId && grudge.settledSeason !== s.season
+        ? `<div class="card rose-top">
+          <div class="card-kicker"><span>跨队宿敌恩怨</span><span class="tag rose">待复仇</span></div>
+          <p class="card-desc" style="margin:0;">曾将你罢免的旧主 <strong>${esc(grudge.clubName)}</strong> 仍在足坛版图中。联赛正面击败老东家将触发「复仇德比大捷」（声望 +5 · 信任 +4 · 看台升档）！</p>
+        </div>`
+        : "";
     const urgentItemsCount = s.inboxEvents.length +
         (deadlineCard ? 1 : 0) +
         (urgentNetwork ? 1 : 0) +
         (intakeCard ? 1 : 0) +
-        (conflictCard ? 1 : 0);
+        (conflictCard ? 1 : 0) +
+        (sabotageCard ? 1 : 0);
     return `
     <div class="inbox-layout">
       <div class="inbox-main">
         ${rivalBriefCard}
+        ${sabotageCard}
+        ${proposalPromptCard}
+        ${grudgeCard}
         ${renderApBox(s)}
         ${phaseCard}
 
         <div class="inbox-tier-hd">
-          <span>${icon("inbox", "ico-sm")} 本回合待办与赛场要闻</span>
+          <span>${icon("inbox", "ico-sm")} 今日桌案 · 核心待办与赛果</span>
           <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待处理` : "局势平稳"}</span>
         </div>
         ${deadlineCard}
@@ -37737,21 +38115,21 @@ function renderInboxTab(s) {
         ${calmCard}
         ${matchCard}
         ${vipCard}
-        ${aiStrip}
 
         <div class="inbox-tier-hd">
-          <span>${icon("handshake", "ico-sm")} 人脉外交与人事筹划</span>
-          <span class="tag">常驻工具</span>
+          <span>${icon("handshake", "ico-sm")} 常驻工具 · 外交 / 备胎 / 智囊</span>
+          <span class="tag">默认收起 · 按需展开</span>
         </div>
         ${renderNetworkTools(s)}
         ${coachContactCard(s)}
+        ${aiStrip
+        ? `<details class="card ui-fold" data-fold="inbox-ai"><summary><span class="fold-left">${icon("sparkle", "ico-sm")} <span>可选 AI 总监智囊与办公室面谈</span><span class="tag royal">${App.aiConfig.enabled && App.aiConfig.apiKey ? "LLM 实时" : "离线雷达"}</span></span></summary><div class="fold-body">${aiStrip}</div></details>`
+        : ""}
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${renderBoardSeatsRadar(s)}
         ${renderLeverageBox(s, true)}
-        ${renderCareerProgress(s)}
-        ${cupCard}
-        ${fanFeedCard}
         <details class="card ui-fold"><summary><span class="fold-left">${icon("lock", "ico-sm")} <span>俱乐部内部密件</span><span class="tag ${privateNews.length ? "amber" : ""}">${privateNews.length} 条</span></span></summary>
           <div class="fold-body">
             ${privateNews.length
@@ -37762,8 +38140,21 @@ function renderInboxTab(s) {
           </div>
         </details>
         ${careerPanel(s)}
-        <div class="section-heading"><span>俱乐部动态与赛后简报</span><span class="mono">${s.news.length} 条</span></div>
-        <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
+        <details class="card ui-fold" data-fold="inbox-news">
+          <summary>
+            <span class="fold-left">
+              ${icon("inbox", "ico-sm")}
+              <span>论坛、杯赛、进度与历史动态</span>
+              <span class="tag mono">${s.news.length} 条</span>
+            </span>
+          </summary>
+          <div class="fold-body" style="display:flex;flex-direction:column;gap:8px;">
+            ${renderCareerProgress(s)}
+            ${cupCard}
+            ${fanFeedCard}
+            <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
+          </div>
+        </details>
       </div>
     </div>`;
 }

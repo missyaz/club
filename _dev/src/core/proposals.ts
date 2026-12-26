@@ -51,7 +51,7 @@ function pickProposalMarketPool(s) {
 function ensurePoliticalProposals(s): PoliticalProposal[] {
   ensureDirector(s);
   if (!isWindowOpen(s) || s.gameOver || footballWorld(s)?.unemployed) return [];
-  const wk = `${currentWindowKey(s)}_r${s.round}`;
+  const wk = currentWindowKey(s);
   const cached = s.director.proposals;
   if (cached && cached.windowKey === wk && Array.isArray(cached.items) && cached.items.length) {
     return cached.items;
@@ -345,4 +345,45 @@ function actOnProposal(
 
   prop.outcome = `已批准并开启 ${prop.playerName} 的转会谈判。`;
   return { ok: true, opened: "negotiation", message: prop.outcome };
+}
+
+// 关窗冷处理结算：装瞎不表态的「主帅钦点 / 老板点名」提案将在关窗时触发敷衍追责。
+function settleIgnoredProposals(s) {
+  const cached = s.director?.proposals;
+  if (!cached || !Array.isArray(cached.items) || !cached.items.length) return [];
+  // 只结算当前窗口（夏窗 T04 结束或冬窗 T08 结束）仍未决断的提案。
+  if (cached.windowKey !== currentWindowKey(s)) return [];
+  const notes: string[] = [];
+  for (const prop of cached.items) {
+    if (prop.status !== "open") continue;
+    if (prop.slot === "coach_pick" && s.coach) {
+      prop.status = "rejected";
+      prop.outcome = "关窗前始终未表态，被主帅视为冷处理敷衍。";
+      s.coach.relation = clamp(s.coach.relation - 5, 0, 100);
+      const msg = `整个转会窗对主帅力荐的 ${prop.playerName} 置之不理，${s.coach.name} 心生芥蒂（关系 −5）。`;
+      addNews(s, "coach", "冷处理追责", `无视主帅提案：${prop.playerName}`, msg, "warn");
+      notes.push(msg);
+    } else if (prop.slot === "owner_wish") {
+      prop.status = "rejected";
+      prop.outcome = "关窗前未回应主席点名，老板颇为不满。";
+      s.trust = clamp(s.trust - 4, 0, 100);
+      if (s.coach && typeof grantCoachDirt === "function") {
+        grantCoachDirt(s, "c_broken_promise", {
+          title: `无视主席点名·${prop.playerName}`,
+          summary: `你整个窗口对董事会点名的 ${prop.playerName} 避而不答，被主帅抓去向老板打小报告。`,
+          clueLabel: "董事会关系线",
+          seatTarget: "owner",
+          strength: 1,
+        });
+      }
+      const msg = `关窗前始终未回应主席点名的 ${prop.playerName}，老板信任 −4！`;
+      addNews(s, "board", "冷处理追责", `无视主席点名：${prop.playerName}`, msg, "warn");
+      notes.push(msg);
+    }
+  }
+  if (notes.length) {
+    syncDominion(s);
+    checkFailures(s);
+  }
+  return notes;
 }

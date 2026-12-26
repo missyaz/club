@@ -2385,6 +2385,27 @@ function bindEvents() {
       runAction(() => Engine.apCleanseOwnDirt(s, el.dataset.id));
       return;
     }
+    if (act === "ap-lobby-seat") {
+      runAction(() => Engine.apLobbySeat(s, el.dataset.seat as any));
+      return;
+    }
+    if (act === "resolve-sabotage") {
+      runAction(() =>
+        Engine.resolveSabotage(
+          s,
+          el.dataset.mode as "card" | "board" | "media",
+          el.dataset.card,
+        ),
+      );
+      return;
+    }
+    if (act === "goto-proposals") {
+      App.tab = "transfer";
+      App.transferSub = "market";
+      App.resetScroll = true;
+      render();
+      return;
+    }
     if (act === "leverage-discard") {
       runAction(() => Engine.discardLeverage(s, el.dataset.id));
       return;

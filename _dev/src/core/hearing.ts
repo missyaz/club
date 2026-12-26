@@ -144,7 +144,7 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
   const met = rank <= target;
   const wg = wageOverInfo(s);
   const ffp = s.ffpMargin || 0;
-  const rv = s.coach && typeof ensureRival === "function" ? ensureRival(s) : null;
+  const rv = typeof ensureRival === "function" ? ensureRival(s) : null;
   const bias = rv?.seatBias || {};
   const debts = ensureLeverage(s).cards.filter((c) => c.kind === "debt");
 
@@ -158,7 +158,12 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
       name: SEAT_META[id].name,
       focus: SEAT_META[id].focus,
       stance,
-      note: b < 0 ? `${note}（遭主帅提前游说）` : note,
+      note:
+        b < 0
+          ? `${note}（遭主帅提前游说）`
+          : b > 0
+            ? `${note}（总监已游说拉拢）`
+            : note,
     };
   };
 

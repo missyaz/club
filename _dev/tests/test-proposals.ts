@@ -101,4 +101,24 @@ function fresh() {
   assert.ok(subDesk.some((x) => x.label.includes("自动托管")));
 }
 
+// 4. 关窗冷处理追责：夏窗 T04 结束对主帅钦点 / 主席点名装瞎不表态，自动扣关系与信任
+{
+  const s = fresh();
+  s.round = 4;
+  const items = E.ensurePoliticalProposals(s);
+  assert.ok(items.some((x) => x.slot === "coach_pick" && x.status === "open"));
+  assert.ok(items.some((x) => x.slot === "owner_wish" && x.status === "open"));
+  const relBefore = s.coach.relation;
+  const trustBefore = s.trust;
+  const notes = E.settleIgnoredProposals(s);
+  assert.ok(notes.length >= 2);
+  assert.equal(s.coach.relation, relBefore - 5);
+  assert.equal(s.trust, trustBefore - 4);
+  assert.ok(
+    items
+      .filter((x) => x.slot === "coach_pick" || x.slot === "owner_wish")
+      .every((x) => x.status === "rejected"),
+  );
+}
+
 console.log("[test-proposals] ALL PASSED");

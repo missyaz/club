@@ -1317,6 +1317,7 @@ function evaluatePostMatch(s) {
       );
     }
   }
+  checkGrudgeMatch(s);
 }
 
 function checkFailures(s) {
@@ -1417,6 +1418,8 @@ function advanceRound(s) {
     return { ok: false, message: "帅位空缺：请先签约主帅或启用临时主帅。" };
 
   if (s.round === 4 || s.round === 8) {
+    settleIgnoredProposals(s);
+    if (s.gameOver) return { ok: true, message: s.gameOver.title };
     if (Array.isArray(s.negotiations)) {
       s.negotiations = s.negotiations.filter((n) => n?.mode !== "buy");
     }
@@ -1514,6 +1517,17 @@ function resolveEvent(s, uid, optionIndex) {
     if (inst.isOwner && optionIndex === 0) {
       grantLeverage(s, "favor_owner_owe", {
         summary: `你顺从处理了「${inst.title}」，主席欠你一次政治庇护。`,
+      });
+    }
+    if (opt.isCoachAlly && s.coach) {
+      const rv = ensureRival(s);
+      rv.dirt.shift();
+      delete rv.sabotagedPid;
+      rv.heat = clamp(rv.heat - 25, 0, 100);
+      grantLeverage(s, "favor_coach_owe", {
+        actorId: s.coach.coach_id,
+        summary: `你联手 ${s.coach.name} 共同顶回主席越级干预，达成将帅临时同盟。`,
+        silent: true,
       });
     }
     if (inst.isBlackmail && optionIndex === 0) {
@@ -1937,6 +1951,12 @@ const Engine = {
   decideCoachMove,
   executeCoachMove,
   tickRivalCoachRound,
+  sabotagedPlayer,
+  resolveSabotage,
+  SEAT_LOBBY_META,
+  apLobbySeat,
+  previewBoardSeats,
+  checkGrudgeMatch,
   SEAT_META,
   hearingVotesFor,
   activeHearing,
@@ -1949,6 +1969,7 @@ const Engine = {
   hearingSackCoachFree,
   ensurePoliticalProposals,
   actOnProposal,
+  settleIgnoredProposals,
 };
 if (typeof globalThis !== "undefined") {
   globalThis.FD_ENGINE = Engine;

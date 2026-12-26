@@ -159,4 +159,134 @@ function fresh() {
   );
 }
 
+// 6. 主帅「用人使绊」专属 3 选 1 破局（公关反咬解禁并毁其 c_flop 黑料）+ 亮牌解禁
+{
+  const s = fresh();
+  s.round = 6;
+  s.ap = 2;
+  const target = s.squad[1];
+  const rv = E.ensureRival(s);
+  rv.sabotagedPid = target.player_id;
+  E.grantCoachDirt(s, "c_flop", {
+    title: "新援磨合失灵",
+    summary: "主帅借此反咬",
+    clueLabel: "引援质量线",
+    seatTarget: "finance",
+    strength: 2,
+  });
+  assert.equal(E.coachRejectsPlayer(s, target), true);
+
+  const mediaRes = E.resolveSabotage(s, "media");
+  assert.ok(mediaRes.ok);
+  assert.equal(E.sabotagedPlayer(s), null);
+  assert.equal(E.coachRejectsPlayer(s, target), false);
+  assert.equal(rv.dirt.some((d) => d.code === "c_flop"), false);
+
+  // 亮牌无损解禁
+  rv.sabotagedPid = target.player_id;
+  E.grantLeverage(s, "favor_locker_owe", { silent: true });
+  const cardRes = E.resolveSabotage(s, "card");
+  assert.ok(cardRes.ok);
+  assert.equal(E.sabotagedPlayer(s), null);
+}
+
+// 7. 总监主动游说 5 席抢票（对冲主帅拉票 + 每轮 1 席 + 每席限 2 次）
+{
+  const s = fresh();
+  s.round = 6;
+  s.ap = 2;
+  const rv = E.ensureRival(s);
+  rv.seatBias.finance = -1;
+  const r1 = E.apLobbySeat(s, "finance");
+  assert.ok(r1.ok);
+  assert.equal(rv.seatBias.finance, 0);
+  // 同回合不能游说第二席
+  assert.equal(E.apLobbySeat(s, "owner").ok, false);
+  // 5 席风向实时预览可用
+  assert.equal(E.previewBoardSeats(s).length, 5);
+}
+
+// 8. 三方合纵：老板越级干预新增「联帅共同抵制」，关系 +15、销毁主帅 1 张黑料、解除使绊
+{
+  const s = fresh();
+  s.ownerArchetype = "impatient_family";
+  s.round = 5;
+  s.coach.relation = 50;
+  const rv = E.ensureRival(s);
+  rv.sabotagedPid = s.squad[1].player_id;
+  rv.heat = 60;
+  E.grantCoachDirt(s, "c_finance", {
+    title: "财务罪证",
+    summary: "测试",
+    clueLabel: "财务线",
+    seatTarget: "finance",
+    strength: 2,
+  });
+  // 手动通过 rng 触发家族干预事件
+  E.setRng(() => 0.05);
+  // 利用 beginRound 或从已注入干预测试联帅选项
+  s.round = 5;
+  s.director.started = 0;
+  E.beginRound(s);
+  const ownerEv = s.inboxEvents.find((e) => e.isOwner);
+  assert.ok(ownerEv && ownerEv.options.length === 3);
+  const relBefore = s.coach.relation;
+  const dirtBefore = rv.dirt.length;
+  const res = E.resolveEvent(s, ownerEv.uid, 2);
+  assert.ok(res.ok);
+  assert.equal(s.coach.relation, Math.min(100, relBefore + 15));
+  assert.equal(rv.dirt.length, Math.max(0, dirtBefore - 1));
+  assert.equal(E.sabotagedPlayer(s), null);
+  assert.ok(E.listLeverage(s).some((c) => c.code === "favor_coach_owe"));
+}
+
+// 9. 旧主复仇德比（grudgeClub）：正面战胜曾罢免自己的旧主触发声望 +5、信任 +4 与里程碑
+{
+  const s = fresh();
+  s.round = 6;
+  const rivalClub = E.CLUBS_DB.clubs.find(
+    (c) => c.league === s.league && c.club_id !== s.clubId,
+  );
+  s.career.director.grudgeClub = {
+    clubId: rivalClub.club_id,
+    clubName: rivalClub.display_name,
+    coachName: "老冤家",
+    season: 1,
+  };
+  s.lastWindow = {
+    round: 6,
+    results: [
+      {
+        round: 10,
+        opponent: rivalClub.display_name,
+        oppShort: rivalClub.display_name,
+        gf: 3,
+        ga: 0,
+        result: "W",
+      },
+    ],
+  };
+  const repBefore = s.career.reputation;
+  const trustBefore = s.trust;
+  const out = E.checkGrudgeMatch(s);
+  assert.ok(out && out.result === "W");
+  assert.equal(s.career.reputation, Math.min(100, repBefore + 5));
+  assert.equal(s.trust, Math.min(100, trustBefore + 4));
+  assert.equal(s.career.director.grudgeClub.settledSeason, s.season);
+
+  // 验证 seatBias 对称 clamp：总监拉到 +2 后，主帅拉一次只降至 +1（不会被误清回 0）
+  const sBias = fresh();
+  sBias.round = 6;
+  const rvB = E.ensureRival(sBias);
+  rvB.seatBias.owner = 2;
+  E.tickRivalCoachRound(sBias, {
+    move: "lobby_seat",
+    seat: "owner",
+    headline: "主帅拉票测试",
+    detail: "验证对称 clamp",
+    tone: "info",
+  });
+  assert.equal(rvB.seatBias.owner, 1);
+}
+
 console.log("[test-rival] ALL PASSED");

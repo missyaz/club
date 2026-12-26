@@ -290,6 +290,18 @@ function ownerBeginRoundHook(s) {
         tone: "bad",
         effects: { trust: -6, relation: 2 },
       },
+      ...(s.coach
+        ? [
+            {
+              label: `联合主帅 ${s.coach.name} 共同抵制越级干预（将帅结盟）`,
+              hint: "主帅关系 +15 · 更衣室 +5 · 销毁主帅 1 张你的黑料 & 解除使绊 · 老板信任 −8",
+              outcome: `你与 ${s.coach.name} 临时达成统一战线联手挡回主席越级插手！将帅化干戈为玉帛，但老板对你俩抱团极为不满。`,
+              tone: "good",
+              isCoachAlly: true,
+              effects: { trust: -8, relation: 15, locker: 5 },
+            },
+          ]
+        : []),
     ],
   });
   return true;

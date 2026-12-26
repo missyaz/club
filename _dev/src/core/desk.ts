@@ -54,9 +54,38 @@ function intrigueDesk(s, _page: string, add: DeskAdd) {
       `对手主帅：${s.coach.name}（${pMeta.name}）· 警觉 ${rv.heat}/100 · 手握你 ${rv.dirt.length} 份黑料`,
     );
     if (rv.lastMove) add(`最新动向：${rv.lastMove.headline}`);
+    const sab = sabotagedPlayer(s);
+    if (sab) {
+      add(`⚠ 新援 ${sab.name} 遭主帅刻意雪藏！`);
+      if (
+        cards.some(
+          (c) => c.code === "favor_coach_owe" || c.code === "favor_locker_owe",
+        )
+      ) {
+        add("亮牌无损解禁（消耗投名状/更衣室誓言）", () =>
+          resolveSabotage(s, "card"),
+        );
+      }
+      add("公关反咬解禁并毁其水货黑料 · 1 AP", () =>
+        resolveSabotage(s, "media"),
+      );
+      add("请主席强压解禁 · 1 AP（信任 −4）", () =>
+        resolveSabotage(s, "board"),
+      );
+    }
     add("侦查主帅底牌 · 1 AP", () => apScoutCoachDirt(s));
     if (rv.dirt.length)
       add("公关灭火销毁 1 份黑料 · 1 AP €2M", () => apCleanseOwnDirt(s));
+  }
+  const previewSeats = previewBoardSeats(s);
+  if (previewSeats.length) {
+    add(`庭前游说 5 席抢票（当前支持 ${hearingVotesFor(previewSeats)}/5 票 · 1 AP）`);
+    for (const [sid, sm] of Object.entries(SEAT_LOBBY_META)) {
+      const cnt = rv.lobbyCounts?.[sid] || 0;
+      add(`游说 ${sm.name}（${cnt}/2）· 1 AP`, () =>
+        apLobbySeat(s, sid as HearingSeatId),
+      );
+    }
   }
   if (h) {
     const ch = h.charges[h.roundIndex];
