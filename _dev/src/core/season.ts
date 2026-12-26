@@ -581,7 +581,7 @@ function nextSeason(s) {
     "board",
     "新赛季",
     `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`,
-    `留任开启新征程！${bosmanArrived.length ? "博斯曼免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
+    `留任开启新征程！${bosmanArrived.length ? "免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
     "good",
   );
   recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);

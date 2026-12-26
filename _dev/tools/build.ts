@@ -143,6 +143,7 @@ const eventsJs = [
 // 按模块依赖拼接玩法逻辑，最后初始化引擎导出。
 const engineJs = [
   "economy",
+  "prestige",
   "match",
   "loan",
   "scouting",

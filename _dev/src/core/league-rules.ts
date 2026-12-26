@@ -87,6 +87,7 @@ function recordLeagueStarts(s, xi) {
       starts = xi.filter(
         (p) =>
           p.incoming ||
+          p.source_club_name === "免签" ||
           p.source_club_name === "博斯曼免签" ||
           p.player_id.startsWith("freevet_"),
       ).length;

@@ -96,9 +96,18 @@ function resolveDirectorFlag(s, fl) {
   const id = fl.flagId;
   if (id === "agent_favor_due") {
     if (rng() < fl.probability) {
-      const player = availableTargets(s)
-        .filter((t) => agencyOf(t) === fl.payload.index)
-        .sort((a, b) => b.desired_wage_k - a.desired_wage_k)[0];
+      const { maxRenown } = agentComfortBand(s);
+      const agencyClients = availableTargets(s).filter(
+        (t) =>
+          agencyOf(t) === fl.payload.index &&
+          transferWillingness(s, t).allowed,
+      );
+      const inBand = agencyClients.filter(
+        (t) => effectivePlayerRenown(t) <= maxRenown,
+      );
+      const player = (inBand.length ? inBand : agencyClients).sort(
+        (a, b) => b.desired_wage_k - a.desired_wage_k,
+      )[0];
       if (!player) return true;
       s.director.favor = fl.payload.index;
       s.director.favorTarget = player.player_id;

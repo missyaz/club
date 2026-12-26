@@ -33,6 +33,56 @@ const STAFF_PATH = resolveSource("FM_STAFF_JSON", "fmsave-staff_men.json");
 
 const REFERENCE_DATE = Date.parse("2026-12-24T00:00:00Z");
 const TACTICS = ["高位逼抢", "传控渗透", "快速防反", "三中卫翼卫", "边路传中"];
+const FORMATIONS = ["4-3-3", "4-2-3-1", "4-1-4-1", "4-4-2", "3-5-2", "3-4-3", "5-3-2"];
+const FAMOUS_FORMATIONS: Record<number, string> = {
+  1118: "4-3-3",
+  8084: "3-5-2",
+  4211733: "4-2-3-1",
+  884963: "4-2-3-1",
+  6701054: "4-3-3",
+  1122: "4-3-3",
+  7100168: "3-5-2",
+  8871874: "3-4-3",
+  707715: "4-4-2",
+  3800832: "3-5-2",
+  811298: "3-4-3",
+  4054: "4-2-3-1",
+  8679: "4-2-3-1",
+  601217: "4-2-3-1",
+  703382: "4-2-3-1",
+  92016245: "4-2-3-1",
+};
+
+function deriveCoachFormation(tactic: string, row: any, uid?: number | string): string {
+  const numUid = Number(uid);
+  if (Number.isFinite(numUid) && FAMOUS_FORMATIONS[numUid]) return FAMOUS_FORMATIONS[numUid];
+  const atk = row ? staffValue(row, "Attacking") : 12;
+  const def = row ? staffValue(row, "Defending") : 12;
+  const pos = row ? staffValue(row, "Possession") : 12;
+  if (tactic === "三中卫翼卫") {
+    if (def >= atk + 3) return "5-3-2";
+    if (atk >= def + 1) return "3-4-3";
+    return "3-5-2";
+  }
+  if (tactic === "高位逼抢") {
+    if (atk >= def + 1.5 || (pos >= 16 && atk >= 14)) return "4-3-3";
+    return "4-2-3-1";
+  }
+  if (tactic === "传控渗透") {
+    if (def >= atk + 2) return "4-1-4-1";
+    if (atk >= def || pos >= 16) return "4-3-3";
+    return "4-2-3-1";
+  }
+  if (tactic === "快速防反") {
+    if (def >= atk + 3 && pos <= 14) return "5-3-2";
+    if (def >= atk + 1.5) return "4-1-4-1";
+    return "4-4-2";
+  }
+  if (tactic === "边路传中") {
+    return def >= atk ? "4-4-2" : "4-3-3";
+  }
+  return "4-3-3";
+}
 const TARGET_LEAGUES = [
   "英超",
   "西甲",
@@ -1119,6 +1169,7 @@ function deriveClubParams(
       name: coachName,
       archetype_hint: `主攻${tactic}体系的现役一线队主帅`,
       tactic,
+      formation: deriveCoachFormation(tactic, coachRaw, coachUid),
       ability: cp.ability,
       ambition: cp.ambition,
       power: cp.power,
@@ -1469,6 +1520,7 @@ async function main() {
             name: coachRaw.Name,
             archetype_hint: cfg.coach.hint,
             tactic: cfg.coach.tactic,
+            formation: deriveCoachFormation(cfg.coach.tactic, coachRaw, cfg.coach.uid),
             ability: cp.ability,
             ambition: cp.ambition,
             power: cp.power,
@@ -1600,6 +1652,7 @@ async function main() {
       name: raw.Name,
       archetype_hint: cfg.hint,
       tactic: cfg.tactic,
+      formation: deriveCoachFormation(cfg.tactic, raw, raw.UID),
       ability: cp.ability,
       ambition: cp.ambition,
       initial_power: cp.power,
@@ -1623,6 +1676,7 @@ async function main() {
       name: s.Name,
       archetype_hint: EXTRA_COACH_HINTS[idx % EXTRA_COACH_HINTS.length],
       tactic,
+      formation: deriveCoachFormation(tactic, s, s.UID),
       ability: cp.ability,
       ambition: cp.ambition,
       initial_power: cp.power,
@@ -1705,6 +1759,7 @@ async function main() {
       name_policy:
         "真实俱乐部、球员、职员与主帅资料取自清洗后的 clubs.json / players_men.json / fmsave-staff_men.json；随机新生代球员、职员与主帅由游戏程序生成，仅用于玩法，不对应真实人物。",
       tactic_enum: TACTICS,
+      formation_enum: FORMATIONS,
       role_enum: ["绝对核心", "常规主力", "轮换奇兵", "未来之星"],
       wage_room_policy:
         "导入真实周薪后，薪资上限按真实一线队周薪合计 + 合理薪资空间校准。",

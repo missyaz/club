@@ -1749,6 +1749,27 @@ function leagueAndXI() {
     sel.slots.map((x) => x.key).join(","),
     "GK,CB,CB,FB,FB,CM,CM,CM,W,W,ST",
   );
+  assert.equal(sel.formation.code, "4-2-3-1");
+  // 不同主帅阵型真实改变选人坑位（3-5-2 需 3 中卫 + 2 前锋、3-4-3 需 3 中卫 + 2 边锋、4-4-2 需 2 前锋）
+  const sel352 = E.selectBestXI(s, { tactic: "三中卫翼卫", formation: "3-5-2" });
+  assert.equal(
+    sel352.slots.map((x) => x.key).join(","),
+    "GK,CB,CB,CB,FB,FB,CM,CM,CM,ST,ST",
+  );
+  assert.equal(sel352.formation.code, "3-5-2");
+  const sel343 = E.selectBestXI(s, { tactic: "三中卫翼卫", formation: "3-4-3" });
+  assert.equal(
+    sel343.slots.map((x) => x.key).join(","),
+    "GK,CB,CB,CB,FB,FB,CM,CM,W,W,ST",
+  );
+  const sel442 = E.selectBestXI(s, { tactic: "边路传中", formation: "4-4-2" });
+  assert.equal(
+    sel442.slots.map((x) => x.key).join(","),
+    "GK,CB,CB,FB,FB,CM,CM,W,W,ST,ST",
+  );
+  // 兼容旧存档无 formation 字段时按 tactic 自动回退
+  const legacy3cb = E.selectBestXI(s, { tactic: "三中卫翼卫" });
+  assert.equal(legacy3cb.formation.code, "3-5-2");
   assert.equal(new Set(sel.xi.map((p) => p.player_id)).size, 11);
   assert.equal(
     sel.slots.every((x) => x.exact),
@@ -2576,7 +2597,7 @@ function competitionsAndWindowSlice2() {
   assert(E.resolveDeadlineLine(dl, blind.id, false).ok);
   assert.equal(dl.deadlineBoard.hoursLeft, bid ? 2 : 4);
 
-  // 3) T08 博斯曼免签：耗 1 AP + 签字费，下季免转会费报道；满 30 人顺延不丢人。
+  // 3) T08 免签：耗 1 AP + 签字费，下季免转会费报道；满 30 人顺延不丢人。
   const bos = E.newGame("ger_dor_yellow");
   bos.round = 8;
   bos.cash = 100;
@@ -2638,7 +2659,7 @@ function competitionsAndWindowSlice2() {
       Array.isArray(old.pendingBosman) &&
       Array.isArray(old.bosmanTargets),
   );
-  console.log("欧战奖金树、截止日情报板与博斯曼免签回归通过");
+  console.log("欧战奖金树、截止日情报板与免签回归通过");
 }
 
 function espionageSlice3() {

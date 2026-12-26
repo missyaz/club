@@ -208,6 +208,7 @@ function visiblePlayer(p) {
 const clubMilestones = new Set([
   "转会签约",
   "截止日压哨签约",
+  "免签报到",
   "博斯曼免签报到",
   "签约青年队",
   "主帅引援",

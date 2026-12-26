@@ -23,15 +23,22 @@ function callAgent(s, index: number) {
   d.agents[index]++;
   let message = "已建立联系";
   if (d.agents[index] >= 2) {
-    const client = availableTargets(s).find((x) => agencyOf(x) === index);
     const free = s.bosmanTargets.find(
-      (x) => agencyOf(x) === index && s.round === 8 && !x.signed && !x.lost,
+      (x) =>
+        agencyOf(x) === index &&
+        s.round === 8 &&
+        !x.signed &&
+        !x.lost &&
+        transferWillingness(s, x).allowed,
     );
+    const client = free ? null : pickAgentRecommendation(s, index);
     if (free) {
       free.rival = 0.9;
       message = free.name + " 倾向加盟，常规报价即可";
     } else if (client) {
-      message = "推荐 " + client.name + "，已解锁详细报告";
+      const tacName = s.coach ? tacticalFamily(s.coach.tactic) : "现有体系";
+      const renownLbl = playerRenownMeta(client).label;
+      message = `精准推荐 ${client.name}（${renownLbl} · 契合${tacName}），已解锁详细报告`;
       if (!s.director.inspected.includes(client.player_id))
         s.director.inspected.push(client.player_id);
       // 救火只为旗下客户加急传真，不延长所有战线的剩余时间。
@@ -43,7 +50,7 @@ function callAgent(s, index: number) {
         urgent.hours = 1;
         message += "，" + urgent.target.name + " 可加急签约（1 小时）";
       }
-    } else message = "旗下球员佣金减免 25%";
+    } else message = "旗下球员佣金减免 25%，声望门槛斡旋放宽";
     if (free || client)
       addDelayedFlag(
         s,
@@ -64,22 +71,40 @@ function networkRound(s) {
   if (isWindowOpen(s)) {
     d.domino = null;
     const foreign = CLUBS_DB.clubs.filter((c) => c.club_id !== s.clubId);
-    const seller = foreign[Math.floor(r() * foreign.length)];
     // 各档单独记账，不能改动下一局复用的静态俱乐部库。
     d.budgets ??= {};
     const budget = (c) => d.budgets[c.club_id] ?? c.finance.transfer_budget_m;
-    const buyer = foreign.find((c) => c !== seller && budget(c) > 40);
-    // 不从本队已持有、已预约或已成交的来源中再卖出同一人。
+    const richBuyers = foreign.filter((c) => budget(c) > 25);
+    const buyer = richBuyers.length
+      ? richBuyers[Math.floor(r() * richBuyers.length)]
+      : null;
+    // 不从本队已持有、已预约或已成交的来源中再卖出同一人；买方仅抢声望与预算均匹配的球员。
     d.transferred ??= [];
-    const star = seller.core_squad.find(
-      (p) =>
-        p.position === "前锋" &&
-        !isSourceUidUsed(s, p.source_uid) &&
-        !d.transferred.includes(sourceUidOf(p)) &&
-        !s.bosmanTargets.some((t) => t.source_uid === p.source_uid) &&
-        !allMarketTargets(s).some((t) => t.source_uid === p.source_uid),
-    );
-    if (star && buyer && r() < 0.6) {
+    let seller = null;
+    let star = null;
+    if (buyer) {
+      const startIdx = Math.floor(r() * foreign.length);
+      for (let step = 0; step < foreign.length; step++) {
+        const candClub = foreign[(startIdx + step) % foreign.length];
+        if (candClub.club_id === buyer.club_id) continue;
+        const found = candClub.core_squad.find(
+          (p) =>
+            p.position === "前锋" &&
+            clubMatchesPlayerPrestige(buyer, p, 0) &&
+            p.market_value_m <= budget(buyer) * 1.1 &&
+            !isSourceUidUsed(s, p.source_uid) &&
+            !d.transferred.includes(sourceUidOf(p)) &&
+            !s.bosmanTargets.some((t) => t.source_uid === p.source_uid) &&
+            !allMarketTargets(s).some((t) => t.source_uid === p.source_uid),
+        );
+        if (found) {
+          seller = candClub;
+          star = found;
+          break;
+        }
+      }
+    }
+    if (star && seller && buyer && r() < 0.6) {
       const fund = round1(Math.min(budget(buyer), star.market_value_m * 1.5));
       d.budgets[buyer.club_id] = round1(budget(buyer) - fund);
       d.budgets[seller.club_id] = round1(budget(seller) + fund);
@@ -124,14 +149,13 @@ function networkRound(s) {
     for (const p of s.world.former.filter(
       (p) => p.resale && !p.retired && p.departed < s.season,
     )) {
-      // 各家按存档余额出价，不能对同一笔预算反复成交。
+      // 各家按存档余额与声望分层出价，不能对同一笔预算反复成交。
       const amount = round1(calcMarketValue(p) * 1.3);
-      const bidder = CLUBS_DB.clubs.find(
-        (c) =>
-          c.club_id !== s.clubId &&
-          c.display_name !== p.destination &&
-          (d.budgets?.[c.club_id] ?? c.finance.transfer_budget_m) >= amount,
-      );
+      const bidder = matchBuyerClubs(s, p, {
+        excludeNames: [p.destination],
+        minBudget: amount,
+        minCount: 1,
+      })[0];
       if (!bidder) continue;
       p.resale.bidder = bidder.display_name;
       p.resale.bidderId = bidder.club_id;

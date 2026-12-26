@@ -26,10 +26,11 @@ function academyPanel(s) {
           careerButton("loan", "外租", i) +
           careerButton("release", "解约", i);
     return `<div class="career-row">
- <strong>${esc(p.name)}</strong> · ${p.age} 岁 · ${esc(p.position)} · 能力 ${p.ability} / 潜力 ${prospectPotentialText(p)}
- <p>${esc(scoutReport(p))} · 周薪 €${p.wage_k}K</p>
- ${loan ? "母队承担 " + Math.round(loan.share * 100) + "% · " + loan.results.join(" / ") : ""}
- <div>${buttons}${!candidate && p.profile.clue && !p.profile.trial ? careerButton("trial", "专项试训", i) : ""}</div></div>`;
+ <strong>${esc(p.name)} <span class="tag">${p.age} 岁 · ${esc(p.position)}</span></strong>
+ <p class="mono">能力 ${p.ability} / 潜力 ${prospectPotentialText(p)} · 周薪 €${p.wage_k}K</p>
+ <p>${esc(scoutReport(p))}</p>
+ ${loan ? `<p class="mono">母队承担 ${Math.round(loan.share * 100)}% · ${loan.results.join(" / ") || "外租进行中"}</p>` : ""}
+ <div class="btn-row">${buttons}${!candidate && p.profile.clue && !p.profile.trial ? careerButton("trial", "专项试训") : ""}</div></div>`;
   }
   const upgradeCost = w.level * 5 * (w.contracts?.building ? 0.8 : 1);
   const upgradeLabel =
@@ -37,22 +38,23 @@ function academyPanel(s) {
     upgradeCost +
     "M" +
     (w.contracts?.building ? "（分期条款 −20%）" : "");
-  return `<div class="card career-panel">
- <div class="card-head"><strong>青训中心 · Lv.${w.level}</strong>${w.level < 5 ? careerButton("upgrade", upgradeLabel) : "已满级"}</div>
- <p>可用 €${usableCash(s)}M · 周薪余量 €${wageRoom(s)}K · 签约免转会费</p>
- <p>青年队 ${w.youth.length}/${cap * 2} · 重点 ${w.youth.filter((p) => p.focus).length}/${Math.ceil(cap / 3)}</p>
+  const firstTeamLoans = (s.loanedPlayers || []).length;
+  return `<div class="card emerald-top career-panel sp-card">
+ <div class="card-head"><strong>青训中心 · Lv.${w.level}</strong>${w.level < 5 ? careerButton("upgrade", upgradeLabel) : '<span class="tag emerald">已满级</span>'}</div>
+ <div class="kv-grid mono">
+   <div class="kv-box"><span>青年队名额</span><strong>${w.youth.length}/${cap * 2}</strong></div>
+   <div class="kv-box"><span>重点培养</span><strong>${w.youth.filter((p) => p.focus).length}/${Math.ceil(cap / 3)}</strong></div>
+ </div>
+ <p class="mono">可用 €${usableCash(s)}M · 周薪余量 €${wageRoom(s)}K · 签约免转会费${firstTeamLoans ? ` · 一线队外租 ${firstTeamLoans} 人（转会页可统一查看）` : ""}</p>
  <p>外租至季末，各付一半工资。满一回合且出场不足两个阶段可召回，召回需承诺出场。</p>
  ${w.legacy ? "<p>旧存档兼容：原有青训新星已纳入统一青训流程。</p>" : ""}
- <details open><summary>本季招新 · ${academyList(s).length} 人</summary>${academyList(
-   s,
- )
-   .map((p, i) => row(p, i, true))
-   .join("")}</details>
- <details open><summary>培养名单</summary>${w.youth.map((p, i) => row(p, i, false)).join("")}</details></div>`;
+ <details class="ui-fold" open><summary><span class="fold-left"><span>本季招新</span><span class="tag emerald">${academyList(s).length} 人</span></span></summary><div class="fold-body">${academyList(s).length ? academyList(s).map((p, i) => row(p, i, true)).join("") : '<p style="margin:0;">本季招新名额已处理完毕。</p>'}</div></details>
+ <details class="ui-fold" open><summary><span class="fold-left"><span>培养名单</span><span class="tag royal">${w.youth.length} 人</span></span></summary><div class="fold-body">${w.youth.length ? w.youth.map((p, i) => row(p, i, false)).join("") : '<p style="margin:0;">青年队暂无培养球员，可从上方招新留队。</p>'}</div></details></div>`;
 }
 function settingsAI(cfg) {
-  return `<div class="career-panel"><strong>剧情模式</strong>
-  <select class="text-input" id="cfg-mode">
+  return `<div class="career-panel form-stack" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);">
+  <label class="form-field">剧情模式
+  <select class="text-input" id="cfg-mode" data-picker-title="选择剧情模式">
   ${["离线 · 本地直接展示", "混合 · 对话和精选事件", "深度 · 导演、成长与报价"]
     .map((label, i) => {
       const mode = ["offline", "mixed", "deep"][i];
@@ -66,29 +68,36 @@ function settingsAI(cfg) {
         "</option>"
       );
     })
-    .join("")}</select>
-  <details><summary>连接设置</summary>
-  <p>在线模式会向所选接口发送相关游戏事实和对话。使用快速非思考模型。</p>
-  <input class="text-input" id="cfg-url" value="${esc(cfg.baseUrl)}" placeholder="API 地址">
-  <input class="text-input" id="cfg-model" value="${esc(cfg.model)}" placeholder="模型">
-  <input class="text-input" type="password" id="cfg-key" value="${esc(cfg.apiKey)}" placeholder="API Key">
-  <button class="mini-btn" data-act="ai-test">测试连接</button></details>
-  <button class="mini-btn pri" data-act="ai-cfg-save">保存模式和连接</button></div>`;
+    .join("")}</select></label>
+  <details class="ui-fold"><summary><span class="fold-left"><span>AI 接口连接设置</span><span class="tag">BYOK 可选</span></span></summary>
+  <div class="fold-body form-stack">
+    <p style="margin:0;">在线模式会向所选接口发送相关游戏事实和对话。使用快速非思考模型。</p>
+    <input class="text-input" id="cfg-url" value="${esc(cfg.baseUrl)}" placeholder="API 地址">
+    <input class="text-input" id="cfg-model" value="${esc(cfg.model)}" placeholder="模型">
+    <input class="text-input" type="password" id="cfg-key" value="${esc(cfg.apiKey)}" placeholder="API Key">
+    <button class="mini-btn" data-act="ai-test">测试连接</button>
+  </div></details>
+  <button class="mini-btn pri block" data-act="ai-cfg-save">保存模式和连接</button></div>`;
 }
 function memoryPanel(s) {
   const j = journalState(s);
-  return `<div class="card career-panel"><strong>本地历史 · Markdown</strong>
-  <p id="memory-status">${esc(journalStatus(s))}</p>${esc(j.reason)}
-  ${careerButton("retry", "重新保存")}
-  <details><summary>查找对话 · ${s.chatLog.length} 条</summary>
-  <input id="history-word" class="text-input" placeholder="关键词">
-  <select id="history-person" class="text-input"><option value="">全部人物</option>
-  ${[...s.squad, ...s.world.youth, ...s.world.former].map((p) => '<option value="' + esc(personKey(p)) + '">' + esc(p.name + " · " + personKey(p)) + "</option>").join("")}
-  ${AI_PERSONAS.map((p) => '<option value="' + p.id + '">' + esc(p.role) + "</option>").join("")}</select>
-  <input id="history-season" class="text-input" type="number" placeholder="赛季">
-  <input id="history-round" class="text-input" type="number" placeholder="回合">
-  ${careerButton("search", "查找原话")}<div id="history-results"></div></details>
-  <details><summary>长期记忆</summary><pre style="white-space:pre-wrap">${esc(memoryBody(s))}</pre></details></div>`;
+  return `<div class="career-panel sp-card" style="margin-bottom:8px;">
+  <div class="card-head"><strong>本地历史 · Markdown</strong>${careerButton("retry", "重新保存")}</div>
+  <p id="memory-status" style="margin:0;">${esc(journalStatus(s))}${j.reason ? " · " + esc(j.reason) : ""}</p>
+  <details class="ui-fold"><summary><span class="fold-left"><span>查找对话原话</span><span class="tag royal">${s.chatLog.length} 条</span></span></summary>
+  <div class="fold-body form-stack">
+    <input id="history-word" class="text-input" placeholder="关键词">
+    <select id="history-person" class="text-input" data-picker-title="按人物筛选对话原话"><option value="">全部人物</option>
+    ${[...s.squad, ...s.world.youth, ...s.world.former].map((p) => '<option value="' + esc(personKey(p)) + '">' + esc(p.name + " · " + personKey(p)) + "</option>").join("")}
+    ${AI_PERSONAS.map((p) => '<option value="' + p.id + '">' + esc(p.role) + "</option>").join("")}</select>
+    <div class="grid-2">
+      <input id="history-season" class="text-input" type="number" inputmode="numeric" placeholder="赛季">
+      <input id="history-round" class="text-input" type="number" inputmode="numeric" placeholder="回合">
+    </div>
+    ${careerButton("search", "查找原话")}
+    <div id="history-results"></div>
+  </div></details>
+  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆（memory.md）</span><span class="tag">自动压缩</span></span></summary><div class="fold-body"><pre class="career-pre">${esc(memoryBody(s))}</pre></div></details></div>`;
 }
 // 预览属于当前页面会话，异步序号不随草案存档。
 let talkRequest = 0;
@@ -103,46 +112,50 @@ function draftCurrent(s, draft) {
 function draftControls(s) {
   const draft = s.world.draft;
   if (!draft) return "";
-  return (
-    esc(draft.details) +
-    (draftCurrent(s, draft)
-      ? careerButton("confirm", "确认条款")
-      : "<p>草案已失效，请重新预览</p>") +
-    careerButton("cancel", "取消草案")
-  );
+  return `<div class="feedback-box" style="margin:2px 0 0;">
+    <div style="font-weight:700;color:var(--navy);">${esc(draft.details)}</div>
+    ${draftCurrent(s, draft) ? "" : `<div style="color:var(--rose);margin-top:3px;">草案已失效，请重新预览</div>`}
+    <div class="btn-row">
+      ${draftCurrent(s, draft) ? careerButton("confirm", "确认条款") : ""}
+      ${careerButton("cancel", "取消草案")}
+    </div>
+  </div>`;
 }
 function careerPanel(s) {
   const w = s.world;
   const people = [...s.squad, ...w.youth, ...w.former];
-  return `<section class="card career-panel">
- <div class="card-head"><strong>${esc(w.theme)}</strong><span class="pill pill-ice">${s.round < 6 ? "开局" : s.round < 12 ? "推进中" : "赛季审计"}</span></div>
- <p>${esc(w.effect)} · 目标 ${esc(w.goal)}</p>
- <details><summary>俱乐部与球员履历 · 名人堂</summary>
+  return `<section class="card navy-top career-panel sp-card">
+ <div class="card-head"><strong>${esc(w.theme)}</strong><span class="tag royal">${s.round < 6 ? "开局" : s.round < 12 ? "推进中" : "赛季审计"}</span></div>
+ <p style="margin:0;">${esc(w.effect)} · 目标 ${esc(w.goal)}</p>
+ <details class="ui-fold"><summary><span class="fold-left"><span>俱乐部与球员履历 · 名人堂</span><span class="tag">${people.length} 人</span></span></summary>
+ <div class="fold-body">
  ${people
    .map(
      (
        p,
-     ) => `<details><summary>${esc(p.name)} · ${w.hall.includes(personKey(p)) ? "名人堂" : p.retired ? "退役" : w.former.includes(p) ? "旧将" : esc(p.position)}</summary>
- <p>${esc(scoutReport(p))} · 关系 ${p.profile?.bond || 0} · 估计参赛 ${p.profile?.played || 0} 个阶段</p>
- ${s.squad.includes(p) && p.profile?.clue && !p.profile.trial ? careerButton("senior-trial", "专项试训", s.squad.indexOf(p)) : ""}
+     ) => `<details class="ui-fold"><summary><span class="fold-left"><span>${esc(p.name)}</span><span class="tag ${w.hall.includes(personKey(p)) ? "amber" : ""}">${w.hall.includes(personKey(p)) ? "名人堂" : p.retired ? "退役" : w.former.includes(p) ? "旧将" : esc(p.position)}</span></span></summary>
+ <div class="fold-body">
+ <p style="margin:0;">${esc(scoutReport(p))} · 关系 ${p.profile?.bond || 0} · 估计参赛 ${p.profile?.played || 0} 个阶段</p>
+ ${s.squad.includes(p) && p.profile?.clue && !p.profile.trial ? `<div class="btn-row">${careerButton("senior-trial", "专项试训", s.squad.indexOf(p))}</div>` : ""}
  ${w.facts
    .filter((f) => f.person === personKey(p))
    .map((f) => "<p>" + esc(factLine(f)) + "</p>")
    .join("")}
- ${p.retired && p.profile.played && !w.hall.includes(personKey(p)) ? careerButton("hall", "提名", w.former.indexOf(p)) : ""}</details>`,
+ ${p.retired && p.profile.played && !w.hall.includes(personKey(p)) ? `<div class="btn-row">${careerButton("hall", "提名名人堂", w.former.indexOf(p))}</div>` : ""}</div></details>`,
    )
    .join("")}
-  <details><summary>全部历史${w.archivedFactCount ? "（另有 " + w.archivedFactCount + " 条已归档至 #" + w.archivedUpToSeq + "）" : ""}</summary>${w.facts
+  <details class="ui-fold"><summary><span class="fold-left"><span>全部历史</span>${w.archivedFactCount ? `<span class="tag">另归档 ${w.archivedFactCount} 条</span>` : ""}</span></summary><div class="fold-body">${w.facts
     .slice()
     .reverse()
     .map((f) => "<p>" + esc(factLine(f)) + "</p>")
-    .join("")}</details></details>
- <details><summary>承诺与谈判 · ${w.promises.filter((q) => q.status === "进行中").length} 项待履行</summary>
- ${w.promises.map((q) => "<p>" + esc(q.name + " · " + q.condition + " · T" + q.due + " · " + q.status) + "</p>").join("")}
- <select class="text-input" id="promise-player">${s.squad.map((p, i) => '<option value="' + i + '"' + (p.player_id === w.draft?.pid ? " selected" : "") + ">" + esc(p.name) + "</option>").join("")}</select>
+    .join("")}</div></details></div></details>
+ <details class="ui-fold"><summary><span class="fold-left"><span>承诺与谈判</span><span class="tag ${w.promises.filter((q) => q.status === "进行中").length ? "amber" : ""}">${w.promises.filter((q) => q.status === "进行中").length} 项待履行</span></span></summary>
+ <div class="fold-body form-stack">
+ ${w.promises.map((q) => `<div class="row-item sub"><div class="row-left"><strong>${esc(q.name)} <span class="tag ${q.status === "进行中" ? "amber" : "emerald"}">${esc(q.status)}</span></strong><small>${esc(q.condition)} · 期限 T${q.due}</small></div></div>`).join("")}
+ <select class="text-input" id="promise-player" data-picker-title="选择谈判球员">${s.squad.map((p, i) => '<option value="' + i + '"' + (p.player_id === w.draft?.pid ? " selected" : "") + ">" + esc(p.name) + "</option>").join("")}</select>
  <input class="text-input" id="promise-text" placeholder="例如，夺冠后明夏降低解约金"/>
- ${careerButton("parse", "预览自由条款")}${talkTerms.map((v, i) => careerButton("term", v, i)).join("")}
- <div id="promise-preview">${draftControls(s)}</div></details></section>`;
+ <div class="btn-row" style="margin-top:0;">${careerButton("parse", "预览自由条款")}${talkTerms.map((v, i) => careerButton("term", v, i)).join("")}</div>
+ <div id="promise-preview">${draftControls(s)}</div></div></details></section>`;
 }
 async function careerClick(s, action, i) {
   if (action === "retry") return scheduleJournal(s);
@@ -163,16 +176,14 @@ async function careerClick(s, action, i) {
             .slice(Math.max(0, m.id - 3), m.id + 2)
             .filter((x) => x.conversation === m.conversation);
           return (
-            "<details><summary>" +
-            esc("S" + m.season + " T" + m.round + " · " + m.text) +
-            "</summary>" +
+            `<details class="ui-fold"><summary><span class="fold-left"><span>${esc("S" + m.season + " T" + m.round + " · " + m.text)}</span></span></summary><div class="fold-body">` +
             nearby
               .map(
                 (x) =>
-                  "<p>" + esc((x.speaker || x.side) + " · " + x.text) + "</p>",
+                  "<p style=\"margin:0;\">" + esc((x.speaker || x.side) + " · " + x.text) + "</p>",
               )
               .join("") +
-            "</details>"
+            "</div></details>"
           );
         })
         .join("") || "没有匹配的对话";

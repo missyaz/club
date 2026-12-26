@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>《足球总监模拟器》产品原型图 v2.0（全量终版交互 · 暖砂森绿护眼风）</title>
+<title>《足球总监模拟器》产品原型图 v2.4（15 屏全量交互 · 暖砂森绿护眼风）</title>
 <style>
   :root {
     --canvas-bg: #e7e4dc;
@@ -851,7 +851,7 @@
   .opfs-bar { height: 6px; border-radius: 999px; background: #e3ded2; overflow: hidden; margin: 4px 0; }
   .opfs-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--emerald), var(--royal)); }
 
-  /* 宽屏 620px 响应式展开（Screen 12 / 13 / 14） */
+  /* 宽屏 620px 响应式展开（Screen 12 / 13 / 14 / 15） */
   .screen-col.wide-preview .net-agency-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .screen-col.wide-preview .net-agency-card { justify-content: space-between; }
   .screen-col.wide-preview .net-ag-foot { flex-direction: column; align-items: stretch; gap: 5px; }
@@ -859,6 +859,53 @@
   .screen-col.wide-preview .net-coach-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .screen-col.wide-preview .lb-giants { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .screen-col.wide-preview .lb-leagues { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+
+  /* ===== Screen 15：声望分层、经纪人精准推荐与 AI 豪门分级抢人（v2.4） ===== */
+  .rep-club-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-bottom: 7px; }
+  .rep-club-btn {
+    text-align: left; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface);
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  .rep-club-btn strong { display: block; font-size: 9.2px; color: var(--navy); }
+  .rep-club-btn span { display: block; font-size: 7.6px; color: var(--muted); margin-top: 1px; }
+  .rep-club-btn.active { background: var(--navy); border-color: var(--navy); }
+  .rep-club-btn.active strong, .rep-club-btn.active span { color: #fff; }
+  .rep-boost-row { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 7px; }
+  .rep-boost-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px; border-radius: 999px; font-size: 8px; font-weight: 700;
+    border: 1px solid var(--line-strong); background: var(--surface); color: var(--navy);
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  .rep-boost-chip.active { background: var(--emerald-dim); border-color: var(--emerald); color: var(--emerald); }
+  .rep-meter-box {
+    background: #f8f5ee; border: 1px solid var(--line); border-radius: 9px;
+    padding: 7px 9px; margin-bottom: 8px;
+  }
+  .rep-meter-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 8.6px; color: var(--muted); }
+  .rep-meter-head strong { color: var(--navy); font-size: 9.8px; }
+  .rep-meter-track { height: 7px; border-radius: 999px; background: #e3ded2; overflow: hidden; margin: 5px 0 4px; }
+  .rep-meter-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--royal), var(--emerald)); transition: width 0.2s ease; }
+  .rep-list { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .rep-item {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+    padding: 7px 9px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .rep-item.is-blocked { background: #f8f4f3; border-color: #dec8c8; opacity: 0.92; }
+  .rep-item.is-caution { background: #fcf8ef; border-color: #dfd0b0; }
+  .rep-item.is-ok { border-color: #c4d7cb; }
+  .rep-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .rep-item-top strong { font-size: 9.8px; color: var(--navy); }
+  .rep-item-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .rep-item-note { font-size: 8px; color: var(--muted); line-height: 1.42; margin: 0; }
+  .rep-item-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
+  .rep-muted-box {
+    background: #f5f2ea; border: 1px dashed var(--line-strong); border-radius: 8px;
+    padding: 6px 8px; font-size: 8px; color: var(--muted); line-height: 1.45;
+  }
+  .screen-col.wide-preview .rep-club-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .screen-col.wide-preview .rep-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 </style>
 </head>
 <body>
@@ -866,12 +913,12 @@
     <div class="tb-left">
       <div class="tb-mark">FD</div>
       <div>
-        <h1>《足球总监模拟器》产品原型图 v2.3（14 屏全量交互 · 移动/PC 双端适配）</h1>
-        <span>9 联赛 172 队 · 7 大开局 · 联赛规则与升降级 · 球探/人脉/备胎双端重设计 · 5 级青训 · 13 Skill AI 与 OPFS 三文件</span>
+        <h1>《足球总监模拟器》产品原型图 v2.4（15 屏全量交互 · 移动/PC 双端适配）</h1>
+        <span>9 联赛 172 队 · 主帅 7 阵型 · 声望分层与经纪人精准推荐 · 7 大开局 · 球探/人脉/备胎双端重设计 · 13 Skill AI 与 OPFS</span>
       </div>
     </div>
     <div class="tb-actions">
-      <button type="button" class="pill-btn active" id="modeBoard">全局板 (14屏)</button>
+      <button type="button" class="pill-btn active" id="modeBoard">全局板 (15屏)</button>
       <button type="button" class="pill-btn" id="modeSingle">单屏聚焦</button>
       <button type="button" class="pill-btn amber active" id="toggleAnno">标注：开</button>
       <div class="jump-group">
@@ -889,6 +936,7 @@
         <button type="button" class="pill-btn new-pill" data-jump="s12">12 人脉/备胎</button>
         <button type="button" class="pill-btn new-pill" data-jump="s13">13 联赛/开局</button>
         <button type="button" class="pill-btn new-pill" data-jump="s14">14 青训/AI</button>
+        <button type="button" class="pill-btn new-pill" data-jump="s15">15 声望/推荐</button>
       </div>
     </div>
   </header>
@@ -1060,7 +1108,7 @@
                 <button type="button" class="ap-btn"><strong>球迷开放日 / 危机公关</strong><span>修复口碑 / 对冲舆论</span></button>
                 <button type="button" class="ap-btn spy"><strong>金丝雀钓鱼抓内鬼</strong><span>喂假目标锁定泄密者</span></button>
                 <button type="button" class="ap-btn danger"><strong>暗中联系名帅备胎</strong><span>高危：泄密撕破脸-12</span></button>
-                <button type="button" class="ap-btn"><strong>球探考察 / 博斯曼</strong><span>收窄迷雾 / 预签大牌</span></button>
+                <button type="button" class="ap-btn"><strong>球探考察 / 免签</strong><span>收窄迷雾 / 预签大牌</span></button>
               </div>
             </div>
 
@@ -1202,7 +1250,7 @@
               </div>
             </div>
           </div>
-          <div class="p-cta"><button type="button" class="cta-btn royal">进入转会 / 互换 / 博斯曼谈判台</button></div>
+          <div class="p-cta"><button type="button" class="cta-btn royal">进入转会 / 互换 / 免签谈判台</button></div>
           <nav class="p-tabbar">
             <button type="button" class="tab"><span>待办消息</span></button>
             <button type="button" class="tab active"><span>阵容租借</span></button>
@@ -1215,7 +1263,7 @@
 
       <!-- 05: Transfers (Installments, Swap Deal, Add-ons, Medical Red Flag & T8 Bosman) -->
       <section class="screen-col" id="s5">
-        <div class="screen-label"><div><span class="idx">05</span><strong>转会互换、体检排雷与博斯曼免签</strong></div><small>金融 + T8 暗战</small></div>
+        <div class="screen-label"><div><span class="idx">05</span><strong>转会互换、体检排雷与免签暗战</strong></div><small>金融 + T8 暗战</small></div>
         <div class="phone">
           <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
           <div class="p-header light">
@@ -1225,7 +1273,7 @@
             <div class="subtabs">
               <div class="subtab active" data-pane="s5_club">分期/互换</div>
               <div class="subtab" data-pane="s5_med">条款/体检</div>
-              <div class="subtab" data-pane="s5_bosman">T8博斯曼</div>
+              <div class="subtab" data-pane="s5_bosman">T8免签</div>
             </div>
 
             <div class="subpane" id="s5_club">
@@ -1276,7 +1324,7 @@
 
             <div class="subpane hidden" id="s5_bosman">
               <div class="card violet-top">
-                <div class="card-kicker"><span>T8 博斯曼免签暗战（合同剩 6 个月）</span><span class="tag violet">零转会费</span></div>
+                <div class="card-kicker"><span>T8 免签暗战（合同剩 6 个月）</span><span class="tag violet">零转会费</span></div>
                 <p>1 月起可消耗 1 AP 提前免签下季自由身大牌，与豪门拼签字费与核心地位承诺！</p>
               </div>
               <div class="row-item">
@@ -1291,7 +1339,7 @@
           </div>
           <div class="p-cta"><button type="button" class="cta-btn">提交报价与体检决断</button></div>
         </div>
-        <div class="anno-panel"><b>⑤ 金融交易全套 + 体检排雷 + 博斯曼：</b>勾选“球员互换/浮动条款”实时联动心理区间与 FFP；补齐体检暗伤与 T8 免签暗战。</div>
+        <div class="anno-panel"><b>⑤ 金融交易全套 + 体检排雷 + 免签：</b>勾选“球员互换/浮动条款”实时联动心理区间与 FFP；补齐体检暗伤与 T8 免签暗战。</div>
       </section>
 
       <!-- 06: Deadline Day 6-Hour Multi-Track Intelligence Board -->
@@ -1582,7 +1630,7 @@
               </div>
               <div class="card violet-top">
                 <div class="card-kicker"><span>超级经纪人关系网</span><span class="tag violet">好感 78</span></div>
-                <p>门德斯派系送来博斯曼免签内幕，但暗示冬窗须顺手签下其旗下 31 岁关系户还人情（<code>agent_favor_due</code>）。</p>
+                <p>门德斯派系送来免签内幕，但暗示冬窗须顺手签下其旗下 31 岁关系户还人情（<code>agent_favor_due</code>）。</p>
               </div>
             </div>
 
@@ -1655,7 +1703,7 @@
               </div>
               <div class="card amber-top spec-card" data-spec="金融杠杆大师">
                 <div class="club-row"><h3>③ 金融杠杆大师</h3><span class="tag amber">Lv.0</span></div>
-                <p>分期折现优化 · 博斯曼免签签字费 -25% · FFP 腾挪容错提升</p>
+                <p>分期折现优化 · 免签签字费 -25% · FFP 腾挪容错提升</p>
                 <button type="button" class="mini-btn" style="margin-top:5px;">解锁此流派</button>
               </div>
             </div>
@@ -1669,7 +1717,7 @@
                 <div class="ach-card unlocked"><strong>钓鱼大师</strong><span>用金丝雀陷阱活捉内鬼（已解锁）</span></div>
                 <div class="ach-card unlocked"><strong>黑店净赚 1 亿</strong><span>单队转会净盈利破亿（已解锁）</span></div>
                 <div class="ach-card unlocked"><strong>包厢锦鲤</strong><span>VIP 包厢督战 3 场绝杀（已解锁）</span></div>
-                <div class="ach-card"><strong>免签教父</strong><span>单季博斯曼免签 2 名 85+ 球星</span></div>
+                <div class="ach-card"><strong>免签教父</strong><span>单季免签 2 名 85+ 球星</span></div>
                 <div class="ach-card"><strong>拆弹专家</strong><span>通关主帅话语权 80 拆弹剧本</span></div>
                 <div class="ach-card"><strong>清流掌舵人</strong><span>零回扣零杠杆夺得联赛冠军</span></div>
               </div>
@@ -2489,8 +2537,99 @@
         <div class="anno-panel"><b>⑭ 5 级青训 + AI 生涯 + OPFS 存档：</b>涵盖设施升级与专项试训、离线/混合/深度 13 Skill 路由、自然语言条款预览确认、OPFS 三文件压缩与微信 5 Tab 架构。</div>
       </section>
 
+      <!-- 15: v2.4 Prestige Tiers, Agent Precision Recommendations & AI Giant Prestige Matching -->
+      <section class="screen-col" id="s15">
+        <div class="screen-label">
+          <div><span class="idx" style="background:var(--amber);">15</span><strong>声望分层、经纪人推荐与豪门抢人</strong></div>
+          <button type="button" class="sp-vp-btn" data-vp="s15" title="切换手机 338px / PC 宽屏 620px 响应式布局">手机 338px</button>
+        </div>
+        <div class="phone">
+          <div class="status-bar"><span>9:41</span><span class="island"></span><span>5G</span></div>
+          <div class="p-header light">
+            <div class="p-header-top">
+              <div class="club-name">声望生态与智能匹配</div>
+              <span class="tag amber">v2.4 新规</span>
+            </div>
+          </div>
+
+          <div class="p-body">
+            <!-- Interactive Club Tier Switcher -->
+            <div class="rep-club-bar" id="s15ClubBar">
+              <button type="button" class="rep-club-btn" data-s15-club="rm"><strong>皇家马德里 · T1</strong><span>声望 9100 · 快速防反 4-2-3-1</span></button>
+              <button type="button" class="rep-club-btn active" data-s15-club="bvb"><strong>多特蒙德 · T2</strong><span>声望 8000 · 高位逼抢 4-2-3-1</span></button>
+              <button type="button" class="rep-club-btn" data-s15-club="bha"><strong>布莱顿 · T3</strong><span>声望 6900 · 传控渗透 4-2-3-1</span></button>
+              <button type="button" class="rep-club-btn" data-s15-club="csl"><strong>中超/英冠 · T4</strong><span>声望 5400 · 三中卫翼卫 3-5-2</span></button>
+            </div>
+
+            <div class="rep-boost-row" id="s15BoostBar">
+              <button type="button" class="rep-boost-chip" data-s15-boost="ucl">+ 欧冠资格 (+280)</button>
+              <button type="button" class="rep-boost-chip" data-s15-boost="agent">+ 经纪人好感≥2 (+350)</button>
+              <button type="button" class="rep-boost-chip" data-s15-boost="dir">+ 名帅总监声望 (+250)</button>
+            </div>
+
+            <div class="rep-meter-box">
+              <div class="rep-meter-head">
+                <span id="s15ClubSummary">多特蒙德 · 有效吸引力</span>
+                <strong id="s15RepVal">8000（T2 欧冠劲旅）</strong>
+              </div>
+              <div class="rep-meter-track"><div class="rep-meter-fill" id="s15RepFill" style="width:84%;"></div></div>
+              <div style="display:flex;justify-content:space-between;font-size:7.6px;color:var(--muted);">
+                <span id="s15ComfortRange">经纪人推荐舒适带：5600–8550</span>
+                <span id="s15RefuseLine">拒签红线：&gt;8900</span>
+              </div>
+            </div>
+
+            <div class="subtabs">
+              <div class="subtab active" data-pane="s15_agent">经纪人推荐</div>
+              <div class="subtab" data-pane="s15_gate">转会声望门槛</div>
+              <div class="subtab" data-pane="s15_rivals">AI 豪门抢人</div>
+            </div>
+
+            <!-- Pane 1: Agent Precision Recommendation -->
+            <div class="subpane" id="s15_agent">
+              <section class="card emerald-top sp-card">
+                <div class="sp-head">
+                  <span class="sp-title">北岸体育 · 好感 2 定向推荐</span>
+                  <span class="tag emerald" id="s15TacticBadge">契合：高位逼抢</span>
+                </div>
+                <p style="font-size:8.2px;color:var(--muted);margin:0;">硬性校验：① 命中现帅战术体系（优先补阵型缺口）；② 球员名气落入本队舒适带（≤21岁 PA≥82 妖人豁免下限）。</p>
+                <div class="rep-list" id="s15AgentList"></div>
+                <div class="rep-muted-box" id="s15AgentFiltered"></div>
+              </section>
+            </div>
+
+            <!-- Pane 2: Transfer Willingness & High-Renown Refusal Gate -->
+            <div class="subpane hidden" id="s15_gate">
+              <section class="card royal-top sp-card">
+                <div class="sp-head">
+                  <span class="sp-title">转会市场 · 加盟意愿与拒签拦截</span>
+                  <span class="tag royal">前置零损耗</span>
+                </div>
+                <p style="font-size:8.2px;color:var(--muted);margin:0;">点击上方切换不同俱乐部档位或勾选「欧冠/经纪人斡旋」，实时验证 <b>愿意 / 高门槛说服 / 婉拒置灰 / 老将豁免</b> 规则。</p>
+                <div class="rep-list" id="s15GateList"></div>
+              </section>
+            </div>
+
+            <!-- Pane 3: AI Giant Prestige-Matched Poaching -->
+            <div class="subpane hidden" id="s15_rivals">
+              <section class="card amber-top sp-card">
+                <div class="sp-head">
+                  <span class="sp-title">AI 俱乐部按声望分层抢人对照</span>
+                  <span class="tag amber">全 5 场景统一</span>
+                </div>
+                <p style="font-size:8.2px;color:var(--muted);margin:0;">废除写死“皇马/切尔西截胡”；截胡、砸主力、多米诺、挂牌报价与免签领跑方均按 <code>matchBuyerClub</code> 严格匹配买方声望。</p>
+                <div class="rep-list" id="s15RivalList"></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="p-cta"><button type="button" class="cta-btn" id="s15ApplyBtn">确认 v2.4 声望生态规则并同步开发</button></div>
+        </div>
+        <div class="anno-panel"><b>⑮ 声望分层与智能匹配（v2.4 新规）：</b>可实时切换皇马/多特/布莱顿/低声望队及欧冠/经纪人加成，直观验证「经纪人战术+名气双约束」「高声望拒签低声望（含老将/经纪人/纯租借例外）」「AI 豪门只抢匹配声望球员」。</div>
+      </section>
+
     </div>
-    <p class="hint-footer">提示：按住空白处可左右拖拽画布，或用两侧 ‹ › 箭头 / 顶部 01–14 按钮跳转；第 11–14 屏均支持右上角「手机 338px / 宽屏 620px」双端响应式实时对照。</p>
+    <p class="hint-footer">提示：按住空白处可左右拖拽画布，或用两侧 ‹ › 箭头 / 顶部 01–15 按钮跳转；第 11–15 屏均支持右上角「手机 338px / 宽屏 620px」双端响应式实时对照。</p>
     <button type="button" class="nav-arrow prev" id="scrollPrev" aria-label="向左滚动">‹</button>
     <button type="button" class="nav-arrow next" id="scrollNext" aria-label="向右滚动">›</button>
   </main>
@@ -3642,6 +3781,194 @@
           return;
         }
       });
+    }
+
+    // ===== Screen 15: v2.4 Prestige Tiers, Agent Precision Recommendations & AI Giant Matching =====
+    const s15Col = document.getElementById("s15");
+    if (s15Col) {
+      const clubs = {
+        rm:  { name: "皇家马德里", tier: "T1 顶级豪门", baseRep: 9100, tactic: "铁桶防反", form: "4-2-3-1", gapPos: "中卫" },
+        bvb: { name: "多特蒙德",   tier: "T2 欧冠劲旅", baseRep: 8000, tactic: "高位逼抢", form: "4-2-3-1", gapPos: "边锋" },
+        bha: { name: "布莱顿",     tier: "T3 五大中游", baseRep: 6900, tactic: "传控渗透", form: "4-2-3-1", gapPos: "后腰" },
+        csl: { name: "中超/英冠队", tier: "T4 次级/洲际", baseRep: 5400, tactic: "边路冲击", form: "3-5-2",   gapPos: "中卫" },
+      };
+      const players = [
+        { name: "Kylian Mbappé",    pos: "前锋", age: 27, ab: 96, pa: 99, renown: 9600, label: "世界超巨", tactic: "铁桶防反", fee: 188, agency: true },
+        { name: "Frenkie de Jong",  pos: "中场", age: 29, ab: 80, pa: 90, renown: 7500, label: "洲际球星", tactic: "传控渗透", fee: 50,  agency: true },
+        { name: "Patrik Schick",    pos: "前锋", age: 30, ab: 79, pa: 80, renown: 6900, label: "欧战主力", tactic: "高位逼抢", fee: 42,  agency: true },
+        { name: "Ethan Nwaneri",    pos: "边锋", age: 19, ab: 68, pa: 86, renown: 5800, label: "高潜妖人", tactic: "高位逼抢", fee: 28,  agency: true, wonderkid: true },
+        { name: "Willi Orbán",      pos: "中卫", age: 34, ab: 77, pa: 77, renown: 6150, label: "经验老将", tactic: "边路冲击", fee: 8,   agency: true },
+        { name: "K. Mitoma (租借)", pos: "边锋", age: 22, ab: 76, pa: 85, renown: 6750, label: "欧战新星", tactic: "边路冲击", fee: 0,   agency: false, pureLoan: true },
+      ];
+      let curClubKey = "bvb";
+      const boosts = { ucl: false, agent: false, dir: false };
+
+      function renderS15() {
+        const c = clubs[curClubKey];
+        const effRep = Math.min(9500, c.baseRep + (boosts.ucl ? 280 : 0) + (boosts.dir ? 250 : 0));
+        const agentBonus = boosts.agent ? 350 : 0;
+        const comfortLo = Math.max(2000, effRep - 2400);
+        const comfortHi = Math.min(9900, effRep + 550);
+        const refuseLine = effRep + 900 + agentBonus;
+
+        document.getElementById("s15ClubSummary").textContent = `${c.name}（${c.tactic} · ${c.form}）有效吸引力`;
+        document.getElementById("s15RepVal").textContent = `${effRep}（${c.tier}）`;
+        document.getElementById("s15RepFill").style.width = `${Math.round((effRep / 9500) * 100)}%`;
+        document.getElementById("s15ComfortRange").textContent = `经纪人舒适带：${comfortLo}–${comfortHi}`;
+        document.getElementById("s15RefuseLine").textContent = `拒签红线：>${refuseLine}`;
+        document.getElementById("s15TacticBadge").textContent = `契合：${c.tactic}`;
+
+        // Pane 1: Agent Precision Recommendation
+        const matched = [];
+        const skipped = [];
+        players.filter(p => !p.pureLoan).forEach(p => {
+          const tacticOk = p.tactic === c.tactic;
+          const tooHigh = p.renown > comfortHi;
+          const tooLow = p.renown < comfortLo && !(p.age <= 21 && p.pa >= 82);
+          if (tacticOk && !tooHigh && !tooLow) matched.push(p);
+          else {
+            const reasons = [];
+            if (!tacticOk) reasons.push(`不合「${c.tactic}」`);
+            if (tooHigh) reasons.push(`名气过高(${p.label})`);
+            if (tooLow) reasons.push(`名气偏低(${p.label})`);
+            skipped.push(`${p.name}（${reasons.join(" · ")}）`);
+          }
+        });
+        const agentBox = document.getElementById("s15AgentList");
+        if (matched.length) {
+          agentBox.innerHTML = matched.map(p => `
+            <div class="rep-item is-ok">
+              <div class="rep-item-top">
+                <strong>${p.name} · ${p.pos} ${p.age}岁</strong>
+                <span class="tag emerald">已解锁详报</span>
+              </div>
+              <div class="rep-item-tags">
+                <span class="tag royal">${p.label}</span>
+                <span class="tag emerald">契合 ${p.tactic}</span>
+                ${p.wonderkid ? `<span class="tag violet">U21高潜豁免下限</span>` : ""}
+              </div>
+              <p class="rep-item-note">能力 ${p.ab} / 潜力 ${p.pa} · 预估报价 €${p.fee}M · 名气完全匹配 ${c.name} 平台，且享经纪佣金 75 折。</p>
+            </div>`).join("");
+        } else {
+          agentBox.innerHTML = `<div class="rep-item is-caution">
+            <div class="rep-item-top"><strong>从 172 队全库定向补位推荐</strong><span class="tag emerald">二级兜底池</span></div>
+            <p class="rep-item-note">固定池无完全双命中目标，经纪人已自动从全库精选 1 名契合「${c.tactic}」且名气处于 ${comfortLo}–${comfortHi} 的「${c.gapPos}」上架并解锁详报。</p>
+          </div>`;
+        }
+        document.getElementById("s15AgentFiltered").innerHTML =
+          `<b>已自动过滤（不推送给玩家）：</b>${skipped.slice(0, 3).join("；")}`;
+
+        // Pane 2: Transfer Willingness Gate
+        document.getElementById("s15GateList").innerHTML = players.map(p => {
+          const veteranBonus = p.age >= 32 ? (p.age - 31) * 250 : 0;
+          const loanBonus = p.pureLoan && p.age <= 23 ? 600 : 0;
+          const effGap = p.renown - effRep - agentBonus - veteranBonus - loanBonus;
+          let cls = "is-ok", tagCls = "emerald", status = "愿意加盟", btn = "发起谈判", dis = "";
+          let note = `平台匹配度高（${p.label}），按常规周薪与定位正常谈判。`;
+          if (effGap > 900) {
+            cls = "is-blocked"; tagCls = "rose"; status = "声望落差·婉拒加盟"; btn = "婉拒加盟"; dis = "disabled";
+            note = `${p.name}（${p.label}）认为 ${c.name} 竞技平台落差过大，前置拦截不扣 AP 与耐心；需提升欧冠/声望或培养经纪人斡旋。`;
+          } else if (effGap > 350) {
+            cls = "is-caution"; tagCls = "amber"; status = "需高薪/核心说服"; btn = "高门槛谈判";
+            note = `处于观望带：个人索薪上浮 +15%–25%，且大概率要求「绝对核心」定位或解约金跳板条款。`;
+          } else if (veteranBonus > 0 && p.renown - effRep > 350) {
+            note = `触发「≥32岁老将豁免 (+${veteranBonus})」，愿意接受高薪养老合同加盟！`;
+          } else if (loanBonus > 0 && p.renown - effRep > 350) {
+            note = `触发「U23 纯租借练级豁免 (+600)」，接受纯租借出场锻炼（买断仍受声望校验）。`;
+          }
+          return `<div class="rep-item ${cls}">
+            <div class="rep-item-top">
+              <strong>${p.name} · ${p.pos} ${p.age}岁</strong>
+              <span class="tag ${tagCls}">${status}</span>
+            </div>
+            <div class="rep-item-tags">
+              <span class="tag royal">${p.label}</span>
+              <span class="tag">能力 ${p.ab} / 潜 ${p.pa}</span>
+              ${veteranBonus ? `<span class="tag amber">老将豁免 +${veteranBonus}</span>` : ""}
+              ${loanBonus ? `<span class="tag violet">纯租豁免 +600</span>` : ""}
+            </div>
+            <p class="rep-item-note">${note}</p>
+            <div class="rep-item-foot">
+              <span style="font-size:8px;color:var(--muted);">${p.pureLoan ? "纯租借 · 0 转会费" : `标价 €${p.fee}M`}</span>
+              <button type="button" class="mini-btn ${dis ? "" : "pri"}" ${dis}>${btn}</button>
+            </div>
+          </div>`;
+        }).join("");
+
+        // Pane 3: AI Giant Prestige-Matched Poaching
+        const rivalScenarios = [
+          {
+            scene: "截止日截胡 · 实时匹配",
+            target: curClubKey === "csl" ? "本队目标：中游骨干中卫（名气 5200）" : curClubKey === "bha" ? "本队目标：欧战潜力后腰（名气 6500）" : "本队目标：洲际球星前锋（名气 7800）",
+            buyer: curClubKey === "csl" ? "谢菲联 / 成都蓉城（同级竞争）" : curClubKey === "bha" ? "阿斯顿维拉 / 勒沃库森（T2 欧战队）" : "曼城 / 巴黎圣日耳曼（T1 顶级豪门）",
+            badge: curClubKey === "csl" ? "同级争抢" : curClubKey === "bha" ? "T2 竞购" : "T1 豪门截胡",
+            tagCls: curClubKey === "csl" ? "royal" : curClubKey === "bha" ? "amber" : "rose",
+            desc: curClubKey === "csl"
+              ? "已屏蔽皇马/切尔西等顶级豪门——豪门不会来截胡名气 5200 的非高潜球员。"
+              : "截胡方声望与目标名气严丝合缝，且校验买方独立预算余额充足。"
+          },
+          {
+            scene: "压哨重金砸主力",
+            target: curClubKey === "csl" ? "队内头号主力（名气 5600 · 能力 73）" : "队内绝对核心（名气 7900 · 能力 85）",
+            buyer: curClubKey === "csl" ? "英冠冲超队 / 葡超中上游（+25% 报价）" : "皇家马德里 / 沙特豪门（+40% 溢价）",
+            badge: "按名气分层",
+            tagCls: "amber",
+            desc: "仅当主力名气 ≥7200 或能力 ≥82 时触发 T1 豪门砸钱；老将高名气（≥29岁）可触发沙特金元报价。"
+          },
+          {
+            scene: "T08 免签领跑对手",
+            target: curClubKey === "csl" ? "免签目标：实力派边卫（名气 5500）" : "免签目标：合同年球星（名气 7400）",
+            buyer: curClubKey === "csl" ? "诺维奇领跑（同档声望 · 1.05×）" : "拜仁慕尼黑领跑（高声望压制 · 1.25×）",
+            badge: "具象化对手",
+            tagCls: "violet",
+            desc: "竞价系数由「领跑方声望 − 本队声望」动态决定，中小球队可凭经纪人好感 ≥2 或核心地位翻盘。"
+          },
+          {
+            scene: "多米诺 & 挂牌出售买家",
+            target: "豪门买妖人豁免：19岁 PA 87 妖人（名气 5800）",
+            buyer: "切尔西 / 多特蒙德（高潜放宽至 −3000）",
+            badge: "妖人刮彩票",
+            tagCls: "emerald",
+            desc: "普通低名气球员绝不匹配豪门报价，但 ≤21 岁 PA≥84 顶级新星可被豪门高价抢购，还原真实足坛生态。"
+          }
+        ];
+        document.getElementById("s15RivalList").innerHTML = rivalScenarios.map(r => `
+          <div class="rep-item">
+            <div class="rep-item-top"><strong>${r.scene}</strong><span class="tag ${r.tagCls}">${r.badge}</span></div>
+            <div class="rep-item-tags">
+              <span class="tag">${r.target}</span>
+              <span class="tag royal">买方：${r.buyer}</span>
+            </div>
+            <p class="rep-item-note">${r.desc}</p>
+          </div>`).join("");
+      }
+
+      s15Col.addEventListener("click", (e) => {
+        const cb = e.target.closest("[data-s15-club]");
+        if (cb) {
+          e.stopPropagation();
+          curClubKey = cb.dataset.s15Club;
+          s15Col.querySelectorAll("[data-s15-club]").forEach(x => x.classList.remove("active"));
+          cb.classList.add("active");
+          renderS15();
+          showToast(`已切换演示俱乐部：${clubs[curClubKey].name}（声望 ${clubs[curClubKey].baseRep}）`);
+          return;
+        }
+        const bb = e.target.closest("[data-s15-boost]");
+        if (bb) {
+          e.stopPropagation();
+          const k = bb.dataset.s15Boost;
+          boosts[k] = !boosts[k];
+          bb.classList.toggle("active", boosts[k]);
+          renderS15();
+          return;
+        }
+        if (e.target.closest("#s15ApplyBtn")) {
+          e.stopPropagation();
+          showToast("v2.4 声望生态规则已在 PRD、思维导图与原型第 15 屏全量同步");
+        }
+      });
+      renderS15();
     }
 
     renderMode();

@@ -335,7 +335,7 @@ function renderTopHeader(s) {
         </div>
         <div class="header-wage-wrap">
           <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;">
-            <span style="color:var(--muted);">总周薪 / 薪资帽${s.coach ? ` · ${esc(s.coach.tactic)}` : ""}</span>
+            <span style="color:var(--muted);">总周薪 / 薪资帽${s.coach ? ` · ${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}` : ""}</span>
             <strong class="mono" style="color:${wageColor};">${fmtWage(wageTot)} / ${fmtWage(s.wageCap)}</strong>
           </div>
           <div class="bar-track" style="margin-bottom:4px;"><div class="bar-fill" style="width:${wagePct}%;background:${wageTot > s.wageCap ? "var(--rose)" : wagePct > 90 ? "var(--amber)" : "var(--emerald)"}"></div></div>
@@ -469,31 +469,39 @@ function renderApBox(s) {
     drawer = `
       <div class="ap-drawer">
         ${seniorPanel(s)}
-        <strong>青少年探索</strong>
-        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">消耗 1 AP + €2M 派球探前往海外大区，<strong>下回合</strong>带回 1 名新星上架转会市场（真实库与随机新生代交替供给）。</div>
-        <div class="grid-2">
-          ${SCOUT_REGIONS.map((r) => {
-            const used = !!s.apUsesThisRound["scout_" + r.id];
-            const cost = round1(
-              scoutPartner ? Math.max(1, r.cost - 1) : r.cost,
-            );
-            const poor = Engine.usableCash(s) + 0.001 < cost;
-            const remaining = Engine.scoutRegionRemaining(s, r.id);
-            const dis = noAp || used || poor;
-            const why = noAp
-              ? "本回合 AP 已用完"
-              : used
-                ? "本回合已派员前往"
-                : poor
-                  ? `预算不足 €${cost}M`
-                  : `真实余 ${remaining} · 新星常驻`;
-            return `
-              <button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-scout" data-id="${r.id}">
-                <span class="ap-sub-head"><span>${esc(r.name)}</span><span class="tag emerald mono">${scoutPartner ? `<s style="opacity:.55;">€${r.cost}M</s> ` : ""}€${cost}M</span></span>
-                <span class="ap-sub-desc">${esc(why)}${scoutPartner ? " · 合作减免" : ""}</span>
-              </button>`;
-          }).join("")}
-        </div>
+        <section class="card royal-top sp-youth-card">
+          <div class="sp-head">
+            <div class="sp-title-wrap">
+              <span class="sp-title" style="color:var(--royal);">${icon("sprout", "ico-sm")} 青少年探索</span>
+              <span class="tag royal mono">1 AP · ${scoutPartner ? "€1M 合作折" : "€2M/次"}</span>
+            </div>
+            ${scoutPartner ? `<span class="tag emerald">卫星队减免 −€1M</span>` : ""}
+          </div>
+          <p class="card-desc" style="margin:0;">派球探前往海外大区挖潜，<strong>下回合</strong>带回 1 名新星上架转会市场（真实库与随机新生代交替供给）。</p>
+          <div class="sp-region-grid">
+            ${SCOUT_REGIONS.map((r) => {
+              const used = !!s.apUsesThisRound["scout_" + r.id];
+              const cost = round1(
+                scoutPartner ? Math.max(1, r.cost - 1) : r.cost,
+              );
+              const poor = Engine.usableCash(s) + 0.001 < cost;
+              const remaining = Engine.scoutRegionRemaining(s, r.id);
+              const dis = noAp || used || poor;
+              const why = noAp
+                ? "本回合 AP 已用完"
+                : used
+                  ? "本回合已派员前往"
+                  : poor
+                    ? `预算不足 €${cost}M`
+                    : `${r.tag} · 真实余 ${remaining}`;
+              return `
+                <button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-scout" data-id="${r.id}">
+                  <span class="ap-sub-head"><span>${esc(r.name)}</span><span class="tag emerald mono">${scoutPartner ? `<s style="opacity:.55;">€${r.cost}M</s> ` : ""}€${cost}M</span></span>
+                  <span class="ap-sub-desc">${esc(why)}${scoutPartner && !dis ? " · 合作减免" : ""}</span>
+                </button>`;
+            }).join("")}
+          </div>
+        </section>
       </div>`;
   } else if (App.apSub === "talk") {
     const selPid =
@@ -526,7 +534,7 @@ function renderApBox(s) {
             <span class="ap-sub-desc">${esc(coachWhy || "话语权 -7 · 关系 -5 · 信任 +1")}</span>
           </button>
         </div>
-        <select class="ap-select" id="ap-player-select">
+        <select class="ap-select" id="ap-player-select" data-picker-title="选择约谈球员">
           ${s.squad.map((p) => `<option value="${p.player_id}" ${p.player_id === selPid ? "selected" : ""}>${esc(p.name)}（${esc(p.position)} · 余${p.contract_years}年 · €${p.wage_k}K）</option>`).join("")}
         </select>
         <div class="grid-2">
@@ -659,9 +667,11 @@ function renderAuditScreen(s) {
         <strong>${esc(s.clubName)} · ${esc(movement.summary)}</strong>
         <p class="card-desc">升入英超 · ${esc(movement.upNames)}</p>
         <p class="card-desc">降入英冠 · ${esc(movement.downNames)}</p>
-        <details${s.league === "英冠" && a.finalRank >= 3 && a.finalRank <= 6 ? " open" : ""}>
-          <summary>英冠升级附加赛</summary>
-          ${movement.playoffs.map((line) => `<p class="card-desc">${esc(line)}</p>`).join("")}
+        <details class="ui-fold"${s.league === "英冠" && a.finalRank >= 3 && a.finalRank <= 6 ? " open" : ""}>
+          <summary><span class="fold-left"><span>英冠升级附加赛</span><span class="tag royal">两回合 + 决赛</span></span></summary>
+          <div class="fold-body">
+            ${movement.playoffs.map((line) => `<p class="card-desc" style="margin:0;">${esc(line)}</p>`).join("")}
+          </div>
         </details>
       </section>`
     : "";
@@ -725,29 +735,35 @@ function renderAuditScreen(s) {
     ${scenarioBanner}
     ${leagueReport}
     ${renderCareerProgress(s)}
-    <section class="card emerald-top">
-      <strong>总监专精 · 剩余 ${s.career.director.points} 点</strong>
-      ${Object.entries(Engine.specialties)
-        .map(
-          ([k, v]) =>
-            `<button class="choice-btn" ${!s.career.director.points || s.career.director.chosen === s.career.seasons ? "disabled" : ""} data-act="specialty" data-id="${k}">${v} · ${s.career.director.skills[k] || 0}</button>`,
-        )
-        .join("")}
-      <details><summary>履历与成就 · ${Engine.directorBadges(s).filter(([name]) => s.career.achievements.includes(name)).length}/20</summary>
-        ${s.career.director.history
+    <section class="card emerald-top sp-card">
+      <div class="card-kicker"><span>总监专精成长树（跨赛季继承）</span><span class="tag emerald mono">剩余 ${s.career.director.points} 点</span></div>
+      <div class="choice-list" style="margin-top:0;">
+        ${Object.entries(Engine.specialties)
           .map(
-            (
-              a,
-            ) => `<p>S${a.season} ${esc(a.club)} · ${esc(a.league || "")}第 ${a.finalRank} 名${a.promotion ? " · " + esc(a.promotion) : ""} · ${a.cup || ""} · 净收益 €${a.netSpend}M<br>
-          最佳 ${esc(a.best?.name || "—")} · 最差 ${esc(a.worst?.name || "—")}</p>`,
+            ([k, v]) =>
+              `<button class="choice-btn" ${!s.career.director.points || s.career.director.chosen === s.career.seasons ? "disabled" : ""} data-act="specialty" data-id="${k}">${v} · Lv.${s.career.director.skills[k] || 0}</button>`,
           )
           .join("")}
-        ${Engine.directorBadges(s)
-          .map(
-            ([n, desc]) =>
-              `<p class="card-desc">${s.career.achievements.includes(n) ? "已获" : "待解锁"} · ${n} · ${desc}</p>`,
-          )
-          .join("")}
+      </div>
+      <details class="ui-fold"><summary><span class="fold-left"><span>履历与成就墙</span><span class="tag royal mono">${Engine.directorBadges(s).filter(([name]) => s.career.achievements.includes(name)).length}/20</span></span></summary>
+        <div class="fold-body">
+          ${s.career.director.history
+            .map(
+              (a) => `<div class="row-item sub"><div class="row-left">
+                <strong>S${a.season} ${esc(a.club)} <span class="tag">${esc(a.league || "")}第 ${a.finalRank} 名</span>${a.cup ? ` <span class="tag emerald">${esc(a.cup)}</span>` : ""}</strong>
+                <small class="mono">${a.promotion ? esc(a.promotion) + " · " : ""}净收益 €${a.netSpend}M · 最佳 ${esc(a.best?.name || "—")} · 最差 ${esc(a.worst?.name || "—")}</small>
+              </div></div>`,
+            )
+            .join("")}
+          <div class="row-grid">
+            ${Engine.directorBadges(s)
+              .map(([n, desc]) => {
+                const got = s.career.achievements.includes(n);
+                return `<div class="row-item ${got ? "highlight" : "sub"}"><div class="row-left"><strong>${esc(n)} <span class="tag ${got ? "emerald" : ""}">${got ? "已获" : "待解锁"}</span></strong><small>${esc(desc)}</small></div></div>`;
+              })
+              .join("")}
+          </div>
+        </div>
       </details>
     </section>
     <div class="kv-grid mono">
@@ -781,7 +797,10 @@ function renderAuditScreen(s) {
         </div>
       </div>
 
-      <div class="card"><strong>赛季复盘</strong><p id="review-stream">${esc(s.world.review)}</p></div>
+      <div class="card navy-top">
+        <div class="card-kicker"><span>赛季复盘与下季线索</span><span class="tag royal">AI / 本地总结</span></div>
+        <p class="card-desc" id="review-stream" style="margin:0;color:var(--text);">${esc(s.world.review)}</p>
+      </div>
       <div class="card royal-top">
         <div class="card-kicker"><span>生涯下一步选择</span><span class="tag royal">3 种走向</span></div>
         <div class="choice-list">
@@ -844,7 +863,7 @@ function renderInboxTab(s) {
     const w = Engine.coachWishes(s);
     phaseCard += `
       <div class="card royal-top">
-        <div class="card-kicker"><span>T02 备战评估 · 免强制选帅</span><span class="tag royal">${esc(s.coach.tactic)}</span></div>
+        <div class="card-kicker"><span>T02 备战评估 · 免强制选帅</span><span class="tag royal">${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}</span></div>
         <div class="card-title">${icon("users")} 现任主帅备忘 · ${esc(s.coach.name)}</div>
         <p class="card-desc">当前体系契合度 <strong class="mono">${w.fitPct}%</strong>，主帅建议夏窗优先补强「<strong>${esc(w.weakPos)}</strong>」。确认主帅后选择季前巡回。</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -1024,39 +1043,78 @@ function renderInboxTab(s) {
 
   const deadlineCard =
     [4, 8].includes(s.round) && s.deadlineBoard && !s.gameOver
-      ? `<div class="card amber-top">
-          <div class="card-kicker"><span>截止日 · 多线情报板</span><span id="deal-clock">${Math.ceil(s.deadlineBoard.hoursLeft * 60)} 分钟</span>
-          <button class="mini-btn" data-act="pause-deals">${s.deadlineBoard.paused ? "继续" : "暂停"}</button></div>
-          <p class="card-desc">前台每秒消耗 1 分钟。改价或改条款耗时 30 分钟，体检 60 分钟。暂停时不可交易。最后一小时可能传真超时。</p>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            ${s.deadlineBoard.lines
-              .map(
-                (l) => `
-              <div class="row-item sub" style="${l.status !== "open" ? "opacity:0.65;" : ""}">
-                <div class="row-left">
-                  <strong>${esc(l.title)} <span class="tag ${l.kind === "bid" ? "emerald" : l.kind === "blindbox" ? "amber" : "rose"}">-${l.hours}h</span></strong>
-                  <small>${esc(l.status === "open" ? l.desc : l.outcome)}</small>
+      ? (() => {
+          const dl = s.deadlineBoard;
+          const minsLeft = Math.ceil(dl.hoursLeft * 60);
+          const clockCls = dl.paused
+            ? "is-paused"
+            : dl.hoursLeft <= 1
+              ? "is-urgent"
+              : "";
+          return `<div class="card amber-top">
+          <div class="dl-head">
+            <span class="dl-title">${icon("bolt", "ico-sm")} 截止日 · 多线情报板</span>
+            <div class="dl-clock-group">
+              <span id="deal-clock" class="dl-clock-pill ${clockCls}">${minsLeft} 分钟</span>
+              <button class="mini-btn" data-act="pause-deals">${dl.paused ? "继续" : "暂停"}</button>
+            </div>
+          </div>
+          <p class="dl-tip">前台每秒消耗 1 分钟；改价/加急/改租耗时 30 分钟，体检 60 分钟；暂停时不可交易；最后 1 小时无保送可能传真超时。</p>
+          <div class="dl-lines">
+            ${dl.lines
+              .map((l) => {
+                const kindCls =
+                  l.kind === "bid"
+                    ? "kind-bid"
+                    : l.kind === "blindbox"
+                      ? "kind-blindbox"
+                      : l.kind === "hijack"
+                        ? "kind-hijack"
+                        : "kind-emergency";
+                const tagCls =
+                  l.kind === "bid"
+                    ? "emerald"
+                    : l.kind === "blindbox"
+                      ? "amber"
+                      : l.kind === "hijack"
+                        ? "rose"
+                        : "royal";
+                return `
+              <div class="dl-line ${kindCls} ${l.status !== "open" ? "is-closed" : ""}">
+                <div class="dl-line-head">
+                  <strong>${esc(l.title)}</strong>
+                  <span class="dl-line-badges">
+                    <span class="tag ${tagCls} mono">-${l.hours}h</span>
+                    ${l.checked ? `<span class="tag emerald">已体检</span>` : ""}
+                    ${l.priority ? `<span class="tag royal">已保送</span>` : ""}
+                    ${l.buyout ? `<span class="tag violet">已改租</span>` : ""}
+                    ${l.status !== "open" ? `<span class="tag">${l.status === "accepted" ? "已成交" : "已放弃"}</span>` : ""}
+                  </span>
                 </div>
+                <p class="dl-line-desc">${esc(l.status === "open" ? l.desc : l.outcome)}</p>
                 ${
                   l.status === "open"
-                    ? `<div class="row-actions">
-                        ${
-                          l.target
-                            ? `<button class="mini-btn" ${s.deadlineBoard.paused || l.checked || s.deadlineBoard.hoursLeft < 1 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="check">体检 −1h</button>
-                          <button class="mini-btn" ${s.deadlineBoard.paused || l.priority || s.deadlineBoard.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="raise">加 €2M 保送 −30m</button>
-                          <button class="mini-btn" ${s.deadlineBoard.paused || l.buyout || l.target.player_id === "mkt_05" || s.deadlineBoard.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="loan">改租 −30m</button>`
-                            : ""
-                        }
-                        <button class="mini-btn pri" ${s.deadlineBoard.paused || (s.deadlineBoard.hoursLeft > 1 && s.deadlineBoard.hoursLeft < l.hours) ? "disabled" : ""} data-act="deadline-act" data-line="${l.id}" data-accept="1">${esc(l.acceptLabel)}</button>
-                        <button class="mini-btn" ${s.deadlineBoard.paused ? "disabled" : ""} data-act="deadline-act" data-line="${l.id}" data-accept="0">${esc(l.declineLabel)}</button>
+                    ? `${
+                        l.target
+                          ? `<div class="dl-tools">
+                              <button class="mini-btn" ${dl.paused || l.checked || dl.hoursLeft < 1 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="check">${l.checked ? "已体检" : "体检 −1h"}</button>
+                              <button class="mini-btn" ${dl.paused || l.priority || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="raise">${l.priority ? "已保送" : "加€2M保送 −30m"}</button>
+                              <button class="mini-btn" ${dl.paused || l.buyout || l.target.player_id === "mkt_05" || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="loan">${l.buyout ? "已改租" : "改租 −30m"}</button>
+                            </div>`
+                          : ""
+                      }
+                      <div class="dl-decision">
+                        <button class="mini-btn pri" ${dl.paused || (dl.hoursLeft > 1 && dl.hoursLeft < l.hours) ? "disabled" : ""} data-act="deadline-act" data-line="${l.id}" data-accept="1">${esc(l.acceptLabel)}</button>
+                        <button class="mini-btn" ${dl.paused ? "disabled" : ""} data-act="deadline-act" data-line="${l.id}" data-accept="0">${esc(l.declineLabel)}</button>
                       </div>`
-                    : `<span class="tag">${l.status === "accepted" ? "已成交" : "已放弃"}</span>`
+                    : ""
                 }
-              </div>`,
-              )
+              </div>`;
+              })
               .join("")}
           </div>
-        </div>`
+        </div>`;
+        })()
       : "";
   const cupCard = s.cupRun
     ? `<div class="card emerald-top">
@@ -1108,74 +1166,167 @@ function renderInboxTab(s) {
       }
     </div>`;
 
+  const intakeCard =
+    s.round === 9 && s.director.intake?.length
+      ? `<section class="card emerald-top sp-card">
+          <div class="card-kicker"><span>T09 年度青训揭晓</span><span class="tag emerald">${s.director.intake.length} 名新星待拍板</span></div>
+          ${s.director.intake
+            .map(
+              (p) => `<div class="row-item sub"><div class="row-left">
+                <strong>${esc(p.name)} <span class="tag">${p.age}岁 · ${esc(p.position)}</span> <span class="tag emerald">${esc(p.intakeType)}</span></strong>
+                <small class="mono">能力 ${p.ability} / 潜力 ${Engine.prospectPotentialText(p)} · 周薪 €${p.wage_k}K</small>
+                <div class="btn-row">
+                  ${[
+                    ["first", "提拔一队", "pri"],
+                    ["keep", "五年长约", ""],
+                    ["sell", "出售 €" + prospectSaleValue(p) + "M", "warn"],
+                  ]
+                    .map(
+                      ([key, label, cls]) =>
+                        `<button class="mini-btn ${cls}" data-act="intake" data-kind="${key}" data-id="${esc(p.player_id)}">${label}</button>`,
+                    )
+                    .join("")}
+                </div>
+              </div></div>`,
+            )
+            .join("")}
+        </section>`
+      : "";
+
+  const route = Engine.challengeRoute(s);
+  const routeInfo = {
+    媒体施压: {
+      btn: "召开公关发布会",
+      desc: "主帅正借媒体向总监施压，可凭高星公关召开危机发布会反制（成功话语权 −15）。",
+    },
+    更衣室逼宫: {
+      btn: "联合长约队长",
+      desc: "主帅正拉拢更衣室嫡系施压，可联合合同 ≥2 年的队长稳住局面（成功话语权 −15）。",
+    },
+    越级索权: {
+      btn: "呈交引援与财务报表",
+      desc: "主帅绕过总监向老板告状，若本季引援正收益且 FFP 非负可携报表当场反杀（话语权 −15）。",
+    },
+  };
+  const conflictCard = route
+    ? `<section class="card rose-top">
+        <div class="card-kicker"><span>主帅冲突路线预警</span><span class="tag rose">${esc(route)}</span></div>
+        <p class="card-desc">${esc(routeInfo[route]?.desc || "")}</p>
+        <button class="mini-btn pri block" ${s.ap < (s.career.director.skills?.press ? 0.5 : 1) ? "disabled" : ""} data-act="counter-route">${esc(routeInfo[route]?.btn || "反制")} · ${s.career.director.skills?.press ? "0.5" : "1"} AP</button>
+      </section>`
+    : "";
+
+  const backupCard = (() => {
+    if (!s.coach) return "";
+    if (s.director.backup) {
+      const locked = Engine.coachMarket(s).find(
+        (c) => c.coach_id === s.director.backup,
+      );
+      return `<section class="card violet-top">
+        <div class="net-locked-banner">
+          <div>
+            <strong>已秘密锁定备胎主帅${locked ? " · " + esc(locked.name) : ""}</strong>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px;">正式聘用时初始关系提升至 77（常规 62），换帅无缝衔接。</div>
+          </div>
+          <span class="tag violet">意向已锁定</span>
+        </div>
+      </section>`;
+    }
+    const candidates = Engine.coachMarket(s).slice(0, 3);
+    if (!candidates.length) return "";
+    return `<section class="card violet-top sp-card">
+      <details class="ui-fold">
+        <summary>
+          <span class="fold-left">
+            ${icon("shield", "ico-sm")}
+            <span>私下接洽自由身主帅</span>
+            <span class="tag violet">1 AP · 备胎筹划</span>
+          </span>
+        </summary>
+        <div class="fold-body">
+          <div class="net-risk-bar">
+            ${icon("alert", "ico-sm")}
+            <span>提前锁定意向后，正式聘用初始关系 <strong>77</strong>（常规 62）；⚠ 若队内存在未排查内鬼，2 回合后存在 <strong>85%</strong> 泄密风险（现帅关系归 0 · 信任 −12 · 更衣室 −20）。</span>
+          </div>
+          <div class="net-coach-grid">
+            ${candidates
+              .map((c) => {
+                const fam = Engine.tacticalFamily(c.tactic);
+                const fitPct = Math.round(
+                  Engine.tacticFit({ ...s, coach: c }) * 100,
+                );
+                return `<div class="net-coach-card">
+                  <div class="net-coach-top">
+                    <strong>${esc(c.name)}</strong>
+                    <span class="tag ${fitPct >= 75 ? "emerald" : fitPct >= 65 ? "royal" : "amber"} mono">适配 ${fitPct}%</span>
+                  </div>
+                  <div class="net-coach-meta">
+                    <span class="tag royal">${esc(fam)} · ${esc(Engine.coachFormationCode(c))}</span>
+                    <span class="mono">执教 <strong>${c.ability}</strong> · €${round1(c.asking_wage_m_year)}M/年</span>
+                  </div>
+                  <button class="mini-btn pri" ${s.ap < 1 ? "disabled" : ""} data-act="backup" data-id="${esc(c.coach_id)}">${s.ap < 1 ? "AP 不足" : "密谈锁定 · 1 AP"}</button>
+                </div>`;
+              })
+              .join("")}
+          </div>
+        </div>
+      </details>
+    </section>`;
+  })();
+
+  const urgentNetwork = renderNetworkUrgent(s);
+  const urgentItemsCount =
+    s.inboxEvents.length +
+    (deadlineCard ? 1 : 0) +
+    (urgentNetwork ? 1 : 0) +
+    (intakeCard ? 1 : 0) +
+    (conflictCard ? 1 : 0);
+
   return `
     <div class="inbox-layout">
       <div class="inbox-main">
         ${renderApBox(s)}
         ${phaseCard}
-        ${renderTour(s)}
-        ${renderNetwork(s)}
-        ${
-          s.round === 9 && s.director.intake?.length
-            ? `<section class="card emerald-top">
-          <strong>年度青训揭晓</strong>
-          ${s.director.intake
-            .map(
-              (
-                p,
-              ) => `<div class="card-desc">${esc(p.name)} · ${p.age}岁 ${esc(p.position)} · ${p.intakeType} · 周薪 €${p.wage_k}K
-            <div class="btn-row">
-              ${[
-                ["first", "提拔"],
-                ["keep", "五年长约"],
-                ["sell", "出售 €" + prospectSaleValue(p) + "M"],
-              ]
-                .map(
-                  ([key, label]) =>
-                    `<button class="mini-btn" data-act="intake" data-kind="${key}" data-id="${p.player_id}">${label}</button>`,
-                )
-                .join("")}
-            </div></div>`,
-            )
-            .join("")}
-        </section>`
-            : ""
-        }
-        ${
-          s.coach && !s.director.backup
-            ? `<details class="card"><summary>私下接洽自由身主帅 · 1 AP</summary>
-          ${Engine.coachMarket(s)
-            .slice(0, 3)
-            .map(
-              (c) =>
-                `<button class="choice-btn" data-act="backup" data-id="${esc(c.coach_id)}">${esc(c.name)} · ${esc(c.tactic)}</button>`,
-            )
-            .join("")}
-        </details>`
-            : ""
-        }
-        ${
-          Engine.challengeRoute(s)
-            ? `<section class="card"><strong>${Engine.challengeRoute(s)}</strong>
-          <button class="mini-btn" data-act="counter-route">${{ 媒体施压: "公关发布会", 更衣室逼宫: "联合长约队长", 越级索权: "呈交引援与财务报表" }[Engine.challengeRoute(s)]} · 1 AP</button>
-        </section>`
-            : ""
-        }
 
+        <div class="inbox-tier-hd">
+          <span>${icon("inbox", "ico-sm")} 本回合待办与赛场要闻</span>
+          <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待处理` : "局势平稳"}</span>
+        </div>
         ${deadlineCard}
+        ${renderTour(s)}
+        ${urgentNetwork}
+        ${intakeCard}
+        ${conflictCard}
         ${eventCards}
         ${calmCard}
         ${matchCard}
         ${vipCard}
         ${aiStrip}
+
+        <div class="inbox-tier-hd">
+          <span>${icon("handshake", "ico-sm")} 人脉外交与人事筹划</span>
+          <span class="tag">常驻工具</span>
+        </div>
+        ${renderNetworkTools(s)}
+        ${backupCard}
       </div>
       <div class="inbox-side">
         ${summaryCard}
         ${renderCareerProgress(s)}
         ${cupCard}
         ${fanFeedCard}
-        <details class="card"><summary>俱乐部内部密件 · ${privateNews.length}</summary>
-          ${privateNews.map((n) => `<strong>${esc(n.title)}</strong><p class="card-desc">${esc(n.text)}</p>`).join("")}
+        <details class="card ui-fold"><summary><span class="fold-left">${icon("lock", "ico-sm")} <span>俱乐部内部密件</span><span class="tag ${privateNews.length ? "amber" : ""}">${privateNews.length} 条</span></span></summary>
+          <div class="fold-body">
+            ${
+              privateNews.length
+                ? privateNews
+                    .map(
+                      (n) => `<div class="row-item sub"><div class="row-left"><strong>${esc(n.title)}</strong><small>${esc(n.text)}</small></div></div>`,
+                    )
+                    .join("")
+                : `<p class="card-desc" style="margin:0;">暂无内部密件。经纪人情报、内鬼线索与老板密令将归档于此。</p>`
+            }
+          </div>
         </details>
         ${careerPanel(s)}
         <div class="section-heading"><span>俱乐部动态与赛后简报</span><span class="mono">${s.news.length} 条</span></div>

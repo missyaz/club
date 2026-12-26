@@ -317,10 +317,17 @@ function coachWishes(s) {
   const mismatched = s.squad.filter(
     (p) => !p.tactic_tags.includes(s.coach.tactic),
   );
+  const sel = selectBestXI(s);
+  const oopSlot = sel.slots.find((sl) => !sl.exact || !sl.playerId);
   const havePos = new Set(s.squad.map((p) => p.position));
   const missingPos = POSITIONS.find((pos) => !havePos.has(pos));
-  const lowest = s.squad.slice().sort((a, b) => a.ability - b.ability)[0];
-  const weakPos = missingPos || (lowest ? lowest.position : "中场");
+  const lowest = sel.xi.length
+    ? sel.xi.slice().sort((a, b) => a.ability - b.ability)[0]
+    : s.squad.slice().sort((a, b) => a.ability - b.ability)[0];
+  const weakPos =
+    (oopSlot && oopSlot.scoutPos) ||
+    missingPos ||
+    (lowest ? lowest.position : "中场");
   const recommended = allMarketTargets(s)
     .filter(
       (t) =>
@@ -1237,11 +1244,13 @@ function finishGameOver(s, type, title, text) {
 }
 function setInterimCoach(s) {
   const tactic = bestFitTactic(s);
+  const formation = bestFitFormation(s, tactic);
   s.coach = {
     coach_id: "interim_" + s.season + "_" + s.round,
     name: "临时主帅 · 助教团",
     archetype_hint: "免费内部过渡方案：话语权极低，适合撑到夏窗再聘大牌。",
     tactic,
+    formation,
     ability: 72,
     ambition: 20,
     power: 6,
@@ -1628,6 +1637,18 @@ const Engine = {
   teamPower,
   powerBreakdown,
   selectBestXI,
+  coachFormationCode,
+  formationSpec,
+  FORMATIONS_MAP,
+  effectiveClubRep,
+  clubRepTier,
+  effectivePlayerRenown,
+  playerRenownMeta,
+  agentComfortBand,
+  transferWillingness,
+  pickAgentRecommendation,
+  clubMatchesPlayerPrestige,
+  matchBuyerClubs,
   leaguePowerSeed,
   ensureLeaguePowers,
   evolveLeaguePowers,

@@ -129,6 +129,17 @@ const App = {
   financeSub: "table", // 'table' | 'fin' | 'settings'
   apSub: null, // null | 'scout' | 'talk' | 'media' | 'board'
   talkPlayerId: "",
+  seniorDraft: {
+    position: "",
+    tactic: "",
+    league: "",
+    minAge: "",
+    maxAge: "",
+    fee: "",
+    wage: "",
+    willingOnly: true,
+  },
+  seniorOpen: false,
   modal: null, // null | 'ai' | 'settings' | 'hire' | 'sponsor' | 'sack' | 'saveio'
   aiPersona: "coach",
   aiBusy: false,
@@ -320,19 +331,22 @@ const DELTA_META = {
 
 function spawnFloatingDeltas(diffs) {
   if (!diffs || !diffs.length) return;
-  diffs.slice(0, 5).forEach((item, idx) => {
+  diffs.slice(0, 4).forEach((item, idx) => {
     const meta = DELTA_META[item.key];
     if (!meta) return;
     setTimeout(() => {
       const layer = document.getElementById("float-layer");
       if (!layer) return;
+      while (layer.children.length >= 4 && layer.firstElementChild) {
+        layer.firstElementChild.remove();
+      }
       const isGood = meta.goodPos ? item.delta > 0 : item.delta < 0;
       const el = document.createElement("div");
       el.className = `float-pill mono ${isGood ? "float-good" : "float-bad"}`;
       el.textContent = `${meta.label} ${meta.fmt(item.delta)}`;
       layer.appendChild(el);
-      setTimeout(() => el.remove(), 2000);
-    }, idx * 120);
+      setTimeout(() => el.remove(), 1500);
+    }, idx * 100);
   });
 }
 
@@ -383,11 +397,12 @@ function renderGame() {
   const vip = s.vipBoxReport;
   if (vip && vip.round === s.round && s.director.vipSeen !== absTurn(s)) {
     // 只回放已保存的比赛，跳过和读档都不重新抽取结果。
-    return `<section class="card emerald-top" style="margin:22vh 16px">
-      <strong>VIP 包厢 · ${esc(vip.stageLabel)}</strong>
-      ${vip.moments.map((m, i) => `<p style="animation:vip-reveal .4s ${i * 1.1}s both">${esc(m)}</p>`).join("")}
-      <p style="animation:vip-reveal .4s 3s both">${esc(vip.bossLine)}</p>
-      <button class="mini-btn" data-act="skip-vip">跳过</button>
+    return `<section class="card emerald-top vip-splash">
+      <div class="card-kicker"><span>VIP 老板包厢督战</span><span class="tag emerald">${esc(vip.stageLabel)}</span></div>
+      <div class="card-title">${esc(vip.matchLabel || "关键战役快报")}</div>
+      ${vip.moments.map((m, i) => `<p class="card-desc" style="color:var(--text);margin:0;animation:vip-reveal .4s ${i * 1.1}s both">• ${esc(m)}</p>`).join("")}
+      <p class="feedback-box" style="margin:2px 0 0;font-style:italic;animation:vip-reveal .4s 3s both">${esc(vip.bossLine)}</p>
+      <button class="mini-btn pri block" data-act="skip-vip">进入赛后工作台</button>
     </section>`;
   }
   const unread = s.inboxEvents.length + (s.round === 1 && !s.sponsor ? 1 : 0);
@@ -530,9 +545,156 @@ function ensureShellLayers(root: HTMLElement) {
     root.innerHTML = `
       <div id="app-view" class="app-view"></div>
       <div id="modal-layer" class="modal-layer"></div>
+      <div id="picker-layer" class="picker-layer"></div>
       <div id="float-layer" class="float-layer"></div>
       <div id="toast-box" class="toast" role="status" aria-live="polite"></div>`;
   }
+}
+
+/* ============================================================
+ * 全局统一暖砂弹窗选择器（自动接管全站 <select>，保留原生 DOM 供表单与测试兼容）
+ * ============================================================ */
+let pickerSeq = 0;
+const pickerRegistry = new Map<string, HTMLSelectElement>();
+let activePickerSelect: HTMLSelectElement | null = null;
+let activePickerQuery = "";
+
+function selectLabelText(sel: HTMLSelectElement): string {
+  const opt = sel.options[sel.selectedIndex] || sel.options[0];
+  return opt ? (opt.textContent || "").trim() : "请选择";
+}
+
+function selectPickerTitle(sel: HTMLSelectElement): string {
+  if (sel.dataset.pickerTitle) return sel.dataset.pickerTitle;
+  const lbl = sel.closest("label");
+  if (lbl) {
+    const raw = Array.from(lbl.childNodes)
+      .filter((n) => n.nodeType === 3)
+      .map((n) => (n.textContent || "").trim())
+      .join("")
+      .trim();
+    if (raw) return "选择" + raw;
+  }
+  return "请选择";
+}
+
+function syncSelectTrigger(sel: HTMLSelectElement) {
+  const uid = sel.dataset.pickerUid;
+  if (!uid) return;
+  const root = document.getElementById("phone-frame");
+  const btn = root?.querySelector<HTMLButtonElement>(
+    `[data-act="picker-open"][data-picker-uid="${uid}"]`,
+  );
+  if (!btn) return;
+  const lbl = btn.querySelector<HTMLElement>(".picker-trigger-label");
+  const txt = selectLabelText(sel);
+  if (lbl) lbl.textContent = txt;
+  btn.disabled = sel.disabled;
+  btn.classList.toggle("is-placeholder", sel.value === "");
+}
+
+function enhanceSelects(root: HTMLElement) {
+  pickerRegistry.clear();
+  root
+    .querySelectorAll<HTMLSelectElement>(
+      "#app-view select, #modal-layer select",
+    )
+    .forEach((sel) => {
+      const uid = "pk_" + ++pickerSeq;
+      sel.dataset.pickerUid = uid;
+      sel.classList.add("native-select-hidden");
+      pickerRegistry.set(uid, sel);
+
+      const parent = sel.parentElement;
+      if (parent && parent.classList.contains("sp-select-wrap")) {
+        parent.classList.add("has-picker");
+      }
+
+      const next = sel.nextElementSibling as HTMLElement | null;
+      if (next && next.classList.contains("picker-trigger")) {
+        next.remove();
+      }
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "picker-trigger" + (sel.value === "" ? " is-placeholder" : "");
+      btn.dataset.act = "picker-open";
+      btn.dataset.pickerUid = uid;
+      btn.disabled = sel.disabled;
+      btn.setAttribute("aria-haspopup", "dialog");
+      btn.setAttribute("aria-label", selectPickerTitle(sel));
+      btn.innerHTML = `<span class="picker-trigger-label">${esc(selectLabelText(sel))}</span><svg class="picker-trigger-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+      sel.insertAdjacentElement("afterend", btn);
+    });
+}
+
+function renderPickerOptionsHtml(sel: HTMLSelectElement, query: string): string {
+  const q = query.trim().toLowerCase();
+  const opts = Array.from(sel.options)
+    .map((opt, idx) => ({
+      idx,
+      value: opt.value,
+      text: (opt.textContent || "").trim(),
+      disabled: opt.disabled,
+      selected: idx === sel.selectedIndex,
+    }))
+    .filter((o) => !q || o.text.toLowerCase().includes(q));
+  if (!opts.length) {
+    return `<div class="picker-empty">未找到匹配「${esc(query)}」的选项</div>`;
+  }
+  return opts
+    .map(
+      (o) => `<button type="button" class="picker-opt ${o.selected ? "active" : ""}" ${o.disabled ? "disabled" : ""} data-act="picker-select" data-opt-idx="${o.idx}">
+        <span class="picker-opt-text">${esc(o.text)}</span>
+        ${o.selected ? `<span class="picker-opt-check" aria-hidden="true">${icon("check", "ico-sm")}</span>` : ""}
+      </button>`,
+    )
+    .join("");
+}
+
+function openSelectPicker(sel: HTMLSelectElement) {
+  const root = document.getElementById("phone-frame");
+  const layer = root?.querySelector<HTMLElement>("#picker-layer");
+  if (!layer || sel.disabled) return;
+  activePickerSelect = sel;
+  activePickerQuery = "";
+  const title = selectPickerTitle(sel);
+  const count = sel.options.length;
+  const needSearch = count >= 10;
+  layer.innerHTML = `
+    <div class="picker-backdrop is-entering">
+      <div class="picker-sheet is-entering" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="picker-handle" aria-hidden="true"></div>
+        <div class="picker-head">
+          <div class="picker-title">${esc(title)} <span class="tag mono">${count} 项</span></div>
+          <button type="button" class="icon-btn" data-act="picker-close" aria-label="关闭">${icon("close")}</button>
+        </div>
+        ${
+          needSearch
+            ? `<div class="picker-search-wrap">
+                <input type="search" class="text-input picker-search" id="picker-search-input" placeholder="输入关键词快速筛选..." autocomplete="off">
+              </div>`
+            : ""
+        }
+        <div class="picker-list scroll-thin" id="picker-list">
+          ${renderPickerOptionsHtml(sel, "")}
+        </div>
+      </div>
+    </div>`;
+  const activeOpt = layer.querySelector<HTMLElement>(".picker-opt.active");
+  if (activeOpt) {
+    requestAnimationFrame(() =>
+      activeOpt.scrollIntoView({ block: "nearest", behavior: "auto" }),
+    );
+  }
+}
+
+function closeSelectPicker() {
+  const root = document.getElementById("phone-frame");
+  const layer = root?.querySelector<HTMLElement>("#picker-layer");
+  if (layer) layer.innerHTML = "";
+  activePickerSelect = null;
+  activePickerQuery = "";
 }
 
 function renderModalLayer(root: HTMLElement) {
@@ -822,6 +984,10 @@ function render(preparedPage?: string) {
 
   view.innerHTML = preparedPage ?? (isGame ? renderGame() : renderLobby());
   renderModalLayer(root);
+  enhanceSelects(root);
+  if (activePickerSelect && !activePickerSelect.isConnected) {
+    closeSelectPicker();
+  }
   const vipSkip = view.querySelector<HTMLButtonElement>(
     '[data-act="skip-vip"]',
   );
@@ -935,6 +1101,32 @@ function bindEvents() {
       return;
     const act = el.dataset.act;
     const s = App.state;
+
+    // 全局弹窗选择器交互（大厅与局内通用，优先于 s 判空）
+    if (act === "picker-open") {
+      const target = pickerRegistry.get(el.dataset.pickerUid || "");
+      if (target && target.isConnected) openSelectPicker(target);
+      return;
+    }
+    if (act === "picker-close") {
+      closeSelectPicker();
+      return;
+    }
+    if (act === "picker-select") {
+      const target = activePickerSelect;
+      const idx = Number(el.dataset.optIdx);
+      closeSelectPicker();
+      if (target && target.isConnected && target.options[idx]) {
+        const changed = target.selectedIndex !== idx;
+        target.selectedIndex = idx;
+        syncSelectTrigger(target);
+        if (changed) {
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+          target.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+      return;
+    }
 
     if (s && act.startsWith("career-")) {
       void careerClick(s, act.slice(7), Number(el.dataset.index));
@@ -1315,17 +1507,122 @@ function bindEvents() {
     if (!s) return;
 
     // 2 AP 总监主动行动
+    const syncSeniorDraftFromForm = (form: HTMLFormElement | null) => {
+      if (!form) return;
+      const fd = new FormData(form);
+      for (const k of [
+        "position",
+        "tactic",
+        "league",
+        "minAge",
+        "maxAge",
+        "fee",
+        "wage",
+      ]) {
+        const v = fd.get(k);
+        if (v !== null) App.seniorDraft[k] = String(v);
+      }
+    };
+    if (act === "senior-chip") {
+      syncSeniorDraftFromForm(el.closest("form"));
+      const field = el.dataset.field;
+      if (field === "position" || field === "tactic") {
+        App.seniorDraft[field] = el.dataset.val || "";
+        App.seniorOpen = true;
+        render();
+      }
+      return;
+    }
+    if (act === "senior-age-preset") {
+      syncSeniorDraftFromForm(el.closest("form"));
+      const lo = el.dataset.min || "";
+      const hi = el.dataset.max || "";
+      const same =
+        App.seniorDraft.minAge === lo && App.seniorDraft.maxAge === hi;
+      App.seniorDraft.minAge = same ? "" : lo;
+      App.seniorDraft.maxAge = same ? "" : hi;
+      App.seniorOpen = true;
+      render();
+      return;
+    }
+    if (act === "senior-reset") {
+      App.seniorDraft = {
+        position: "",
+        tactic: "",
+        league: "",
+        minAge: "",
+        maxAge: "",
+        fee: "",
+        wage: "",
+        willingOnly: true,
+      };
+      App.seniorOpen = true;
+      render();
+      return;
+    }
+    if (act === "scout-gap") {
+      const pos = el.dataset.pos || "";
+      App.tab = "transfer";
+      App.transferSub = "market";
+      App.seniorDraft = {
+        position: pos,
+        tactic: s.coach ? Engine.tacticalFamily(s.coach.tactic) : "",
+        league: "",
+        minAge: "",
+        maxAge: "",
+        fee: "",
+        wage: "",
+        willingOnly: true,
+      };
+      App.seniorOpen = true;
+      App.resetScroll = true;
+      render();
+      const card = document.getElementById("senior-scout-card");
+      if (card) {
+        card.classList.add("pulse-focus");
+        setTimeout(() => card.classList.remove("pulse-focus"), 1400);
+      }
+      showToast(
+        pos
+          ? `已带入「${pos}」补强条件至一线队球探，可直接派遣`
+          : "已打开一线队球探委托",
+        "good",
+      );
+      return;
+    }
+    if (act === "senior-toggle-willing") {
+      App.seniorDraft.willingOnly = App.seniorDraft.willingOnly === false;
+      App.seniorOpen = true;
+      render();
+      return;
+    }
     if (act === "senior-dispatch") {
       const form = el.closest("form");
       if (!form.reportValidity()) return;
       const query = {};
       new FormData(form).forEach((value, key) => {
-        if (value !== "")
+        if (key === "willingOnly") {
+          query[key] = value !== "false";
+        } else if (value !== "")
           query[key] = ["minAge", "maxAge", "fee", "wage"].includes(key)
             ? Number(value)
             : value;
       });
-      runAction(() => Engine.seniorSearch(s, query));
+      const res = runAction(() => Engine.seniorSearch(s, query));
+      if (res && res.ok) {
+        App.seniorDraft = {
+          position: "",
+          tactic: "",
+          league: "",
+          minAge: "",
+          maxAge: "",
+          fee: "",
+          wage: "",
+          willingOnly: true,
+        };
+        App.seniorOpen = false;
+        render();
+      }
       return;
     }
     if (act === "inspect-player") {
@@ -1626,11 +1923,12 @@ function bindEvents() {
   });
 
   root.addEventListener("mousedown", (ev) => {
-    if (
-      ev.target &&
-      (ev.target as Element).classList &&
-      (ev.target as Element).classList.contains("modal-backdrop")
-    ) {
+    const tgt = ev.target as Element | null;
+    if (tgt && tgt.classList && tgt.classList.contains("picker-backdrop")) {
+      closeSelectPicker();
+      return;
+    }
+    if (tgt && tgt.classList && tgt.classList.contains("modal-backdrop")) {
       if (
         App.modal &&
         (!App.state || (!App.state.negotiation && !App.state.gameOver))
@@ -1654,6 +1952,12 @@ function bindEvents() {
 
   root.addEventListener("input", (ev) => {
     const el = ev.target as HTMLInputElement;
+    if (el && el.id === "picker-search-input" && activePickerSelect) {
+      activePickerQuery = el.value;
+      const list = root.querySelector<HTMLElement>("#picker-list");
+      if (list) list.innerHTML = renderPickerOptionsHtml(activePickerSelect, activePickerQuery);
+      return;
+    }
     if (el && el.id === "lobby-search") {
       App.lobbySearch = el.value;
       syncLobbySearchDOM(root);
@@ -1675,6 +1979,9 @@ function bindEvents() {
 
   root.addEventListener("change", async (ev) => {
     const el = ev.target as HTMLInputElement;
+    if (el && el.tagName === "SELECT") {
+      syncSelectTrigger(el as unknown as HTMLSelectElement);
+    }
     if (el.id === "setup-mode") {
       openingForm.mode = el.value as CareerMode;
       const id = openingForm.clubId;
@@ -1713,6 +2020,12 @@ function bindEvents() {
       App.talkPlayerId = el.value;
       return;
     }
+    if (el && el.dataset && el.dataset.act === "senior-input" && el.name) {
+      App.seniorDraft[el.name] = el.value;
+      App.seniorOpen = true;
+      if (el.tagName === "SELECT") render();
+      return;
+    }
     if (
       el &&
       el.dataset &&
@@ -1735,6 +2048,10 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && activePickerSelect) {
+      closeSelectPicker();
+      return;
+    }
     if (
       ev.key === "Escape" &&
       App.modal &&
@@ -1824,6 +2141,17 @@ function activateCareer(state) {
     tab: "inbox",
     modal: null,
     apSub: null,
+    seniorDraft: {
+      position: "",
+      tactic: "",
+      league: "",
+      minAge: "",
+      maxAge: "",
+      fee: "",
+      wage: "",
+      willingOnly: true,
+    },
+    seniorOpen: false,
     resetScroll: true,
     aiBusy: false,
   });

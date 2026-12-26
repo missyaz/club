@@ -433,6 +433,7 @@ function hireCoach(s, coachId) {
     s.director.adapt = 4;
   s.coach = {
     ...copy(def),
+    formation: coachFormationCode(def),
     power: def.initial_power,
     relation: s.director.backup === coachId ? 77 : 62,
     contract_years: 2,
@@ -453,7 +454,7 @@ function hireCoach(s, coachId) {
     "coach",
     "新帅上任",
     `${def.name} 执掌教鞭！`,
-    `战术「${def.tactic}」，执教力 ${def.ability}，初始话语权 ${def.initial_power}。`,
+    `战术「${def.tactic}」· 擅长阵型 ${coachFormationCode(def)}，执教力 ${def.ability}，初始话语权 ${def.initial_power}。`,
     "good",
   );
   syncDominion(s);

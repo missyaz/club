@@ -27,6 +27,12 @@ function signIncoming(s, mode: string) {
     neg.targetId === "mkt_05"
   )
     return { ok: false, message: "该目标不能租入" };
+  if (neg.willingness?.loanOnly && mode !== "simple") {
+    return {
+      ok: false,
+      message: "声望落差较大，该新星目前仅接受「纯租借」练级，暂不接受买断条款。",
+    };
+  }
   const { price, fee, wage } = loanTerms(s);
   const restriction = dealRestriction(s, fee);
   if (restriction) return { ok: false, message: restriction };

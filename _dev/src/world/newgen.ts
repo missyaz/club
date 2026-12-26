@@ -1444,6 +1444,15 @@ const NEWGEN = (() => {
       const wage = round1(
         Math.max(2, 2.2 + Math.max(0, ability - 62) * 0.16 + r() * 1.4),
       );
+      const tactic = pick(r, TACTICS);
+      const fPool =
+        {
+          三中卫翼卫: ["3-5-2", "3-4-3", "5-3-2"],
+          高位逼抢: ["4-2-3-1", "4-3-3"],
+          传控渗透: ["4-3-3", "4-2-3-1", "4-1-4-1"],
+          快速防反: ["4-4-2", "4-1-4-1", "5-3-2"],
+          边路传中: ["4-4-2", "4-3-3"],
+        }[tactic] || ["4-3-3"];
       list.push({
         coach_id: id,
         source_uid: id,
@@ -1460,7 +1469,8 @@ const NEWGEN = (() => {
           ]),
         ),
         age: randInt(r, 34, 54),
-        tactic: pick(r, TACTICS),
+        tactic,
+        formation: pick(r, fPool),
         ability: ability,
         ambition: randInt(r, 55, 92),
         initial_power: randInt(r, 38, 58),

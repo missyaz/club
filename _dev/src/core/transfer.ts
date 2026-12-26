@@ -76,6 +76,13 @@ function demandedWage(s, neg) {
   }
   if (roleDelta > 0) w *= Math.max(0.62, 1 - 0.08 * roleDelta);
   else if (roleDelta < 0) w *= 1 + 0.13 * -roleDelta;
+  // v2.4 观望带高声望球员索薪上浮；承诺「绝对核心」或「解约金跳板」可缓和心理溢价。
+  if (neg.mode === "buy" && neg.willingness?.tier === "caution") {
+    let mult = Number(neg.willingness.wageMult) || 1.18;
+    if (neg.role === ROLES[0]) mult -= 0.05;
+    if (neg.releaseClause) mult -= 0.04;
+    w *= Math.max(1.06, mult);
+  }
   const years = neg.years || 3;
   w *= 1 + 0.05 * Math.max(0, 3 - years) - 0.015 * Math.max(0, years - 3);
   w *= neg.releaseClause ? 0.92 : 1.04;
@@ -229,16 +236,36 @@ function startNegotiation(s, targetId) {
   if (m.blacklistWindow === currentWindowKey(s))
     return { ok: false, message: "对方本窗口已将你拉黑。" };
   if (s.audit) return { ok: false, message: "赛季审计期间无法签约。" };
+  const will = transferWillingness(s, t);
+  if (!will.allowed && !will.loanOnly) {
+    return { ok: false, message: will.reason };
+  }
   const usedMediaDisc = !!(s.mediaBuffs && s.mediaBuffs.buyDiscount > 0);
   const pricing = lockPrice(s, t, "buy");
   const ask = round1(effectiveAskingFee(s, t) * pricing.factor);
   if (usedMediaDisc) s.mediaBuffs.buyDiscount = 0; // 消耗一次媒体施压压价
+  const initWage =
+    will.tier === "caution"
+      ? round1(marketWage(s, t.desired_wage_k) * will.wageMult)
+      : marketWage(s, t.desired_wage_k);
+  const baseQuote = will.loanOnly
+    ? `${t.name} 经纪人表态：“目前暂不考虑永久转会，但若贵方愿提供出场锻炼，可点击「改为租借 → 纯租借」。”`
+    : t.player_id === "mkt_05"
+      ? `对方总监表态：“€${ask}M 违约金一口价，别拿分期和二转来试探。”`
+      : `对方俱乐部开价 €${ask}M${usedMediaDisc ? "（舆论施压已压低 10%！）" : ""}。灵活搭配「浮动奖金」与「二转分成」可省下首付现金。${will.tier === "caution" ? "（提示：球员认为本队平台略低，个人索薪偏高且看重核心地位/解约金条款）" : ""}`;
   s.negotiation = {
     mode: "buy",
     targetId,
     field: "club",
     lockedAskFee: ask,
     pricing,
+    willingness: {
+      tier: will.tier,
+      wageMult: will.wageMult,
+      loanOnly: will.loanOnly,
+      label: will.label,
+      reason: will.reason,
+    },
     usedMediaDisc,
     clubPatience: m.clubPatience,
     agentPatience: m.agentPatience,
@@ -248,16 +275,13 @@ function startNegotiation(s, targetId) {
     sellOn: 0,
     bonus: false,
     bonusAmount: 0,
-    wage: marketWage(s, t.desired_wage_k),
+    wage: initWage,
     years: 3,
-    role: t.desired_role,
+    role: will.preferCore ? ROLES[0] : t.desired_role,
     releaseClause: false,
     commission: 0,
     lastGapTier: null,
-    lastQuote:
-      t.player_id === "mkt_05"
-        ? `对方总监表态：“€${ask}M 违约金一口价，别拿分期和二转来试探。”`
-        : `对方俱乐部开价 €${ask}M${usedMediaDisc ? "（舆论施压已压低 10%！）" : ""}。灵活搭配「浮动奖金」与「二转分成」可省下首付现金。`,
+    lastQuote: baseQuote,
   };
   return { ok: true, message: `已开启 ${t.name} 谈判。` };
 }
@@ -351,6 +375,11 @@ function submitClubOffer(s) {
   const neg = s.negotiation;
   if (!neg || neg.mode !== "buy" || neg.field !== "club")
     return { ok: false, message: "不在转会费阶段。" };
+  if (neg.willingness?.loanOnly)
+    return {
+      ok: false,
+      message: "声望落差较大，该 U23 新星目前仅愿接受「纯租借」练级，请改用纯租借签约。",
+    };
   const t = getTargetDef(s, neg.targetId);
   const ask =
     neg.lockedAskFee != null ? neg.lockedAskFee : effectiveAskingFee(s, t);
@@ -765,15 +794,14 @@ function startListing(s, playerId) {
   const cashFee = round1(val * randf(0.88, 1.02));
   const structTotal = round1(val * randf(1.12, 1.28)),
     structImm = round1(structTotal * 0.55);
-  // 报价和询价共用真实俱乐部名称，公开抬价才会影响下一次往来。
-  const buyers = CLUBS_DB.clubs
-    .filter(
-      (c) =>
-        c.club_id !== s.clubId && c.display_name !== s.director.domino?.buyer,
-    )
-    .map((c) => c.display_name);
-  const buyerA = pickOne(buyers),
-    buyerB = pickOne(buyers.filter((b) => b !== buyerA));
+  // 报价和询价按球员名气匹配对应声望层级的真实俱乐部，公开抬价才会影响下一次往来。
+  const matchedClubs = matchBuyerClubs(s, p, {
+    excludeNames: [s.director.domino?.buyer],
+    minCount: 3,
+  });
+  const buyers = matchedClubs.map((c) => c.display_name);
+  const buyerA = pickOne(buyers) || "海外俱乐部",
+    buyerB = pickOne(buyers.filter((b) => b !== buyerA)) || buyerA;
   const offers: SaleOffer[] = [
     {
       id: "cash",

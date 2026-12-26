@@ -1,38 +1,211 @@
 /* ============================================================
  * 足球总监模拟器 · 首发选择、联赛演进与赛段模拟模块（自 engine.ts 拆出）
  * ============================================================ */
-/* ---------- 共享首发选择：比赛评分与出场记录必须使用同一套 XI ---------- */
-const XI_SLOTS = [
-  { key: "GK", label: "门将", accepts: ["门将"], adjacent: [] },
-  { key: "CB", label: "中卫", accepts: ["中卫"], adjacent: ["后腰", "边后卫"] },
-  {
-    key: "FB",
-    label: "边后卫",
-    accepts: ["边后卫"],
-    adjacent: ["边锋", "中卫"],
+/* ---------- 共享首发选择：按主帅擅长阵型动态选人，比赛评分与出场记录使用同一套 XI ---------- */
+const SLOT_BASE = {
+  GK: { key: "GK", label: "门将", scoutPos: "门将", accepts: ["门将"], adjacent: [] },
+  CB: { key: "CB", label: "中卫", scoutPos: "中卫", accepts: ["中卫"], adjacent: ["后腰", "边后卫"] },
+  FB: { key: "FB", label: "边后卫", scoutPos: "边后卫", accepts: ["边后卫"], adjacent: ["边锋", "中卫"] },
+  WB: { key: "FB", label: "翼卫", scoutPos: "边后卫", accepts: ["边后卫"], adjacent: ["边锋", "中卫"] },
+  DM: { key: "CM", label: "后腰", scoutPos: "后腰", accepts: ["后腰", "中场"], prefer: ["后腰"], adjacent: ["中卫", "边后卫", "边锋"] },
+  CM: { key: "CM", label: "中场", scoutPos: "中场", accepts: ["后腰", "中场"], prefer: ["中场"], adjacent: ["中卫", "边后卫", "边锋"] },
+  AM: { key: "CM", label: "前腰", scoutPos: "中场", accepts: ["中场", "后腰"], prefer: ["中场"], adjacent: ["边锋", "前锋", "边后卫"] },
+  W: { key: "W", label: "边锋", scoutPos: "边锋", accepts: ["边锋"], adjacent: ["中场", "边后卫", "前锋"] },
+  WM: { key: "W", label: "边前卫", scoutPos: "边锋", accepts: ["边锋"], adjacent: ["中场", "边后卫", "前锋"] },
+  ST: { key: "ST", label: "前锋", scoutPos: "前锋", accepts: ["前锋"], adjacent: ["边锋", "中场"] },
+};
+
+const FORMATIONS_MAP = {
+  "4-3-3": {
+    code: "4-3-3",
+    name: "经典三中场",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.FB, SLOT_BASE.FB,
+      SLOT_BASE.DM, SLOT_BASE.CM, SLOT_BASE.CM,
+      SLOT_BASE.W, SLOT_BASE.W,
+      SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-3", indices: [8, 10, 9] },
+      { style: "l-3", indices: [6, 5, 7] },
+      { style: "l-4", indices: [3, 1, 2, 4] },
+      { style: "l-1", indices: [0] },
+    ],
   },
-  {
-    key: "CM",
-    label: "中场",
-    accepts: ["后腰", "中场"],
-    adjacent: ["中卫", "边后卫", "边锋"],
+  "4-2-3-1": {
+    code: "4-2-3-1",
+    name: "双后腰前腰",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.FB, SLOT_BASE.FB,
+      SLOT_BASE.DM, SLOT_BASE.DM, SLOT_BASE.AM,
+      SLOT_BASE.W, SLOT_BASE.W,
+      SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-1", indices: [10] },
+      { style: "l-3", indices: [8, 7, 9] },
+      { style: "l-2", indices: [5, 6] },
+      { style: "l-4", indices: [3, 1, 2, 4] },
+      { style: "l-1", indices: [0] },
+    ],
   },
-  {
-    key: "W",
-    label: "边锋",
-    accepts: ["边锋"],
-    adjacent: ["中场", "边后卫", "前锋"],
+  "4-1-4-1": {
+    code: "4-1-4-1",
+    name: "单后腰防反",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.FB, SLOT_BASE.FB,
+      SLOT_BASE.DM, SLOT_BASE.CM, SLOT_BASE.CM,
+      SLOT_BASE.WM, SLOT_BASE.WM,
+      SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-1", indices: [10] },
+      { style: "l-4", indices: [8, 6, 7, 9] },
+      { style: "l-1", indices: [5] },
+      { style: "l-4", indices: [3, 1, 2, 4] },
+      { style: "l-1", indices: [0] },
+    ],
   },
-  { key: "ST", label: "前锋", accepts: ["前锋"], adjacent: ["边锋", "中场"] },
-];
-const XI_NEEDS = [1, 2, 2, 3, 2, 1];
+  "4-4-2": {
+    code: "4-4-2",
+    name: "双前锋四中场",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.FB, SLOT_BASE.FB,
+      SLOT_BASE.CM, SLOT_BASE.CM,
+      SLOT_BASE.WM, SLOT_BASE.WM,
+      SLOT_BASE.ST, SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-2", indices: [9, 10] },
+      { style: "l-4", indices: [7, 5, 6, 8] },
+      { style: "l-4", indices: [3, 1, 2, 4] },
+      { style: "l-1", indices: [0] },
+    ],
+  },
+  "3-5-2": {
+    code: "3-5-2",
+    name: "三中卫双前锋",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.WB, SLOT_BASE.WB,
+      SLOT_BASE.DM, SLOT_BASE.CM, SLOT_BASE.CM,
+      SLOT_BASE.ST, SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-2", indices: [9, 10] },
+      { style: "l-2", indices: [7, 8] },
+      { style: "l-3", indices: [4, 6, 5] },
+      { style: "l-3", indices: [1, 2, 3] },
+      { style: "l-1", indices: [0] },
+    ],
+  },
+  "3-4-3": {
+    code: "3-4-3",
+    name: "三中卫三叉戟",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.WB, SLOT_BASE.WB,
+      SLOT_BASE.CM, SLOT_BASE.CM,
+      SLOT_BASE.W, SLOT_BASE.W,
+      SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-3", indices: [8, 10, 9] },
+      { style: "l-4", indices: [4, 6, 7, 5] },
+      { style: "l-3", indices: [1, 2, 3] },
+      { style: "l-1", indices: [0] },
+    ],
+  },
+  "5-3-2": {
+    code: "5-3-2",
+    name: "五后卫防反",
+    slots: [
+      SLOT_BASE.GK,
+      SLOT_BASE.CB, SLOT_BASE.CB, SLOT_BASE.CB,
+      SLOT_BASE.WB, SLOT_BASE.WB,
+      SLOT_BASE.DM, SLOT_BASE.CM, SLOT_BASE.CM,
+      SLOT_BASE.ST, SLOT_BASE.ST,
+    ],
+    rows: [
+      { style: "l-2", indices: [9, 10] },
+      { style: "l-3", indices: [7, 6, 8] },
+      { style: "l-wb", indices: [4, 5] },
+      { style: "l-3", indices: [1, 2, 3] },
+      { style: "l-1", indices: [0] },
+    ],
+  },
+};
+
+const TACTIC_DEFAULT_FORMATION: Record<string, string> = {
+  三中卫翼卫: "3-5-2",
+  高位逼抢: "4-2-3-1",
+  传控渗透: "4-3-3",
+  快速防反: "4-4-2",
+  边路传中: "4-4-2",
+};
+
+const TACTIC_FORMATION_POOL: Record<string, string[]> = {
+  三中卫翼卫: ["3-5-2", "3-4-3", "5-3-2"],
+  高位逼抢: ["4-2-3-1", "4-3-3"],
+  传控渗透: ["4-3-3", "4-2-3-1", "4-1-4-1"],
+  快速防反: ["4-4-2", "4-1-4-1", "5-3-2", "4-2-3-1"],
+  边路传中: ["4-4-2", "4-3-3"],
+};
+
+function coachFormationCode(coach) {
+  if (!coach) return "4-3-3";
+  if (typeof coach === "string") {
+    return FORMATIONS_MAP[coach]
+      ? coach
+      : TACTIC_DEFAULT_FORMATION[coach] || "4-3-3";
+  }
+  if (coach.formation && FORMATIONS_MAP[coach.formation]) return coach.formation;
+  return TACTIC_DEFAULT_FORMATION[coach.tactic] || "4-3-3";
+}
+
+function formationSpec(coachOrCode) {
+  return FORMATIONS_MAP[coachFormationCode(coachOrCode)] || FORMATIONS_MAP["4-3-3"];
+}
+
+function bestFitFormation(s, tactic?) {
+  const pool =
+    (tactic && TACTIC_FORMATION_POOL[tactic]) || Object.keys(FORMATIONS_MAP);
+  let best = pool[0] || "4-3-3";
+  let bestScore = -1e9;
+  for (const code of pool) {
+    const sel = selectBestXI(s, code);
+    const avg = sel.xi.length
+      ? sel.xi.reduce((a, p) => a + p.ability, 0) / sel.xi.length
+      : 0;
+    const score =
+      avg - (sel.gkMissing ? 12 : 0) - sel.outOfPositionCount * 6;
+    if (score > bestScore) {
+      bestScore = score;
+      best = code;
+    }
+  }
+  return best;
+}
 
 function xiCandidateScore(p) {
   // 绝对核心仅作小幅战术权重；能力差距明显时依然由状态/能力竞争首发。
   return p.ability + (p.role_promise === "绝对核心" ? 2 : 0);
 }
 
-function selectBestXI(s) {
+function selectBestXI(s, coachOverride?) {
+  const form = formationSpec(
+    coachOverride !== undefined ? coachOverride : s.coach,
+  );
   const all = Array.isArray(s.squad) ? s.squad : [];
   if (!all.length)
     return {
@@ -42,6 +215,7 @@ function selectBestXI(s) {
       outOfPositionCount: 0,
       gkMissing: true,
       poolSize: 0,
+      formation: { code: form.code, name: form.name, rows: form.rows },
     };
   const healthy = all.filter((p) => !isPlayerOut(s, p));
   const pool = healthy.sort(byAbilityDesc);
@@ -51,62 +225,100 @@ function selectBestXI(s) {
   let foreignStarts = 0;
   let outOfPositionCount = 0;
   let gkMissing = false;
-  for (let i = 0; i < XI_SLOTS.length; i++) {
-    const spec = XI_SLOTS[i];
-    for (let n = 0; n < XI_NEEDS[i]; n++) {
-      let chosen = null;
-      let kind = "missing";
-      // 达到外援上限后，正选、相邻位置和临时补位都只从本土球员中挑选。
-      const eligible =
-        foreignStarts === CSL_FOREIGN_LIMIT
-          ? remaining.filter(isCslDomestic)
-          : remaining;
-      if (eligible.length) {
-        kind = "exact";
-        let cands = eligible.filter((p) => spec.accepts.includes(p.position));
-        if (!cands.length) {
-          kind = "adjacent";
-          cands = eligible.filter((p) => spec.adjacent.includes(p.position));
-        }
-        if (!cands.length) {
-          kind = "fallback";
-          cands = eligible;
-        }
-        chosen = cands
-          .slice()
-          .sort(
-            (a, b) =>
-              xiCandidateScore(b) - xiCandidateScore(a) ||
-              b.ability - a.ability ||
-              (a.player_id < b.player_id ? -1 : 1),
-          )[0];
+
+  for (let i = 0; i < form.slots.length; i++) {
+    const spec = form.slots[i];
+    let chosen = null;
+    let kind = "missing";
+    // 达到外援上限后，正选、相邻位置和临时补位都只从本土球员中挑选。
+    const eligible =
+      foreignStarts === CSL_FOREIGN_LIMIT
+        ? remaining.filter(isCslDomestic)
+        : remaining;
+    if (eligible.length) {
+      kind = "exact";
+      let cands = eligible.filter((p) => spec.accepts.includes(p.position));
+      if (!cands.length) {
+        kind = "adjacent";
+        cands = eligible.filter((p) => spec.adjacent.includes(p.position));
       }
-      if (chosen) {
-        remaining.splice(remaining.indexOf(chosen), 1);
-        if (s.league === "中超" && !isCslDomestic(chosen)) foreignStarts++;
-        xi.push(chosen);
-        slots.push({
-          key: spec.key,
-          label: spec.label,
-          playerId: chosen.player_id,
-          exact: kind === "exact",
-        });
-        if (kind !== "exact") {
-          if (spec.key === "GK") gkMissing = true;
-          else outOfPositionCount++;
-        }
-      } else {
-        slots.push({
-          key: spec.key,
-          label: spec.label,
-          playerId: null,
-          exact: false,
-        });
+      if (!cands.length) {
+        kind = "fallback";
+        cands = eligible;
+      }
+      chosen = cands
+        .slice()
+        .sort(
+          (a, b) =>
+            xiCandidateScore(b) - xiCandidateScore(a) ||
+            b.ability - a.ability ||
+            (a.player_id < b.player_id ? -1 : 1),
+        )[0];
+    }
+    if (chosen) {
+      remaining.splice(remaining.indexOf(chosen), 1);
+      if (s.league === "中超" && !isCslDomestic(chosen)) foreignStarts++;
+      xi.push(chosen);
+      slots.push({
+        key: spec.key,
+        label: spec.label,
+        scoutPos: spec.scoutPos,
+        playerId: chosen.player_id,
+        exact: kind === "exact",
+      });
+      if (kind !== "exact") {
         if (spec.key === "GK") gkMissing = true;
         else outOfPositionCount++;
       }
+    } else {
+      slots.push({
+        key: spec.key,
+        label: spec.label,
+        scoutPos: spec.scoutPos,
+        playerId: null,
+        exact: false,
+      });
+      if (spec.key === "GK") gkMissing = true;
+      else outOfPositionCount++;
     }
   }
+
+  // 在已选出的中场正选内部按后腰/中场倾向落位，让正印后腰自然站回后腰位、进攻中场站前腰位，不改变首发人选。
+  const cmExactIndices = [];
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i].key === "CM" && slots[i].exact && slots[i].playerId) {
+      cmExactIndices.push(i);
+    }
+  }
+  if (cmExactIndices.length >= 2) {
+    const byId = new Map(xi.map((p) => [p.player_id, p]));
+    const dmSlots = cmExactIndices.filter((i) =>
+      (form.slots[i].prefer || []).includes("后腰"),
+    );
+    const otherSlots = cmExactIndices.filter((i) => !dmSlots.includes(i));
+    if (dmSlots.length && otherSlots.length) {
+      const players = cmExactIndices
+        .map((i) => byId.get(slots[i].playerId))
+        .filter(Boolean);
+      const dms = players
+        .filter((p) => p.position === "后腰")
+        .sort(byAbilityDesc);
+      const cms = players
+        .filter((p) => p.position !== "后腰")
+        .sort(byAbilityDesc);
+      const ordered = [...dms, ...cms];
+      // 先用后腰填满 DM 位，剩余位置优先由中场填满（多出的后腰再补其余中场位）
+      const dmFilled = ordered.slice(0, dmSlots.length);
+      const rest = ordered.slice(dmSlots.length);
+      dmSlots.forEach((slotIdx, k) => {
+        if (dmFilled[k]) slots[slotIdx].playerId = dmFilled[k].player_id;
+      });
+      otherSlots.forEach((slotIdx, k) => {
+        if (rest[k]) slots[slotIdx].playerId = rest[k].player_id;
+      });
+    }
+  }
+
   return {
     xi,
     bench: remaining.slice().sort(byAbilityDesc),
@@ -114,6 +326,7 @@ function selectBestXI(s) {
     outOfPositionCount,
     gkMissing,
     poolSize: pool.length,
+    formation: { code: form.code, name: form.name, rows: form.rows },
   };
 }
 

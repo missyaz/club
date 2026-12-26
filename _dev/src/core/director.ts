@@ -6,6 +6,7 @@ interface SeniorQuery {
   maxAge?: number;
   fee?: number;
   wage?: number;
+  willingOnly?: boolean;
 }
 
 function ensureDirector(s) {
@@ -259,6 +260,14 @@ function deliverSeniorReports(s) {
       }).map((c) => c.club_id),
     );
     const pool = [];
+    const filterWilling = q.willingOnly !== false;
+    const clubRep = effectiveClubRep(s);
+    const oopPositions = new Set(
+      selectBestXI(s)
+        .slots.filter((sl) => !sl.exact || !sl.playerId)
+        .map((sl) => sl.scoutPos || sl.label),
+    );
+    let skippedRefuse = 0;
     for (const { player: p, club } of seniorIndex) {
       const uid = sourceUidOf(p);
       if (
@@ -300,13 +309,27 @@ function deliverSeniorReports(s) {
         marketWage(s, t.desired_wage_k) > q.wage
       )
         continue;
+      const will = transferWillingness(s, t);
+      if (filterWilling && !will.allowed && !will.loanOnly) {
+        skippedRefuse++;
+        continue;
+      }
       const report = scoutView(s, t);
       const fit = fitsSystem(t, s.coach?.tactic);
       const priority = t.age <= 21 && d.relations[t.source_club_name] >= 20;
+      const gapBonus = oopPositions.has(t.position) ? 80 : 0;
+      const renownFit = Math.max(
+        0,
+        60 - Math.round(Math.abs(effectivePlayerRenown(t) - clubRep) / 40),
+      );
       pool.push({
         t,
         score:
-          (priority ? 200 : 0) + (fit ? 100 : 0) + parseInt(report.ability),
+          (priority ? 200 : 0) +
+          (fit ? 100 : 0) +
+          gapBonus +
+          renownFit +
+          parseInt(report.ability),
         known,
       });
       excluded.add(uid);
@@ -330,15 +353,18 @@ function deliverSeniorReports(s) {
       }
       return t.player_id;
     });
-    d.reports.unshift({ q, ids, turn: absTurn(s) });
+    d.reports.unshift({ q, ids, skippedRefuse, turn: absTurn(s) });
+    const skipNote = skippedRefuse
+      ? `（已自动略过 ${skippedRefuse} 名声望落差过大球星）`
+      : "";
     addNews(
       s,
       "transfer",
       "一线队球探",
       "考察结束",
       ids.length
-        ? "推荐 " + ids.length + " 人，请查看球探报告"
-        : "暂无匹配，请调整条件",
+        ? `推荐 ${ids.length} 人，请查看球探报告${skipNote}`
+        : `暂无匹配，请调整条件${skipNote}`,
       "info",
     );
   }

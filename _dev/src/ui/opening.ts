@@ -41,26 +41,26 @@ function renderOpeningModal() {
       <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
     </div>
     <div class="modal-body scroll-thin">
-      <section class="card navy-top">
-        <label>开局方式<select id="setup-mode" class="text-input">${modeOptions}</select></label>
-        <p class="card-desc">${esc(current.description)}</p>
-        <label>${job ? "招聘职位" : "执教球队"}
-          <select id="setup-club" class="text-input">
+      <section class="card navy-top form-stack">
+        <label class="form-field">开局方式<select id="setup-mode" class="text-input" data-picker-title="选择开局方式">${modeOptions}</select></label>
+        <p class="card-desc" style="margin:0;">${esc(current.description)}</p>
+        <label class="form-field">${job ? "招聘职位" : "执教球队"}
+          <select id="setup-club" class="text-input" data-picker-title="${job ? "选择招聘职位" : "选择执教球队"}">
             <option value="">${job ? "选择要申请的职位" : "选择符合条件的球队"}</option>
             ${teamOptions}
           </select>
         </label>
-        ${club ? `<p class="card-desc">董事会目标 · ${esc(club.board.goal_label)}<br>${esc(club.league + " · " + rule.title)}　${esc(rule.summary)}</p>` : ""}
+        ${club ? `<p class="card-desc" style="margin:0;">董事会目标 · ${esc(club.board.goal_label)}<br>${esc(club.league + " · " + rule.title)}　${esc(rule.summary)}</p>` : ""}
       </section>
       ${
         custom
           ? `
-        <section class="card">
-          <label>预算（百万欧元）
-            <input class="text-input" id="setup-budget" type="number" required min="0" max="500" step="1" value="${Math.round(club.finance.transfer_budget_m)}">
+        <section class="card form-stack">
+          <label class="form-field">预算（百万欧元）
+            <input class="text-input" id="setup-budget" type="number" inputmode="numeric" required min="0" max="500" step="1" value="${Math.round(club.finance.transfer_budget_m)}">
           </label>
-          <label>老板性格
-            <select id="setup-owner" class="text-input">
+          <label class="form-field">老板性格
+            <select id="setup-owner" class="text-input" data-picker-title="选择老板性格">
               ${Object.values(OWNER_ARCHETYPES)
                 .map(
                   (owner) =>
@@ -69,8 +69,8 @@ function renderOpeningModal() {
                 .join("")}
             </select>
           </label>
-          <label>经营难度
-            <select id="setup-challenge" class="text-input">
+          <label class="form-field">经营难度
+            <select id="setup-challenge" class="text-input" data-picker-title="选择经营难度">
               <option value="easy">轻松 · 每轮 3 AP</option>
               <option value="normal" selected>标准 · 每轮 2 AP</option>
               <option value="hard">困难 · 每轮 1 AP</option>
@@ -83,18 +83,19 @@ function renderOpeningModal() {
         interview
           ? `
         <section class="card emerald-top">
-          <strong>${esc(interview.question)}</strong>
+          <div class="card-kicker"><span>俱乐部面试</span><span class="tag emerald">4 选 1</span></div>
+          <div class="card-title">${esc(interview.question)}</div>
           ${
             offer?.ok
               ? ""
-              : interview.answers
+              : `<div class="choice-list">${interview.answers
                   .map(
                     (text, i) =>
                       `<button class="choice-btn" data-act="answer-job" data-index="${i}">${esc(text)}</button>`,
                   )
-                  .join("")
+                  .join("")}</div>`
           }
-          ${offer ? `<p class="card-desc" role="status">${esc(offer.message)}</p>` : ""}
+          ${offer ? `<p class="card-desc" role="status" style="margin-top:7px;">${esc(offer.message)}</p>` : ""}
         </section>`
           : ""
       }
@@ -135,6 +136,17 @@ function enterNewCareer(state) {
     tab: "inbox",
     modal: null,
     apSub: null,
+    seniorDraft: {
+      position: "",
+      tactic: "",
+      league: "",
+      minAge: "",
+      maxAge: "",
+      fee: "",
+      wage: "",
+      willingOnly: true,
+    },
+    seniorOpen: false,
     staffRoleKey: null,
     resetScroll: true,
     aiBusy: false,

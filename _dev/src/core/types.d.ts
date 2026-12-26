@@ -190,6 +190,7 @@ interface DbClubRecord {
     name: string;
     archetype_hint: string;
     tactic: string;
+    formation?: string;
     ability: number;
     ambition: number;
     power: number;
@@ -240,6 +241,7 @@ interface CoachCandidate {
   name: string;
   archetype_hint: string;
   tactic: string;
+  formation?: string;
   ability: number;
   ambition: number;
   initial_power: number;
@@ -256,6 +258,7 @@ interface GameDatabase {
     currency_unit: string;
     name_policy: string;
     tactic_enum: string[];
+    formation_enum?: string[];
     role_enum: string[];
     wage_room_policy: string;
     source_files: string[];

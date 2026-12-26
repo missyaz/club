@@ -1,0 +1,395 @@
+/* ============================================================
+ * 足球总监模拟器 · 声望分层与生态匹配引擎（v2.4）
+ * 1) 俱乐部有效吸引力 effectiveClubRep(s) & 分级标签
+ * 2) 球员有效名气 effectivePlayerRenown(p) & 语义名气标签
+ * 3) 加盟意愿与拒签评估 transferWillingness(s, p, opts?)
+ * 4) 经纪人精准推荐筛选 pickAgentRecommendation(s, agencyIdx)
+ * 5) AI 俱乐部声望分层买家匹配 matchBuyerClubs(s, player, opts?)
+ * ============================================================ */
+
+function effectiveClubRep(s) {
+  const base = Number(clubDef(s)?.reputation) || 6500;
+  let compMod = 0;
+  const inEuroTopFlight = !["英冠", "中超"].includes(String(s.league || ""));
+  if (s.cupRun && !s.cupRun.eliminated && inEuroTopFlight) {
+    if (s.cupRun.isUCL || /欧冠/.test(String(s.cupRun.name || ""))) {
+      compMod = 280;
+    } else if (
+      (s.board && s.board.target_max_rank <= 7) ||
+      Number(s.cupRun.stageIdx || 0) > 0
+    ) {
+      compMod = 120;
+    }
+  } else if (
+    s.rank &&
+    Array.isArray(s.leagueTeams) &&
+    s.leagueTeams.length &&
+    s.rank > safeLeagueRank(s.leagueTeams.length)
+  ) {
+    compMod = -200;
+  }
+  const dirRep = Number(s.career?.reputation ?? 60);
+  const dirMod = clamp(Math.round((dirRep - 60) * 12), -250, 350);
+  const titles = Math.min(2, Number(s.career?.titles || 0));
+  const achieveMod = titles * 150;
+  return clamp(Math.round(base + compMod + dirMod + achieveMod), 3000, 9500);
+}
+
+function clubRepTier(rep: number) {
+  if (rep >= 8100) return { code: "T1", label: "顶级豪门", tagCls: "amber" };
+  if (rep >= 7000) return { code: "T2", label: "欧战劲旅", tagCls: "royal" };
+  if (rep >= 6000) return { code: "T3", label: "主流中游", tagCls: "emerald" };
+  return { code: "T4", label: "次级/洲际", tagCls: "" };
+}
+
+function effectivePlayerRenown(p) {
+  if (p && typeof p.renown === "number" && p.renown > 0) {
+    return clamp(Math.round(p.renown), 500, 9800);
+  }
+  const ab = Number(p?.true_ability ?? p?.ability ?? 65);
+  const pa = Number(p?.potential ?? ab);
+  return clamp(
+    Math.round((ab - 40) * 145 + Math.max(0, pa - ab) * 28),
+    1800,
+    8800,
+  );
+}
+
+function playerRenownMeta(p) {
+  const value = effectivePlayerRenown(p);
+  if (value >= 8200)
+    return { tier: "S", label: "世界超巨", tagCls: "amber", value };
+  if (value >= 7000)
+    return { tier: "A", label: "洲际球星", tagCls: "violet", value };
+  if (value >= 6000)
+    return { tier: "B", label: "欧战主力", tagCls: "royal", value };
+  if (value >= 4500)
+    return { tier: "C", label: "主流骨干", tagCls: "emerald", value };
+  return { tier: "D", label: "新星/轮换", tagCls: "", value };
+}
+
+function agentComfortBand(s) {
+  const clubRep = effectiveClubRep(s);
+  return {
+    clubRep,
+    minRenown: Math.max(2000, clubRep - 2400),
+    maxRenown: Math.min(9800, clubRep + 550),
+  };
+}
+
+function transferWillingness(
+  s,
+  p,
+  opts?: { pureLoan?: boolean },
+) {
+  const clubRep = effectiveClubRep(s);
+  const renown = effectivePlayerRenown(p);
+  const meta = playerRenownMeta(p);
+  const age = Number(p?.age || 24);
+  const veteranBonus = age >= 32 ? (age - 31) * 250 : 0;
+  const agentFavor =
+    p && s.career?.director?.agents
+      ? Number(s.career.director.agents[agencyOf(p)] || 0)
+      : 0;
+  const agentBonus = agentFavor >= 2 ? 350 : 0;
+  const loanBonus = opts?.pureLoan && age <= 23 ? 600 : 0;
+  const rawGap = renown - clubRep;
+  const effGap = rawGap - veteranBonus - agentBonus - loanBonus;
+  const pureLoanGap =
+    age <= 23 && p?.player_id !== "mkt_05"
+      ? rawGap - veteranBonus - agentBonus - 600
+      : effGap;
+
+  if (effGap > 900) {
+    const loanOnly =
+      !opts?.pureLoan &&
+      age <= 23 &&
+      p?.player_id !== "mkt_05" &&
+      pureLoanGap <= 900;
+    return {
+      tier: loanOnly ? "loan_only" : "refuse",
+      allowed: false,
+      loanOnly,
+      clubRep,
+      renown,
+      rawGap,
+      effGap,
+      veteranBonus,
+      agentBonus,
+      loanBonus,
+      wageMult: 1,
+      preferCore: false,
+      label: loanOnly ? "仅接受纯租借" : "声望落差·婉拒",
+      tagCls: loanOnly ? "violet" : "rose",
+      reason: loanOnly
+        ? `${p.name}（${meta.label}）暂不愿永久加盟本队，但愿意以纯租借方式前来练级。`
+        : `${p.name}（${meta.label}）认为本队当前声望与竞技平台落差过大，明确拒绝加盟。`,
+    };
+  }
+  if (effGap > 350) {
+    const wageMult = round1(
+      1.15 + clamp((effGap - 350) / 550, 0, 1) * 0.1,
+    );
+    return {
+      tier: "caution",
+      allowed: true,
+      loanOnly: false,
+      clubRep,
+      renown,
+      rawGap,
+      effGap,
+      veteranBonus,
+      agentBonus,
+      loanBonus,
+      wageMult,
+      preferCore: true,
+      label: "需高薪/核心说服",
+      tagCls: "amber",
+      reason:
+        "对方认为本队平台略低于预期，索薪上浮且更看重绝对核心地位或解约金跳板条款。",
+    };
+  }
+  let reason = "声望匹配，愿意加盟";
+  if (loanBonus > 0 && rawGap > 350) reason = "U23 纯租借练级豁免，愿意接受租借";
+  else if (veteranBonus > 0 && rawGap > 350)
+    reason = `高龄老将豁免（+${veteranBonus}），愿意接受高薪合同加盟`;
+  else if (agentBonus > 0 && rawGap > 350)
+    reason = "超级经纪人强力斡旋生效（+350），愿意听取报价";
+  return {
+    tier: "willing",
+    allowed: true,
+    loanOnly: false,
+    clubRep,
+    renown,
+    rawGap,
+    effGap,
+    veteranBonus,
+    agentBonus,
+    loanBonus,
+    wageMult: 1,
+    preferCore: false,
+    label: "愿意加盟",
+    tagCls: "emerald",
+    reason,
+  };
+}
+
+function registerDynamicSeniorTarget(s, p, clubId: string) {
+  const uid = sourceUidOf(p);
+  const age = Math.min(40, (Number(p.age) || 24) + Math.max(0, (s.season || 1) - 1));
+  const t: any = {
+    ...copy(p),
+    age,
+    player_id: "senior_" + uid,
+    true_ability: p.ability,
+    fair_value_m: p.market_value_m,
+    asking_fee_m: p.market_value_m,
+    desired_wage_k: p.wage_k,
+    desired_role: p.role_promise || "常规主力",
+    club_patience: 3,
+    agent_patience: 3,
+    sourceClub: clubId,
+  };
+  t.scouted_ability_range = scoutView(s, t).ability;
+  s.dynamicTargets.push(t);
+  markSourceUidUsed(s, t.source_uid);
+  s.market[t.player_id] = {
+    clubPatience: 3,
+    agentPatience: 3,
+    blacklistWindow: null,
+    signed: false,
+    gone: false,
+  };
+  return t;
+}
+
+// 经纪人精准推荐（v2.4）：强制战术契合 + 名气落入俱乐部舒适带（U21 高潜妖人豁免下限），优先补阵型缺口。
+function pickAgentRecommendation(s, agencyIdx: number) {
+  const { clubRep, minRenown, maxRenown } = agentComfortBand(s);
+  const targetTactic = s.coach ? s.coach.tactic : bestFitTactic(s);
+  const sel = selectBestXI(s);
+  const byId = new Map<string, any>((s.squad || []).map((p) => [p.player_id, p]));
+  const oopPositions = new Set(
+    sel.slots
+      .filter((sl) => !sl.exact || !sl.playerId)
+      .map((sl) => sl.scoutPos || sl.label),
+  );
+  const agingPositions = new Set(
+    sel.slots
+      .map((sl) => (sl.playerId ? byId.get(sl.playerId) : null))
+      .filter((p) => p && p.age >= 32)
+      .map((p) => p.position),
+  );
+
+  const matchesCriteria = (p, strictLow: boolean) => {
+    if (!fitsSystem(p, targetTactic)) return false;
+    const renown = effectivePlayerRenown(p);
+    if (renown > maxRenown) return false;
+    if (!strictLow) return true;
+    const isWonderkid =
+      Number(p.age) <= 21 && Number(p.potential ?? p.ability ?? 0) >= 82;
+    return isWonderkid || renown >= minRenown;
+  };
+
+  const rankScore = (p) => {
+    const gapBonus = oopPositions.has(p.position)
+      ? 300
+      : agingPositions.has(p.position)
+        ? 120
+        : 0;
+    const renown = effectivePlayerRenown(p);
+    const renownFit = Math.max(
+      0,
+      100 - Math.round(Math.abs(renown - clubRep) / 25),
+    );
+    const ab = Number(p.true_ability ?? p.ability ?? 65);
+    return gapBonus + renownFit + ab;
+  };
+
+  const findInMarket = (strictLow: boolean) => {
+    const cands = availableTargets(s).filter(
+      (t) =>
+        agencyOf(t) === agencyIdx &&
+        matchesCriteria(t, strictLow) &&
+        transferWillingness(s, t).allowed,
+    );
+    if (!cands.length) return null;
+    cands.sort(
+      (a, b) =>
+        rankScore(b) - rankScore(a) ||
+        a.player_id.localeCompare(b.player_id),
+    );
+    return cands[0];
+  };
+
+  const findInSeniorPool = (strictLow: boolean) => {
+    const d = s.director || {};
+    const excluded = new Set(
+      [
+        ...(s.squad || []),
+        ...(s.loanedPlayers || []),
+        ...(s.world?.former || []),
+        ...(s.pendingBosman || []),
+        ...allMarketTargets(s),
+      ]
+        .filter(Boolean)
+        .map(sourceUidOf),
+    );
+    const cands: { player: any; club: string; score: number }[] = [];
+    for (const { player: p, club } of seniorIndex) {
+      if (club === s.clubId) continue;
+      const uid = sourceUidOf(p);
+      if (
+        !uid ||
+        excluded.has(uid) ||
+        isSourceUidUsed(s, uid) ||
+        d.transferred?.includes(uid)
+      )
+        continue;
+      if (agencyOf(p) !== agencyIdx) continue;
+      if (rivalRefuses(s, p)) continue;
+      const age = (Number(p.age) || 24) + Math.max(0, (s.season || 1) - 1);
+      if (age > 36) continue;
+      const probe = { ...p, age };
+      if (!matchesCriteria(probe, strictLow)) continue;
+      if (!transferWillingness(s, probe).allowed) continue;
+      cands.push({ player: p, club, score: rankScore(probe) });
+    }
+    if (!cands.length) return null;
+    cands.sort(
+      (a, b) =>
+        b.score - a.score ||
+        String(a.player.source_uid).localeCompare(String(b.player.source_uid)),
+    );
+    const best = cands[0];
+    return registerDynamicSeniorTarget(s, best.player, best.club);
+  };
+
+  return (
+    findInMarket(true) ||
+    findInSeniorPool(true) ||
+    findInMarket(false) ||
+    findInSeniorPool(false) ||
+    null
+  );
+}
+
+// 统一 AI 买家俱乐部声望匹配（v2.4）：豪门不抢草根，弱旅不抢超巨，≤21岁 PA≥84 顶级妖人放宽下限。
+function clubMatchesPlayerPrestige(club, player, tolerance = 0) {
+  const cRep = Number(club?.reputation) || 6000;
+  const renown = effectivePlayerRenown(player);
+  const age = Number(player?.age || 24);
+  const pa = Number(player?.potential ?? player?.true_ability ?? player?.ability ?? 65);
+  const minR =
+    (age <= 21 && pa >= 84 ? cRep - 3000 : cRep - 1800) - tolerance;
+  const maxR = (age >= 32 ? cRep + 1100 : cRep + 500) + tolerance;
+  return renown >= minR && renown <= maxR;
+}
+
+function matchBuyerClubs(
+  s,
+  player,
+  opts?: {
+    excludeIds?: string[];
+    excludeNames?: string[];
+    minBudget?: number;
+    minCount?: number;
+  },
+) {
+  const excludeIds = new Set<string>([
+    s.clubId,
+    ...(opts?.excludeIds || []),
+  ]);
+  const excludeNames = new Set<string>(
+    (opts?.excludeNames || []).filter(Boolean),
+  );
+  const budgets = s.director?.budgets || {};
+  const minBudget = Number(opts?.minBudget || 0);
+  const minCount = Math.max(1, Number(opts?.minCount || 1));
+  const pool = CLUBS_DB.clubs.filter(
+    (c) =>
+      !excludeIds.has(c.club_id) &&
+      !excludeNames.has(c.display_name) &&
+      (minBudget <= 0 ||
+        (budgets[c.club_id] ?? c.finance.transfer_budget_m) >= minBudget),
+  );
+  if (!pool.length) return [];
+
+  for (const tol of [0, 600, 1400]) {
+    const hit = pool.filter((c) => clubMatchesPlayerPrestige(c, player, tol));
+    if (hit.length >= minCount) return hit;
+  }
+  // 极端兜底：按与球员名气最接近的俱乐部排序返回
+  const renown = effectivePlayerRenown(player);
+  return pool
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.abs((Number(a.reputation) || 6000) - renown) -
+        Math.abs((Number(b.reputation) || 6000) - renown),
+    )
+    .slice(0, Math.max(minCount, 6));
+}
+
+function pickBuyerClubs(
+  s,
+  player,
+  r: () => number,
+  count: number,
+  opts?: {
+    excludeIds?: string[];
+    excludeNames?: string[];
+    minBudget?: number;
+  },
+) {
+  const matched = matchBuyerClubs(s, player, {
+    ...opts,
+    minCount: count,
+  }).slice();
+  const picked = [];
+  while (picked.length < count && matched.length) {
+    const idx = Math.floor(r() * matched.length);
+    picked.push(matched.splice(idx, 1)[0]);
+  }
+  return picked;
+}
