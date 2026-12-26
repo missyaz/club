@@ -56,14 +56,14 @@ function eliteOffersFor(s, divisions = s.career.director.england) {
   for (const tier of tiers) {
     let candidates = CLUBS_DB.clubs
       .filter((c) => {
-        if (usedIds.has(c.club_id) || !englishLeagueFor(divisions, c))
+        if (usedIds.has(c.club_id) || !domesticLeague(s, c.club_id, true))
           return false;
-        const cr = Number(c.reputation) || 0;
+        const cr = worldReputation(s, c.club_id);
         return cr >= tier.minRep && cr <= tier.maxRep;
       })
       .sort(
         (a, b) =>
-          (Number(b.reputation) || 0) - (Number(a.reputation) || 0) ||
+          worldReputation(s, b.club_id) - worldReputation(s, a.club_id) ||
           b.finance.transfer_budget_m - a.finance.transfer_budget_m ||
           a.club_id.localeCompare(b.club_id),
       );
@@ -71,9 +71,7 @@ function eliteOffersFor(s, divisions = s.career.director.england) {
       candidates = tier.fallback
         .filter(
           (id) =>
-            !usedIds.has(id) &&
-            CLUB_BY_ID[id] &&
-            englishLeagueFor(divisions, CLUB_BY_ID[id]),
+            !usedIds.has(id) && CLUB_BY_ID[id] && domesticLeague(s, id, true),
         )
         .map((id) => CLUB_BY_ID[id]);
     }
@@ -83,21 +81,24 @@ function eliteOffersFor(s, divisions = s.career.director.england) {
     const c = topSlice[Math.floor(r() * topSlice.length)] || candidates[0];
     usedIds.add(c.club_id);
     // 邀约展示下赛季实际参加的联赛及对应考核目标。
-    const league = englishLeagueFor(divisions, c);
+    const league = domesticLeague(s, c.club_id, true);
     const board = boardForLeague(c, league, divisions);
+    const record = footballWorld(s).clubs[c.club_id];
     offers.push({
       clubId: c.club_id,
       name: c.display_name,
       league,
       tier: tier.key,
       tierLabel: tier.label,
-      budget: c.finance.transfer_budget_m,
-      wageCap: c.finance.wage_cap_k,
+      budget: record?.cash ?? c.finance.transfer_budget_m,
+      wageCap: record?.wageCap ?? c.finance.wage_cap_k,
       goal: board.goal_label,
       target: board.target_max_rank,
       difficulty: c.difficulty,
-      ownerStyle: c.board.owner_style,
-      ffp: c.finance.ffp_margin_m,
+      ownerStyle: record?.owner
+        ? OWNER_ARCHETYPES[record.owner].name
+        : c.board.owner_style,
+      ffp: record?.ffpMargin ?? c.finance.ffp_margin_m,
     });
   }
   return offers;
@@ -106,6 +107,7 @@ function eliteOffersFor(s, divisions = s.career.director.england) {
 function runAudit(s) {
   if (s.audit || s.gameOver) return;
   normalizeCareer(s.career);
+  settleOperations(s);
   const c = clubDef(s),
     target = s.board.target_max_rank;
   const trustBefore = s.trust;
@@ -147,9 +149,9 @@ function runAudit(s) {
     recordLedger(s, "FFP 罚款", -fine);
     notes.push("轻度违规，罚款 €" + fine + "M，下个夏窗净投入上限 €0M");
   }
-  const finalRank = playerRank(s);
   // 先完成财务扣分，再按最终名次结算升降级；读档和留任复用本次结果。
-  const promotion = resolveEnglishSeason(s);
+  const promotion = resolveDomesticSeason(s);
+  const finalRank = playerRank(s);
   if (s.sponsor?.id === "balanced" && finalRank <= 4)
     tourRevenue(s, finalRank === 1 ? 18 : 8, "赞助成绩对赌");
   settlePersonalTerms(s, finalRank);
@@ -234,6 +236,7 @@ function runAudit(s) {
     if (!met && (newTrust < 28 || missBy >= 6)) {
       coachVerdict = "董事会解雇";
       s.coach = null;
+      recordCoachTerm(s, s.clubId, null);
       closeCoachAgreements(s);
       s.bet = null;
     } else if (!met && missBy >= 3) coachVerdict = "留任察看";
@@ -244,7 +247,6 @@ function runAudit(s) {
       newTrust >= 68 &&
       (finalRank <= Math.max(2, target) || finalRank === 1)) ||
     (met && repAfter >= 75);
-  const eliteOffers = offerUnlocked ? eliteOffersFor(s, promotion?.next) : [];
   const highlightSigning = s.lastSigning
     ? `转会窗签下的 ${s.lastSigning.name} 成为关键拼图，`
     : "";
@@ -283,9 +285,9 @@ function runAudit(s) {
     repDelta,
     reputation: repAfter,
     boardComment,
-    eliteOffers,
-    eliteOffer: eliteOffers[0] || null,
   };
+  reviewOperations(s);
+  budgetNext = s.audit.budgetNext;
   const previousBest =
     s.career.bestRank == null ? null : Number(s.career.bestRank);
   s.career.seasons = (s.career.seasons || 0) + 1;
@@ -308,6 +310,19 @@ function runAudit(s) {
   }
   // 德甲看台分成计入本季夺冠带来的球迷反应。
   s.audit.leagueReward = settleLeagueReward(s, promotion, notes);
+  // 先结清赞助、合同奖金及联赛分红，再封存财政声望并按新声望发出邀请。
+  reviewFootballWorld(s);
+  s.audit.eliteOffers = offerUnlocked ? eliteOffersFor(s, promotion?.next) : [];
+  // 邀请发出时才记录相应空缺；单纯预览候选不能改变任何球队的人事。
+  if (s.audit.eliteOffers.length) {
+    advanceDirectorPosts(s);
+    for (const offer of s.audit.eliteOffers) {
+      const post = footballWorld(s).directorPosts[offer.clubId];
+      openDirectorPost(post, worldTurn(s), "赛季换届邀请", worldTurn(s) + 3);
+      offer.batch = post.batch;
+    }
+  }
+  s.audit.eliteOffer = s.audit.eliteOffers[0] ?? null;
   if (previousBest == null || finalRank < previousBest) {
     s.career.milestones.push({
       season: s.season,
@@ -319,7 +334,7 @@ function runAudit(s) {
   if (repAfter >= 75 && !s.career.achievements.includes("声望达到 75"))
     s.career.achievements.push("声望达到 75");
 
-  const reviews = annualSigningReviews(s);
+  const reviews = tenureSigningReviews(s);
   s.career.director.history.push({
     club: s.clubName,
     league: s.league,
@@ -353,6 +368,7 @@ function runAudit(s) {
   if (scenarioResult)
     notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
   finishDirectorYear(s);
+  finishHeritage(s);
   if (!fired) settleCareerGoal(s);
 
   addNews(
@@ -427,8 +443,7 @@ function ageSquad(s) {
     }
     p.age += 1;
     p.contract_years = (p.contract_years || 1) - 1;
-    p.injuredRounds = 0;
-    // 成长已按全季有效参与度统一结算。
+    // 伤情跨季继续。成长已按全季有效参与度统一结算。
     p.market_value_m = calcMarketValue(p);
   }
   for (const p of s.squad.slice()) {
@@ -449,9 +464,10 @@ function nextSeason(s) {
   const audit = s.audit,
     c = clubDef(s);
   // 兼容已抵达终审、尚未写入升降级结果的旧存档。
-  const promotion = audit.promotion ?? resolveEnglishSeason(s);
+  const promotion = audit.promotion ?? resolveDomesticSeason(s);
   // E-01：先以赛季结束时的阵容工资/薪资帽/现金结清年度工资，再进入阵容老化与重置。
   const settlement = annualWageSettlement(s, audit);
+  finishOperations(s, settlement.shortfall);
   const nextWageCap =
     typeof audit.wageCapNext === "number"
       ? audit.wageCapNext
@@ -470,10 +486,12 @@ function nextSeason(s) {
   });
   const plan = evaluation(s);
   s.world.growthPlan = Object.fromEntries(plan.players);
+  retireDuePlayers(s);
   const returnedLoans = careerEnd(s) || [];
   (s.world.evaluations ??= {})[s.season] = s.world.growthPlan;
   delete s.world.growthPlan;
   s.season += 1;
+  openWorldYear(s);
   delete s.director.tour;
   delete s.director.intake;
   s.round = 1;
@@ -522,6 +540,7 @@ function nextSeason(s) {
     if (s.coach.contract_years <= 0) {
       const nm = s.coach.name;
       s.coach = null;
+      recordCoachTerm(s, s.clubId, null);
       closeCoachAgreements(s);
       s.bet = null;
       addNews(
@@ -539,10 +558,11 @@ function nextSeason(s) {
   applyScenarioBoard(s);
   if (promotion) {
     s.career.director.england = promotion.next;
-  } else {
-    evolveLeaguePowers(s);
   }
-  buildLeague(s);
+  if (s.scenario) {
+    evolveLeaguePowers(s);
+    buildLeague(s);
+  } else installDomesticYear(s);
   // 联赛模板只决定排名考核，自定义老板在本俱乐部任期内保持不变。
   if (s.career.path?.mode === "custom" && s.career.path.clubId === s.clubId)
     s.board.owner_style = ownerArchetype(s).name;
@@ -604,7 +624,7 @@ function nextSeason(s) {
 }
 
 function acceptEliteOffer(s, clubId?: string) {
-  if (!s || s.gameOver || !s.audit)
+  if (!s || !s.audit || !holdsDirectorPost(s))
     return { ok: false, message: "暂无豪门邀约。" };
   const offers = Array.isArray(s.audit.eliteOffers)
     ? s.audit.eliteOffers
@@ -618,6 +638,15 @@ function acceptEliteOffer(s, clubId?: string) {
   if (!chosen) return { ok: false, message: "该俱乐部未向你发出邀约。" };
   const dest = chosen.clubId;
   if (!CLUB_BY_ID[dest]) return { ok: false, message: "邀约俱乐部不存在。" };
+  const vacancy = footballWorld(s).directorPosts?.[dest];
+  if (
+    chosen.batch != null &&
+    (vacancy?.batch !== chosen.batch ||
+      vacancy.holder ||
+      vacancy.closes < worldTurn(s))
+  ) {
+    return { ok: false, message: "邀约已失效，该职位不再空缺。" };
+  }
   const career = normalizeCareer(copy(s.career));
   // 旧版已发出聘书时没有升降级名单，不补抽赛果把邀约球队移出可玩联赛。
   const promotion = s.audit.promotion;
@@ -677,7 +706,26 @@ function acceptEliteOffer(s, clubId?: string) {
 
   // 俱乐部资产和债务留在原队，仅履历与专精随总监转移。
   career.director.clubs[s.clubId] = archiveClub(s);
+  // 新任期推进共享年历，原俱乐部仍按自身赛季记录账务。
+  const outgoing = { ...s, career };
+  advanceDirectorPosts(outgoing);
+  const posts = career.sim.directorPosts;
+  openDirectorPost(posts[s.clubId], worldTurn(s), "跳槽", worldTurn(s) + 3);
+  // 老档的单份邀约没有批次，确认转任时补记目标俱乐部的交接。
+  if (chosen.batch == null) {
+    openDirectorPost(posts[dest], worldTurn(s), "赛季换届邀请", worldTurn(s) + 3);
+  }
+  syncWorldClub(outgoing);
+  closeTenure(outgoing, "跳槽");
+  career.sim.unemployed = true;
+  openWorldYear(outgoing);
+  career.sim.unemployed = false;
+  const from = (career.sim.year - 1) * 12 + 1;
+  appointDirector(posts[dest], dest, from, true);
+  career.sim.terms.push({ clubId: dest, from });
   const next = newGame(dest, career, history);
+  inheritWorldJournal(s, next);
+  replacedDirectorSessions.add(footballWorld(s));
   // 只留 1-2 条与履历/旧部有关的总监记忆摘要；旧 world.facts 绝不整包迁移。
   if (picks.length)
     remember(

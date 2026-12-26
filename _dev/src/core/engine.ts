@@ -67,7 +67,7 @@ function hasContractYear(p) {
   );
 }
 function isWindowOpen(s) {
-  return [3, 4, 8].includes(s.round) && !deadlineBlocked(s);
+  return !s.gameOver && [3, 4, 8].includes(s.round) && !deadlineBlocked(s);
 }
 function currentWindowKey(s) {
   return `${s.season}-${s.round <= 4 ? "summer" : "winter"}`;
@@ -158,8 +158,13 @@ function ensureStateV11(s) {
     s.world.archivedFactCount = 0;
   if (typeof s.world.archivedUpToSeq !== "number") s.world.archivedUpToSeq = 0;
   mergeLegacyEventCooldowns(s);
-  migrateLoanPlayers(s);
   ensureLeaguePowers(s);
+  const firstMigration = !s.career.sim;
+  initFootballWorld(s, true);
+  migrateLoanPlayers(s);
+  restoreNegotiationAuction(s);
+  if (firstMigration && !s.scenario && !footballWorld(s).migrated)
+    installDomesticYear(s);
   return s;
 }
 
@@ -239,7 +244,11 @@ function addDelayedFlag(s, flagId, delayTurns, probability, payload) {
   const flag = {
     flagId,
     triggerAfterTurn: absTurn(s) + Math.max(1, delayTurns || 2),
-    probability: clamp(probability || 0.7, 0.1, 0.95),
+    probability: clamp(
+      probability || 0.7,
+      flagId === "injury_bomb" ? 0.03 : 0.1,
+      0.95,
+    ),
     payload: payload || {},
   };
   s.delayedFlags.push(flag);
@@ -282,7 +291,7 @@ function coachRejectsPlayer(s, p) {
   return !!s.coach && s.coach.relation < 30 && p.origin && p.origin !== "squad";
 }
 function isPlayerOut(s, p) {
-  return coachRejectsPlayer(s, p) || (p.injuredRounds || 0) > 0;
+  return coachRejectsPlayer(s, p) || !!p.careerStrike || medicallyOut(p);
 }
 function effectiveSquad(s) {
   const all = s.squad;
@@ -519,7 +528,7 @@ function newGame(
     yearsLeft: 1,
     signedSeason: 1,
   };
-  const s = {
+  const s: any = {
     v: 6,
     clubId: c.club_id,
     clubName: c.display_name,
@@ -537,8 +546,8 @@ function newGame(
     bosmanSeason: 0,
     bosmanTargets: [],
     pendingBosman: [],
-    season: 1,
-    round: 1,
+    season: car.sim?.year ?? 1,
+    round: car.sim?.turn ?? 1,
     ap: 2,
     maxAp: 2,
     trust: c.board.initial_trust,
@@ -609,7 +618,9 @@ function newGame(
   ensureWorld(s, true);
   // 返聘时先恢复队属及合同，再生成青训和首轮事件。
   ensureDirector(s);
-  restoreClubObligations(s);
+  const returning = !!car.director.clubs[clubId];
+  const resumedSeason = restoreClubObligations(s);
+  initFootballWorld(s);
   // 在首次招新、董事会发信前确定开局规则，避免沿用普通档目标。
   if (opening?.mode === "scenario") {
     // 杯赛仍按原俱乐部情况初始化，剧本只覆盖董事会考核。
@@ -618,8 +629,37 @@ function newGame(
   } else {
     setupCareerMode(s, opening);
   }
-  recruitBatch(s);
-  beginRound(s);
+  if (career && car.sim) {
+    assumeWorldClub(s, returning);
+    restoreLeagueStats(s);
+  }
+  if (!s.scenario) {
+    installDomesticYear(s);
+    if (career) {
+      s.board.owner_style = ownerArchetype(s).name;
+      if (!resumedSeason) initCupRun(s);
+      startTenureAccounts(s);
+    }
+  }
+  // 即使本届候选已全部处理，返聘也不能再生成一届。
+  if (!resumedSeason) recruitBatch(s);
+  // 中途接任时该回合的比赛已经完成，不能再踢一次。
+  if (s.round === 1) beginRound(s);
+  else {
+    s.ap = s.maxAp;
+    ensureStateV11(s);
+    s.director.started = absTurn(s);
+    beginOperations(s);
+    if ([4, 8].includes(s.round)) generateDeadlineBoard(s);
+    addNews(
+      s,
+      "board",
+      "接任",
+      seasonDirectiveTitle(s),
+      "本季沿用现有排名和阵容。",
+      "info",
+    );
+  }
   return s;
 }
 
@@ -969,7 +1009,10 @@ function injectCustomEvent(s, spec) {
 
 /* ---------- 回合开始 ---------- */
 function seasonDirectiveTitle(s) {
-  return `S${s.season} 赛季定调：${s.board.goal_label} · ${ownerDirective(s)}`;
+  return (
+    `S${s.season} 赛季定调：${s.board.goal_label} · ${ownerDirective(s)}` +
+    (s.board.plan ? " · " + s.board.plan : "")
+  );
 }
 
 function beginRound(s) {
@@ -977,12 +1020,18 @@ function beginRound(s) {
   // 防止加载同一回合重复发款、发卡和恢复 AP。
   if (s.director.started === absTurn(s)) return;
   s.director.started = absTurn(s);
+  footballWorld(s).turn = s.round;
+  advanceDirectorPosts(s);
+  beginOperations(s);
+  if (!s.scenario && !footballWorld(s).migrated)
+    worldOnce(s, "market", () => autonomousMarket(s));
   deliverSeniorReports(s);
   s.ap = s.maxAp;
   s.counterUses = {};
   s.apUsesThisRound = {};
   resolveScoutTrips(s);
   careerRound(s);
+  playerCareerRound(s);
 
   if (s.round === 12) {
     addNews(
@@ -1002,6 +1051,7 @@ function beginRound(s) {
   if (info.matches) {
     if (s.world.specialist?.until >= absTurn(s)) s.simMods.boost += 1;
     simulateWindow(s);
+    if (!s.scenario) startDomesticRound(s);
     recordParticipation(s);
   }
   if (!s.gameOver && [6, 7, 9, 10, 11].includes(s.round)) tickCupRound(s);
@@ -1009,7 +1059,10 @@ function beginRound(s) {
     tickCupRound(s);
     youthDay(s);
   }
-  if (info.matches) finishWindowHealth(s);
+  if (info.matches) {
+    finishWindowHealth(s);
+    if (!s.scenario) recoverWorldPlayers(s);
+  }
   if ([1, 3, 4, 8].includes(s.round)) registerPendingBuyouts(s);
   if (s.round === 8) arrivePendingBosman(s);
   if (!s.gameOver && [4, 8].includes(s.round)) generateDeadlineBoard(s);
@@ -1086,28 +1139,16 @@ function beginRound(s) {
   }
 
   // T9 赞助尾款结算（若未暴雷）
-  if (
-    s.round === 9 &&
-    s.sponsor &&
-    !s.sponsor.collapsed &&
-    !s.sponsor.tailPaid &&
-    s.sponsor.collapseAt !== 9
-  ) {
-    const tail = round1(s.sponsor.tailAmount || 0);
-    s.sponsor.tailPaid = true;
-    if (tail > 0) {
-      s.cash = round1(s.cash + tail);
-      s.ffpMargin = round1(s.ffpMargin + round1(tail * 0.5));
-      recordLedger(s, "胸前赞助尾款到账", tail);
-      addNews(
-        s,
-        "finance",
-        "赞助尾款",
-        `胸前赞助尾款 €${tail}M 顺利到账`,
-        `${s.sponsor.name} 如约结清下半程尾款，现金 +€${tail}M。`,
-        "good",
-      );
-    }
+  const tail = paySponsorTail(s, s.sponsor, s);
+  if (tail > 0) {
+    addNews(
+      s,
+      "finance",
+      "赞助尾款",
+      `胸前赞助尾款 €${tail}M 顺利到账`,
+      `${s.sponsor.name} 如约结清下半程尾款，现金 +€${tail}M。`,
+      "good",
+    );
   }
 
   // 主帅长期雪藏新援可能埋下 unhappy_star 伏笔
@@ -1241,6 +1282,7 @@ function finishGameOver(s, type, title, text) {
       summary: text,
     };
   addNews(s, "board", "结局", title, text, "danger");
+  if (!s.scenario) leaveOffice(s, title);
 }
 function setInterimCoach(s) {
   const tactic = bestFitTactic(s);
@@ -1261,6 +1303,7 @@ function setInterimCoach(s) {
     isInterim: true,
     hiredSeason: s.season,
   };
+  recordCoachTerm(s, s.clubId, s.coach);
   // 对赌下课直接换帅，也要终止原主帅的未结协议。
   closeCoachAgreements(s);
   s.bet = null;
@@ -1348,6 +1391,8 @@ function advanceRound(s) {
 
 /* ---------- 决策卡结算 ---------- */
 function resolveEvent(s, uid, optionIndex) {
+  if (s.career.sim?.unemployed)
+    return { ok: false, message: "已离职，不能处理原队待办" };
   const i = s.inboxEvents.findIndex((e) => e.uid === uid);
   if (i < 0) return { ok: false, message: "该待办已处理。" };
   const inst = s.inboxEvents[i];
@@ -1468,6 +1513,32 @@ function sellProspect(s) {
 
 /* ---------- 对外 API ---------- */
 const Engine = {
+  footballWorld,
+  worldSeason,
+  worldTurn,
+  worldRoster,
+  worldPersonKey,
+  worldClubList,
+  worldMember,
+  directorDesk,
+  refuseBid,
+  getScoutBonus,
+  submitRoster,
+  currentRoster,
+  chooseTreatment,
+  squadRules,
+  rosterTotals,
+  leaveOffice,
+  advanceUnemployed,
+  vacanciesNow,
+  applyVacancy,
+  respondVacancy,
+  domesticLeague,
+  startDomesticRound,
+  resolveDomesticSeason,
+  installDomesticYear,
+  domesticTable,
+  domesticFixtureAt,
   CAREER_MODES,
   startCareer,
   careerEligibility,
@@ -1532,6 +1603,7 @@ const Engine = {
   scenarioDef,
   evaluateScenarioAudit,
   resolveDeadlineLine,
+  deadlineSummary,
   signBosmanTarget,
   tickCupRound,
   generateDeadlineBoard,

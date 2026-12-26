@@ -1744,7 +1744,9 @@ function leagueAndXI() {
   const s = fresh();
   const sel = E.selectBestXI(s);
   assert.equal(sel.xi.length, 11);
-  assert.equal(sel.bench.length, s.squad.length - 11);
+  const registered = E.currentRoster(s);
+  assert.equal(sel.bench.length, registered.length - 11);
+  assert([...sel.xi,...sel.bench].every(p=>registered.includes(p)));
   assert.equal(
     sel.slots.map((x) => x.key).join(","),
     "GK,CB,CB,FB,FB,CM,CM,CM,W,W,ST",

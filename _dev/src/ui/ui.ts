@@ -114,6 +114,7 @@ function icon(name: string, cls?: string) {
 /* ---------- UI 应用状态 ---------- */
 const App = {
   screen: "lobby",
+  desk: "",
   state: null,
   lobbyMode: "career", // 'career' | 'scenario'
   lobbyLeague: null as string | null,
@@ -368,6 +369,7 @@ function runAction(fn: () => any, opts?: { silent?: boolean }) {
   const res = fn();
   if (res && res.state) {
     App.state = res.state;
+    App.desk = "";
     App.state.eventIntensity = App.pref.eventIntensity || "normal";
     App.tab = "inbox";
     App.apSub = null;
@@ -392,8 +394,61 @@ function runAction(fn: () => any, opts?: { silent?: boolean }) {
 /* ============================================================
  * 主渲染入口
  * ============================================================ */
+// 只保留当前呈现的动作，避免点击时按已变化的排名重新查找目标。
+let deskItems: DeskItem[] = [];
+function renderDirectorDesk(s) {
+  const unemployed = footballWorld(s).unemployed;
+  const page = App.desk || "jobs";
+  // 任一子页都标亮所属栏目；首页和履历在待业状态有各自的入口。
+  const section=page.split(":")[0];
+  const activePage=section==="trade"?"trade:home":unemployed && page==="jobs:terms" ? page : section;
+  const title = unemployed ? "求职中心" : "总监办公室";
+  deskItems = directorDesk(s, page);
+  const rows = deskItems.map((item, i) => {
+    if (!item.run && !item.page)
+      return '<div class="office-note">' + esc(item.label) + "</div>";
+    return (
+      '<button class="office-action" data-act="office-item" data-index="' +
+      i +
+      '"><span>' +
+      esc(item.label) +
+      "</span><b>" +
+      (item.page ? "›" : "→") +
+      "</b></button>"
+    );
+  });
+  return `<section class="office">
+    <header><div><small>S${worldSeason(s)} · T${s.round}　${esc(unemployed ? "待业" : s.clubName)}</small><h2>${title}</h2></div>
+    <button class="mini-btn" data-act="${unemployed ? "back-lobby" : "office-close"}">${unemployed ? "保存并返回" : "返回球队"}</button></header>
+    <nav>${(unemployed
+      ? [
+          ["jobs", "职位"],
+          ["jobs:terms", "履历"],
+          ["league", "联赛"],
+          ["history", "荣誉"],
+        ]
+      : [
+          ["home", "总览"],
+          ["league", "联赛"],
+          ["jobs", "任期"],
+          ["ops", "经营"],
+          ["trade:home", "转会"],
+          ["health", "医疗"],
+          ["history", "荣誉"],
+        ]
+    )
+      .map(
+        ([id, name]) =>
+          `<button data-act="office-page" data-page="${id}" class="${activePage === id ? "selected" : ""}">${name}</button>`,
+      )
+      .join("")}</nav>
+    <section class="office-content">${rows.join("")}</section>
+  </section>`;
+}
+
 function renderGame() {
   const s = App.state;
+  if (footballWorld(s).unemployed || App.desk) return renderDirectorDesk(s);
   const vip = s.vipBoxReport;
   if (vip && vip.round === s.round && s.director.vipSeen !== absTurn(s)) {
     // 只回放已保存的比赛，跳过和读档都不重新抽取结果。
@@ -414,6 +469,11 @@ function renderGame() {
   else if (App.tab === "staff") mainHtml = renderStaffTab(s);
   else mainHtml = renderFinanceTab(s);
 
+  if (App.tab === "inbox" && !s.scenario) {
+    mainHtml =
+      '<button class="office-launch" data-act="office-page" data-page="home"><span>总监办公室</span><span>经营 · 任期 · 世界 ›</span></button>' +
+      mainHtml;
+  }
   // 底部主推进按钮语义（对齐原型：阻塞态 warm-sand blocked / T12 royal / 正常 navy）
   let ctaLabel = "",
     ctaClass = "",
@@ -510,6 +570,8 @@ function getActiveModalDescriptor(): {
     return { key: null, subKey: "", html: "" };
   }
   if (!s) return { key: null, subKey: "", html: "" };
+  if (footballWorld(s).unemployed || App.desk)
+    return { key: null, subKey: "", html: "" };
   if (s.gameOver && (App.tab !== "inbox" || s.round !== 12)) {
     const html = renderGameOverModal(s);
     return html
@@ -579,7 +641,7 @@ function selectPickerTitle(sel: HTMLSelectElement): string {
 }
 
 function syncSelectTrigger(sel: HTMLSelectElement) {
-  const uid = sel.dataset.pickerUid;
+  const uid = sel?.dataset?.pickerUid;
   if (!uid) return;
   const root = document.getElementById("phone-frame");
   const btn = root?.querySelector<HTMLButtonElement>(
@@ -823,6 +885,7 @@ function syncNegotiationDOM(
     v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)",
   );
   if (v.wageProjection) {
+    setTxt("wageMatch", v.wageMatch);
     const wp = v.wageProjection;
     const warn = wp.tier > 0;
     const col = warn ? "var(--rose)" : "var(--muted)";
@@ -982,12 +1045,35 @@ function render(preparedPage?: string) {
   root.classList.toggle("mode-game", isGame);
   root.classList.toggle("mode-lobby", !isGame);
 
+  // 原生折叠区的状态只沿用到同一生涯的重绘，不修改存档或再执行动作。
+  const folds = new Map<string, boolean>();
+  const saveId = isGame ? String(App.state.world.id) : "";
+  const selector = "details[data-fold]";
+  if (view.dataset.career === saveId && isGame) {
+    view.querySelectorAll<HTMLDetailsElement>(selector).forEach((el) => {
+      folds.set(el.dataset.fold, el.open);
+    });
+  }
+  view.dataset.career = saveId;
+  const officeScroll = view.querySelector(".office-content")?.scrollTop;
+  // 市场、办公室和详情页会在首次展示时出具初评。只跟踪当前生涯，试读存档不写盘。
+  const career = isGame && App.state === activeCareer ? App.state : null;
+  const reportCount = () => Object.keys(career.director.estimates ?? {}).length;
+  const before = career && reportCount();
   view.innerHTML = preparedPage ?? (isGame ? renderGame() : renderLobby());
+  view.querySelectorAll<HTMLDetailsElement>(selector).forEach((el) => {
+    if (folds.has(el.dataset.fold)) el.open = folds.get(el.dataset.fold);
+  });
+  const office = view.querySelector(".office-content");
+  if (office && !App.resetScroll && officeScroll)
+    office.scrollTop = officeScroll;
   renderModalLayer(root);
   enhanceSelects(root);
   if (activePickerSelect && !activePickerSelect.isConnected) {
     closeSelectPicker();
   }
+  // 一页可能出现多名新目标，整批只提交一次，筛选和反复重绘已有报告不触发保存。
+  if (career && reportCount() > before) void flushJournal(career);
   const vipSkip = view.querySelector<HTMLButtonElement>(
     '[data-act="skip-vip"]',
   );
@@ -1279,6 +1365,7 @@ function bindEvents() {
       return;
     }
     if (act === "back-lobby") {
+      App.desk = "";
       invalidateAI();
       App.state = null;
       App.screen = "lobby";
@@ -1364,6 +1451,34 @@ function bindEvents() {
     }
 
     // 导航与子 Tab（切页自动滚动回顶）
+    if (act === "office-page" || act === "office-close") {
+      App.desk = el.dataset.page || "";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "office-item") {
+      const item = deskItems[Number(el.dataset.index)];
+      if (item.page) {
+        App.desk = item.page;
+        App.resetScroll = true;
+        render();
+      } else if (item.run) {
+        runAction(() => {
+          const result = item.run();
+          if (result?.page) {
+            App.resetScroll = App.desk !== result.page;
+            App.desk = result.page;
+          }
+          if (s.negotiation || s.listing) {
+            App.desk = "";
+            App.tab = "transfer";
+          }
+          return result;
+        });
+      }
+      return;
+    }
     if (act === "goto-tab") {
       App.tab = el.dataset.tab;
       App.resetScroll = true;
@@ -1507,73 +1622,26 @@ function bindEvents() {
     if (!s) return;
 
     // 2 AP 总监主动行动
-    const syncSeniorDraftFromForm = (form: HTMLFormElement | null) => {
-      if (!form) return;
-      const fd = new FormData(form);
-      for (const k of [
-        "position",
-        "tactic",
-        "league",
-        "minAge",
-        "maxAge",
-        "fee",
-        "wage",
-      ]) {
-        const v = fd.get(k);
-        if (v !== null) App.seniorDraft[k] = String(v);
-      }
-    };
-    if (act === "senior-chip") {
-      syncSeniorDraftFromForm(el.closest("form"));
-      const field = el.dataset.field;
-      if (field === "position" || field === "tactic") {
-        App.seniorDraft[field] = el.dataset.val || "";
-        App.seniorOpen = true;
-        render();
-      }
-      return;
-    }
-    if (act === "senior-age-preset") {
-      syncSeniorDraftFromForm(el.closest("form"));
-      const lo = el.dataset.min || "";
-      const hi = el.dataset.max || "";
-      const same =
-        App.seniorDraft.minAge === lo && App.seniorDraft.maxAge === hi;
-      App.seniorDraft.minAge = same ? "" : lo;
-      App.seniorDraft.maxAge = same ? "" : hi;
-      App.seniorOpen = true;
-      render();
-      return;
-    }
-    if (act === "senior-reset") {
-      App.seniorDraft = {
-        position: "",
-        tactic: "",
-        league: "",
-        minAge: "",
-        maxAge: "",
-        fee: "",
-        wage: "",
-        willingOnly: true,
-      };
-      App.seniorOpen = true;
-      render();
+    if (
+      [
+        "senior-pick",
+        "senior-age",
+        "senior-reset",
+        "senior-retry",
+        "senior-toggle-willing",
+      ].includes(act)
+    ) {
+      editSeniorForm(s, el);
       return;
     }
     if (act === "scout-gap") {
       const pos = el.dataset.pos || "";
       App.tab = "transfer";
       App.transferSub = "market";
-      App.seniorDraft = {
-        position: pos,
-        tactic: s.coach ? Engine.tacticalFamily(s.coach.tactic) : "",
-        league: "",
-        minAge: "",
-        maxAge: "",
-        fee: "",
-        wage: "",
-        willingOnly: true,
-      };
+      const nextDraft: SeniorQuery = {};
+      if (pos) nextDraft.position = pos;
+      if (s.coach) nextDraft.tactic = Engine.tacticalFamily(s.coach.tactic);
+      seniorDrafts.set(s, nextDraft);
       App.seniorOpen = true;
       App.resetScroll = true;
       render();
@@ -1588,41 +1656,6 @@ function bindEvents() {
           : "已打开一线队球探委托",
         "good",
       );
-      return;
-    }
-    if (act === "senior-toggle-willing") {
-      App.seniorDraft.willingOnly = App.seniorDraft.willingOnly === false;
-      App.seniorOpen = true;
-      render();
-      return;
-    }
-    if (act === "senior-dispatch") {
-      const form = el.closest("form");
-      if (!form.reportValidity()) return;
-      const query = {};
-      new FormData(form).forEach((value, key) => {
-        if (key === "willingOnly") {
-          query[key] = value !== "false";
-        } else if (value !== "")
-          query[key] = ["minAge", "maxAge", "fee", "wage"].includes(key)
-            ? Number(value)
-            : value;
-      });
-      const res = runAction(() => Engine.seniorSearch(s, query));
-      if (res && res.ok) {
-        App.seniorDraft = {
-          position: "",
-          tactic: "",
-          league: "",
-          minAge: "",
-          maxAge: "",
-          fee: "",
-          wage: "",
-          willingOnly: true,
-        };
-        App.seniorOpen = false;
-        render();
-      }
       return;
     }
     if (act === "inspect-player") {
@@ -1848,6 +1881,10 @@ function bindEvents() {
       editNegotiation("installmentYears", Number(el.dataset.years));
       return;
     }
+    if (act === "neg-pressure") {
+      runAction(() => followBidPressure(s, el.dataset.id));
+      return;
+    }
     if (act === "neg-submit-club") {
       runAction(() => Engine.submitClubOffer(s));
       return;
@@ -1904,6 +1941,10 @@ function bindEvents() {
       runAction(() => Engine.raiseListing(s));
       return;
     }
+    if (act === "sell-refuse") {
+      runAction(() => Engine.refuseBid(s, el.dataset.id));
+      return;
+    }
     if (act === "sell-accept") {
       runAction(() => Engine.acceptListing(s, el.dataset.id));
       return;
@@ -1950,12 +1991,29 @@ function bindEvents() {
     enterNewCareer(Engine.newGame(id));
   });
 
+  // 点击派遣和键盘回车共用一次提交，筛选变化不重绘页面或移动输入光标。
+  root.addEventListener("submit", (ev) => {
+    const form = ev.target as HTMLFormElement;
+    if (!form.matches(".senior-form")) return;
+    ev.preventDefault();
+    const s = App.state;
+    const query = syncSeniorForm(s, form);
+    if (query) {
+      App.seniorOpen = false;
+      runAction(() => Engine.seniorSearch(s, query));
+    }
+  });
+
   root.addEventListener("input", (ev) => {
     const el = ev.target as HTMLInputElement;
     if (el && el.id === "picker-search-input" && activePickerSelect) {
       activePickerQuery = el.value;
       const list = root.querySelector<HTMLElement>("#picker-list");
       if (list) list.innerHTML = renderPickerOptionsHtml(activePickerSelect, activePickerQuery);
+      return;
+    }
+    if (el?.form?.matches(".senior-form")) {
+      syncSeniorForm(App.state, el.form);
       return;
     }
     if (el && el.id === "lobby-search") {
@@ -1981,6 +2039,10 @@ function bindEvents() {
     const el = ev.target as HTMLInputElement;
     if (el && el.tagName === "SELECT") {
       syncSelectTrigger(el as unknown as HTMLSelectElement);
+      if (el.form?.matches(".senior-form")) {
+        syncSeniorForm(App.state, el.form);
+        return;
+      }
     }
     if (el.id === "setup-mode") {
       openingForm.mode = el.value as CareerMode;

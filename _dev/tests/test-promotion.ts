@@ -109,6 +109,117 @@ assert.ok(hired.state.career.director.england.英超.includes(start.clubId));
 assert.equal(E.newGame(destination).league, "英超");
 assert.equal(finish(E.startScenario("miracle_survival"), 17), null);
 
+// 旧席位的成绩属于赛程，修复身份不能按今天的球队 ID 重排比赛。
+function competitionSnapshot(s) {
+  return JSON.stringify({
+    teams: s.leagueTeams.map((t) => [t.id, t.power]),
+    powers: s.world.leaguePowers,
+    table: s.table,
+    ranks: E.standings(s).map((t) => [t.id, t.rank, t.pts, t.gd]),
+    rank: s.rank,
+    schedule: s.schedule,
+    results: s.lastWindow,
+    audit: s.audit,
+    cash: s.cash,
+  });
+}
+
+function checkEnglishSave(s) {
+  const before = competitionSnapshot(s);
+  const load = (raw) => E.ensureStateV11(JSON.parse(JSON.stringify(raw)));
+  const current = load(s);
+  const teams = current.leagueTeams;
+  const count = current.league === "英超" ? 20 : 24;
+  assert.equal(new Set(teams.map((t) => t.name)).size, count);
+  const divisions = current.career.director.england;
+  const all = [...divisions.英超, ...divisions.英冠, ...divisions.reserve];
+  assert.equal(all.length, 50);
+  assert.equal(new Set(all).size, 50);
+  for (const t of teams) {
+    if (!t.clubId) continue;
+    assert.ok(divisions[s.league].includes(t.clubId));
+    const club = E.CLUBS_DB.clubs.find((c) => c.club_id === t.clubId);
+    assert.equal(t.name, club.display_name);
+    assert.equal(t.short, club.style.short);
+    assert.equal(t.sourceUid, club.source_uid);
+  }
+  assert.equal(competitionSnapshot(current), before);
+  assert.equal(JSON.stringify(load(current)), JSON.stringify(current));
+  return current;
+}
+
+// 曼联第四季还没有分区。谢菲联已升级，重复的谢菲联与伯恩利旧别名不能再占席。
+const oldUnited = E.newGame("eng_man_red");
+oldUnited.season = 4;
+oldUnited.round = 7;
+oldUnited.table.player.pts = 31;
+const aliases = ["谢菲联刀锋", "谢菲联刀锋", "伯恩利紫红"];
+oldUnited.world.leaguePromoted.英超 = {};
+for (const [i, name] of aliases.entries()) {
+  const t = oldUnited.leagueTeams[i + 1];
+  const short = i === 2 ? "伯恩利" : "谢菲联";
+  Object.assign(t, { clubId: null, sourceUid: null, name, short });
+  oldUnited.world.leaguePromoted.英超[t.id] = { name, short };
+  oldUnited.table[t.id].pts = 28 + i * 2;
+  oldUnited.table[t.id].gf = 15 + i;
+}
+oldUnited.rank = E.standings(oldUnited).find((t) => t.isPlayer).rank;
+oldUnited.lastWindow = { results: [{ opponent: "谢菲联刀锋", gf: 2, ga: 1 }] };
+const united = checkEnglishSave(oldUnited);
+assert.ok(united.career.director.england.英超.includes("club_708"));
+assert.equal(united.leagueTeams.filter((t) => t.clubId === "club_622").length, 1);
+finish(united, 1);
+assert.ok(E.nextSeason(united).ok);
+checkLeague(united, "英超");
+
+// 考文垂在英冠完成终审。误写的当季对手从本季分区恢复，下季名单和奖项不可变。
+const oldCoventry = E.newGame(coventry.club_id);
+finish(oldCoventry, 7);
+assert.ok(E.nextSeason(oldCoventry).ok);
+oldCoventry.season = 4;
+finish(oldCoventry, 2);
+const validTeams = JSON.stringify(oldCoventry.leagueTeams);
+const [one, two] = oldCoventry.leagueTeams.slice(1, 3);
+Object.assign(two, {
+  name: one.name,
+  short: one.short,
+  clubId: one.clubId,
+  sourceUid: one.sourceUid,
+});
+oldCoventry.world.leaguePromoted.英冠[two.id] = { name: one.name, short: one.short };
+const corrected = checkEnglishSave(oldCoventry);
+assert.equal(JSON.stringify(corrected.leagueTeams), validTeams);
+assert.equal(corrected.world.leaguePromoted.英冠[two.id].name, corrected.leagueTeams[2].name);
+assert.ok(E.nextSeason(corrected).ok);
+checkLeague(corrected, "英超");
+const validPromotion = JSON.stringify(corrected.leagueTeams);
+E.ensureStateV11(corrected);
+assert.equal(JSON.stringify(corrected.leagueTeams), validPromotion);
+
+// 没有分区的英冠旧档已有英甲升班马，修复后该身份要从候补池移出。
+const oldGuest = E.newGame(coventry.club_id);
+oldGuest.season = 4;
+oldGuest.world.leaguePromoted.英冠 = {};
+for (const t of oldGuest.leagueTeams.slice(1, 3)) {
+  const guest = { name: "博尔顿流浪", short: "博尔顿" };
+  Object.assign(t, guest, { clubId: null, sourceUid: null });
+  oldGuest.world.leaguePromoted.英冠[t.id] = guest;
+}
+const updatedGuest = checkEnglishSave(oldGuest);
+assert.ok(updatedGuest.career.director.england.英冠.includes("lower_0"));
+assert.ok(!updatedGuest.career.director.england.reserve.includes("lower_0"));
+finish(updatedGuest, 7);
+assert.ok(E.nextSeason(updatedGuest).ok);
+checkLeague(updatedGuest, "英冠");
+
+// 谢菲尔德联和谢菲尔德周三采用同一简称，不能合并。
+const sameShort = E.newGame(coventry.club_id);
+const pair = sameShort.leagueTeams.filter((t) => t.short === "谢菲尔德");
+assert.equal(pair.length, 2);
+const intact = JSON.stringify(sameShort.leagueTeams);
+E.ensureStateV11(sameShort);
+assert.equal(JSON.stringify(sameShort.leagueTeams), intact);
+
 // 老版英超仅两家真实俱乐部，其余为占位对手。不能改动本季排名或重复分配球队。
 const legacy = E.newGame("eng_man_red");
 let serial = 0;
@@ -131,6 +242,8 @@ const previous = E.newGame("eng_man_red");
 const oldResult = finish(previous, 1);
 const oldJob = oldResult.next.reserve.find((id) => !id.startsWith("lower_"));
 delete previous.audit.promotion;
+// 旧版邀约没有配套的世界赛季快照。
+delete previous.career.sim.domestic;
 previous.audit.eliteOffers = [{ clubId: oldJob }];
 const accepted = E.acceptEliteOffer(previous, oldJob);
 assert.equal(accepted.state.clubId, oldJob);
@@ -159,20 +272,19 @@ for (const league of ["英超", "英冠", "西甲"]) {
     const club = E.CLUBS_DB.clubs.find((c) =>
       c.core_squad.some((p) => p.source_uid === player.source_uid),
     );
-    if (league === "西甲") assert.equal(club.league, league);
+    if (league === "西甲") assert.equal(E.domesticLeague(s, club.club_id), league);
     else assert.ok(s.career.director.england[league].includes(club.club_id));
   }
   if (league === "英冠") {
     assert.ok(players.some((p) => down.includes(p.source_club_name)));
   }
 }
-// 把已升级的对手放在安全区，强制耗尽六支候补队。每年仍应有足量新对手。
+// 每季固定降级名额且真实两级同步互换。席位随升降而变，保留队名、来源与战力检查。
 for (const league of ["中超", "西甲", "德甲", "意甲", "法甲", "葡超", "荷甲"]) {
   const club = E.CLUBS_DB.clubs.find((c) => c.league === league);
   const s = E.newGame(club.club_id);
   const count = s.leagueTeams.length;
   const changes = count >= 20 ? 3 : 2;
-  const ids = s.leagueTeams.map((t) => t.id);
   for (let year = 1; year <= 20; year++) {
     const prior = new Set(s.leagueTeams.map((t) => t.name));
     s.round = 12;
@@ -187,12 +299,9 @@ for (const league of ["中超", "西甲", "德甲", "意甲", "法甲", "葡超"
     E.runAudit(s);
     assert.ok(E.nextSeason(s).ok);
     const teams = s.leagueTeams;
-    assert.deepEqual(
-      teams.map((t) => t.id),
-      ids,
-    );
+    assert.equal(new Set(teams.map((t) => t.id)).size, count);
+    assert.equal(new Set(teams.map((t) => t.clubId)).size, count);
     assert.equal(new Set(teams.map((t) => t.name)).size, count);
-    assert.equal(new Set(teams.map((t) => t.short)).size, count);
     assert.equal(teams.filter((t) => !prior.has(t.name)).length, changes);
     for (const t of teams) {
       if (t.isPlayer) continue;
@@ -212,12 +321,16 @@ for (const league of ["中超", "西甲", "德甲", "意甲", "法甲", "葡超"
 function checkOldLeague(s, name: string) {
   // 模拟旧版第五季的重名名单，读档不得重置已完成比赛，也不得二次换队。
   const old = JSON.parse(JSON.stringify(s));
-  const guests = old.leagueTeams.filter((t) => !t.clubId);
-  const first = guests.find((t) => t.name === name);
-  const other = guests.find((t) => t !== first);
-  const duplicate = { name, short: first.short };
-  Object.assign(other, duplicate);
-  old.world.leaguePromoted[s.league][other.id] = duplicate;
+  delete old.career.sim;
+  old.round = 7;
+  const rivals = old.leagueTeams.filter((t) => !t.isPlayer);
+  const first = rivals.find((t) => t.name === name) ?? rivals[0];
+  const other = rivals.find((t) => t !== first);
+  const duplicate = { name, short: name === "辽宁铁人" ? "辽铁" : "马拉加" };
+  for (const team of [first, other]) {
+    Object.assign(team, duplicate, { clubId: null, sourceUid: null });
+    old.world.leaguePromoted[s.league][team.id] = duplicate;
+  }
   old.table[other.id].pts = 12;
   old.rank = E.standings(old).find((t) => t.isPlayer).rank;
   const saved = JSON.parse(JSON.stringify(old));
@@ -254,4 +367,4 @@ for (const [name, alias] of [
     false,
   );
 }
-console.log("九联赛升降级、赛程、重名旧档、跳槽和球探检查通过");
+console.log("八国两级升降级、赛程、重名旧档、跳槽和球探检查通过");

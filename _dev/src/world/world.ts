@@ -79,18 +79,30 @@ function ensureWorld(s, fresh = false) {
 }
 function joinClub(s, p, reason, promoted = false) {
   const w = ensureWorld(s);
-  const i = w.former.findIndex((old) => personKey(old) === personKey(p));
+  const key = worldPersonKey(p);
+  const i = w.former.findIndex((old) => worldPersonKey(old) === key);
   if (i >= 0) {
     const old = w.former.splice(i, 1)[0];
-    p.profile = old.profile;
-    p.ability = old.ability;
-    p.age = old.age;
-    p.potential = old.potential;
+    // 正式谈判已带回现东家的人物资料。只有未携带履历的旧入口才需补齐，不能用离队快照倒退成长。
+    if (p !== old && !p.profile) {
+      const member = worldMember(s, key);
+      if (member && member.player !== p) inheritPlayerHistory(s, p, member);
+      else {
+        p.profile = old.profile;
+        p.ability = old.ability;
+        p.age = old.age;
+        p.potential = old.potential;
+      }
+    }
     reason = "重返球队 · " + reason;
   }
   profileOf(s, p);
   remember(s, reason, p, "俱乐部", promoted ? "academy-promotion" : undefined);
-  if (promoted) careerYouthProgress(s, p);
+  if (promoted) {
+    // 出身俱乐部随球员保留，转会及外租均不改变青训归属。
+    p.academyClub ??= s.clubId;
+    careerYouthProgress(s, p);
+  }
 }
 function depart(s, p, reason) {
   profileOf(s, p);
@@ -498,17 +510,10 @@ function careerEnd(s) {
     develop(s, p, false);
     if (p.loan && !p.loanClub) {
       remember(s, "租期结束，回归青训", p);
-      delete p.loan;
+      endOutgoingLoan(s, p);
     }
   }
-  for (const p of w.youth.slice()) {
-    p.age++;
-    if (p.age > 23) {
-      const yi = w.youth.indexOf(p);
-      if (yi >= 0) w.youth.splice(yi, 1);
-      depart(s, p, "青年队超龄离队");
-    }
-  }
+  ageAcademy(s);
   return tickLoans(s);
 }
 function induct(s, index) {

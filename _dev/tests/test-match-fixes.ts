@@ -106,16 +106,33 @@ const safetyLines = {
   荷甲: 16,
   中超: 14,
   英冠: 21,
+  西乙: 17,
+  意乙: 17,
+  德乙: 16,
+  法乙: 16,
+  葡甲: 16,
+  荷乙: 16,
+  中甲: 14,
 };
 function auditAtRank(league, rank, deduct = false) {
   const club = E.CLUBS_DB.clubs.find((c) => c.league === league);
   const s = E.newGame(club.club_id);
   s.round = 3;
+  let targetId = "mkt_02";
+  if (!E.transferWillingness(s, E.getTargetDef(s, targetId)).allowed) {
+    // v2.4 声望规则下中甲无法直接吸引 mkt_02，改派球探检索本级有意加盟目标完成保级买断回放。
+    s.round = 2;
+    assert.ok(E.seniorSearch(s, { league }).ok);
+    s.round = 3;
+    E.beginRound(s);
+    targetId = s.director.reports[0]?.ids[0];
+    assert.ok(targetId, league + " 应检索到有意加盟租借目标");
+  }
   s.cash = 500;
   s.wageCap = 10000;
   s.trust = 100;
   s.ffpMargin = 100;
-  assert.ok(E.startNegotiation(s, "mkt_02").ok);
+  assert.ok(E.startNegotiation(s, targetId).ok);
   assert.ok(E.signIncoming(s, "safe").ok);
   const loan = s.squad.find((p) => p.incoming);
   const player = s.squad[0];

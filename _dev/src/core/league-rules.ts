@@ -1,5 +1,4 @@
 // 联赛经营规则均为游戏参数。通用分红之外的奖励只在本季审计时入账。
-const CSL_FOREIGN_LIMIT = 5;
 const EPL_WAGE_PREMIUM = 0.05;
 
 const LEAGUE_RULES = {
@@ -26,11 +25,6 @@ const LEAGUE_RULES = {
     summary:
       "23 岁以下球员联赛首发满 20 人次奖 €2M，本季出售该年龄段球员净收入达 €5M 另奖 €2M。",
   },
-  英冠: {
-    title: "冲超奖金",
-    summary:
-      "前两名直接升级，第三至六名通过附加赛争夺最后一个升级名额。升入英超奖励 €15M。",
-  },
   中超: {
     title: "本土培养",
     summary:
@@ -49,7 +43,21 @@ const LEAGUE_RULES = {
 };
 
 function leagueRule(league: string) {
-  return LEAGUE_RULES[league];
+  if (!isSecondTier(league)) return LEAGUE_RULES[league];
+  const { top, size, bonus } = DOMESTIC_PAIR[league];
+  if (league === "英冠") {
+    return {
+      title: "冲超奖金",
+      summary: `前两名直接升级，第三至六名通过附加赛争夺最后一个升级名额。升入英超奖励 €${bonus}M。`,
+    };
+  }
+  let limit = "";
+  if (league === "中甲") limit = `首发最多 ${squadRules(league).starters} 名外援。`;
+  if (league === "西乙") limit = "签约、加薪不得超帽。";
+  return {
+    title: "升级奖金",
+    summary: limit + `前${size - safeLeagueRank(size)}名升入${top}，奖励 €${bonus}M。`,
+  };
 }
 
 // 旧存档可能没有国籍，按球员来源编号匹配原始名单。自家青训按本土培养计。
@@ -71,9 +79,9 @@ function isCslDomestic(p) {
 
 // 老合同、归队球员和降帽可能导致已超帽。仅阻止新增支出，保留降薪和等薪续约。
 function ligaWageBlock(s, change: number) {
-  if (s.league !== "西甲" || change <= 0) return "";
+  if (DOMESTIC_PAIR[s.league]?.top !== "西甲" || change <= 0) return "";
   const shortage = round1(change - wageRoom(s));
-  return shortage > 0 ? `西甲工资限制，周薪空间还差 €${shortage}K` : "";
+  return shortage > 0 ? `${s.league}工资限制，周薪空间还差 €${shortage}K` : "";
 }
 
 // 逐场按实际首发计数，离队、归还租将和季末年龄变化均不追溯。
@@ -131,6 +139,11 @@ function leagueReward(s, promotion?) {
   const sales = stats.leagueSales ?? 0;
   const profit = stats.leagueProfit ?? 0;
   const rank = s.rank ? `第 ${s.rank} 名` : "尚未开赛";
+  // 直升和附加赛共用终审决定，次级联赛不领取顶级联赛的经营奖励。
+  if (isSecondTier(s.league)) {
+    const pair = DOMESTIC_PAIR[s.league];
+    return { detail: rank, bonus: promotion?.nextLeague === pair.top ? pair.bonus : 0 };
+  }
   let detail: string;
   let bonus: number;
   switch (s.league) {
@@ -165,13 +178,10 @@ function leagueReward(s, promotion?) {
       detail = `U23 首发 ${starts}/20 人次，出售 €${sales}M / €5M`;
       bonus = (starts >= 20 ? 2 : 0) + (sales >= 5 ? 2 : 0);
       break;
-    case "英冠":
-      detail = rank;
-      bonus = promotion?.nextLeague === "英超" ? 15 : 0;
-      break;
     case "中超": {
       const foreign = selectBestXI(s).xi.filter((p) => !isCslDomestic(p));
-      detail = `外援首发 ${foreign.length}/${CSL_FOREIGN_LIMIT}，本土 U23 首发 ${starts}/10 人次`;
+      const limit = squadRules(s.league).starters;
+      detail = `外援首发 ${foreign.length}/${limit}，本土 U23 首发 ${starts}/10 人次`;
       bonus = starts >= 10 ? 2 : 0;
       break;
     }
@@ -190,7 +200,7 @@ function leagueReward(s, promotion?) {
 function leagueProgress(s): string {
   if (s.audit) return s.audit.leagueReward?.message ?? "本赛季已结算";
   const { detail, bonus } = leagueReward(s);
-  if (s.league === "英冠") return `${detail}，赛季末确认升级资格`;
+  if (isSecondTier(s.league)) return `${detail}，赛季末确认升级资格`;
   return `${detail}，预计 €${bonus}M`;
 }
 

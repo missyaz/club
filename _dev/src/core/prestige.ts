@@ -10,7 +10,15 @@
 function effectiveClubRep(s) {
   const base = Number(clubDef(s)?.reputation) || 6500;
   let compMod = 0;
-  const inEuroTopFlight = !["英冠", "中超"].includes(String(s.league || ""));
+  const inEuroTopFlight = [
+    "英超",
+    "西甲",
+    "德甲",
+    "法甲",
+    "意甲",
+    "葡超",
+    "荷甲",
+  ].includes(String(s.league || ""));
   if (s.cupRun && !s.cupRun.eliminated && inEuroTopFlight) {
     if (s.cupRun.isUCL || /欧冠/.test(String(s.cupRun.name || ""))) {
       compMod = 280;
@@ -254,6 +262,14 @@ function pickAgentRecommendation(s, agencyIdx: number) {
         transferWillingness(s, t).allowed,
     );
     if (!cands.length) return null;
+    // 若截止日情报板已有旗下公开战线且满足战术与名气舒适带，优先解锁该急单情报
+    const urgent = s.deadlineBoard?.lines?.find(
+      (l) => l.status === "open" && l.target && agencyOf(l.target) === agencyIdx,
+    );
+    if (urgent?.target) {
+      const hit = cands.find((t) => t.player_id === urgent.target.player_id);
+      if (hit) return hit;
+    }
     cands.sort(
       (a, b) =>
         rankScore(b) - rankScore(a) ||
@@ -273,36 +289,39 @@ function pickAgentRecommendation(s, agencyIdx: number) {
         ...allMarketTargets(s),
       ]
         .filter(Boolean)
-        .map(sourceUidOf),
+        .map(worldPersonKey),
     );
     const cands: { player: any; club: string; score: number }[] = [];
-    for (const { player: p, club } of seniorIndex) {
-      if (club === s.clubId) continue;
-      const uid = sourceUidOf(p);
-      if (
-        !uid ||
-        excluded.has(uid) ||
-        isSourceUidUsed(s, uid) ||
-        d.transferred?.includes(uid)
-      )
-        continue;
-      if (agencyOf(p) !== agencyIdx) continue;
-      if (rivalRefuses(s, p)) continue;
-      const age = (Number(p.age) || 24) + Math.max(0, (s.season || 1) - 1);
-      if (age > 36) continue;
-      const probe = { ...p, age };
-      if (!matchesCriteria(probe, strictLow)) continue;
-      if (!transferWillingness(s, probe).allowed) continue;
-      cands.push({ player: p, club, score: rankScore(probe) });
+    for (const { clubId } of worldClubList(s)) {
+      if (clubId === s.clubId) continue;
+      for (const p of worldRoster(s, clubId)) {
+        if (p.incoming || p.retired || p.age > 36) continue;
+        const key = worldPersonKey(p);
+        const uid = sourceUidOf(p);
+        if (
+          excluded.has(key) ||
+          (uid && (isSourceUidUsed(s, uid) || d.transferred?.includes(uid)))
+        )
+          continue;
+        if (agencyOf(p) !== agencyIdx) continue;
+        if (rivalRefuses(s, p)) continue;
+        if (!matchesCriteria(p, strictLow)) continue;
+        if (!transferWillingness(s, p).allowed) continue;
+        cands.push({ player: p, club: clubId, score: rankScore(p) });
+      }
     }
     if (!cands.length) return null;
     cands.sort(
       (a, b) =>
         b.score - a.score ||
-        String(a.player.source_uid).localeCompare(String(b.player.source_uid)),
+        String(a.player.source_uid ?? a.player.name).localeCompare(
+          String(b.player.source_uid ?? b.player.name),
+        ),
     );
     const best = cands[0];
-    return registerDynamicSeniorTarget(s, best.player, best.club);
+    const target = seniorTarget(s, best.player, best.club);
+    const id = publishTarget(s, target);
+    return getTargetDef(s, id) || target;
   };
 
   return (
@@ -344,6 +363,8 @@ function matchBuyerClubs(
     (opts?.excludeNames || []).filter(Boolean),
   );
   const budgets = s.director?.budgets || {};
+  const simClubs =
+    typeof footballWorld === "function" ? footballWorld(s)?.clubs || {} : {};
   const minBudget = Number(opts?.minBudget || 0);
   const minCount = Math.max(1, Number(opts?.minCount || 1));
   const pool = CLUBS_DB.clubs.filter(
@@ -351,7 +372,9 @@ function matchBuyerClubs(
       !excludeIds.has(c.club_id) &&
       !excludeNames.has(c.display_name) &&
       (minBudget <= 0 ||
-        (budgets[c.club_id] ?? c.finance.transfer_budget_m) >= minBudget),
+        (simClubs[c.club_id]?.cash ??
+          budgets[c.club_id] ??
+          c.finance.transfer_budget_m) >= minBudget),
   );
   if (!pool.length) return [];
 

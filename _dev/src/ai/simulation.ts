@@ -185,7 +185,7 @@ function marketContext(s, p, kind) {
     age: p.age,
     position: p.position,
     club: buying ? p.source_club_name : s.clubName,
-    ability: buying ? scoutView(s, p).ability : p.ability,
+    ability: buying ? scoutPreview(s, p).ability : p.ability,
     wage_k: buying ? p.desired_wage_k : p.wage_k,
     role: buying ? p.desired_role : p.role_promise,
     contract_years: p.contract_years ?? null,

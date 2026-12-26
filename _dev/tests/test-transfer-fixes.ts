@@ -37,11 +37,129 @@ function contract(s, id) {
   const neg = s.negotiation;
   assert(E.setNegotiationField(s, "fixedFee", neg.lockedAskFee).ok);
   assert(E.submitClubOffer(s).ok);
-  assert(E.setNegotiationField(s, "wage", E.demandedWage(s, neg) + 1).ok);
+  // 本组只回放计时和医疗，给出足以胜过竞争者的周薪，保持单次编辑的耗时不变。
+  assert(E.setNegotiationField(s, "wage", E.demandedWage(s, neg) * 2).ok);
 }
 function warnings(s) {
   return s.delayedFlags.filter((f) => f.flagId === "injury_bomb");
 }
+
+// 同一球员、金额和个人待遇，普通签约与情报板必须得到同一买家。
+function schickBoard() {
+  E.setRng(() => 0.35);
+  const s = E.newGame("eng_man_red");
+  s.round = 4;
+  s.newgenSeed = 1;
+  s.career.sim.seed = 1;
+  const line = E.generateDeadlineBoard(s).lines[0];
+  assert.equal(line.target.name, "Patrik Schick");
+  assert.equal(line.fee, 66.8);
+  assert.equal(line.target.wage_k, 131.8);
+  return s;
+}
+{
+  const normal = schickBoard();
+  const line = normal.deadlineBoard.lines[0];
+  const id = line.target.player_id;
+  const key = "real_" + line.target.source_uid;
+  const direct = structuredClone(normal);
+  const displayed = E.deadlineSummary(normal, line);
+  assert.match(displayed, /巴塞罗那.*65\.4M.*148\.8K/);
+  assert(E.startNegotiation(normal, id).ok);
+  assert.equal(E.deadlineSummary(normal, line), displayed);
+  const pending = structuredClone(normal);
+  const before = finances(normal);
+  Object.assign(normal.negotiation, {
+    fixedFee: line.fee,
+    wage: line.target.wage_k,
+    years: 3,
+    role: E.getTargetDef(normal, id).desired_role,
+  });
+  const ordinary = E.finalizeSigning(normal);
+  assert(!ordinary.ok);
+  assert.match(ordinary.message, /巴塞罗那/);
+  assert.equal(line.status, "lost");
+  assert(!E.deadlineAction(normal, line.id, "raise").ok);
+  assert.equal(finances(normal), before);
+  const owner = E.worldMember(normal, key).ownerId;
+  // 直接出价、谈判中、旧档无记录和退出后重报，都要比较同一批竞争者。
+  const legacy = structuredClone(direct);
+  delete legacy.career.sim.auctions;
+  const exited = structuredClone(pending);
+  assert(E.cancelNegotiation(exited).ok);
+  assert.equal(E.deadlineSummary(exited, exited.deadlineBoard.lines[0]), displayed);
+  assert(exited.career.sim.auctions[key].exited);
+  for (const s of [direct, pending, legacy, exited]) {
+    const result = E.resolveDeadlineLine(s, line.id, true);
+    assert(!result.ok);
+    assert.equal(result.message, ordinary.message);
+    assert.equal(E.worldMember(s, key).ownerId, owner);
+    assert.equal(finances(s), before);
+    assert(!s.negotiation);
+    assert.equal(s.market[id].gone, true);
+    assert.equal(s.career.sim.auctions[key].closed, true);
+    assert.equal(s.deadlineBoard.lines[0].status, "lost");
+    const after = JSON.stringify(s);
+    assert(!E.resolveDeadlineLine(s, line.id, true).ok);
+    assert.equal(JSON.stringify(s), after);
+  }
+}
+{
+  // 截止日投标不能沿用另一名球员的报价上限，也不能取消那份谈判。
+  const s = schickBoard();
+  assert(E.startNegotiation(s, "mkt_01").ok);
+  const open = JSON.stringify(s.negotiation);
+  const result = E.resolveDeadlineLine(s, "hijack", true);
+  assert.match(result.message, /巴塞罗那/);
+  assert.equal(JSON.stringify(s.negotiation), open);
+}
+{
+  // 发传真时两家对手都已耗尽预算。只让仍符合资格的买家入账，不能重复成交。
+  const s = schickBoard();
+  const line = s.deadlineBoard.lines[0];
+  const id = line.target.player_id;
+  const key = "real_" + line.target.source_uid;
+  assert(E.startNegotiation(s, id).ok);
+  const bids = Object.values<any>(s.career.sim.auctions[key].bids);
+  assert.equal(bids.length, 2);
+  for (const bid of bids) s.career.sim.clubs[bid.to].cash = 0;
+  const cash = s.cash;
+  assert(E.resolveDeadlineLine(s, line.id, true).ok);
+  assert.equal(s.cash, Math.round((cash - line.fee) * 10) / 10);
+  assert.equal(E.worldMember(s, key).ownerId, s.clubId);
+  assert(!s.negotiation);
+  assert.equal(s.deadlineBoard.hoursLeft, 4);
+  assert(!E.resolveDeadlineLine(s, line.id, true).ok);
+  assert.equal(s.ledger.filter((r) => r.label.includes("Schick")).length, 1);
+}
+{
+  const s = schickBoard();
+  const line = s.deadlineBoard.lines[0];
+  line.fee = 1;
+  const before = finances(s);
+  assert.match(E.resolveDeadlineLine(s, line.id, true).message, /卖方/);
+  assert.equal(line.status, "open");
+  assert.equal(finances(s), before);
+}
+{
+  // 卖出前锋后，限时替代与原战线指向同一人。选哪条都只能产生一笔交易。
+  const s = schickBoard();
+  const [focus, , sale] = s.deadlineBoard.lines;
+  s.market.mkt_03.gone = true;
+  sale.playerId = s.squad.find((p) => p.position === "前锋").player_id;
+  assert(E.resolveDeadlineLine(s, sale.id, true).ok);
+  const replacement = s.deadlineBoard.lines.find((l) => l.id === "replacement");
+  assert.equal(replacement.target.player_id, focus.target.player_id);
+  assert.match(E.deadlineSummary(s, replacement), /巴塞罗那/);
+  const before = finances(s);
+  const lost = E.resolveDeadlineLine(s, replacement.id, true);
+  assert.match(lost.message, /巴塞罗那/);
+  assert.equal(focus.status, "lost");
+  assert.equal(replacement.status, "lost");
+  assert(!E.resolveDeadlineLine(s, focus.id, true).ok);
+  assert.equal(finances(s), before);
+}
+console.log("截止日与普通谈判同价竞标、卖方底价与买方资格复核通过");
 
 // 报价发出后发生预签。普通、快捷和压哨路径均不得再买同一来源。
 {
@@ -49,7 +167,13 @@ function warnings(s) {
   const line = s.deadlineBoard.lines[0];
   const id = line.target.player_id;
   const free = s.bosmanTargets[0];
+  // 先确认旧卖方无权办理预签，再让两个入口指向同一人和真实合同归属。
   free.source_uid = line.target.source_uid;
+  const beforeReservation = finances(s);
+  assert.match(E.signBosmanTarget(s, free.id).message, /原俱乐部已不持有合同/);
+  assert.equal(finances(s), beforeReservation);
+  free.contractClub = E.worldMember(s, "real_" + free.source_uid).ownerId;
+  free.name = line.target.name;
   contract(s, id);
   const swap = E.negotiationView(s).swapCandidates[0];
   E.setNegotiationField(s, "swapPlayerId", swap.player_id);

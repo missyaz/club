@@ -292,14 +292,28 @@ function storyAction(s, n, j, args) {
     case 77: {
       const yi = w.youth.indexOf(p);
       if (yi < 0) break;
+      const host = p.loan.clubId;
+      endOutgoingLoan(s, p);
       w.youth.splice(yi, 1);
-      delete p.loan;
       p.departureDeal = true;
       depart(s, p, "租借买断");
       s.cash = round1(s.cash + args.cost);
       s.ffpMargin = round1(s.ffpMargin + args.cost);
       s.seasonStats.sold = round1((s.seasonStats.sold || 0) + args.cost);
       recordLeagueSale(s, p, args.cost);
+      // 租方行使买断权，按实际效力队登记交易和永久合同。
+      const deal = marketDeal(
+        s,
+        p,
+        s.clubId,
+        host,
+        args.cost,
+        args.cost,
+        p.wage_k,
+        3,
+        p.role_promise,
+      );
+      commitWorldDeal(s, deal);
       break;
     }
     case 78:
@@ -307,7 +321,7 @@ function storyAction(s, n, j, args) {
       p.loan.priority = true;
       break;
     case 79:
-      delete p.loan;
+      endOutgoingLoan(s, p);
       pledgeCareer(s, p, "出场", 5);
       break;
     case 80:
@@ -315,20 +329,10 @@ function storyAction(s, n, j, args) {
       break;
     case 81:
     case 100: {
-      const fi = w.former.indexOf(p);
-      if (fi < 0) break;
       s.cash = round1(s.cash - args.cost);
       s.ffpMargin = round1(s.ffpMargin - args.cost);
       s.seasonStats.bought = round1((s.seasonStats.bought || 0) + args.cost);
-      w.former.splice(fi, 1);
-      p.contract_years = 3;
-      delete p.isProspect;
-      p.signedSeason = s.season;
-      delete p.destination;
-      delete p.departed;
-      delete p.loan;
-      s.squad.push(p);
-      joinClub(s, p, "旧将回购");
+      repurchaseFormer(s, p, args.cost, "旧将回购");
       break;
     }
     case 82:
@@ -441,11 +445,7 @@ function makeStory(row): EventDefinition {
         if (
           !o.idx &&
           [81, 100].includes(n) &&
-          (s.squad.length >= 30 ||
-            !s.world.former.includes(p) ||
-            p.resale ||
-            dealRestriction(s, args.cost) ||
-            wageRoom(s) < p.wage_k)
+          (!s.world.former.includes(p) || p.resale || formerBuyBlock(s, p, args.cost))
         )
           return false;
         if (!o.idx && n === 86 && (p.incoming || s.squad.length <= 4))

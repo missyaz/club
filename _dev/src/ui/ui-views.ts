@@ -213,7 +213,7 @@ function renderLobby() {
           <button class="icon-btn" data-act="open-modal" data-modal="settings" aria-label="系统设置">${icon("settings")}</button>
         </div>
       </div>
-      <p class="header-sub">五大联赛 · 英冠 · 中超 · 葡超 · 荷甲 真实球员与职员库已接入 · ${Engine.EVENTS_DATA.length} 个纯离线足坛事件</p>
+      <p class="header-sub">八国双级联赛 · ${CLUBS_DB.clubs.length} 家俱乐部 · ${Engine.EVENTS_DATA.length} 个纯离线足坛事件</p>
     </header>
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
@@ -450,6 +450,64 @@ function renderTopHeader(s) {
 /* ============================================================
  * Screen 02 暖琥珀 AP 主动行动区（常驻可见 + 点击展开子操作）
  * ============================================================ */
+// 探索费用只看已签的合作合同。候选池用尽后仍可发掘新生代。
+function youthExploreCard(s) {
+  const grid = SCOUT_REGIONS.map((region) => {
+    const info = scoutTripQuote(s, region);
+    const price = info.partnerDiscount
+      ? `<s>€${region.cost}M</s> €${info.cost}M`
+      : `€${info.cost}M`;
+    const status = info.block || "派遣 · 1 AP";
+    return `<button type="button" class="youth-region" data-act="ap-scout" data-id="${region.id}" ${info.block ? "disabled" : ""}>
+      <strong>${esc(region.name)}</strong>
+      <span class="youth-price mono">${price}</span>
+      <span>真实余量 ${info.remaining} 人</span>
+      <b>${esc(status)}</b>
+    </button>`;
+  }).join("");
+  return `<section class="card royal-top youth-explore">
+    <div class="card-kicker"><strong class="card-title">青少年探索</strong>
+    <span>${s.world.contracts.partner ? "合作减免 €1M" : "每区 1 AP"}</span></div>
+    <p>下回合带回 1 名 18–23 岁新星。真实候选用尽后由新生代补充。</p>
+    <div class="youth-grid">${grid}</div>
+  </section>`;
+}
+
+// 展示固定条件，不能从页面推断有无内鬼或是否已经排入泄密事件。
+function coachContactCard(s) {
+  if (!s.coach) return "";
+  const locked = s.director.backup;
+  const candidates = locked
+    ? [
+        COACH_BY_ID[locked] ??
+          s.director.intention ??
+          s.newgenCoaches.find((c) => c.coach_id === locked),
+      ].filter(Boolean)
+    : coachMarket(s).slice(0, 3);
+  const cards = candidates
+    .map((c) => {
+      const fit = Math.round(tacticFit({ ...s, coach: c }) * 100);
+      const action = locked
+        ? '<b class="coach-lock">已锁定意向主帅</b>'
+        : `<button type="button" class="mini-btn" data-act="backup" data-id="${esc(c.coach_id)}" ${s.ap < 1 ? "disabled" : ""}>${s.ap < 1 ? "AP 不足" : "密谈锁定 · 1 AP"}</button>`;
+      return `<div class="coach-option ${locked ? "is-locked" : ""}">
+      <strong>${esc(c.name)}</strong>
+      <span class="coach-tactic">${esc(c.tactic)} · ${esc(Engine.coachFormationCode(c))}</span>
+      <span>阵容适配 <b class="mono">${fit}%</b></span>
+      <span>能力 ${c.ability} · 年薪 €${c.asking_wage_m_year}M</span>
+      ${action}
+    </div>`;
+    })
+    .join("");
+  return `<details class="card violet-top coach-contact" data-fold="coach-contact">
+    <summary>私下接洽自由身主帅 · ${locked ? "已锁定意向主帅" : "1 AP"}</summary>
+    <div class="coach-brief">
+      <strong>正式聘用后初始关系 77，常规为 62。</strong>
+      <span>若有尚未查出的内鬼，密谈有 85% 概率在两回合后泄密。</span>
+    </div>
+    <div class="coach-grid">${cards}</div>
+  </details>`;
+}
 function renderApBox(s) {
   if (s.round === 12 || s.gameOver) return "";
   const noAp = s.ap <= 0;
@@ -468,40 +526,8 @@ function renderApBox(s) {
   if (App.apSub === "scout") {
     drawer = `
       <div class="ap-drawer">
-        ${seniorPanel(s)}
-        <section class="card royal-top sp-youth-card">
-          <div class="sp-head">
-            <div class="sp-title-wrap">
-              <span class="sp-title" style="color:var(--royal);">${icon("sprout", "ico-sm")} 青少年探索</span>
-              <span class="tag royal mono">1 AP · ${scoutPartner ? "€1M 合作折" : "€2M/次"}</span>
-            </div>
-            ${scoutPartner ? `<span class="tag emerald">卫星队减免 −€1M</span>` : ""}
-          </div>
-          <p class="card-desc" style="margin:0;">派球探前往海外大区挖潜，<strong>下回合</strong>带回 1 名新星上架转会市场（真实库与随机新生代交替供给）。</p>
-          <div class="sp-region-grid">
-            ${SCOUT_REGIONS.map((r) => {
-              const used = !!s.apUsesThisRound["scout_" + r.id];
-              const cost = round1(
-                scoutPartner ? Math.max(1, r.cost - 1) : r.cost,
-              );
-              const poor = Engine.usableCash(s) + 0.001 < cost;
-              const remaining = Engine.scoutRegionRemaining(s, r.id);
-              const dis = noAp || used || poor;
-              const why = noAp
-                ? "本回合 AP 已用完"
-                : used
-                  ? "本回合已派员前往"
-                  : poor
-                    ? `预算不足 €${cost}M`
-                    : `${r.tag} · 真实余 ${remaining}`;
-              return `
-                <button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-scout" data-id="${r.id}">
-                  <span class="ap-sub-head"><span>${esc(r.name)}</span><span class="tag emerald mono">${scoutPartner ? `<s style="opacity:.55;">€${r.cost}M</s> ` : ""}€${cost}M</span></span>
-                  <span class="ap-sub-desc">${esc(why)}${scoutPartner && !dis ? " · 合作减免" : ""}</span>
-                </button>`;
-            }).join("")}
-          </div>
-        </section>
+        ${seniorPanel(s, "ap")}
+        ${youthExploreCard(s)}
       </div>`;
   } else if (App.apSub === "talk") {
     const selPid =
@@ -661,18 +687,23 @@ function renderAuditScreen(s) {
   const leagueReport = movement
     ? `<section class="card royal-top">
         <div class="card-kicker">
-          <span>英格兰升降级</span>
+          <span>${esc(s.league)} · 升降级</span>
           <span class="tag royal">下季 · ${esc(movement.nextLeague)}</span>
         </div>
         <strong>${esc(s.clubName)} · ${esc(movement.summary)}</strong>
-        <p class="card-desc">升入英超 · ${esc(movement.upNames)}</p>
-        <p class="card-desc">降入英冠 · ${esc(movement.downNames)}</p>
+        <p class="card-desc">升级 · ${esc(movement.upNames)}</p>
+        <p class="card-desc">降级 · ${esc(movement.downNames)}</p>
+        ${
+          movement.playoffs.length
+            ? `
         <details class="ui-fold"${s.league === "英冠" && a.finalRank >= 3 && a.finalRank <= 6 ? " open" : ""}>
           <summary><span class="fold-left"><span>英冠升级附加赛</span><span class="tag royal">两回合 + 决赛</span></span></summary>
           <div class="fold-body">
             ${movement.playoffs.map((line) => `<p class="card-desc" style="margin:0;">${esc(line)}</p>`).join("")}
           </div>
-        </details>
+        </details>`
+            : ""
+        }
       </section>`
     : "";
   const repDelta = a.repDelta != null ? a.repDelta : a.met ? 12 : -8;
@@ -963,6 +994,7 @@ function renderInboxTab(s) {
       <div class="match-chip ${r.result}">
         <span><span class="mono" style="color:var(--muted-light);">R${r.round}</span> ${r.home ? "主" : "客"} ${esc(r.oppShort)}</span>
         <strong class="mono">${r.gf}-${r.ga} ${r.result === "W" ? "胜" : r.result === "D" ? "平" : "负"}</strong>
+        ${(r.revenge ?? []).map((text) => `<small>${esc(text)}</small>`).join("")}
       </div>`,
       )
       .join("");
@@ -1092,6 +1124,7 @@ function renderInboxTab(s) {
                   </span>
                 </div>
                 <p class="dl-line-desc">${esc(l.status === "open" ? l.desc : l.outcome)}</p>
+                ${l.status === "open" && l.target ? `<p class="dl-line-desc" style="color:var(--navy);font-weight:600;">${esc(Engine.deadlineSummary(s, l))}</p>` : ""}
                 ${
                   l.status === "open"
                     ? `${
@@ -1308,7 +1341,7 @@ function renderInboxTab(s) {
           <span class="tag">常驻工具</span>
         </div>
         ${renderNetworkTools(s)}
-        ${backupCard}
+        ${coachContactCard(s)}
       </div>
       <div class="inbox-side">
         ${summaryCard}

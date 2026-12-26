@@ -1,167 +1,140 @@
-function renderNetworkUrgent(s) {
+// 人脉卡只展示本轮事实，折叠、读档和重绘都不消耗联系次数。
+function renderNetworkPanel(s) {
   const d = s.director;
-  const poach = d.poach;
-  const poachHtml = poach
-    ? `<section class="card rose-top">
-        <div class="card-kicker"><span>豪门反向挖角预警</span><span class="tag rose">限时决断</span></div>
-        <div class="card-title">${icon("alert")} 豪门求挖 · ${esc(poach.name)}</div>
-        <p class="card-desc">对方开出高薪挖角你的${poach.scout ? "三星首席球探" : "现任主帅"}，下回合未挽留将自动放行。</p>
-        <div class="grid-2">
-          <button class="mini-btn pri" data-act="poach" data-kind="stay">留任奖金 €3M</button>
-          <button class="mini-btn warn" data-act="poach" data-kind="leave">放行 +€${poach.fee}M</button>
-        </div>
-      </section>`
-    : "";
-  const formerHtml = s.world.former
-    .filter((p) => p.resale?.offer)
-    .map(
-      (p) => `<section class="card amber-top">
-        <div class="card-kicker"><span>旧将第三方报价</span><span class="tag amber mono">报价 €${p.resale.offer}M</span></div>
-        <div class="card-title">${esc(p.name)}</div>
-        <p class="card-desc">旧将收到第三方正式求购报价，可激活优先回购或直接领取 ${Math.round(p.resale.share * 100)}% 二转分成（约 €${round1(p.resale.offer * p.resale.share)}M）。</p>
-        <div class="grid-2">
-          <button class="mini-btn pri" data-act="former" data-id="${esc(p.player_id)}" data-kind="buy">优先回购 €${p.resale.price}M</button>
-          <button class="mini-btn warn" data-act="former" data-id="${esc(p.player_id)}">领取二转 ${Math.round(p.resale.share * 100)}%</button>
-        </div>
-      </section>`,
-    )
-    .join("");
-  return poachHtml + formerHtml;
+  const block = agencyContactBlock(s) ||
+    (s.gameOver || s.round === 12 ? "本轮不能联系" : s.ap < 1 ? "AP 不足" : "");
+  const relations = Object.entries<number>(d.relations);
+  const clients = Engine.agencies.map(() => []);
+  for (const p of Engine.allMarketTargets(s)) clients[Engine.agencyOf(p)].push(p.name);
+
+  function agencyCard(name: string, index: number) {
+    const favor = s.career.director.agents[index];
+    const unlocked = favor >= agencyPerkThreshold;
+    const dots = Array.from({ length: agencyPerkThreshold }, (_, i) =>
+      `<i class="${i < favor ? "on" : ""}"></i>`,
+    ).join("");
+    const labels = clients[index]
+      .map((client) => `<span class="agency-client">${esc(client)}</span>`)
+      .join("");
+    const hint = unlocked
+      ? "旗下佣金 75 折 · 推荐报告 · 截止日 1 小时加急 · 声望斡旋 +350"
+      : `再联系 ${agencyPerkThreshold - favor} 次解锁特权`;
+    return `<article class="agency-card${unlocked ? " unlocked" : ""}">
+      <div class="network-line">
+        <strong>${esc(name)} <span class="agency-dots" aria-hidden="true">${dots}</span></strong>
+        <span class="tag ${unlocked ? "emerald" : "royal"}">好感 ${favor}${unlocked ? " · 特权已解锁" : ""}</span>
+      </div>
+      <div class="agency-clients" aria-label="旗下球员">${labels || "暂无旗下球员"}</div>
+      <div class="agency-action">
+        <span>${hint}</span>
+        <button type="button" class="mini-btn pri" data-act="agency" data-id="${index}"
+          aria-label="联系${esc(name)} · 1 AP" ${block ? "disabled" : ""}>联系 · 1 AP</button>
+      </div>
+    </article>`;
+  }
+
+  function diplomacyCard([name, score]: [string, number]) {
+    // 拒谈优先于加价，两者不能同时展示为可执行的转会条件。
+    let level = "neutral";
+    let label = "普通往来";
+    let detail = "按常规条件谈判";
+    if (score <= -40) {
+      level = "blocked";
+      label = "拒谈";
+      detail = "关系破裂，拒绝转会谈判";
+    } else if (score <= -20) {
+      level = "rival";
+      label = "世仇";
+      detail = "买人加价 30%";
+    } else if (score >= 20) {
+      level = "ally";
+      label = "卫星队";
+      detail = "外租优先首发，U21 优先推荐，购入 U21 享九折";
+    }
+    const value = score < 0 ? "−" + Math.abs(score) : "+" + score;
+    return `<article class="diplomacy-card" data-level="${level}">
+      <div class="network-line">
+        <strong>${esc(name)}</strong>
+        <span class="tag">${label} ${value}</span>
+      </div>
+      <span>${detail}</span>
+    </article>`;
+  }
+
+  return `<details class="card royal-top network-panel" data-fold="network">
+    <summary><span class="network-summary">
+      <span>${icon("users")} 经纪人与俱乐部关系</span>
+      <span class="tag royal">${Engine.agencies.length} 机构 · ${relations.length} 外交</span>
+    </span></summary>
+    <div class="network-line">
+      <strong>经纪公司</strong>
+      <span class="tag ${block ? "amber" : "emerald"}">${block || "本轮可联系 1 家"}</span>
+    </div>
+    <p class="card-desc">好感 ≥${agencyPerkThreshold} 解锁旗下佣金 75 折、推荐报告、截止日 1 小时加急与声望斡旋（+350）。</p>
+    <div class="agency-grid">${Engine.agencies.map(agencyCard).join("")}</div>
+    <div class="network-line">
+      <strong>俱乐部外交</strong><span class="tag">跨季保留</span>
+    </div>
+    ${relations.length
+      ? `<div class="diplomacy-grid">${relations.map(diplomacyCard).join("")}</div>`
+      : '<p class="card-desc">暂无俱乐部往来记录</p>'}
+  </details>`;
+}
+
+function renderNetworkUrgent(s) {
+  const poach = s.director.poach;
+  const poaching = poach ? `<section class="card rose-top network-poach">
+    <div class="network-line">
+      <strong>豪门挖角</strong><span class="tag rose">T09 限时决定</span>
+    </div>
+    <p class="card-desc">${poach.scout ? "首席球探" : "主帅"} <b>${esc(poach.name)}</b> 收到邀约。下回合前未挽留将自动放行。</p>
+    <div class="btn-row">
+      <button type="button" class="mini-btn pri" data-act="poach" data-kind="stay"
+        ${Engine.usableCash(s) < poachRetentionFee ? "disabled" : ""}>挽留 €${poachRetentionFee}M</button>
+      <button type="button" class="mini-btn warn" data-act="poach" data-kind="leave">放行 +€${poach.fee}M 赔偿</button>
+    </div>
+  </section>` : "";
+
+  // 每份第三方报价绑定原球员 ID，二转收益按账本同样的十分之一百万欧元精度预览。
+  const offers = s.world.former.filter((p) => p.resale?.offer).map((p) => {
+    const { offer, price, share, bidder } = p.resale;
+    const portion = round1(offer * share);
+    const id = esc(p.player_id);
+    return `<section class="card amber-top network-former">
+      <div class="network-line">
+        <strong>旧将第三方报价 · ${esc(p.name)}</strong>
+        <span class="tag amber">报价 €${offer}M</span>
+      </div>
+      <p class="card-desc">${esc(bidder || "第三方")}求购。若不回购，T11 自动结算二转分成，预计 +€${portion}M。</p>
+      <div class="btn-row">
+        <button type="button" class="mini-btn pri" data-act="former" data-id="${id}" data-kind="buy">优先回购 €${price}M</button>
+        <button type="button" class="mini-btn warn" data-act="former" data-id="${id}" data-kind="share">领取二转 ${round1(share * 100)}%</button>
+      </div>
+    </section>`;
+  }).join("");
+  return poaching + offers;
+}
+
+function renderNetworkInternationals(s) {
+  const players = s.director.internationals;
+  return players?.length ? `<details class="card network-internationals" data-fold="internationals">
+    <summary><span class="network-summary">
+      <span>第 ${players[0].season} 季 · 国脚名单</span>
+      <span class="tag emerald">${players.length} 人归队</span>
+    </span></summary>
+    ${players.map((p) => `<div class="network-line">
+        <strong>${esc(p.name)}</strong>
+        <span class="tag ${p.injured ? "rose" : "emerald"}">${p.injured ? "带伤归队" : "归队"}${p.boost ? " · 身价 +" + p.boost + "%" : ""}</span>
+      </div>`).join("")}
+  </details>` : "";
 }
 
 function renderNetworkTools(s) {
-  const d = s.director;
-  const turn = s.career.seasons * 12 + s.round;
-  const calledThisRound = s.career.director.lastAgent === turn;
-  const noAp = s.ap < 1;
-  const relEntries = Object.entries(d.relations || {}).sort(
-    (a, b) => Number(b[1]) - Number(a[1]),
-  );
-
-  const intlHtml = d.internationals?.length
-    ? `<section class="card sp-card">
-        <details class="ui-fold">
-          <summary><span class="fold-left"><span>第 ${d.internationals[0].season} 季 · 国际大赛国脚名单</span><span class="tag emerald">${d.internationals.length} 人</span></span></summary>
-          <div class="fold-body">
-            ${d.internationals
-              .map(
-                (p) => `<div class="row-item sub">
-                  <div class="row-left"><strong>${esc(p.name)}</strong><small>${p.injured ? "遭遇 FIFA 病毒肌肉拉伤" : "大赛顺利归队"}</small></div>
-                  <div class="row-actions">
-                    ${p.boost ? `<span class="tag emerald mono">身价 +${p.boost}%</span>` : ""}
-                    <span class="tag ${p.injured ? "rose" : "royal"}">${p.injured ? "受伤" : "归队"}</span>
-                  </div>
-                </div>`,
-              )
-              .join("")}
-          </div>
-        </details>
-      </section>`
-    : "";
-
-  const agenciesHtml = Engine.agencies
-    .map((name, i) => {
-      const favor = s.career.director.agents[i] || 0;
-      const unlocked = favor >= 2;
-      const clients = Engine.allMarketTargets(s).filter(
-        (t) => Engine.agencyOf(t) === i,
-      );
-      const dis = calledThisRound || noAp;
-      const btnLabel = calledThisRound
-        ? "本轮已联"
-        : noAp
-          ? "AP 不足"
-          : "联系 · 1 AP";
-      return `<div class="net-agency-card ${unlocked ? "unlocked" : ""}">
-        <div class="net-ag-head">
-          <span class="net-ag-name">
-            ${esc(name)}
-            <span class="net-favor-dots" title="特权进度 ${Math.min(2, favor)}/2">
-              <i class="net-fdot ${favor >= 1 ? "on" : ""}"></i>
-              <i class="net-fdot ${favor >= 2 ? "on" : ""}"></i>
-            </span>
-          </span>
-          <span class="tag ${unlocked ? "emerald" : favor >= 1 ? "royal" : ""} mono">好感 ${favor}${unlocked ? " · 特权开" : ""}</span>
-        </div>
-        <div class="net-clients">
-          ${
-            clients.length
-              ? clients
-                  .map(
-                    (p) =>
-                      `<span class="net-client-pill">${esc(p.name)}</span>`,
-                  )
-                  .join("")
-              : `<span style="font-size:11px;color:var(--muted-light);">当前市场暂无旗下球员</span>`
-          }
-        </div>
-        <div class="net-ag-foot">
-          <span class="net-perk-hint ${unlocked ? "is-ok" : ""}">
-            ${unlocked ? "已解锁：战术+名气精准推荐 · 佣金 75 折 · 声望斡旋 +350 · 1h 加急" : `再联系 ${2 - favor} 次解锁精准推荐、佣金 75 折与声望斡旋`}
-          </span>
-          <button class="mini-btn ${unlocked ? "" : "pri"}" ${dis ? "disabled" : ""} data-act="agency" data-id="${i}">${btnLabel}</button>
-        </div>
-      </div>`;
-    })
-    .join("");
-
-  const relationsHtml = relEntries.length
-    ? `<div class="net-rel-grid">
-        ${relEntries
-          .map(([name, raw]) => {
-            const v = Number(raw);
-            const cls = v >= 20 ? "ally" : v <= -20 ? "rival" : "";
-            const badge = v >= 20 ? "卫星队" : v <= -20 ? "世仇" : "往来";
-            const tagCls = v >= 20 ? "emerald" : v <= -20 ? "rose" : "";
-            const ruleNote =
-              v >= 20
-                ? "外租优先首发 · 买 U21 享 9 折"
-                : v <= -40
-                  ? "已拒绝一切转会往来"
-                  : v <= -20
-                    ? "买人强制溢价 +30%（≤−40 拒交易）"
-                    : "常规转会沟通";
-            return `<div class="net-rel-item ${cls}">
-              <div class="net-rel-left">
-                <strong>${esc(name)}</strong>
-                <small>${ruleNote}</small>
-              </div>
-              <span class="tag ${tagCls} mono">${badge} ${v > 0 ? "+" + v : v}</span>
-            </div>`;
-          })
-          .join("")}
-      </div>`
-    : `<p class="card-desc" style="margin:0;">暂无历史外交记录。外租小将练级达标可升级「卫星队（≥+20）」；提前召回或公开抬价会降好感，≤−20 变「世仇（+30% 溢价）」。</p>`;
-
-  const networkCard = `<section class="card royal-top sp-card">
-    <details class="ui-fold">
-      <summary>
-        <span class="fold-left">
-          ${icon("handshake", "ico-sm")}
-          <span>经纪人与俱乐部关系</span>
-          <span class="tag royal">${Engine.agencies.length} 机构 · ${relEntries.length} 外交</span>
-        </span>
-      </summary>
-      <div class="fold-body">
-        <div class="net-section-hd">
-          <span>超级经纪公司（好感 ≥2 享佣金 75 折 / 报告 / 1h 加急）</span>
-          <span class="tag ${calledThisRound ? "amber" : "emerald"}">${calledThisRound ? "本轮已联系" : "本轮可联系"}</span>
-        </div>
-        <div class="net-agency-grid">${agenciesHtml}</div>
-        <div class="net-section-hd" style="margin-top:4px;">
-          <span>俱乐部外交关系</span>
-          <span class="tag">≥+20 卫星队 · ≤−20 世仇</span>
-        </div>
-        ${relationsHtml}
-      </div>
-    </details>
-  </section>`;
-
-  return networkCard + intlHtml;
+  return renderNetworkPanel(s) + renderNetworkInternationals(s);
 }
 
 function renderNetwork(s) {
-  return renderNetworkUrgent(s) + renderNetworkTools(s);
+  return renderNetworkPanel(s) + renderNetworkUrgent(s) + renderNetworkInternationals(s);
 }
 
 function renderTour(s) {
@@ -220,226 +193,339 @@ function renderTour(s) {
   </section>`;
 }
 
-function inspectButton(t) {
-  return `<button class="mini-btn" data-act="inspect-player" data-id="${esc(t.player_id)}">实地考察 · 1 AP</button>`;
+// 一个存档共用一份草稿。切换入口或收藏时可恢复筛选，不把未提交条件写进存档。
+const seniorDrafts = new WeakMap<object, SeniorQuery>();
+
+function seniorSummary(q: SeniorQuery) {
+  const age =
+    q.minAge != null && q.maxAge != null
+      ? `${q.minAge}–${q.maxAge} 岁`
+      : q.minAge != null
+        ? `${q.minAge} 岁起`
+        : q.maxAge != null
+          ? `${q.maxAge} 岁以下`
+          : "";
+  return (
+    [
+      q.position,
+      q.tactic,
+      q.league,
+      age,
+      q.fee != null ? `报价 ≤ €${q.fee}M` : "",
+      q.wage != null ? `周薪 ≤ €${q.wage}K` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "不限条件"
+  );
 }
 
-// 市场与办公室共用同一份委托表单和报告。
-function seniorPanel(s) {
-  const d = s.director;
-  const draft = App.seniorDraft || {
-    position: "",
-    tactic: "",
-    league: "",
-    minAge: "",
-    maxAge: "",
-    fee: "",
-    wage: "",
-    willingOnly: true,
-  };
-  const coachFamily = s.coach ? Engine.tacticalFamily(s.coach.tactic) : "";
-  const activeCount = [
-    draft.position,
-    draft.tactic,
-    draft.league,
-    draft.minAge || draft.maxAge,
-    draft.fee,
-    draft.wage,
-  ].filter(Boolean).length;
-  const presetMatch = (lo: string, hi: string) =>
-    String(draft.minAge || "") === lo && String(draft.maxAge || "") === hi;
+const seniorWillingMap = new WeakMap<object, boolean>();
 
-  const formatQuery = (q) => {
-    const parts = [];
-    if (q.position) parts.push(q.position);
-    if (q.league) parts.push(q.league);
-    if (q.tactic) parts.push(q.tactic);
-    if (q.minAge != null || q.maxAge != null)
-      parts.push(`${q.minAge ?? 15}–${q.maxAge ?? 40}岁`);
-    if (q.fee != null) parts.push(`≤€${q.fee}M`);
-    if (q.wage != null) parts.push(`≤€${q.wage}K`);
-    return parts.length ? parts.join(" · ") : "全位置即战力与老将";
-  };
+function seniorApBlock(s) {
+  if (s.gameOver || s.round === 12) return "当前阶段不可行动";
+  return s.ap < 1 ? "AP 不足" : "";
+}
 
-  const player = (id) => {
-    const t = Engine.getTargetDef(s, id);
-    if (!t)
-      return `<div class="row-item sub"><div class="row-left"><small>原目标已离开市场</small></div></div>`;
-    const view = Engine.scoutView(s, t);
-    const active = Engine.isTargetAvailable(s, id);
-    const fits = Engine.fitsSystem(t, s.coach?.tactic);
-    const watched = d.watched.includes(id);
-    const rMeta = Engine.playerRenownMeta(t);
-    const will = Engine.transferWillingness(s, t);
-    const blocked = !will.allowed && !will.loanOnly;
-    return `<div class="row-item sub" style="${blocked ? "opacity:0.78;" : ""}"><div class="row-left">
-      <strong>
-        ${esc(t.name)}
-        <span class="tag">${t.age}岁 · ${esc(t.position)}</span>
-        <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
-        <span class="tag ${fits ? "emerald" : "amber"}">${fits ? "适合现体系" : "需磨合"}</span>
-        ${will.tier !== "willing" ? `<span class="tag ${will.tagCls}" title="${esc(will.reason)}">${esc(will.label)}</span>` : ""}
-      </strong>
-      <small class="mono">${esc(t.source_club_name)} · 能力 ${esc(view.ability)} / 潜力 ${esc(view.potential)}</small>
-      <small class="mono">报价 €${Engine.effectiveAskingFee(s, t)}M · 期薪 €${marketWage(s, t.desired_wage_k)}K · ${esc(view.note)}</small>
-      <div class="btn-row">
-        <button class="mini-btn ${watched ? "warn" : ""}" data-act="watch-player" data-id="${esc(id)}">${watched ? "取消收藏" : "收藏"}</button>
-        ${active && !view.known && !blocked ? inspectButton(t) : ""}
-        ${
-          active && Engine.isWindowOpen(s)
-            ? blocked
-              ? `<button class="mini-btn" disabled title="${esc(will.reason)}">婉拒加盟</button>`
-              : `<button class="mini-btn pri" data-act="start-buy" data-id="${esc(id)}">${will.loanOnly ? "仅纯租借" : "谈判"}</button>`
-            : `<span class="tag">${active ? "待开窗" : "不可谈"}</span>`
-        }
-      </div>
-    </div></div>`;
-  };
+function seniorPreset(q: SeniorQuery) {
+  return [q.minAge, q.maxAge].join(",");
+}
 
-  const tripsBar = d.trips.length
-    ? `<div class="sp-trips-bar">
-        ${d.trips
-          .map(
-            (tr, idx) => `<div class="sp-trip-row">
-              <span>在途 #${idx + 1}：<strong>${esc(formatQuery(tr.q || {}))}</strong></span>
-              <small>下回合交付</small>
-            </div>`,
-          )
-          .join("")}
-      </div>`
-    : "";
+// 金额步长只约束 H5 输入，保留原有接口按球员实际报价精确筛选的能力。
+function seniorFormError(q: SeniorQuery) {
+  const error = seniorQueryError(q);
+  if (error) return error;
+  if (q.fee != null && q.fee % 0.5 !== 0) return "报价上限请按 €0.5M 递增";
+  if (q.wage != null && q.wage % 5 !== 0) return "周薪上限请按 €5K 递增";
+  return "";
+}
 
-  const posChips = ["", ...Engine.seniorOptions.position]
-    .map(
-      (pos) =>
-        `<button type="button" class="sp-chip ${draft.position === pos ? "active" : ""}" data-act="senior-chip" data-field="position" data-val="${esc(pos)}">${pos ? esc(pos) : "不限"}</button>`,
-    )
-    .join("");
+function syncSeniorForm(s, form: HTMLFormElement) {
+  const q: SeniorQuery = {};
+  // 空白表示不限。输入 0 则必须保留零预算，不能被当成空白。
+  new FormData(form).forEach((value, key) => {
+    if (value !== "")
+      q[key] = ["minAge", "maxAge", "fee", "wage"].includes(key)
+        ? Number(value)
+        : value;
+  });
+  if (s && seniorWillingMap.get(s) === false) {
+    (q as any).willingOnly = false;
+  }
+  seniorDrafts.set(s, q);
+  const leagueSel = form.elements?.namedItem?.("league") as HTMLSelectElement | null;
+  if (leagueSel && typeof syncSelectTrigger === "function") {
+    syncSelectTrigger(leagueSel);
+  }
+  const panel = form.closest(".senior-panel");
+  panel.querySelector(".senior-summary").textContent = seniorSummary(q);
+  for (const button of form.querySelectorAll<HTMLButtonElement>(
+    "[data-field], [data-age-preset]",
+  )) {
+    const { field, value, agePreset } = button.dataset;
+    const picked = field
+      ? (q[field] ?? "") === value
+      : agePreset === seniorPreset(q);
+    button.setAttribute("aria-pressed", String(picked));
+  }
 
-  const tacticChips = ["", ...Engine.seniorOptions.tactic]
-    .map(
-      (tac) =>
-        `<button type="button" class="sp-chip ${draft.tactic === tac ? "active" : ""}" data-act="senior-chip" data-field="tactic" data-val="${esc(tac)}">${tac && tac === coachFamily ? '<i class="sp-fit-dot" aria-hidden="true"></i>' : ""}${tac ? esc(tac) : "不限"}</button>`,
-    )
-    .join("");
+  // 浏览器会把只输入负号等未完成数字读作空值，不能当成「不限」提交。
+  const error =
+    seniorFormError(q) ||
+    (form.checkValidity() ? "" : "请输入有效的年龄和金额");
+  const message = form.querySelector<HTMLElement>(".senior-error");
+  message.hidden = !error;
+  message.textContent = error;
+  for (const control of form.querySelectorAll<HTMLInputElement>(
+    'input[type="number"]',
+  )) {
+    const inverted = control.name.endsWith("Age") && q.minAge > q.maxAge;
+    control.setAttribute(
+      "aria-invalid",
+      String(inverted || !control.validity.valid),
+    );
+  }
+  const hasFilter = Object.keys(q).some((k) => k !== "willingOnly");
+  form.querySelector<HTMLButtonElement>('[data-act="senior-reset"]').hidden =
+    !error && !hasFilter;
+  const blocked = error || seniorApBlock(s);
+  form.querySelector<HTMLButtonElement>(
+    '[data-act="senior-dispatch"]',
+  ).disabled = !!blocked;
+  return blocked ? null : q;
+}
 
-  return `<section class="card emerald-top sp-card" id="senior-scout-card">
-    <div class="sp-head">
-      <div class="sp-title-wrap">
-        <span class="sp-title">${icon("compass", "ico-sm")} 一线队球探</span>
-        <span class="sp-trip-pill ${d.trips.length ? "busy" : ""} mono"><i class="sp-trip-dot"></i>在途 ${d.trips.length}</span>
-      </div>
-      <button type="button" class="sp-fog-btn ${d.fog ? "is-on" : ""}" data-act="toggle-fog" aria-pressed="${d.fog ? "true" : "false"}">
-        <span class="sp-fog-track" aria-hidden="true"></span>
-        <span>情报迷雾 · ${d.fog ? "开" : "关"}</span>
-      </button>
-    </div>
-    ${tripsBar}
-    <details class="ui-fold" ${App.seniorOpen ? "open" : ""}>
-      <summary>
-        <span class="fold-left">
-          <span>寻找即战力与老将</span>
-          <span class="tag ${activeCount ? "royal" : ""}">${activeCount ? `已选 ${activeCount} 项` : "不限条件"}</span>
-        </span>
-      </summary>
-      <form class="sp-form" onsubmit="return false">
-        <input type="hidden" name="position" value="${esc(draft.position)}">
-        <input type="hidden" name="tactic" value="${esc(draft.tactic)}">
-        <input type="hidden" name="willingOnly" value="${draft.willingOnly === false ? "false" : "true"}">
-
-        <div class="sp-field">
-          <div class="sp-label-row">
-            <span>位置</span>
-            <span class="sp-label-val">${draft.position ? esc(draft.position) : "不限"}</span>
-          </div>
-          <div class="sp-chip-grid">${posChips}</div>
-        </div>
-
-        <div class="sp-field">
-          <div class="sp-label-row">
-            <span>战术风格</span>
-            ${coachFamily ? `<span class="sp-label-val" style="color:var(--emerald);">● 现帅：${esc(coachFamily)}</span>` : `<span class="sp-label-val">不限</span>`}
-          </div>
-          <div class="sp-tactic-wrap">${tacticChips}</div>
-        </div>
-
-        <div class="sp-mid-grid">
-          <div class="sp-field">
-            <div class="sp-label-row"><span>目标联赛</span></div>
-            <div class="sp-select-wrap">
-              <select class="sp-select" name="league" data-act="senior-input" data-picker-title="选择目标联赛">
-                <option value="">不限联赛（全部）</option>
-                ${Engine.seniorOptions.league
-                  .map(
-                    (lg) =>
-                      `<option value="${esc(lg)}" ${draft.league === lg ? "selected" : ""}>${esc(lg)}</option>`,
-                  )
-                  .join("")}
-              </select>
-            </div>
-          </div>
-
-          <div class="sp-field">
-            <div class="sp-label-row">
-              <span>年龄范围</span>
-              <span class="sp-presets">
-                <button type="button" class="sp-preset ${presetMatch("16", "23") ? "active" : ""}" data-act="senior-age-preset" data-min="16" data-max="23">U23</button>
-                <button type="button" class="sp-preset ${presetMatch("24", "29") ? "active" : ""}" data-act="senior-age-preset" data-min="24" data-max="29">当打</button>
-                <button type="button" class="sp-preset ${presetMatch("30", "") ? "active" : ""}" data-act="senior-age-preset" data-min="30" data-max="">30+老将</button>
-              </span>
-            </div>
-            <div class="sp-range-pair">
-              <input class="sp-num" type="number" name="minAge" min="0" step="1" inputmode="numeric" placeholder="最小" aria-label="最小年龄" value="${esc(draft.minAge)}" data-act="senior-input">
-              <span class="sp-range-dash">–</span>
-              <input class="sp-num" type="number" name="maxAge" min="0" step="1" inputmode="numeric" placeholder="最大" aria-label="最大年龄" value="${esc(draft.maxAge)}" data-act="senior-input">
-              <span class="sp-unit-tag">岁</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="sp-budget-grid">
-          <div class="sp-field">
-            <div class="sp-label-row"><span>报价上限</span></div>
-            <div class="sp-unit-box">
-              <input class="sp-num" type="number" name="fee" min="0" step="0.1" inputmode="decimal" placeholder="不限" aria-label="报价上限 €M" value="${esc(draft.fee)}" data-act="senior-input">
-              <span class="sp-unit-tag">€M</span>
-            </div>
-          </div>
-          <div class="sp-field">
-            <div class="sp-label-row"><span>周薪上限</span></div>
-            <div class="sp-unit-box">
-              <input class="sp-num" type="number" name="wage" min="0" step="0.1" inputmode="decimal" placeholder="不限" aria-label="周薪上限 €K" value="${esc(draft.wage)}" data-act="senior-input">
-              <span class="sp-unit-tag">€K</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="sp-form-foot">
-          <div class="sp-foot-meta">
-            <button type="button" class="sp-preset ${draft.willingOnly === false ? "" : "active"}" data-act="senior-toggle-willing">${draft.willingOnly === false ? "包含无意加盟" : "✓ 仅看有意加盟"}</button>
-            <span>含未挂牌球员，下回合最多推荐 3 人。</span>
-            ${activeCount ? `<button type="button" class="sp-reset-btn" data-act="senior-reset">重置条件</button>` : ""}
-          </div>
-          <button type="button" class="sp-dispatch-btn" ${s.ap < 1 ? "disabled" : ""} data-act="senior-dispatch">
-            ${s.ap < 1 ? "本回合 AP 已用完" : '确认派遣 <span class="sp-ap-badge">1 AP</span>'}
-          </button>
-        </div>
-      </form>
-    </details>
-    ${
-      d.watched.length
-        ? `<details class="ui-fold"><summary><span class="fold-left"><span>收藏名单</span><span class="tag amber">${d.watched.length} 人</span></span></summary>
-            <div class="fold-body"><div class="sp-report-grid">${d.watched.map(player).join("")}</div></div>
-          </details>`
-        : ""
+function editSeniorForm(s, el: HTMLElement) {
+  const panel = el.closest(".senior-panel");
+  const form = panel.querySelector<HTMLFormElement>(".senior-form");
+  const field = (name: string) =>
+    form.elements.namedItem(name) as HTMLInputElement;
+  const { act, value, agePreset, report } = el.dataset;
+  if (act === "senior-pick") {
+    field(el.dataset.field).value = value;
+  } else if (act === "senior-age") {
+    const [lo, hi] = agePreset.split(",");
+    const clear = field("minAge").value === lo && field("maxAge").value === hi;
+    field("minAge").value = clear ? "" : lo;
+    field("maxAge").value = clear ? "" : hi;
+  } else if (act === "senior-toggle-willing") {
+    const next = seniorWillingMap.get(s) === false;
+    seniorWillingMap.set(s, next);
+    el.textContent = next ? "✓ 仅看有意加盟" : "含婉拒球星";
+    el.classList.toggle("warn", !next);
+  } else {
+    // 重置或从空报告恢复条件只改表单，不触发派遣，也不清空历史。
+    const q =
+      act === "senior-retry" ? s.director.reports[Number(report)].q : {};
+    if (act === "senior-reset") seniorWillingMap.delete(s);
+    for (const input of form.querySelectorAll<HTMLInputElement>("[name]"))
+      input.value = q[input.name] ?? "";
+    if (act === "senior-retry") {
+      panel.querySelector<HTMLDetailsElement>(".senior-filter").open = true;
+      form
+        .querySelector<HTMLButtonElement>(".senior-position [aria-pressed]")
+        .focus();
     }
-    ${d.reports
-      .map(
-        (r, i) =>
-          `<details class="ui-fold" ${i === 0 ? "open" : ""}><summary><span class="fold-left"><span>第 ${r.turn} 回合报告</span><span class="tag emerald">${r.ids.length} 人</span>${r.skippedRefuse ? `<span class="tag amber">已略过 ${r.skippedRefuse} 名拒签球星</span>` : ""}</span></summary>
-            <div class="fold-body">${r.ids.length ? `<div class="sp-report-grid">${r.ids.map(player).join("")}</div>` : `<p class="card-desc" style="margin:0;">没有符合条件的球员${r.skippedRefuse ? `（有 ${r.skippedRefuse} 名声望落差过大球星已自动略过）` : ""}，请调整筛选条件。</p>`}</div>
-          </details>`,
-      )
-      .join("")}
+  }
+  syncSeniorForm(s, form);
+}
+
+function seniorFilter(s, entry: "ap" | "market") {
+  const q = seniorDrafts.get(s) ?? {};
+  const willingOnly = seniorWillingMap.get(s) !== false;
+  const coach = Engine.tacticalFamily(s.coach?.tactic);
+  const leagues = [...new Set(Engine.worldClubList(s).map((c) => c.league))];
+  const error = seniorFormError(q);
+  const block = seniorApBlock(s);
+  const chips = (field: "position" | "tactic", label: string) => {
+    const value = q[field] ?? "";
+    return `<input type="hidden" name="${field}" value="${esc(value)}">
+      <div class="senior-${field}" role="group" aria-label="${label}">
+        ${["", ...Engine.seniorOptions[field]]
+          .map((item) => {
+            const fit = field === "tactic" && item && item === coach;
+            return `<button type="button" data-act="senior-pick" data-field="${field}"
+            data-value="${esc(item)}" aria-pressed="${value === item}"
+            ${fit ? 'class="senior-coach"' : ""}>${esc(item || "不限")}</button>`;
+          })
+          .join("")}
+      </div>`;
+  };
+  const presets = [
+    ["16,23", "U23"],
+    ["24,29", "当打"],
+    ["30,", "30+老将"],
+  ];
+  const amount = (
+    name: "fee" | "wage",
+    label: string,
+    step: number,
+    unit: string,
+  ) =>
+    `<label>${label}<span class="senior-unit">
+      <input type="number" name="${name}" value="${q[name] ?? ""}" min="0" step="${step}"
+        inputmode="decimal" aria-label="${label} ${unit}"
+        aria-describedby="senior-error-${entry}" placeholder="不限">
+      <b>${unit}</b></span></label>`;
+  const shouldOpen = entry === "ap" || (entry === "market" && !!App.seniorOpen);
+  const hasFilter = Object.keys(q).some((k) => k !== "willingOnly");
+  return `<details class="senior-filter" data-fold="senior-filter-${entry}" ${shouldOpen ? "open" : ""}>
+    <summary><span>寻找即战力与老将 <small class="senior-summary">${esc(seniorSummary(q))}</small></span></summary>
+    <form class="senior-form" novalidate>
+      <div>位置${chips("position", "位置")}</div>
+      <div>
+        <div class="senior-label">战术风格
+          <small>${coach ? "现帅 · " + esc(coach) : "暂无主帅"}</small>
+        </div>
+        ${chips("tactic", "战术风格")}
+      </div>
+      <div class="senior-mid">
+        <label>目标联赛
+          <select name="league" data-picker-title="选择目标联赛">
+            <option value="">不限联赛（全部 ${leagues.length} 个联赛）</option>
+            ${leagues.map((league) => `<option value="${esc(league)}" ${q.league === league ? "selected" : ""}>${esc(league)}</option>`).join("")}
+          </select>
+        </label>
+        <div>
+          <div class="senior-label">年龄范围
+            <span class="senior-presets">
+              ${presets
+                .map(
+                  ([
+                    range,
+                    label,
+                  ]) => `<button type="button" data-act="senior-age"
+                data-age-preset="${range}" aria-pressed="${seniorPreset(q) === range}">${label}</button>`,
+                )
+                .join("")}
+            </span>
+          </div>
+          <div class="senior-range">
+            <input type="number" name="minAge" min="15" max="45" step="1" inputmode="numeric"
+              value="${q.minAge ?? ""}" placeholder="最小" aria-label="最小年龄" aria-describedby="senior-error-${entry}">
+            <span>–</span>
+            <input type="number" name="maxAge" min="15" max="45" step="1" inputmode="numeric"
+              value="${q.maxAge ?? ""}" placeholder="最大" aria-label="最大年龄" aria-describedby="senior-error-${entry}">
+            <span>岁</span>
+          </div>
+        </div>
+      </div>
+      <div class="senior-budget">
+        ${amount("fee", "报价上限", 0.5, "€M")}
+        ${amount("wage", "周薪上限", 5, "€K")}
+      </div>
+      <p class="senior-error" id="senior-error-${entry}" role="alert" ${error ? "" : "hidden"}>${error}</p>
+      <div class="senior-footer">
+        <div>
+          <button type="button" class="mini-btn${willingOnly ? "" : " warn"}" data-act="senior-toggle-willing">${willingOnly ? "✓ 仅看有意加盟" : "含婉拒球星"}</button>
+          <span>含未挂牌 · 下回合最多 3 人</span>
+          <button type="button" data-act="senior-reset" ${hasFilter ? "" : "hidden"}>重置条件</button>
+        </div>
+        <button type="submit" data-act="senior-dispatch" ${block || error ? "disabled" : ""}>
+          ${block || "确认派遣"} <b>1 AP</b>
+        </button>
+      </div>
+    </form>
+  </details>`;
+}
+
+function inspectButton(t, block = "") {
+  return `<button type="button" class="mini-btn" data-act="inspect-player" data-id="${esc(t.player_id)}"
+    ${block ? "disabled" : ""}>实地考察 · ${block || "1 AP"}</button>`;
+}
+
+function seniorPlayer(s, id: string) {
+  const t = Engine.getTargetDef(s, id);
+  const watched = s.director.watched.includes(id);
+  const watch = `<button type="button" class="mini-btn" data-act="watch-player"
+    data-id="${esc(id)}" aria-pressed="${watched}">${watched ? "取消收藏" : "收藏"}</button>`;
+  if (!t)
+    return `<article class="senior-player">原目标已离开市场 · 不可谈 ${watched ? watch : ""}</article>`;
+
+  // 俱乐部按当前效力队显示，旧报告的雇主发生变化后，不向原球队发起谈判。
+  const member = Engine.worldMember(s, marketPerson(t));
+  const club = member
+    ? clubDisplayName(member.clubId, t.source_club_name)
+    : t.source_club_name;
+  const active = Engine.isTargetAvailable(s, id);
+  const blocked =
+    !active || powerStage(s) >= 3 || dealRestriction(s, 0) || s.audit;
+  const status = blocked
+    ? "不可谈"
+    : Engine.isWindowOpen(s)
+      ? "可谈"
+      : "待开窗";
+  const view = Engine.scoutView(s, t);
+  const fit = !s.coach
+    ? "暂无主帅"
+    : Engine.fitsSystem(t, s.coach.tactic)
+      ? "契合现帅"
+      : "需磨合";
+  const rMeta = Engine.playerRenownMeta(t);
+  const will = Engine.transferWillingness(s, t);
+  const willBlocked = !will.allowed && !will.loanOnly;
+  return `<article class="senior-player"${willBlocked ? ' style="opacity:0.78;"' : ""}>
+    <div class="senior-name"><strong>${esc(t.name)}</strong>
+      <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
+      ${will.tier !== "willing" ? `<span class="tag ${will.tagCls}" title="${esc(will.reason)}">${esc(will.label)}</span>` : ""}
+      <span class="tag ${status === "可谈" ? "emerald" : ""}">${status}</span>
+    </div>
+    <div>${esc(club)} · ${member?.player.age ?? t.age} 岁 · ${esc(t.position)} · ${fit}</div>
+    <div class="senior-ratings">能力 <b>${view.ability}</b> · 潜力 <b>${view.potential}</b></div>
+    <div>报价 €${Engine.effectiveAskingFee(s, t)}M · 期薪 €${marketWage(s, t.desired_wage_k)}K</div>
+    <small>${esc(view.note)}</small>
+    <div class="btn-row">
+      ${watch}
+      ${active && !view.known && !willBlocked ? inspectButton(t, seniorApBlock(s)) : ""}
+      ${
+        status === "可谈"
+          ? willBlocked
+            ? `<button type="button" class="mini-btn" disabled title="${esc(will.reason)}">婉拒加盟</button>`
+            : `<button type="button" class="mini-btn pri" data-act="start-buy" data-id="${esc(id)}">${will.loanOnly ? "仅纯租借" : "谈判"}</button>`
+          : ""
+      }
+    </div>
+  </article>`;
+}
+
+// 市场优先展示最新报告，AP 抽屉优先填写委托。两处都读取同一份业务状态。
+function seniorPanel(s, entry: "ap" | "market" = "market") {
+  const d = s.director;
+  const grid = (ids: string[]) =>
+    `<div class="senior-grid">${ids.map((id) => seniorPlayer(s, id)).join("")}</div>`;
+  const trips = d.trips
+    .map(
+      (trip) =>
+        `<div class="senior-trip">${esc(seniorSummary(trip.q))} · 下回合交付</div>`,
+    )
+    .join("");
+  const reports = d.reports
+    .map(
+      (r, index) =>
+        `<details class="senior-report" data-fold="senior-report-${entry}-${r.turn}-${d.reports.length - index}" ${index === 0 ? "open" : ""}>
+      <summary><span>${index === 0 ? "最新报告 · " : ""}第 ${r.turn} 回合 · ${r.ids.length} 人${r.skippedRefuse ? `（略过 ${r.skippedRefuse} 名拒签球星）` : ""}</span></summary>
+      <p>${esc(seniorSummary(r.q))}</p>
+      ${
+        r.ids.length
+          ? grid(r.ids)
+          : `<p>没有符合条件的球员${r.skippedRefuse ? `（已自动略过 ${r.skippedRefuse} 名声望落差过大球星）` : ""}。
+        <button type="button" class="mini-btn" data-act="senior-retry" data-report="${index}">调整筛选条件</button></p>`
+      }
+    </details>`,
+    )
+    .join("");
+  return `<section class="card emerald-top senior-panel"${entry === "market" ? ' id="senior-scout-card"' : ""} data-entry="${entry}">
+    <header class="senior-head">
+      <div><strong>一线队球探</strong> <span class="tag emerald">在途 ${d.trips.length}</span></div>
+      <button type="button" data-act="toggle-fog" aria-pressed="${d.fog}">
+        <span aria-hidden="true"></span>情报迷雾 · ${d.fog ? "开" : "关"}
+      </button>
+    </header>
+    ${trips}
+    ${seniorFilter(s, entry)}
+    ${reports}
+    <details class="senior-watch" data-fold="senior-watch-${entry}">
+      <summary>收藏名单 · ${d.watched.length} 人</summary>
+      ${d.watched.length ? grid(d.watched) : "<p>暂无收藏，可在球探报告里收藏球员。</p>"}
+    </details>
   </section>`;
 }

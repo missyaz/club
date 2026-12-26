@@ -10,7 +10,10 @@ function loanTerms(s) {
   const t = getTargetDef(s, neg.targetId);
   // 媒体折扣和 AI 估价已在谈判开始时锁定。
   const price = neg.lockedAskFee ?? effectiveAskingFee(s, t);
-  return { price, fee: round1(price * 0.1), wage: t.desired_wage_k };
+  // 改租取消互换，原拟换出的球员仍在队。按租借周薪和全队有效条款重新计算。
+  const wage = t.desired_wage_k;
+  const wages = contractWages(s, wage);
+  return { price, fee: round1(price * 0.1), wage, wages };
 }
 
 // 确认改租前不动原互换球员，所有方式在真正注册前核对同一市场记录。
@@ -33,10 +36,11 @@ function signIncoming(s, mode: string) {
       message: "声望落差较大，该新星目前仅接受「纯租借」练级，暂不接受买断条款。",
     };
   }
-  const { price, fee, wage } = loanTerms(s);
-  const restriction = dealRestriction(s, fee);
+  // 展示后可能已调整阵容，确认时须在耗时、注册和扣费之前再次核对。
+  const { price, fee, wage, wages } = loanTerms(s);
+  const restriction = dealRestriction(s, fee) || wages.block;
   if (restriction) return { ok: false, message: restriction };
-  if (s.squad.length >= 30 || usableCash(s) < fee || wageRoom(s) < wage)
+  if (s.squad.length >= 30 || usableCash(s) < fee || wageRoom(s) < wages.change)
     return { ok: false, message: "请检查名额、租借费和周薪空间" };
   // 医疗复查后改租只改合同，不再做第二次体检。
   if (!spendNegotiationTime(s, 30))
@@ -56,7 +60,7 @@ function signIncoming(s, mode: string) {
     exercise: false,
     medicalWarning: neg.field === "medical",
   };
-  p.origin = "租入";
+  completeMarketArrival(s, p, getTargetDef(s, neg.targetId), fee);
   s.cash = round1(s.cash - fee);
   s.ffpMargin = round1(s.ffpMargin - fee);
   s.seasonStats.bought = round1(s.seasonStats.bought + fee);
@@ -65,20 +69,83 @@ function signIncoming(s, mode: string) {
   return { ok: true, message: p.name + " 租借至赛季结束" };
 }
 
+// 离任后按同一份合同结算。出场以租入球队的正式比赛为准，不带入母队场次。
+function incomingTriggered(loan, games: number, stayedUp: boolean) {
+  return (
+    loan.mode === "required" ||
+    (loan.mode === "option" && loan.exercise) ||
+    (loan.mode === "games" && games >= 15) ||
+    (loan.mode === "safe" && stayedUp)
+  );
+}
+
+function loanGames(s, id: string, p, year = worldSeason(s)) {
+  const person =
+    footballWorld(s).heritage?.clubs[id]?.people[worldPersonKey(p)];
+  const official =
+    person?.year === year
+      ? person.season[0] - (p.incoming.previousGames ?? 0)
+      : 0;
+  // 老档或只记录本队比赛的赛段仍有 stats，不能将同一场的两份记录相加。
+  const local = p.stats?.season === p.incoming.season ? p.stats.games : 0;
+  return Math.max(official, local);
+}
+
+function copyLoanHealth(from, to) {
+  to.injuredRounds = from.injuredRounds;
+  to.treatment = from.treatment;
+  to.lastRecovery = from.lastRecovery;
+}
+
+function returnToLoanOwner(s, p) {
+  const key = worldPersonKey(p);
+  const loan = p.incoming;
+  const id = loan.ownerId ?? worldBirthClub.get(key);
+  if (!id) {
+    footballWorld(s).owners[key] = "external";
+    return;
+  }
+  footballWorld(s).owners[key] = id;
+  if (loan.hosted) {
+    const parent = loanOwnerPool(s, id).find((q) => worldPersonKey(q) === key);
+    copyLoanHealth(p, parent);
+    return;
+  }
+  // 母队在租期中被接任时，原合同可能已经移出可用阵容。归还时恢复原工资和身份。
+  const original = worldRoster(s, id).find((q) => worldPersonKey(q) === key);
+  if (original && !p.injuredRounds && !original.injuredRounds) return;
+  const base =
+    original ??
+    CLUB_BY_ID[id].core_squad.find((q) => worldPersonKey(q) === key);
+  const returned = {
+    ...copy(base ?? p),
+    ...loan.contract,
+    worldKey: key,
+    age: p.age,
+    ability: p.ability,
+  };
+  copyLoanHealth(p, returned);
+  delete returned.incoming;
+  if (operationsActive(s, id)) {
+    profileOf(s, returned);
+    s.squad.push(returned);
+  } else {
+    const club = worldClub(s, id);
+    club.arrivals = club.arrivals.filter((q) => worldPersonKey(q) !== key);
+    club.arrivals.push(returned);
+  }
+}
+
 function closeIncoming(s, rank: number) {
   // rank 已包含财务扣分，按本赛季参赛队数判断保级，不受下季升降级影响。
   const stayedUp = rank <= safeLeagueRank(s.leagueTeams.length);
   for (const p of s.squad.slice()) {
     const loan = p.incoming;
     if (!loan) continue;
-    const games = p.stats?.season === s.season ? p.stats.games : 0;
-    const buy =
-      loan.mode === "required" ||
-      (loan.mode === "option" && loan.exercise) ||
-      (loan.mode === "games" && games >= 15) ||
-      (loan.mode === "safe" && stayedUp);
-    if (!buy) {
+    if (!incomingTriggered(loan, loanGames(s, s.clubId, p), stayedUp)) {
+      returnToLoanOwner(s, p);
       p.destination = p.source_club_name;
+      delete p.incoming;
       removePlayer(s, p.player_id);
       continue;
     }
@@ -115,6 +182,137 @@ function closeIncoming(s, rank: number) {
   }
 }
 
+// 原队在年度工资账完成后支付买断款，世界成交账同时登记卖方、二转和转会纪录。
+function finishArchivedBuyout(s, id: string, p, price: number) {
+  const owner = p.incoming.ownerId;
+  const club = worldClub(s, id);
+  delete p.incoming;
+  p.origin = "transfer";
+  p.contract_years = 4;
+  p.cost = price;
+  if (owner) {
+    const deal = marketDeal(
+      s,
+      p,
+      owner,
+      id,
+      price,
+      price,
+      p.wage_k,
+      4,
+      p.role_promise,
+    );
+    commitWorldDeal(s, deal);
+    // 总监若已转任原母队，世界交易只会自动记后台一侧。
+    if (operationsActive(s, owner)) {
+      if (s.round === 12) {
+        s.receivables.push({
+          playerName: p.name,
+          amount: price,
+          dueSeason: s.season,
+          buyer: CLUB_BY_ID[id].display_name,
+          ffpCounted: false,
+        });
+      } else {
+        tourRevenue(s, price, "租借买断·" + p.name);
+        s.seasonStats.sold = round1(s.seasonStats.sold + price);
+      }
+    }
+  } else {
+    // 自由市场虚构目标没有可记账的原俱乐部。
+    club.cash = round1(club.cash - price);
+    club.ffpMargin = round1(club.ffpMargin - price);
+    club.arrivals.push(p);
+    footballWorld(s).owners[worldPersonKey(p)] = id;
+    recordClubTransfer(s, p, "", id, price);
+  }
+  if (club.cash < 0) {
+    club.ffpMargin = round1(club.ffpMargin + club.cash);
+    club.cash = 0;
+  }
+}
+
+function closeArchivedLoans(s, catchUp = false) {
+  const clubs = Object.entries<any>(s.career.director.clubs).filter(
+    ([, prior]) =>
+      prior.squad && (!catchUp || prior.seasonAtExit < worldSeason(s)),
+  );
+  for (const [id, prior] of clubs) {
+    const incoming = prior.squad.filter(
+      (p) => p.incoming && !p.incoming.hosted,
+    );
+    if (!incoming.length) continue;
+    const year = catchUp ? prior.seasonAtExit : worldSeason(s);
+    const result = footballWorld(s).heritage?.clubs[id]?.seasons[year];
+    const league = result?.league ?? worldLeague(s, id);
+    const rows = !catchUp && league ? domesticTable(s, league) : [];
+    const rank = result?.rank ?? rows.find((r) => r.clubId === id)?.rank;
+    const safe =
+      rank && rank <= safeLeagueRank(openingDivisions[league].length);
+    const club = worldClub(s, id);
+    const next = worldSeason(s) + 1 + "-summer";
+    for (const p of incoming) {
+      const loan = p.incoming;
+      prior.squad.splice(prior.squad.indexOf(p), 1);
+      if (!incomingTriggered(loan, loanGames(s, id, p, year), safe)) {
+        returnToLoanOwner(s, p);
+      } else if (club.ban === next || (club.cap === next && loan.price > 0)) {
+        (prior.pendingBuyouts ??= []).push({
+          player: p,
+          price: loan.price,
+          arrivalSeason: prior.season + worldSeason(s) - prior.seasonAtExit + 1,
+        });
+      } else {
+        finishArchivedBuyout(s, id, p, loan.price);
+      }
+    }
+  }
+
+  // 先腾出租入名额，再接回本队外租球员，与玩家侧 30 人上限保持一致。
+  for (const [id, prior] of clubs) {
+    // 青年队先按外租身份成长，再归还并判断是否超龄。
+    advancePriorYouth(s, id, prior, worldSeason(s) + (catchUp ? 0 : 1));
+    for (const p of prior.loanedPlayers.slice()) {
+      if (worldRoster(s, id).length >= 30) {
+        p.loan.through = 0;
+        ageBackgroundSquad([p]);
+        continue;
+      }
+      endOutgoingLoan(s, p, id);
+      prior.loanedPlayers.splice(prior.loanedPlayers.indexOf(p), 1);
+      prior.squad.push(p);
+    }
+  }
+}
+
+// 原队解禁后自主登记，原有买断约定不会因离任被免费执行或长期冻结。
+function registerArchivedBuyouts(s) {
+  const window = worldSeason(s) + (s.round <= 4 ? "-summer" : "-winter");
+  for (const [id, prior] of Object.entries<any>(s.career.director.clubs)) {
+    if (!prior.pendingBuyouts?.length) continue;
+    const club = worldClub(s, id);
+    if (club.ban === window) continue;
+    const proceeds = club.transferWindow === window ? club.transferSurplus : 0;
+    const season = prior.season + worldSeason(s) - prior.seasonAtExit;
+    prior.pendingBuyouts = prior.pendingBuyouts.filter(
+      ({ player, price, arrivalSeason }) => {
+        const roster = worldRoster(s, id);
+        if (
+          arrivalSeason > season ||
+          club.cash < price ||
+          roster.length >= 30 ||
+          (club.cap === window && price > proceeds) ||
+          round1(backgroundWage(s, id, roster) + player.wage_k) > club.wageCap
+        )
+          return true;
+        player.age += season - arrivalSeason + 1;
+        finishArchivedBuyout(s, id, player, price);
+        return false;
+      },
+    );
+  }
+}
+
 function completeBuyout(s, p, price: number) {
   // 体检后先租可退回。仍决定永久签下时才承担已知旧伤风险。
   if (p.incoming.medicalWarning)
@@ -122,6 +320,7 @@ function completeBuyout(s, p, price: number) {
       pid: p.player_id,
       playerName: p.name,
     });
+  noteBuyout(s, p, price);
   p.contract_years = 4;
   p.origin = "transfer";
   p.cost = price;
@@ -141,10 +340,10 @@ function registerPendingBuyouts(s) {
         wageRoom(s) < player.wage_k
       )
         return true;
-      completeBuyout(s, player, price);
       player.signedSeason = s.season;
       player.age += s.season - arrivalSeason + 1;
       s.squad.push(player);
+      completeBuyout(s, player, price);
       s.seasonStats.bought = round1(s.seasonStats.bought + price);
       tourRevenue(s, -price, "租借买断·" + player.name);
       addNews(

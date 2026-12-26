@@ -28,11 +28,26 @@ function alreadyRegistered(s, target) {
   );
 }
 
+// 预签锁随俱乐部保存，转任后也不能从后台买走已承诺下季加盟的球员。
+function bosmanReserved(s, key: string) {
+  const matches = (p) => marketPerson(p) === key;
+  if (s.pendingBosman.some(matches)) return true;
+  return Object.values<any>(s.career.director.clubs).some((club) =>
+    club.pendingBosman?.some(matches),
+  );
+}
+
 function targetReserved(s, target) {
   if (alreadyRegistered(s, target)) return true;
   const uid = sourceUidOf(target);
   if (!uid) return false;
-  if (s.pendingBosman.some((p) => sourceUidOf(p) === uid)) return true;
+  if (bosmanReserved(s, marketPerson(target))) return true;
+  // 原有报告的 UID 记录不妨碍球员转队后从当前持有人重新询价。
+  if (
+    target.sourceClub &&
+    worldMember(s, marketPerson(target))?.ownerId === target.sourceClub
+  )
+    return false;
   // 球探发现时会预占 UID。允许通过这份报告本身成交，禁止另一个入口复制。
   return (
     isSourceUidUsed(s, uid) &&
@@ -52,7 +67,12 @@ function isTargetAvailable(s, id) {
   if (m.blacklistWindow && m.blacklistWindow === currentWindowKey(s))
     return false;
   const target = getTargetDef(s, id);
-  return !!target && !targetReserved(s, target) && !rivalRefuses(s, target);
+  return (
+    !!target &&
+    !targetReserved(s, target) &&
+    !rivalRefuses(s, target) &&
+    !marketBlock(s, target)
+  );
 }
 function availableTargets(s) {
   if (!isWindowOpen(s)) return [];
@@ -151,7 +171,7 @@ function availableVeteranFreeAgents(s) {
     (p) =>
       !isSourceUidUsed(s, p.source_uid) &&
       !squadUids.has(String(p.source_uid)) &&
-      !ligaWageBlock(s, p.offer_wage_k),
+      !contractWages(s, p.offer_wage_k).block,
   );
 }
 function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
@@ -203,15 +223,7 @@ function createScoutedWonderkid(s, regionId, forceNewgen = false) {
   const src = useNewgen ? NEWGEN.makeScoutProspect(s, regionId) : pickOne(pool);
   s.scoutSeq = (s.scoutSeq || 0) + 1;
   const pid = useNewgen ? src.player_id : `dyn_${s.season}_${s.scoutSeq}`;
-  const scoutLv = clamp(Number(s.staff.chief_scout.level) || 1, 1, 3);
-  const spread = scoutLv >= 3 ? 1 : scoutLv === 2 ? 3 : 7;
   const trueAb = src.ability;
-  const lowEst = clamp(trueAb - randi(Math.max(1, spread - 2), spread), 1, 99);
-  const hiEst = clamp(
-    trueAb + randi(Math.max(1, spread - 1), spread + 1),
-    lowEst,
-    99,
-  );
   const fair = round1(Math.max(0.3, Number(src.market_value_m) || 0));
   const ask = round1(Math.max(2, fair * (reg.askMultiplier || 1.05)));
   const target = {
@@ -221,7 +233,7 @@ function createScoutedWonderkid(s, regionId, forceNewgen = false) {
     name: src.name,
     position: src.position,
     age: src.age,
-    scouted_ability_range: `${lowEst}–${hiEst}`,
+    scouted_ability_range: "",
     true_ability: trueAb,
     potential: src.potential,
     asking_fee_m: ask,
@@ -241,6 +253,8 @@ function createScoutedWonderkid(s, regionId, forceNewgen = false) {
       ? `${reg.name}球探从当地青训网络新发掘的${src.age}岁${src.position}（${src.source_club_name || "青训网络"}）`
       : `${reg.name}球探从真实球员库发掘的${src.age}岁${src.position}（${src.source_club_name || "自由球员"}）`,
   };
+  freezeEstimate(s, target);
+  target.scouted_ability_range = scoutView(s, target).ability;
   markSourceUidUsed(s, src.source_uid);
   s.dynamicTargets.unshift(target);
   s.market[pid] = {
@@ -349,12 +363,14 @@ function sellYouthProspect(s, fee) {
   s.seasonStats.sold = round1((s.seasonStats.sold || 0) + f);
   recordLedger(s, `青训套现 ${p.name}`, f);
   recordLeagueSale(s, p, f);
+  outsideTransfer(s, p, "sale", f);
   return f;
 }
 function removePlayer(s, pid, eventFee?: number) {
   const i = s.squad.findIndex((p) => p.player_id === pid);
   if (i >= 0) {
     const p = s.squad.splice(i, 1)[0];
+    clearDepartureRequest(p);
     if (s.director.captain === pid) {
       if (p.destination) addDelayedFlag(s, "captain_mutiny", 2, 0.9, { pid });
       delete s.director.captain;
@@ -364,6 +380,7 @@ function removePlayer(s, pid, eventFee?: number) {
     if (eventFee > 0) {
       depart(s, p, `出售 €${eventFee}M`);
       recordSigningSale(s, p, eventFee);
+      outsideTransfer(s, p, "sale", eventFee);
     } else {
       depart(s, p, p.destination ? "转会至 " + p.destination : "合同结束");
     }
@@ -422,6 +439,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
   if (p.hiddenInjury && !p.traits.includes("玻璃体质"))
     p.traits.push("玻璃体质");
   if (p.releaseClause) ensureReleasePrice(p);
+  attachMember(s, p, t);
   s.squad.push(p);
   joinClub(s, p, "转会签约");
   // D-01：matchPay 老将的既有 story_87 线程会由 readyThread 自动读取
@@ -445,13 +463,14 @@ function signTargetDirect(s, targetId, opt) {
   const fee = round1(opt.fee);
   if (
     dealRestriction(s, fee) ||
-    ligaWageBlock(s, opt.wage) ||
+    contractWages(s, opt.wage).block ||
     usableCash(s) + 0.001 < fee
   )
     return null;
   const pinnedId = coachPinnedTargetId(s);
   const p = addSquadPlayerFromTarget(s, targetId, { ...opt, fee });
   if (!p) return null;
+  completeMarketArrival(s, p, t, fee);
   s.cash = round1(s.cash - fee);
   s.ffpMargin = round1(s.ffpMargin - fee);
   s.seasonStats.bought = round1((s.seasonStats.bought || 0) + fee);

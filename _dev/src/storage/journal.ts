@@ -27,7 +27,57 @@ function journalState(s) {
 }
 function loadCareer(obj) {
   const old = !obj.world;
+  const sim = obj.career?.sim;
+  if (
+    sim &&
+    (!Array.isArray(sim.terms) ||
+      !sim.clubs ||
+      !sim.owners ||
+      !Number.isSafeInteger(sim.year) ||
+      sim.year < 1 ||
+      !sim.actions)
+  ) {
+    throw Error("生涯时间或俱乐部记录不完整");
+  }
   Engine.ensureStateV11(obj);
+  // 世界合同与租约归属先由旧档升级恢复，再按世界季序补齐旧主名单。
+  migrateArchivedRosters(obj);
+  // 旧版可缺少整个新功能。已开始的事件、演出或倒计时必须能按原进度继续。
+  const vip = obj.vipBoxReport;
+  if (
+    vip?.season === obj.season &&
+    (!Array.isArray(vip.moments) ||
+      !vip.moments.length ||
+      vip.moments.some((line) => typeof line !== "string"))
+  )
+    throw Error("VIP 战报缺少有效解说");
+  const board = obj.deadlineBoard;
+  if (
+    board?.round === obj.round &&
+    (!Number.isFinite(board.hoursLeft) ||
+      !Array.isArray(board.lines) ||
+      board.lines.some((line) => !line?.status))
+  )
+    throw Error("截止日计时或战线记录不完整");
+  // 旧版情报板可能尚未生成竞价，读档后应先看到对手再决定是否报价。
+  if (board?.round === obj.round && !footballWorld(obj).unemployed)
+    openDeadlineAuctions(obj);
+  if (
+    obj.inboxEvents.some(
+      (event) =>
+        !Array.isArray(event?.options) ||
+        !event.options.length ||
+        event.options.some((option) => typeof option?.label !== "string"),
+    )
+  )
+    throw Error("待决事件缺少可用选项");
+  if (
+    obj.round === 12 &&
+    !obj.gameOver &&
+    (!Number.isInteger(obj.audit?.finalRank) ||
+      !Number.isFinite(obj.audit.budgetNext))
+  )
+    throw Error("赛季终审记录不完整");
   // 分开迁移排名栏与开场新闻，部分旧档已经修过排名但仍写着旧保级线。
   if (obj.scenario && !obj.scenarioResult) {
     const story = scenarioDef(obj.scenario.id);

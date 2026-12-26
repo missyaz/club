@@ -20,18 +20,25 @@ function consumeAp(s, costAp, cashCost) {
   return { ok: true };
 }
 
+// 页面预览与派遣确认共用费用和资格，不能从外交分推断减免。
+function scoutTripQuote(s, reg) {
+  const partnerDiscount = !!s.world.contracts.partner;
+  const cost = round1(partnerDiscount ? Math.max(1, reg.cost - 1) : reg.cost);
+  const remaining = scoutRegionRemaining(s, reg.id);
+  const block = s.apUsesThisRound["scout_" + reg.id]
+    ? "本回合已派遣"
+    : s.ap < 1
+      ? "AP 不足"
+      : usableCash(s) + 0.001 < cost
+        ? "预算不足"
+        : "";
+  return { partnerDiscount, cost, remaining, block };
+}
 function apScoutRegion(s, regionId) {
   const reg = SCOUT_REGIONS.find((r) => r.id === regionId);
   if (!reg) return { ok: false, message: "未知球探大区。" };
-  if (s.apUsesThisRound["scout_" + regionId])
-    return { ok: false, message: `本回合已派员前往${reg.name}。` };
-  const remaining = scoutRegionRemaining(s, regionId);
-  const partnerDiscount = !!(
-    s.world &&
-    s.world.contracts &&
-    s.world.contracts.partner
-  );
-  const cost = round1(partnerDiscount ? Math.max(1, reg.cost - 1) : reg.cost);
+  const { cost, partnerDiscount, remaining, block } = scoutTripQuote(s, reg);
+  if (block) return { ok: false, message: reg.name + " · " + block };
   const pay = consumeAp(s, 1, cost);
   if (!pay.ok) return pay;
   s.apUsesThisRound["scout_" + regionId] = true;

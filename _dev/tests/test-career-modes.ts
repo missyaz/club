@@ -9,7 +9,7 @@ const script = source.match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInContext(
   script.replace(
     "const Engine = {",
-    "const Engine = { pushEventInstance, removePlayer,",
+    "const Engine = { pushEventInstance, removePlayer, worldClub,",
   ),
   context,
 );
@@ -27,9 +27,28 @@ function champion(s) {
   assert.equal(s.audit.finalRank, 1);
 }
 
+// 八国两级联赛和七种开局分别验收，防止只改界面数字或覆盖原模式。
+const sizes = {
+  英超: 20, 英冠: 24, 西甲: 20, 西乙: 20, 德甲: 18, 德乙: 18, 意甲: 20, 意乙: 20,
+  法甲: 18, 法乙: 18, 中超: 16, 中甲: 16, 葡超: 18, 葡甲: 18, 荷甲: 18, 荷乙: 18,
+};
+assert.equal(E.CLUBS_DB.clubs.length, 300);
+assert.equal(new Set(E.CLUBS_DB.clubs.map((c) => c.club_id)).size, 300);
+assert.deepEqual([...E.CLUBS_DB.leagues].sort(), Object.keys(sizes).sort());
+assert.deepEqual(
+  [...E.CAREER_MODES].map((mode) => mode.id).sort(),
+  ["free", "grassroots", "revival", "academy", "rescue", "custom", "unemployed"].sort(),
+);
+for (const [league, count] of Object.entries(sizes)) {
+  assert.equal(E.CLUBS_DB.clubs.filter((c) => c.league === league).length, count, league);
+}
+
 // 各联赛实际赛段首尾连续，跨档查询不能覆盖其他球队的轮次。
 for (const club of E.CLUBS_DB.clubs) {
-  const game = E.newGame(club.club_id);
+  const game = E.startCareer(club.club_id, { mode: "free" });
+  assert.equal(game.clubId, club.club_id);
+  assert.equal(game.league, club.league);
+  assert.equal(game.schedule.length, 2 * (sizes[club.league] - 1));
   let start = 1;
   for (const round of [5, 6, 7, 9, 10, 11]) {
     const info = E.roundInfoFor(game, round);
@@ -110,7 +129,21 @@ assert.equal(dortmund.scenarioResult.won, false);
   assert.ok(E.submitClubOffer(s).ok);
   const wage = E.demandedWage(s, s.negotiation);
   assert.ok(E.setNegotiationField(s, "wage", wage).ok);
+  // 互换也须给对方留够接手高薪球员的空间。只扩对手工资帽，不改变皇马的考核条件。
+  const key = E.worldPersonKey(E.getTargetDef(s, "mkt_01"));
+  const seller = E.worldMember(s, key).ownerId;
+  const counterparty = E.worldClub(s, seller);
+  const minimum = E.worldRoster(s, seller)
+    .filter((p) => E.worldPersonKey(p) !== key)
+    .reduce((sum, p) => sum + p.wage_k, E.findPlayer(s, swap).wage_k);
+  counterparty.wageCap = minimum - 1;
+  const before = s.cash;
+  assert.match(E.submitContractOffer(s).message, /买方工资空间不足/);
+  assert.equal(s.cash, before);
+  assert.ok(E.findPlayer(s, swap));
+  counterparty.wageCap = minimum + 1;
   assert.ok(E.submitContractOffer(s).ok);
+  assert.equal(E.worldMember(s, key).ownerId, s.clubId);
   assert.ok(s.ffpMargin > 0 && E.wageRoom(s) >= 0);
   const legacy = JSON.parse(JSON.stringify(s));
   delete legacy.scenarioProgress.highWageSale;
@@ -206,7 +239,11 @@ assert.equal(custom.board.owner_style, E.OWNER_ARCHETYPES.member_club.name);
 assert.ok(custom.cash > 0);
 
 // 每家招聘球队都有能拿到聘书的方案，落选不会创建存档。
-assert.equal(E.jobVacancies().length, 9);
+assert.equal(E.jobVacancies().length, 16);
+assert.deepEqual(
+  [...E.jobVacancies()].map((c) => c.league).sort(),
+  Object.keys(sizes).sort(),
+);
 for (const club of E.jobVacancies()) {
   const id = club.club_id;
   const answers = E.jobInterview(id).answers;
@@ -223,4 +260,4 @@ for (const club of E.jobVacancies()) {
   const s = E.startCareer(id, { mode: "unemployed", answer: correct });
   assert.equal(s.clubId, id);
 }
-console.log("172 队赛程、剧本考核、六种新增生涯开局与跨季目标通过");
+console.log("16 联赛 300 队赛程、剧本考核、七种生涯开局与跨季目标通过");

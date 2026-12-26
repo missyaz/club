@@ -255,6 +255,13 @@ interface GameDatabase {
   schema_version: string;
   game_title: string;
   notes: {
+    domestic: {
+      top: string;
+      lower: string;
+      size: number;
+      lowerSize?: number;
+      bonus: number;
+    }[];
     currency_unit: string;
     name_policy: string;
     tactic_enum: string[];

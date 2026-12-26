@@ -26,6 +26,7 @@ function youthChoice(s, id: string, action: string) {
     depart(s, p, "青训出售 €" + price + "M");
     tourRevenue(s, price, "青训出售 " + p.name);
     recordLeagueSale(s, p, price);
+    outsideTransfer(s, p, "sale", price);
     s.seasonStats.sold = round1(s.seasonStats.sold + price);
     s.director.intake = list.filter((x) => x !== p);
     return { ok: true, message: "出售 " + p.name + " · 收入 €" + price + "M" };
@@ -110,7 +111,13 @@ function contactBackup(s, id: string) {
   const ap = consumeAp(s, 1, 0);
   if (!ap.ok) return ap;
   s.director.backup = id;
-  if (s.espionage.moleRole)
-    addDelayedFlag(s, "backup_coach_leak", 2, 0.85, { coach: s.coach.name });
+  // 跨季市场会轮换，仅为没有静态资料的意向人选保存一份快照。
+  if (!COACH_BY_ID[id]) s.director.intention = copy(c);
+  if (s.espionage.moleRole && !s.espionage.caughtRole) {
+    addDelayedFlag(s, "backup_coach_leak", 2, 0.85, {
+      coach: s.coach.name,
+      coachId: s.coach.coach_id,
+    });
+  }
   return { ok: true, message: c.name + " 愿意接手，已记录意向" };
 }

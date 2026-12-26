@@ -153,7 +153,7 @@ function setupCareerMode(s, options?: CareerOptions) {
     }
   }
   if (!options) {
-    if (path.mode === "grassroots" && clubDef(s).reputation >= 8100)
+    if (path.mode === "grassroots" && worldReputation(s, s.clubId) >= 8100)
       completeCareerGoal(s);
     return;
   }
