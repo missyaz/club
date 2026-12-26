@@ -542,7 +542,7 @@ function fitMessages(
   core,
   optional,
   windowSize = 128000,
-  maxTokens = 2048,
+  reservedTokens = 2048,
 ) {
   // UTF-8 字节数作为未知分词器的保守上界，另外预留输出及消息包装空间。
   const bytes = (t) =>
@@ -550,7 +550,7 @@ function fitMessages(
       ? encodeURIComponent(t).replace(/%../g, ".").length
       : new TextEncoder().encode(t).length;
   const chars = inputLimit - codePoints(system);
-  const byteLimit = windowSize - maxTokens - 256 - bytes(system);
+  const byteLimit = windowSize - reservedTokens - 256 - bytes(system);
   let required = JSON.stringify(core);
   if (
     core.results &&
@@ -601,33 +601,166 @@ function fitMessages(
     { role: "user", content: parts.join("") },
   ];
 }
+// 只缓存已验证需要省略的可选参数。每项独立过期，普通命中不续期。
+const capabilityTTL = 7 * 24 * 60 * 60 * 1000;
+const optionalParams = [
+  "temperature",
+  "reasoning_effort",
+  "thinking",
+  "enable_thinking",
+  "response_format",
+  "stream",
+];
+const sessionCapabilities = new Map<string, Record<string, number>>();
+
+function readCapabilities(key: string): Record<string, number> {
+  const memory = sessionCapabilities.get(key);
+  if (memory) return memory;
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    return raw ? JSON.parse(raw) : {};
+  } catch (error) {
+    // 禁用站点存储时仍可在当前页面协商。
+    console.warn("无法读取模型参数缓存", error);
+    return {};
+  }
+}
+
+function rememberUnsupported(key: string, params: string[]) {
+  if (!params.length) return;
+  // 同一模型可能有并行任务，合并其他任务已确认的结果。
+  const cache = readCapabilities(key);
+  const now = Date.now();
+  for (const param of params) {
+    if (!(cache[param] > now)) cache[param] = now + capabilityTTL;
+  }
+  sessionCapabilities.set(key, cache);
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(cache));
+  } catch (error) {
+    console.warn("模型参数缓存仅在当前页面有效", error);
+  }
+}
+
+// 只处理明确拒绝某个可选参数的请求错误，不能因鉴权、限流或普通输入错误重发。
+async function parameterError(res: Response, apiKey: string) {
+  const contentType = res.headers.get("content-type") || "";
+  let detail = "";
+  let param = "";
+  let code = "";
+  if (contentType.includes("json")) {
+    const data = await res.json();
+    const error = data.error ?? data;
+    detail = typeof error === "string" ? error : error.message || "";
+    param = error.param || "";
+    code = error.code || "";
+  } else if (contentType.includes("text/plain")) {
+    detail = (await res.text()).trim();
+  }
+  const reason = detail || [code, param].filter(Boolean).join(" ");
+  const safe = apiKey ? reason.replaceAll(apiKey, "***") : reason;
+  const failure = Error("HTTP " + res.status + (safe ? " · " + safe : ""));
+  const unsupported =
+    /^(unsupported_parameter|unsupported_value|unknown_parameter)$/.test(code) ||
+    /unsupported|not supported|does not support|only .{0,40}supported|unrecognized|unknown (?:parameter|argument)|not allowed|不支持|未知参数/i.test(detail);
+  if (![400, 422].includes(res.status) || !unsupported) throw failure;
+
+  // 优先使用服务端明确指出的字段。仅有错误文本时，歧义匹配不猜测。
+  const candidates = optionalParams.filter((name) =>
+    param
+      ? param === name || param.startsWith(name + ".")
+      : new RegExp("\\b" + name + "\\b", "i").test(detail),
+  );
+  if (candidates.length !== 1) throw failure;
+  return { param: candidates[0], failure };
+}
+
+// 仅展示正式正文。分片可能在 <think> 标签中间断开，暂存未完整的标签。
+function visibleAnswer(raw: string, streaming = false) {
+  const text = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "");
+  if (streaming) {
+    const start = text.lastIndexOf("<");
+    if (start >= 0 && "<think>".startsWith(text.slice(start).toLowerCase()))
+      return text.slice(0, start);
+  }
+  return text;
+}
+
+async function readModelAnswer(res: Response, onChunk) {
+  if (onChunk && res.headers?.get("content-type")?.includes("event-stream")) {
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    let raw = "";
+    let shown = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      // 最后一行可能没有换行符，结束时仍要处理已收到的标记。
+      const lines = (buffer + (done ? "" : value)).split("\n");
+      if (!done) buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+        if (data === "[DONE]") {
+          const answer = visibleAnswer(raw).trim();
+          if (!answer) throw Error("流式回复为空或仅包含思考内容");
+          return answer;
+        }
+        const choice = JSON.parse(data).choices[0];
+        if (choice?.finish_reason === "length") throw Error("流式回复被截断");
+        // 独立的 reasoning 和 reasoning_content 不进入界面或游戏记录。
+        if (!choice?.delta?.content) continue;
+        raw += choice.delta.content;
+        const answer = visibleAnswer(raw, true);
+        if (answer !== shown) {
+          shown = answer;
+          onChunk(answer);
+        }
+      }
+      if (done) throw Error("流式回复中断");
+    }
+  }
+  const choice = (await res.json()).choices[0];
+  if (choice.finish_reason === "length") throw Error("回复被截断");
+  const answer = visibleAnswer(choice.message.content || "").trim();
+  if (!answer) throw Error("回复为空或仅包含思考内容");
+  return answer;
+}
+
 async function requestFast(
   cfg,
   messages,
   temperature,
   jsonMode,
   onChunk = null,
-  budget = { maxTokens: 2048, timeoutMs: 30000 },
+  timeoutMs = 30000,
 ) {
-  const ctrl = new AbortController();
-  requests.add(ctrl);
-  const timer = setTimeout(() => ctrl.abort(), budget.timeoutMs);
-  const body: any = {
-    model: cfg.model,
-    messages,
-    temperature,
-    max_tokens: budget.maxTokens,
-  };
-  // 选择支持的关闭思考参数，再以实际响应判断是否符合快速模式。
-  if (/deepseek/i.test(cfg.baseUrl) || /deepseek/i.test(cfg.model))
+  const baseUrl = cfg.baseUrl.trim().replace(/\/+$/, "");
+  const model = cfg.model.trim();
+  const key = "fd_sim_ai_params_v1:" + JSON.stringify([baseUrl, model]);
+  const cache = readCapabilities(key);
+  const body: any = { model, messages, temperature };
+  // 保留游戏各场景的温度，已知模型优先请求快速模式。
+  if (/(?:^|\/)gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/i.test(model))
+    body.reasoning_effort = "none";
+  if (/deepseek/i.test(baseUrl) || /deepseek/i.test(model))
     body.thinking = { type: "disabled" };
-  else if (/qwen/i.test(cfg.model)) body.enable_thinking = false;
+  else if (/qwen/i.test(model)) body.enable_thinking = false;
+  // 不支持 JSON 模式时，保留调用方的 JSON 提示词和后续完整对象解析。
   if (jsonMode) body.response_format = { type: "json_object" };
   if (onChunk) body.stream = true;
+  for (const param of optionalParams) {
+    if (cache[param] > Date.now()) delete body[param];
+  }
+
+  const ctrl = new AbortController();
+  requests.add(ctrl);
+  const timer = setTimeout(() => ctrl.abort("timeout"), timeoutMs);
+  const removed: string[] = [];
   try {
-    const res = await fetch(
-      cfg.baseUrl.replace(/\/+$/, "") + "/chat/completions",
-      {
+    // 共用超时和取消信号。只在服务端明确拒绝参数时最多重试两次。
+    while (true) {
+      const res = await fetch(baseUrl + "/chat/completions", {
         method: "POST",
         signal: ctrl.signal,
         headers: {
@@ -635,49 +768,20 @@ async function requestFast(
           Authorization: "Bearer " + cfg.apiKey,
         },
         body: JSON.stringify(body),
-      },
-    );
-    if (!res.ok) throw Error("HTTP " + res.status);
-    if (onChunk && res.headers?.get("content-type")?.includes("event-stream")) {
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = "",
-        answer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        // 最后一行可能没有换行符，结束时仍要处理已收到的标记。
-        const lines = (buffer + (done ? "" : value)).split("\n");
-        if (!done) buffer = lines.pop();
-        for (const line of lines) {
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (!data) continue;
-          if (data === "[DONE]") {
-            if (!answer.trim()) throw Error("流式回复为空");
-            return answer;
-          }
-          const choice = JSON.parse(data).choices[0];
-          const delta = choice?.delta;
-          if (choice?.finish_reason === "length") throw Error("流式回复被截断");
-          if (delta?.reasoning_content || delta?.reasoning)
-            throw Error("接口开启了思考");
-          answer += delta?.content || "";
-          if (/<think>/i.test(answer)) throw Error("接口开启了思考");
-          onChunk(answer);
-        }
-        if (done) throw Error("流式回复中断");
+      });
+      if (res.ok) {
+        const answer = await readModelAnswer(res, body.stream ? onChunk : null);
+        rememberUnsupported(key, removed);
+        return answer;
       }
+      const { param, failure } = await parameterError(res, cfg.apiKey);
+      if (removed.length >= 2 || !Object.hasOwn(body, param)) throw failure;
+      delete body[param];
+      removed.push(param);
     }
-    const choice = (await res.json()).choices[0];
-    const msg = choice.message;
-    if (
-      msg.reasoning_content ||
-      msg.reasoning ||
-      choice.finish_reason === "length" ||
-      !msg.content?.trim() ||
-      /<think>/i.test(msg.content)
-    )
-      throw Error("回复无效或开启了思考");
-    return msg.content.trim();
+  } catch (error) {
+    if (ctrl.signal.reason === "timeout") throw Error("模型请求超时");
+    throw error;
   } finally {
     clearTimeout(timer);
     requests.delete(ctrl);
@@ -721,12 +825,12 @@ function parseSkillReply(raw: string, plain: boolean) {
 function answerBudget(trigger, input, windowSize = 128000) {
   const batch = ["price", "growth", "personality"].includes(trigger);
   const story = ["round", "story"].includes(trigger) && !input.polish;
-  // 长批次和多选项剧情预留更大输出，较小窗口优先保留问题和证据。
-  const maxTokens = Math.min(
+  // 仅在拼装输入时为回复预留上下文空间，不限制接口输出长度。
+  const reservedTokens = Math.min(
     batch ? 6144 : story ? 4096 : 2048,
     Math.floor(windowSize / 3),
   );
-  return { maxTokens, timeoutMs: batch || story ? 60000 : 30000 };
+  return { reservedTokens, timeoutMs: batch || story ? 60000 : 30000 };
 }
 
 const LLMRunner = {
@@ -766,7 +870,7 @@ const LLMRunner = {
         core,
         optional,
         cfg.contextWindow,
-        budget.maxTokens,
+        budget.reservedTokens,
       );
       const raw = await requestFast(
         cfg,
@@ -774,7 +878,7 @@ const LLMRunner = {
         routing ? 0.1 : input.polish ? 0.75 : (temperatures[trigger] ?? 0.5),
         !plain,
         plain ? onChunk : null,
-        budget,
+        budget.timeoutMs,
       );
       if (!isCurrent()) return null;
       const result = parseSkillReply(raw, plain);

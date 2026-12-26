@@ -1351,10 +1351,29 @@ async function seasonsAndDialogue() {
   // 名称不是能力证明。接口按请求关闭思考并返回纯正文时允许继续。
   await C.requestFast({ ...cfg, model: "deepseek-reasoner" }, [], 0.5, false);
   assert.equal(messages.at(-1).thinking.type, "disabled");
+  // 用与测试连接相同的参数检查新旧模型的请求差异。
+  for (const model of ["gpt-4o-mini", "gpt-6-luna"]) {
+    await C.requestFast({ ...cfg, model }, [], 0.1, false);
+    const body = messages.at(-1);
+    assert.equal("max_tokens" in body, false);
+    assert.equal("max_completion_tokens" in body, false);
+    assert.equal(body.temperature, 0.1);
+    assert.equal(
+      body.reasoning_effort,
+      model === "gpt-6-luna" ? "none" : undefined,
+    );
+  }
   const times = messages.length;
   for (let i = 0; i < 20; i++)
     await C.runSkill(x, cfg, "negotiation", { question: "条件" + i });
   assert.equal(messages.length, times + 20);
+  // 连接失败时保留服务端错误原因，隐藏服务端回显的密钥。
+  context.fetch = async () =>
+    Response.json({ error: { message: "Invalid credential: key" } }, { status: 401 });
+  await assert.rejects(
+    C.requestFast(cfg, [], 0.1, false),
+    /HTTP 401 · Invalid credential: \*\*\*/,
+  );
   context.fetch = async (_, opts) =>
     new Promise((resolve, reject) => {
       opts.signal.addEventListener("abort", () => reject(Error("取消")));

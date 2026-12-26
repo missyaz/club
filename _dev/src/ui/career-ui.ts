@@ -71,7 +71,7 @@ function settingsAI(cfg) {
     .join("")}</select></label>
   <details class="ui-fold"><summary><span class="fold-left"><span>连接设置 · AI 接口</span><span class="tag">BYOK 可选</span></span></summary>
   <div class="fold-body form-stack">
-    <p style="margin:0;">在线模式会向所选接口发送相关游戏事实和对话。使用快速非思考模型。</p>
+    <p style="margin:0;">在线模式会向所选接口发送相关游戏事实和对话。自动适配模型参数，兼容设置在本机保留 7 天。</p>
     <input class="text-input" id="cfg-url" value="${esc(cfg.baseUrl)}" placeholder="API 地址">
     <input class="text-input" id="cfg-model" value="${esc(cfg.model)}" placeholder="模型">
     <input class="text-input" type="password" id="cfg-key" value="${esc(cfg.apiKey)}" placeholder="API Key">
