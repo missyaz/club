@@ -43,7 +43,7 @@ const context = vm.createContext({
 vm.runInContext(
   script.replace(
     "function boot()",
-    "globalThis.testApi={runSkill,remember,appendMessage,personKey,skillPack,skillContext,App}; function boot()",
+    "globalThis.testApi={runSkill,remember,appendMessage,personKey,skillPack,skillContext,App,requestFast}; function boot()",
   ),
   context,
 );
@@ -143,7 +143,7 @@ async function replay() {
     for (const permission of skill.proposals)
       assert.throws(() => ctx.query(permission, ""), /未授权/);
   }
-  // 查询 JSON 不得闪现在聊天框。服务端中断或返回推理、被截断的结果一律回退。
+  // 查询 JSON 和推理内容不得闪现在聊天框，缺少正文或被截断的结果回退。
   const log = [];
   context.document = {
     getElementById: () => ({
@@ -166,10 +166,19 @@ async function replay() {
     "已找到",
   );
   assert.deepEqual(log, ["已找到"]);
+  respond = () =>
+    sse(
+      { delta: { reasoning_content: "内部", content: "<thi" } },
+      { delta: { content: "nk>内部</thi" } },
+      { delta: { content: "nk>正式回答" } },
+    );
+  const reply = await runSkill(s, model, "chat", { phase: "reply" });
+  assert.equal(reply.text, "正式回答");
+  assert.deepEqual(log, ["已找到", "正式回答"]);
   delete context.document;
   for (const malformed of [
     { delta: { content: "未完成" }, finish_reason: "length" },
-    { delta: { reasoning_content: "内部", content: "拒绝" } },
+    { delta: { reasoning_content: "内部" } },
     { delta: { content: "<think>不应显示" } },
   ]) {
     respond = () => sse(malformed);
@@ -275,13 +284,90 @@ async function replay() {
   respond = () => ({});
   for (const name of ["growth", "price", "personality", "round", "story"])
     await runSkill(s, model, name, {});
-  assert.deepEqual(
-    requests.map((req) => req.max_tokens),
-    [6144, 6144, 6144, 4096, 4096],
-  );
-  console.log(
-    "AI 三类回复检索、流式协议、工具权限、长档路由、主帅证据和请求预算通过",
-  );
+  // 批量任务和剧情都只在本地预留上下文，不向接口指定输出上限。
+  assert.equal(requests.length, 5);
+  for (const req of requests) {
+    assert.equal("max_tokens" in req, false);
+    assert.equal("max_completion_tokens" in req, false);
+  }
+  await checkCompatibility();
+  console.log("AI 检索、权限、流式正文、参数协商与 7 天缓存通过");
+}
+
+async function checkCompatibility() {
+  const cfg = { ...model, model: "gpt-6-luna", baseUrl: "https://mock/v1/" };
+  const messages = [{ role: "user", content: "只返回 JSON 对象" }];
+  const send = (config = cfg) =>
+    context.testApi.requestFast(config, messages, 0.7, true, () => {});
+  const rejected = (param, status = 400) =>
+    Response.json(
+      { error: { param, code: "unsupported_parameter", message: "拒绝参数" } },
+      { status },
+    );
+  const success = () =>
+    Response.json({
+      choices: [
+        { message: { reasoning: "内部", content: "<think>内部</think>{}" } },
+      ],
+    });
+  // 单独控制沙箱时间，核对命中不续期和到期边界。
+  let now = Date.now();
+  context.Date = { now: () => now };
+  const saved = new Map();
+  context.localStorage = {
+    getItem: (key) => saved.get(key),
+    setItem: (key, value) => saved.set(key, value),
+  };
+  let respondTo;
+  context.fetch = async (_, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    return respondTo(body);
+  };
+  requests = [];
+  respondTo = (body) => {
+    if (body.temperature) return rejected("temperature");
+    if (body.reasoning_effort) return rejected("reasoning_effort", 422);
+    return success();
+  };
+  assert.equal(await send(), "{}");
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].temperature, undefined);
+  assert.equal(requests[1].reasoning_effort, "none");
+  assert.equal(saved.size, 1);
+  now += 7 * 24 * 60 * 60 * 1000 - 1;
+  respondTo = success;
+  await send({ ...cfg, baseUrl: "https://mock/v1" });
+  assert.equal(requests.at(-1).temperature, undefined);
+  assert.equal(requests.at(-1).reasoning_effort, undefined);
+  await send({ ...cfg, model: "other" });
+  assert.equal(requests.at(-1).temperature, 0.7);
+  await send({ ...cfg, baseUrl: "https://other/v1" });
+  assert.equal(requests.at(-1).temperature, 0.7);
+  now++;
+  await send();
+  assert.equal(requests.at(-1).temperature, 0.7);
+
+  // 失败不写缓存，第三次仍报错则停止。降级保留原始 JSON 提示。
+  requests = [];
+  respondTo = (body) => {
+    if (body.stream) return new Response("stream is not supported", { status: 400 });
+    if (body.response_format) return rejected("response_format.type");
+    return rejected("temperature");
+  };
+  await assert.rejects(send(), /HTTP 400/);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].stream, undefined);
+  assert.equal(requests[2].response_format, undefined);
+  assert.deepEqual(requests[2].messages, messages);
+  for (const status of [401, 429, 500]) {
+    requests = [];
+    respondTo = () => rejected("temperature", status);
+    await assert.rejects(send(), new RegExp("HTTP " + status));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].stream, true);
+    assert.ok(requests[0].response_format);
+  }
 }
 replay().catch((error) => {
   console.error(error);
