@@ -450,6 +450,17 @@ function ageSquad(s) {
     if (p.contract_years <= 0 && s.squad.length > 4) {
       leaving.push(p);
       removePlayer(s, p.player_id);
+      if (!p.retired && p.age <= 39) {
+        const freePool = (s.director.worldFreeAgents ??= []);
+        if (!freePool.some((x) => x.source_uid === p.source_uid && x.name === p.name)) {
+          freePool.unshift({
+            ...copy(p),
+            contract_years: 0,
+            offer_wage_k: round1(Math.max(5, p.wage_k * 0.85)),
+          });
+          if (freePool.length > 40) freePool.pop();
+        }
+      }
     } else if (p.contract_years <= 0) p.contract_years = 1;
   }
   return leaving;
@@ -520,7 +531,9 @@ function nextSeason(s) {
   s.simMods = { boost: 0, penalty: 0 };
   s.counterUses = {};
   s.negotiation = null;
+  s.negotiations = [];
   s.listing = null;
+  s.listings = [];
   s.saleBlocked = {};
   s.windowKey = null;
   s.sponsor = null; // 下赛季胸前赞助到期，需要重新招商

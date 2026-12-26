@@ -755,6 +755,81 @@ function signBosmanTarget(
   };
 }
 
+function approachBosmanFromTarget(s, targetId: string) {
+  if (s.round !== 8 || s.gameOver || deadlineBlocked(s))
+    return { ok: false, message: "免签预签仅在 T08 冬窗开放。" };
+  const t = getTargetDef(s, targetId);
+  if (!t) return { ok: false, message: "目标不存在。" };
+  const member = worldMember(s, marketPerson(t));
+  const p = member?.player;
+  const years = p?.contract_years ?? t.contract_years;
+  if (years !== 1)
+    return { ok: false, message: "仅合同剩 1 年的球员可在冬窗免签预签。" };
+  if (member?.ownerId === s.clubId || targetReserved(s, t))
+    return { ok: false, message: "该球员已不可预签。" };
+  const will = transferWillingness(s, t);
+  if (!will.allowed) return { ok: false, message: will.reason };
+  ensureCompetitions(s);
+  const existing = s.bosmanTargets.find(
+    (b) =>
+      (b.source_uid != null && b.source_uid === t.source_uid) ||
+      b.id === "bos_target_" + t.player_id,
+  );
+  if (existing) {
+    return {
+      ok: true,
+      id: existing.id,
+      message: `${t.name} 已在免签暗战名单中，可直接报价抢签。`,
+    };
+  }
+  const clubRep = effectiveClubRep(s);
+  const r = seasonRandom(s, "bosman-add-" + t.player_id);
+  const ability = Number(t.true_ability ?? t.ability ?? 72);
+  const signingBonusM = round1(
+    Math.max(1, 2.5 + Math.floor(Math.max(0, ability - 72) * 0.6)) *
+      (s.career.director.skills.finance ? 0.85 : 1),
+  );
+  const sellerId = currentSeller(s, t);
+  const rivalObj = pickBuyerClubs(s, t, r, 1, {
+    excludeIds: sellerId ? [sellerId] : [],
+    excludeNames: [t.source_club_name],
+  })[0];
+  const rivalClub = rivalObj ? rivalObj.display_name : "海外劲旅";
+  const rivalClubRep = rivalObj
+    ? Number(rivalObj.reputation) || clubRep
+    : effectivePlayerRenown(t);
+  const rivalFactor = round1(
+    clamp(1.0 + (rivalClubRep - clubRep) / 4000 + (r() - 0.35) * 0.25, 0.88, 1.4),
+  );
+  const entry = {
+    id: "bos_target_" + t.player_id,
+    source_uid: t.source_uid,
+    contractClub: sellerId,
+    nation: t.nation,
+    renown: t.renown,
+    rival: rivalFactor,
+    rivalClub,
+    rivalClubRep,
+    name: t.name,
+    position: t.position,
+    age: t.age,
+    ability,
+    potential: t.potential,
+    market_value_m: t.fair_value_m ?? t.market_value_m ?? 10,
+    wage_k: marketWage(s, t.desired_wage_k ?? t.wage_k ?? 30),
+    signingBonusM,
+    tactic_tags: (t.tactic_tags || ["高位逼抢"]).slice(),
+    traits: (t.traits || []).slice(),
+    signed: false,
+  };
+  s.bosmanTargets.unshift(entry);
+  return {
+    ok: true,
+    id: entry.id,
+    message: `已将合同年球员 ${t.name} 加入 T08 免签暗战名单！`,
+  };
+}
+
 function arrivePendingBosman(s) {
   if (s.gameOver || !Array.isArray(s.pendingBosman) || !s.pendingBosman.length)
     return [];

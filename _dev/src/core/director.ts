@@ -7,6 +7,7 @@ interface SeniorQuery {
   fee?: number;
   wage?: number;
   willingOnly?: boolean;
+  contractYearOnly?: boolean;
 }
 
 function ensureDirector(s) {
@@ -430,6 +431,7 @@ function deliverSeniorReports(s) {
           p.age > 40 ||
           p.age < q.minAge ||
           p.age > q.maxAge ||
+          (q.contractYearOnly && p.contract_years !== 1) ||
           (q.position && q.position !== p.position) ||
           (q.tactic && !fitsSystem(p, q.tactic))
         )

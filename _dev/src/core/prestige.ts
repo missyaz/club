@@ -104,7 +104,7 @@ function transferWillingness(
   const rawGap = renown - clubRep;
   const effGap = rawGap - veteranBonus - agentBonus - loanBonus;
   const pureLoanGap =
-    age <= 23 && p?.player_id !== "mkt_05"
+    age <= 23 && !isReleaseClauseTarget(p)
       ? rawGap - veteranBonus - agentBonus - 600
       : effGap;
 
@@ -112,7 +112,7 @@ function transferWillingness(
     const loanOnly =
       !opts?.pureLoan &&
       age <= 23 &&
-      p?.player_id !== "mkt_05" &&
+      !isReleaseClauseTarget(p) &&
       pureLoanGap <= 900;
     return {
       tier: loanOnly ? "loan_only" : "refuse",

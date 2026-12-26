@@ -125,7 +125,22 @@ const App = {
     : "leverage_survival",
   tab: "inbox",
   transferSub: "squad", // 'squad' | 'market' | 'listed'
+  marketShelf: "all", // 'all' | 'listed' | 'loan' | 'free' | 'search'
   marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
+  worldSearch: {
+    keyword: "",
+    league: "",
+    position: "",
+    contractYearOnly: false,
+  },
+  sellModalPid: "",
+  sellDraft: {
+    askingTier: "normal" as "normal" | "high" | "clearance",
+    payMode: "any" as "any" | "cash" | "installment" | "sellon",
+    wageSubsidyPct: 0 as 0 | 25 | 50,
+    wantBuyback: false,
+  },
+  loanModalPid: "",
   staffRoleKey: null, // 'chief_scout' | 'cfo' | 'medical' | 'youth' | 'pr'
   financeSub: "table", // 'table' | 'fin' | 'settings'
   apSub: null, // null | 'scout' | 'talk' | 'media' | 'board'
@@ -534,7 +549,7 @@ function renderGame() {
       </button>
       <button class="tab ${App.tab === "transfer" ? "active" : ""}" data-act="goto-tab" data-tab="transfer">
         ${icon("transfer", "ico-lg")}<span>阵容转会</span>
-        ${openWin || s.listing ? `<span class="tab-dot"></span>` : ""}
+        ${openWin || s.listing || (s.director?.incomingOffers?.length || 0) > 0 ? `<span class="tab-dot"></span>` : ""}
       </button>
       <button class="tab ${App.tab === "staff" ? "active" : ""}" data-act="goto-tab" data-tab="staff">
         ${icon("staff", "ico-lg")}<span>制服组</span>
@@ -583,7 +598,23 @@ function getActiveModalDescriptor(): {
     if (!html) return { key: null, subKey: "", html: "" };
     const neg = s.negotiation;
     const target = neg.mode === "buy" ? neg.targetId : neg.playerId;
-    return { key: "neg", subKey: `${neg.mode}:${target}:${neg.field}`, html };
+    return {
+      key: "neg",
+      subKey: `${neg.mode}:${target}:${neg.field}:${neg.dealTab || "buy"}:${neg.loanTier || "standard"}:${(s.negotiations || []).length}`,
+      html,
+    };
+  }
+  if (App.modal === "sell-setup") {
+    const html = renderSellSetupModal(s);
+    return html
+      ? { key: "sell-setup", subKey: `sell:${App.sellModalPid}`, html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "loan-out") {
+    const html = renderLoanOutModal(s);
+    return html
+      ? { key: "loan-out", subKey: `loan:${App.loanModalPid}`, html }
+      : { key: null, subKey: "", html: "" };
   }
   if (App.modal === "hire")
     return { key: "hire", subKey: "hire", html: renderHireModal(s) };
@@ -799,9 +830,49 @@ function editNegotiation(field: string, value: string | number | boolean) {
   runAction(() => Engine.setNegotiationField(App.state, field, value));
 }
 
+function syncSellCounterDOM(
+  root: HTMLElement,
+  activeInput?: HTMLInputElement | null,
+) {
+  const c = App.state?.listing?.counter;
+  if (!c) return;
+  const setTxt = (k: string, txt: string, color?: string) => {
+    const n = root.querySelector<HTMLElement>(`[data-sell-live="${k}"]`);
+    if (n) {
+      n.textContent = txt;
+      n.style.color = color || "";
+    }
+  };
+  const immMax = c.buyerCash != null ? Math.min(c.total, c.buyerCash) : c.total;
+  setTxt("total", `€${c.total}M`);
+  setTxt(
+    "immediate",
+    `€${c.immediate}M`,
+    c.buyerCash != null && c.immediate > c.buyerCash ? "var(--rose)" : "",
+  );
+  setTxt("sellOnPct", `${c.sellOnPct}%`);
+  setTxt("buybackPrice", c.buybackPrice > 0 ? `€${c.buybackPrice}M` : "无");
+  const syncInput = (field: string, val: number, maxOverride?: number) => {
+    const inp = root.querySelector<HTMLInputElement>(
+      `input[data-act="sell-counter-range"][data-field="${field}"]`,
+    );
+    if (!inp) return;
+    if (maxOverride != null) inp.max = String(maxOverride);
+    if (inp !== activeInput) {
+      if (val > Number(inp.max)) inp.max = String(val);
+      inp.value = String(val);
+    }
+  };
+  syncInput("total", c.total);
+  syncInput("immediate", Math.min(c.immediate, immMax), immMax);
+  syncInput("sellOnPct", c.sellOnPct);
+  syncInput("buybackPrice", c.buybackPrice);
+}
+
 function syncNegotiationDOM(
   root: HTMLElement,
   preview = App.state.negotiation,
+  activeInput?: HTMLInputElement | null,
 ) {
   const v = Engine.negotiationView({ ...App.state, negotiation: preview });
   if (!v || v.broken) return;
@@ -818,7 +889,7 @@ function syncNegotiationDOM(
     const inp = root.querySelector<HTMLInputElement>(
       `input[data-act="neg-range"][data-field="${field}"]`,
     );
-    if (inp) {
+    if (inp && inp !== activeInput) {
       if (val > Number(inp.max)) inp.max = String(val);
       inp.value = String(val);
     }
@@ -834,13 +905,36 @@ function syncNegotiationDOM(
   setTxt("fixedFee", `€${neg.fixedFee}M`);
   setTxt("bonusAmount", `€${v.bonusAmount}M`);
   setTxt("sellOn", `${neg.sellOn}%`);
+  setTxt("instBtn0", `€${v.fullCashPrice}M`);
+  setTxt("instBtn2", `€${v.twoYearPrice}M`);
+  setTxt("instBtn3", `€${v.threeYearPrice}M`);
+  setTxt(
+    "installmentTag",
+    v.installmentYears > 0
+      ? `${v.installmentYears}年分期 · 多付 €${v.installmentExtra}M`
+      : "全款最低价",
+    v.installmentYears > 0 ? "var(--amber)" : "var(--emerald)",
+  );
   setTxt(
     "installmentInfo",
-    v.deferredTotal > 0
-      ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年`
-      : `全款首付 €${v.downPayment}M`,
+    v.installmentYears > 0
+      ? `首付 €${v.downPayment}M · 余款 €${v.deferredTotal}M 分 ${v.installmentYears} 年付清（比全款 €${v.fullCashPrice}M 多付 €${v.installmentExtra}M）`
+      : `一次付清 €${v.fullCashPrice}M，免分期利息${v.installmentFactor > 1 ? " · 卖方缺钱额外认可 +6%" : ""}`,
   );
-  setTxt("swapVal", v.swapValue > 0 ? `+€${v.swapValue}M` : "无");
+  setTxt(
+    "swapVal",
+    v.swapValue > 0
+      ? `+€${v.swapValue}M${v.swapFit ? `（${v.swapFit.label}）` : ""}`
+      : "无",
+  );
+  if (v.reserveRange) {
+    const lowWarn =
+      v.clubValue < v.reserveRange.lo * 0.82 && !neg.willingness?.loanOnly;
+    setTxt(
+      "lowBidWarn",
+      lowWarn ? "⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。" : "",
+    );
+  }
   setTxt(
     "swapClawbackNote",
     v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : "",
@@ -864,8 +958,14 @@ function syncNegotiationDOM(
     );
     setTxt(
       "clubVal",
-      `当前折算 €${v.clubValue}M`,
+      `卖方估值 €${v.clubValue}M`,
       v.clubValue >= rg.lo ? "var(--navy)" : "var(--royal)",
+    );
+    setTxt(
+      "clubValBreakdown",
+      v.extrasValue > 0
+        ? `现款等效 €${v.fixedCashEquiv}M + 附加条款/互换 €${v.extrasValue}M`
+        : "",
     );
     const marker = root.querySelector<HTMLElement>(
       '[data-live-marker="clubVal"]',
@@ -1511,6 +1611,16 @@ function bindEvents() {
       render();
       return;
     }
+    if (act === "market-shelf") {
+      App.marketShelf = el.dataset.shelf || "all";
+      render();
+      return;
+    }
+    if (act === "world-search-contract") {
+      App.worldSearch.contractYearOnly = !App.worldSearch.contractYearOnly;
+      render();
+      return;
+    }
     if (act === "finance-sub") {
       App.financeSub = el.dataset.sub;
       App.resetScroll = true;
@@ -1629,6 +1739,7 @@ function bindEvents() {
         "senior-reset",
         "senior-retry",
         "senior-toggle-willing",
+        "senior-toggle-contract",
       ].includes(act)
     ) {
       editSeniorForm(s, el);
@@ -1852,8 +1963,244 @@ function bindEvents() {
       });
       return;
     }
+    if (act === "start-loan-buy") {
+      runAction(
+        () => Engine.startNegotiation(s, el.dataset.id, { initialTab: "loan" }),
+        { silent: true },
+      );
+      return;
+    }
+    if (act === "start-free-buy") {
+      runAction(() => Engine.startFreeAgentNegotiation(s, el.dataset.id), {
+        silent: true,
+      });
+      return;
+    }
+    if (act === "approach-bosman") {
+      const r = runAction(() => Engine.approachBosmanFromTarget(s, el.dataset.id));
+      if (r && r.ok) {
+        App.marketShelf = "free";
+        render();
+      }
+      return;
+    }
+    if (act === "quick-approach" || act === "quick-loan") {
+      const wantLoan = act === "quick-loan";
+      const r = runAction(() =>
+        Engine.approachPlayer(s, el.dataset.club, el.dataset.key),
+      );
+      if (r && r.ok && r.page) {
+        const tid = decodeURIComponent(r.page.split(":")[2] || "");
+        if (tid)
+          runAction(
+            () =>
+              Engine.startNegotiation(
+                s,
+                tid,
+                wantLoan ? { initialTab: "loan" } : undefined,
+              ),
+            { silent: true },
+          );
+      }
+      return;
+    }
     if (act === "start-renew") {
       runAction(() => Engine.startRenewal(s, el.dataset.id), { silent: true });
+      return;
+    }
+    if (act === "cycle-status") {
+      const pid = el.dataset.id;
+      const order = ["normal", "listed", "loan", "untouchable"] as const;
+      const cur = Engine.getTransferStatus(s, pid).status;
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      runAction(() => Engine.setTransferStatus(s, pid, next));
+      return;
+    }
+    if (act === "set-transfer-status") {
+      runAction(() =>
+        Engine.setTransferStatus(
+          s,
+          el.dataset.id,
+          el.dataset.status as "normal" | "listed" | "loan" | "untouchable",
+        ),
+      );
+      return;
+    }
+    if (act === "squad-exit-req") {
+      const p = Engine.findPlayer(s, el.dataset.id);
+      if (p)
+        runAction(() => Engine.resolvePlayerRequest(s, p, el.dataset.kind));
+      return;
+    }
+    if (act === "squad-deny-raise") {
+      const p = Engine.findPlayer(s, el.dataset.id);
+      if (p) runAction(() => Engine.denyRaise(s, p));
+      return;
+    }
+    if (act === "squad-keep-retire") {
+      const p = Engine.findPlayer(s, el.dataset.id);
+      if (p) runAction(() => Engine.postponeRetirement(s, p));
+      return;
+    }
+    if (act === "open-sell-modal") {
+      App.sellModalPid = el.dataset.id || "";
+      App.sellDraft = {
+        askingTier: "normal",
+        payMode: "any",
+        wageSubsidyPct: 0,
+        wantBuyback: false,
+      };
+      App.modal = "sell-setup";
+      render();
+      return;
+    }
+    if (act === "sell-draft-pick") {
+      const fld = el.dataset.field;
+      if (fld === "wageSubsidyPct")
+        App.sellDraft.wageSubsidyPct = Number(el.dataset.value) as 0 | 25 | 50;
+      else if (fld === "askingTier")
+        App.sellDraft.askingTier = el.dataset.value as any;
+      else if (fld === "payMode")
+        App.sellDraft.payMode = el.dataset.value as any;
+      render();
+      return;
+    }
+    if (act === "sell-draft-toggle") {
+      if (el.dataset.field === "wantBuyback")
+        App.sellDraft.wantBuyback = !App.sellDraft.wantBuyback;
+      render();
+      return;
+    }
+    if (act === "confirm-sell-push") {
+      const r = runAction(() =>
+        Engine.startListing(s, el.dataset.id, { ...App.sellDraft }),
+      );
+      if (r && r.ok) {
+        App.modal = null;
+        App.tab = "transfer";
+        App.transferSub = "listed";
+        App.resetScroll = true;
+        render();
+      }
+      return;
+    }
+    if (act === "terminate-player") {
+      const r = runAction(() =>
+        Engine.terminatePlayerContract(s, el.dataset.id),
+      );
+      if (r && r.ok) {
+        App.modal = null;
+        render();
+      }
+      return;
+    }
+    if (act === "open-loan-modal") {
+      App.loanModalPid = el.dataset.id || "";
+      App.modal = "loan-out";
+      render();
+      return;
+    }
+    if (act === "confirm-loan-out") {
+      const offers = Engine.getLoanOutOffers(s, el.dataset.id);
+      const chosen = offers[Number(el.dataset.idx)];
+      const r = runAction(() =>
+        Engine.loanOutPlayer(s, el.dataset.id, chosen || null),
+      );
+      if (r && r.ok) {
+        App.modal = null;
+        App.tab = "transfer";
+        App.transferSub = "listed";
+        render();
+      }
+      return;
+    }
+    if (act === "open-incoming") {
+      runAction(() => Engine.openIncomingOffer(s, el.dataset.id));
+      return;
+    }
+    if (act === "decline-incoming") {
+      runAction(() => Engine.declineIncomingOffer(s, el.dataset.id));
+      return;
+    }
+    if (act === "cashout-sellon") {
+      runAction(() => Engine.cashoutSellOnClause(s, el.dataset.id));
+      return;
+    }
+    if (act === "neg-deal-tab") {
+      runAction(() => Engine.setNegotiationField(s, "dealTab", el.dataset.tab), {
+        silent: true,
+      });
+      return;
+    }
+    if (act === "neg-suspend") {
+      runAction(() => Engine.suspendNegotiation(s));
+      return;
+    }
+    if (act === "neg-resume") {
+      runAction(() => Engine.resumeNegotiation(s, el.dataset.key), {
+        silent: true,
+      });
+      return;
+    }
+    if (act === "neg-abandon") {
+      runAction(() => Engine.abandonParkedNegotiation(s, el.dataset.key));
+      return;
+    }
+    if (act === "listing-resume") {
+      runAction(() => Engine.resumeListing(s, el.dataset.id), { silent: true });
+      return;
+    }
+    if (act === "neg-loan-tier") {
+      editNegotiation("loanTier", el.dataset.tier);
+      return;
+    }
+    if (act === "neg-clause-tier") {
+      editNegotiation("releaseClauseTier", el.dataset.tier);
+      return;
+    }
+    if (act === "neg-accept-counter") {
+      runAction(() => Engine.acceptCounterOffer(s));
+      return;
+    }
+    if (act === "neg-last-call") {
+      runAction(() =>
+        Engine.resolveLastCall(
+          s,
+          el.dataset.choice as "match" | "hold" | "walk",
+        ),
+      );
+      return;
+    }
+    if (act === "sell-counter-open") {
+      runAction(() => Engine.startSellCounter(s, el.dataset.id));
+      return;
+    }
+    if (act === "sell-counter-step") {
+      const fld = el.dataset.field;
+      const cur = s.listing?.counter?.[fld] || 0;
+      const r = Engine.setSellCounterField(s, fld, cur + Number(el.dataset.delta));
+      if (r && r.ok) {
+        syncSellCounterDOM(root);
+        GameStorage.save(s);
+      } else if (r && r.message) {
+        showToast(r.message, "bad");
+      }
+      return;
+    }
+    if (act === "sell-counter-submit") {
+      runAction(() => Engine.submitSellCounter(s));
+      return;
+    }
+    if (act === "sell-counter-accept") {
+      runAction(() => Engine.acceptSellCounter(s));
+      return;
+    }
+    if (act === "sell-counter-cancel") {
+      runAction(() => Engine.cancelSellCounter(s), { silent: true });
+      return;
+    }
+    if (act === "sell-bidding-war") {
+      runAction(() => Engine.triggerBiddingWar(s));
       return;
     }
     if (act === "neg-step") {
@@ -1878,7 +2225,16 @@ function bindEvents() {
       return;
     }
     if (act === "neg-installment") {
-      editNegotiation("installmentYears", Number(el.dataset.years));
+      runAction(
+        () =>
+          Engine.setNegotiationField(
+            s,
+            "installmentYears",
+            Number(el.dataset.years),
+            true,
+          ),
+        { silent: true },
+      );
       return;
     }
     if (act === "neg-pressure") {
@@ -2016,9 +2372,40 @@ function bindEvents() {
       syncSeniorForm(App.state, el.form);
       return;
     }
+    if (el && el.id === "world-player-search") {
+      App.worldSearch.keyword = el.value;
+      render();
+      const inp = document.getElementById("world-player-search") as HTMLInputElement | null;
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+      return;
+    }
     if (el && el.id === "lobby-search") {
       App.lobbySearch = el.value;
       syncLobbySearchDOM(root);
+      return;
+    }
+    if (el && el.id === "world-search-league") {
+      App.worldSearch.league = el.value;
+      render();
+      return;
+    }
+    if (el && el.id === "world-search-pos") {
+      App.worldSearch.position = el.value;
+      render();
+      return;
+    }
+    if (
+      el &&
+      el.dataset &&
+      el.dataset.act === "sell-counter-range" &&
+      App.state &&
+      App.state.listing?.counter
+    ) {
+      Engine.setSellCounterField(App.state, el.dataset.field, Number(el.value));
+      syncSellCounterDOM(root, el);
       return;
     }
     if (
@@ -2028,10 +2415,13 @@ function bindEvents() {
       App.state &&
       App.state.negotiation
     ) {
-      syncNegotiationDOM(root, {
+      const fld = el.dataset.field;
+      const preview = {
         ...App.state.negotiation,
-        [el.dataset.field]: Number(el.value),
-      });
+        [fld]: Number(el.value),
+      };
+      if (fld === "fixedFee") delete preview.baseCashFee;
+      syncNegotiationDOM(root, preview, el);
     }
   });
 
@@ -2096,6 +2486,28 @@ function bindEvents() {
       App.state.negotiation
     ) {
       editNegotiation("swapPlayerId", el.value);
+      return;
+    }
+    if (el && el.id === "world-search-league") {
+      App.worldSearch.league = el.value;
+      render();
+      return;
+    }
+    if (el && el.id === "world-search-pos") {
+      App.worldSearch.position = el.value;
+      render();
+      return;
+    }
+    if (
+      el &&
+      el.dataset &&
+      el.dataset.act === "sell-counter-range" &&
+      App.state &&
+      App.state.listing?.counter
+    ) {
+      Engine.setSellCounterField(App.state, el.dataset.field, Number(el.value));
+      syncSellCounterDOM(root);
+      GameStorage.save(App.state);
       return;
     }
     if (

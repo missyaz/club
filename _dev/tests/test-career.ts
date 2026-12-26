@@ -2928,13 +2928,18 @@ function v22Features() {
   assert(E.setNegotiationField(tr, "swapPlayerId", swapP.player_id).ok);
   const baseVal = E.clubOfferValue(tr, { ...tr.negotiation, swapPlayerId: "" });
   const swapOfferVal = E.clubOfferValue(tr, tr.negotiation);
-  const expectedSwap = Math.round(swapP.market_value_m * 0.85 * 10) / 10;
+  const swapFit = E.swapFitInfo(tr, swapP, target);
+  const expectedSwap = swapFit.value;
   assert.equal(swapOfferVal, Math.round((baseVal + expectedSwap) * 10) / 10);
 
   // 设置3年分期（40%首付），确保报价被接受且签约时只扣首付+二转分成
   assert(E.setNegotiationField(tr, "installmentYears", 3).ok);
   const ask = tr.negotiation.lockedAskFee;
-  const fixed = Math.max(10, Math.round((ask - expectedSwap + 1) * 10) / 10);
+  const instFactor = E.negotiationView(tr).installmentFactor;
+  const fixed = Math.max(
+    10,
+    Math.round(((ask - expectedSwap) / instFactor + 1) * 10) / 10,
+  );
   E.setNegotiationField(tr, "fixedFee", fixed);
   E.setNegotiationField(tr, "commission", 1);
   assert(E.submitClubOffer(tr).ok);
@@ -3014,9 +3019,10 @@ function v22Features() {
     const sp5 = m5.squad[0];
     assert(E.startNegotiation(m5, "mkt_05").ok);
     assert(E.setNegotiationField(m5, "swapPlayerId", sp5.player_id).ok);
+    const sp5Fit = E.swapFitInfo(m5, sp5, m5t);
     assert.equal(
       E.swapPlayerValue(m5, m5.negotiation),
-      Math.round(sp5.market_value_m * 0.85 * 0.25 * 10) / 10,
+      Math.round(sp5Fit.rawValue * 0.25 * 10) / 10,
       "mkt_05 swap uses 25% clauseWeight",
     );
     assert(

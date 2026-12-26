@@ -182,16 +182,66 @@ function renderTransferTab(s) {
   const open = Engine.isWindowOpen(s);
   const stage = Engine.powerStage(s);
   const pinnedId = Engine.coachPinnedTargetId(s);
-  const allTargets = Engine.allMarketTargets(s);
+  if (open) Engine.ensureWindowMarket(s);
+  const allTargets = Engine.allMarketTargets(s).filter((t) => !t.isFreeAgent);
   const loans = Array.isArray(s.loanedPlayers) ? s.loanedPlayers : [];
-  const listedCount = (s.listing ? 1 : 0) + loans.length;
+  const activeNegs = Engine.allActiveNegotiations(s);
+  const activeNegKeys = new Set(activeNegs.map((x) => x.key));
+  const allListings = Engine.allActiveListings(s);
+  const listingPlayerIds = new Set(allListings.map((x) => x.listing.playerId));
+  const listingIncomingUids = new Set(
+    allListings.map((x) => x.listing.fromIncomingUid).filter(Boolean),
+  );
+  const incomingQueue = (s.director?.incomingOffers || []).filter((x) =>
+    Engine.findPlayer(s, x.playerId),
+  );
+  const visibleIncoming = incomingQueue.filter(
+    (item) =>
+      !(
+        listingIncomingUids.has(item.uid) ||
+        (item.type === "transfer" && listingPlayerIds.has(item.playerId))
+      ),
+  );
+  const activeResales = (s.world?.former || []).filter(
+    (p) => p.resale && p.resale.share > 0 && !p.retired,
+  );
+  const squadAlertCount = s.squad.filter(
+    (p) => p.exitRequest || p.payClaim || p.retirement,
+  ).length;
+  const listedCount =
+    allListings.length + visibleIncoming.length + loans.length;
+
+  const negDock = activeNegs.length
+    ? `<div class="fm-neg-dock">
+        <div class="fm-neg-dock-head">
+          <span>正在并行谈判（${activeNegs.length} / 6 组）</span>
+          <small>可随时切回或继续新开其他目标谈判</small>
+        </div>
+        <div class="fm-neg-dock-list">
+          ${activeNegs
+            .map(
+              (item) => `<div class="fm-neg-dock-item">
+                <div class="fm-neg-dock-meta">
+                  <strong>${esc(item.name)}</strong>
+                  <span class="tag ${item.hasCounter ? "amber" : "royal"}">${esc(item.stageLabel)}</span>
+                </div>
+                <div class="row-actions">
+                  <button class="mini-btn pri" data-act="neg-resume" data-key="${esc(item.key)}">继续谈判</button>
+                  <button class="mini-btn" data-act="neg-abandon" data-key="${esc(item.key)}">放弃</button>
+                </div>
+              </div>`,
+            )
+            .join("")}
+        </div>
+      </div>`
+    : "";
 
   const switcher = `
     <div class="subtabs">
-      <button class="subtab ${App.transferSub === "squad" ? "active" : ""}" data-act="transfer-sub" data-sub="squad">一线队名单 (${s.squad.length})</button>
+      <button class="subtab ${App.transferSub === "squad" ? "active" : ""}" data-act="transfer-sub" data-sub="squad">一线队名单 (${s.squad.length})${squadAlertCount ? ` · ${squadAlertCount}!` : ""}</button>
       <button class="subtab ${App.transferSub === "market" ? "active" : ""}" data-act="transfer-sub" data-sub="market">转会市场 (${allTargets.length})</button>
-      <button class="subtab ${App.transferSub === "listed" ? "active" : ""}" data-act="transfer-sub" data-sub="listed">挂牌与租借${listedCount ? ` (${listedCount})` : ""}</button>
-    </div>`;
+      <button class="subtab ${App.transferSub === "listed" ? "active" : ""}" data-act="transfer-sub" data-sub="listed">报价与租借${listedCount ? ` (${listedCount})` : ""}</button>
+    </div>${negDock}`;
 
   let body = "";
   if (App.transferSub === "squad") {
@@ -205,12 +255,15 @@ function renderTransferTab(s) {
         const lockedTrustee = stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT);
         const saleBlocked = !!s.saleBlocked[p.player_id];
         const canSell =
-          open && s.squad.length > 4 && !lockedTrustee && !saleBlocked;
+          !p.incoming && s.squad.length > 4 && !lockedTrustee && !saleBlocked;
         const loanChk = Engine.canLoanOut(s, p);
         const potentialText = Engine.prospectPotentialText(p);
         const probed = !!(
           s.playerRenewalDiscount && s.playerRenewalDiscount[p.player_id]
         );
+        const regTag = Engine.registrationOriginTag(s, p);
+        const tStatus = Engine.getTransferStatus(s, p.player_id);
+        const stMeta = Engine.TRANSFER_STATUS_META[tStatus.status];
 
         // 主标签（对齐原型风格：绝对核心/合同年/主帅嫡系/青训高潜/高薪波动）
         let badgeHtml = `<span class="tag">${esc(p.role_promise)}</span>`;
@@ -230,48 +283,95 @@ function renderTransferTab(s) {
 
         const sellLabel = lockedTrustee
           ? "禁售"
-          : p.age >= 32 || p.contract_years <= 1
-            ? "清洗"
-            : "挂牌";
+          : p.age >= 32 || p.contract_years <= 1 || hasTrait(p, "高薪包袱")
+            ? "推销/清洗"
+            : "推销";
         const sellBtnCls = lockedTrustee
           ? ""
           : p.contract_years <= 1 || hasTrait(p, "高薪包袱")
             ? "danger"
             : "";
 
+        // 直显原本藏在「总监办公室」的加薪诉求、离队申请与退役预告
+        let alertStrip = "";
+        if (p.exitRequest) {
+          const req = p.exitRequest;
+          const reasons = Object.values(req.reasons || {}).join("，");
+          alertStrip += `<div class="fm-squad-alert">
+            <span><strong>${esc(req.status)}</strong>：${esc(reasons)}</span>
+            <div class="btn-row" style="margin-top:4px;">
+              ${req.status !== "同意挂牌" ? `<button class="mini-btn" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="allow">同意挂牌</button>` : ""}
+              ${req.status !== "同意挂牌" && !req.promise ? `<button class="mini-btn pri" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="talk">承诺出场和解</button>` : ""}
+              ${req.status !== "同意挂牌" && !req.rejected && !req.promise ? `<button class="mini-btn warn" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="reject">强硬拒绝</button>` : ""}
+            </div>
+          </div>`;
+        }
+        if (p.payClaim) {
+          alertStrip += `<div class="fm-squad-alert">
+            <span><strong>要求加薪</strong>：参照 ${esc(p.payClaim.name)}（€${p.payClaim.wage}K/周）诉求新约</span>
+            <div class="btn-row" style="margin-top:4px;">
+              <button class="mini-btn pri" data-act="start-renew" data-id="${esc(p.player_id)}">协商加薪续约</button>
+              <button class="mini-btn danger" data-act="squad-deny-raise" data-id="${esc(p.player_id)}">拒绝加薪</button>
+            </div>
+          </div>`;
+        }
+        if (p.retirement) {
+          alertStrip += `<div class="fm-squad-alert">
+            <span><strong>退役预告</strong>：预计第 ${p.retirement.year} 季末挂靴</span>
+            ${!p.retirement.asked ? `<div class="btn-row" style="margin-top:4px;"><button class="mini-btn pri" data-act="squad-keep-retire" data-id="${esc(p.player_id)}">挽留多踢一季</button></div>` : ""}
+          </div>`;
+        }
+
         return `
-        <div class="row-item ${injured || rejected ? "danger-row" : ""}">
+        <div class="row-item ${injured || rejected || p.careerStrike ? "danger-row" : ""}">
           <div class="row-left">
             <strong>
               ${esc(p.name)}
-              ${s.league === "中超" && !isCslDomestic(p) ? '<span class="tag royal">外援</span>' : ""}
+              <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
               ${badgeHtml}
+              ${tStatus.status !== "normal" ? `<span class="tag ${stMeta.cls}">${esc(stMeta.label)}</span>` : ""}
               ${p.signedSeason === s.season && p.origin === "transfer" ? `<span class="tag ${Engine.signingReview(s, p).profit >= 0 ? "emerald" : "rose"}">${esc(Engine.signingReview(s, p).label)} · ROI €${Engine.signingReview(s, p).profit}M</span>` : ""}
               ${injured ? `<span class="tag rose">伤缺${p.injuredRounds}段</span>` : ""}
               ${rejected ? `<span class="tag rose">雪藏</span>` : ""}
+              ${p.careerStrike ? `<span class="tag rose">罢训</span>` : ""}
               ${p.profile?.request ? '<span class="tag amber">' + esc(actionHints[p.profile.request]) + "</span>" : ""}
               ${probed ? `<span class="tag royal">压薪-8%</span>` : ""}
             </strong>
             <div class="attr-mini" style="align-items:center;">
               <span class="tag">${esc(Engine.faction(s, p))}</span>
               ${s.director.captain === p.player_id ? `<span class="tag violet">现任队长</span>` : `<button class="mini-btn" style="padding:2px 7px;font-size:10.5px;" data-act="captain" data-id="${p.player_id}">任命队长</button>`}
+              ${!p.incoming ? `<button class="mini-btn" style="padding:2px 7px;font-size:10.5px;" data-act="cycle-status" data-id="${p.player_id}">状态:${esc(stMeta.label)}</button>` : ""}
               ${p.signedSeason === s.season && p.origin === "transfer" ? `<span class="mono">${p.stats?.games || 0}场 ${p.stats?.goals || 0}球 ${p.stats?.assists || 0}助</span>` : ""}
             </div>
             <small class="mono"><span class="nw">${esc(p.position)} ${p.age}岁</span> · <span class="nw">能力 ${p.ability} / 潜 ${potentialText}</span> · <span class="nw">周薪 €${p.wage_k}K</span> · <span class="nw">剩${p.contract_years}年</span></small>
             <small>身价 €${p.market_value_m}M · <span style="color:${fits ? "var(--emerald)" : "var(--amber)"};">${fits ? "契合战术" : "战术不合"}</span>${(p.traits || []).length ? " · " + esc(p.traits.slice(0, 2).join(" / ")) : ""}</small>
+            ${alertStrip}
           </div>
           <div class="row-actions">
             <button class="mini-btn ${p.contract_years <= 2 ? "pri" : ""}" data-act="start-renew" data-id="${p.player_id}">续约</button>
-            ${loanChk.ok ? `<button class="mini-btn" data-act="loan-out" data-id="${p.player_id}">外租</button>` : ""}
-            <button class="mini-btn ${sellBtnCls}" ${canSell ? "" : "disabled"} title="${canSell ? "挂牌收集报价" : !open ? "仅夏/冬窗开放" : lockedTrustee ? "阶段2主帅否决" : saleBlocked ? "本窗抬价谈崩" : "至少保留4人"}" data-act="start-sell" data-id="${p.player_id}">${sellLabel}</button>
+            ${loanChk.ok ? `<button class="mini-btn" data-act="open-loan-modal" data-id="${p.player_id}">外租</button>` : ""}
+            <button class="mini-btn ${sellBtnCls}" ${canSell ? "" : "disabled"} title="${canSell ? "配置推销策略、挂牌状态或协商解约" : lockedTrustee ? "阶段2主帅否决" : saleBlocked ? "本窗抬价谈崩" : "不可出售"}" data-act="open-sell-modal" data-id="${p.player_id}">${sellLabel}</button>
           </div>
         </div>`;
       })
       .join("");
     body = `${renderSquadRadar(s)}<div class="row-grid">${squadItems}</div>`;
   } else if (App.transferSub === "market") {
-    const scoutLv = s.staff.chief_scout.level;
-    const medLv = s.staff.medical.level;
+    const winMkt = s.director?.windowMarket || { listedIds: [], loanIds: [] };
+    const freeList = Engine.availableFreeAgents(s);
+    const shelf = App.marketShelf || "all";
+    const shelfPills = [
+      { id: "all", label: `综合市场 (${allTargets.length})` },
+      { id: "listed", label: `挂牌急售 (${(winMkt.listedIds || []).length})` },
+      { id: "loan", label: `可租名单 (${(winMkt.loanIds || []).length})` },
+      { id: "free", label: `自由身与免签 (${freeList.length})` },
+      { id: "search", label: "300队直查" },
+    ]
+      .map(
+        (sh) =>
+          `<button class="f-pill ${shelf === sh.id ? "active" : ""}" data-act="market-shelf" data-shelf="${sh.id}">${esc(sh.label)}</button>`,
+      )
+      .join("");
     const posPills = ["all", "前锋", "中场", "后卫", "门将"]
       .map(
         (pos) => `
@@ -286,109 +386,10 @@ function renderTransferTab(s) {
         ? `<div class="card rose-top"><p class="card-desc" style="color:var(--rose);">主帅全面夺权中：自主买人审批权已被冻结，请先前往「制服组」反制！</p></div>`
         : stage >= 2
           ? `<div class="card amber-top"><p class="card-desc">权力瓜分阶段：50% 预算被锁，当前可用 <strong class="mono">€${Engine.usableCash(s)}M</strong>。</p></div>`
-          : !open
-            ? `<div class="card"><p class="card-desc">当前为休窗期（仅 T03/T04 夏窗与 T08 冬窗开放签约）。可先在待办页用 AP 派球探定向挖宝，提前扩充目标池。</p></div>`
+          : !open && shelf !== "free"
+            ? `<div class="card"><p class="card-desc">当前为休窗期（仅 T03/T04 夏窗与 T08 冬窗开放俱乐部转会）。可切换「自由身与免签」随时签入无合同自由球员，或派球探提前摸底。</p></div>`
             : "";
 
-    const filtered = allTargets.filter((t) =>
-      posMatchesFilter(t.position, App.marketPosFilter),
-    );
-    const items = filtered
-      .map((t) => {
-        const m = s.market[t.player_id];
-        const ask = Engine.effectiveAskingFee(s, t);
-        const range = Engine.reservePriceRange(s, t, ask);
-        const isBargain = s.round === 8 && t.player_id === "mkt_04";
-        const fits = s.coach ? t.tactic_tags.includes(s.coach.tactic) : false;
-        const isPinned = pinnedId === t.player_id && !m.signed && !m.gone;
-        const visible = Engine.scoutView(s, t);
-        const showTrap = visible.known && range.isOverpriced;
-        const showInjury = visible.known && t.hidden_injury_risk;
-        const isWonderkid =
-          visible.known &&
-          t.age <= 22 &&
-          Engine.prospectPotentialBasis(t) >= 82;
-        const blacklisted = m.blacklistWindow === Engine.currentWindowKey(s);
-        const available = Engine.isTargetAvailable(s, t.player_id);
-        const rMeta = Engine.playerRenownMeta(t);
-        const will = Engine.transferWillingness(s, t);
-        const refused = !m.signed && !m.gone && !will.allowed && !will.loanOnly;
-        const disabled = !open || stage >= 3 || !available || refused;
-
-        let tagHtml = isWonderkid
-          ? `<span class="tag emerald">高潜新星</span>`
-          : fits
-            ? `<span class="tag royal">契合即战力</span>`
-            : `<span class="tag">${esc(t.desired_role)}</span>`;
-        if (showTrap) tagHtml = `<span class="tag amber">估值分歧</span>`;
-        else if (isBargain) tagHtml = `<span class="tag amber">冬窗65折</span>`;
-        else if (isPinned) tagHtml = `<span class="tag amber">主帅钦点</span>`;
-        else if (t.scoutRegion)
-          tagHtml = `<span class="tag emerald">${esc(t.scoutRegion)}</span>`;
-
-        const rowCls = showTrap
-          ? "danger-row"
-          : isWonderkid && !m.signed && !m.gone
-            ? "highlight"
-            : isPinned
-              ? "pinned-row"
-              : "";
-        const btnText = m.signed
-          ? "已签入"
-          : m.gone
-            ? "已转会"
-            : blacklisted
-              ? "已拉黑"
-              : refused
-                ? "婉拒加盟"
-                : !available
-                  ? "不可谈"
-                  : stage >= 3
-                    ? "已冻结"
-                    : !open
-                      ? "休窗"
-                      : will.loanOnly
-                        ? "仅纯租借"
-                        : showTrap
-                          ? "谨慎"
-                          : isWonderkid
-                            ? "谈判"
-                            : "报价";
-        const btnCls = disabled
-          ? ""
-          : showTrap
-            ? "danger"
-            : isWonderkid || fits
-              ? "pri"
-              : "";
-
-        return `
-        <div class="row-item ${rowCls}" style="${m.signed || m.gone ? "opacity:0.52;" : refused ? "opacity:0.78;" : ""}">
-          <div class="row-left">
-            <strong>
-              ${esc(t.name)}
-              ${tagHtml}
-              <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
-              ${!m.signed && !m.gone && will.tier !== "willing" ? `<span class="tag ${will.tagCls}" title="${esc(will.reason)}">${esc(will.label)}</span>` : ""}
-              ${showInjury ? `<span class="tag rose">旧伤隐患</span>` : ""}
-              ${t.is_newgen ? `<span class="tag royal">新生代</span>` : ""}
-            </strong>
-            <small>${esc(refused ? will.reason : visible.note)}</small>
-            <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M</small>
-            ${!visible.known && !m.gone && !m.signed && !refused ? inspectButton(t) : ""}
-            <small class="mono" style="color:${range.isOverpriced ? "var(--rose)" : isWonderkid ? "var(--royal)" : "var(--muted)"};">
-              ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${marketWage(s, t.desired_wage_k)}K
-            </small>
-            <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
-              <span style="font-size:10.5px;color:var(--muted-light);">耐心</span>${pipsHtml(m.clubPatience, t.club_patience)}
-            </div>
-          </div>
-          <div class="row-actions">
-            <button class="mini-btn ${btnCls}" ${disabled ? "disabled" : ""} ${refused ? `title="${esc(will.reason)}"` : ""} data-act="start-buy" data-id="${t.player_id}">${btnText}</button>
-          </div>
-        </div>`;
-      })
-      .join("");
     const bosmanCard =
       s.round === 8 && Array.isArray(s.bosmanTargets) && s.bosmanTargets.length
         ? `<div class="card royal-top" style="margin-bottom:10px;">
@@ -453,6 +454,259 @@ function renderTransferTab(s) {
         : Array.isArray(s.pendingBosman) && s.pendingBosman.length
           ? `<div class="card emerald-top" style="margin-bottom:10px;"><div class="card-kicker"><span>已锁定免签</span><span class="tag emerald">${s.pendingBosman.length} 人待报到</span></div><p class="card-desc">${s.pendingBosman.map((b) => `${esc(b.name)}（${esc(b.position)} · 第${b.arrivalSeason}季报到）`).join("、")}</p></div>`
           : "";
+
+    let shelfContent = "";
+    if (shelf === "free") {
+      const freeFiltered = freeList
+        .filter((f) => posMatchesFilter(f.position, App.marketPosFilter))
+        .slice(0, 18);
+      const freeHtml = freeFiltered
+        .map((f) => {
+          const rMeta = Engine.playerRenownMeta(f);
+          const will = Engine.transferWillingness(s, f);
+          const regTag = Engine.registrationOriginTag(s, f);
+          const cmp = Engine.compareWithSquad(s, f);
+          const blocked = !will.allowed || stage >= 3 || !!s.audit;
+          return `<div class="row-item" style="${blocked ? "opacity:0.75;" : ""}">
+            <div class="row-left">
+              <strong>
+                ${esc(f.name)}
+                <span class="tag emerald">自由身 €0</span>
+                <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
+                <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
+                ${will.tier !== "willing" ? `<span class="tag ${will.tagCls}">${esc(will.label)}</span>` : ""}
+              </strong>
+              <small>${esc(f.position)} ${f.age}岁 · 能力 ${f.ability} / 潜 ${f.potential} · 期望周薪 €${marketWage(s, f.desired_wage_k)}K</small>
+              <small>${esc(f.freeNote || f.marketReason)}${cmp?.incumbent ? ` · 对比同位 ${esc(cmp.incumbent.name)}(${cmp.incumbent.ability})` : ""}</small>
+            </div>
+            <div class="row-actions">
+              <button class="mini-btn ${blocked ? "" : "pri"}" ${blocked ? "disabled" : ""} data-act="start-free-buy" data-id="${esc(f.freeId)}">${!will.allowed ? "婉拒" : "免签谈判"}</button>
+            </div>
+          </div>`;
+        })
+        .join("");
+      shelfContent = `${bosmanCard}<div class="filter-strip">${posPills}</div>${freeHtml ? `<div class="row-grid">${freeHtml}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无自由球员。</div>'}`;
+    } else if (shelf === "search") {
+      const ws = App.worldSearch;
+      const leagues = [...new Set(Engine.worldClubList(s).map((c) => c.league))];
+      const hits = Engine.searchWorldPlayers(s, {
+        keyword: ws.keyword,
+        league: ws.league,
+        position: ws.position,
+        contractYearOnly: ws.contractYearOnly,
+        limit: 20,
+      });
+      shelfContent = `
+        <div class="card royal-top" style="margin-bottom:10px;">
+          <div class="card-kicker"><span>300 队全库直查与主动询价</span><span class="tag royal">0 AP · 实时在籍名单</span></div>
+          <div class="fm-search-bar">
+            <input type="search" id="world-player-search" class="text-input" placeholder="输入球员名、俱乐部名（如 皇马 / 曼城 / 申花）..." value="${esc(ws.keyword)}" autocomplete="off" />
+            <div class="grid-2" style="margin-top:6px;">
+              <select class="text-input" id="world-search-league" data-picker-title="筛选联赛">
+                <option value="">全部 16 联赛</option>
+                ${leagues.map((lg) => `<option value="${esc(lg)}" ${ws.league === lg ? "selected" : ""}>${esc(lg)}</option>`).join("")}
+              </select>
+              <select class="text-input" id="world-search-pos" data-picker-title="筛选位置">
+                <option value="">全部位置</option>
+                ${["前锋", "边锋", "中场", "后腰", "中卫", "边后卫", "门将"].map((ps) => `<option value="${ps}" ${ws.position === ps ? "selected" : ""}>${ps}</option>`).join("")}
+              </select>
+            </div>
+            <div class="btn-row" style="margin-top:6px;">
+              <button type="button" class="mini-btn ${ws.contractYearOnly ? "pri" : ""}" data-act="world-search-contract">${ws.contractYearOnly ? "✓ 仅合同剩1年" : "筛选合同年球员"}</button>
+              <span style="font-size:11px;color:var(--muted);">命中 ${hits.length} 人（优先显示愿意加盟）</span>
+            </div>
+          </div>
+        </div>
+        ${
+          hits.length
+            ? `<div class="row-grid">${hits
+                .map((h) => {
+                  const p = h.player;
+                  const rMeta = Engine.playerRenownMeta(p);
+                  const regTag = Engine.registrationOriginTag(s, p);
+                  const blocked =
+                    !open || (!h.willing.allowed && !h.willing.loanOnly);
+                  return `<div class="row-item" style="${blocked ? "opacity:0.75;" : ""}">
+                    <div class="row-left">
+                      <strong>
+                        ${esc(p.name)}
+                        <span class="tag">${esc(h.clubName)}</span>
+                        <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
+                        <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
+                        ${p.contract_years === 1 ? `<span class="tag amber">合同年</span>` : ""}
+                      </strong>
+                      <small class="mono">${esc(p.position)} ${p.age}岁 · 能力 ${s.director.fog ? Engine.scoutPreview(s, p).ability : p.ability} · 剩${p.contract_years}年 · 估价 €${h.askEst}M · 周薪 €${p.wage_k}K</small>
+                      <small>${esc(h.willing.label)} · ${esc(h.league)}</small>
+                    </div>
+                    <div class="row-actions">
+                      ${!blocked ? `<button class="mini-btn" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
+                      <button class="mini-btn ${blocked ? "" : "pri"}" ${blocked ? "disabled" : ""} data-act="quick-approach" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">${!open ? "休窗" : !h.willing.allowed && !h.willing.loanOnly ? "婉拒" : "立即询价"}</button>
+                    </div>
+                  </div>`;
+                })
+                .join("")}</div>`
+            : `<div class="card" style="text-align:center;color:var(--muted);">输入球员名/球队名，或筛选联赛、位置与「合同剩 1 年」即可直接跨 300 队询价。</div>`
+        }`;
+    } else {
+      const shelfFiltered = allTargets
+        .filter((t) => {
+          if (!posMatchesFilter(t.position, App.marketPosFilter)) return false;
+          if (shelf === "listed")
+            return (
+              t.marketCategory === "listed" ||
+              (winMkt.listedIds || []).includes(t.player_id)
+            );
+          if (shelf === "loan")
+            return (
+              t.marketCategory === "loan" ||
+              (winMkt.loanIds || []).includes(t.player_id) ||
+              Engine.transferWillingness(s, t).loanOnly
+            );
+          return true;
+        })
+        .sort((a, b) => {
+          // 优先展示可谈、有意加盟的目标，避免低声望队打开市场全是红字拒签
+          const ma = s.market[a.player_id] || {};
+          const mb = s.market[b.player_id] || {};
+          const oa = ma.signed || ma.gone ? -1 : 1;
+          const ob = mb.signed || mb.gone ? -1 : 1;
+          if (ob !== oa) return ob - oa;
+          const wa = Engine.transferWillingness(s, a);
+          const wb = Engine.transferWillingness(s, b);
+          const sa = wa.allowed ? 2 : wa.loanOnly ? 1 : 0;
+          const sb = wb.allowed ? 2 : wb.loanOnly ? 1 : 0;
+          return sb - sa;
+        });
+
+      const items = shelfFiltered
+        .map((t) => {
+          const m = s.market[t.player_id];
+          const ask = Engine.effectiveAskingFee(s, t);
+          const range = Engine.reservePriceRange(s, t, ask);
+          const isBargain = s.round === 8 && Engine.isWinterClearanceTarget(t);
+          const fits = s.coach ? t.tactic_tags.includes(s.coach.tactic) : false;
+          const isPinned = pinnedId === t.player_id && !m.signed && !m.gone;
+          const visible = Engine.scoutView(s, t);
+          const showTrap = visible.known && range.isOverpriced;
+          const showInjury = visible.known && t.hidden_injury_risk;
+          const isWonderkid =
+            visible.known &&
+            t.age <= 22 &&
+            Engine.prospectPotentialBasis(t) >= 82;
+          const blacklisted = m.blacklistWindow === Engine.currentWindowKey(s);
+          const available = Engine.isTargetAvailable(s, t.player_id);
+          const rMeta = Engine.playerRenownMeta(t);
+          const will = Engine.transferWillingness(s, t);
+          const refused = !m.signed && !m.gone && !will.allowed && !will.loanOnly;
+          const disabled = !open || stage >= 3 || !available || refused;
+          const regTag = Engine.registrationOriginTag(s, t);
+          const cmp = Engine.compareWithSquad(s, t);
+          const priceNote = Engine.contractPricingLabel(s, t);
+          const canBosman =
+            s.round === 8 &&
+            t.contract_years === 1 &&
+            available &&
+            will.allowed &&
+            !m.signed &&
+            !m.gone;
+
+          let tagHtml = isWonderkid
+            ? `<span class="tag emerald">高潜新星</span>`
+            : fits
+              ? `<span class="tag royal">契合即战力</span>`
+              : `<span class="tag">${esc(t.desired_role)}</span>`;
+          if (showTrap) tagHtml = `<span class="tag amber">估值分歧</span>`;
+          else if (isBargain) tagHtml = `<span class="tag amber">冬窗65折</span>`;
+          else if (isPinned) tagHtml = `<span class="tag amber">主帅钦点</span>`;
+          else if (t.marketCategory === "loan")
+            tagHtml = `<span class="tag violet">可租借</span>`;
+          else if (t.marketCategory === "listed")
+            tagHtml = `<span class="tag amber">挂牌急售</span>`;
+          else if (t.scoutRegion)
+            tagHtml = `<span class="tag emerald">${esc(t.scoutRegion)}</span>`;
+
+          const rowCls = showTrap
+            ? "danger-row"
+            : isWonderkid && !m.signed && !m.gone
+              ? "highlight"
+              : isPinned
+                ? "pinned-row"
+                : "";
+          const inNegotiation = activeNegKeys.has("buy:" + t.player_id);
+          const canLoanBtn =
+            !disabled &&
+            !Engine.isReleaseClauseTarget(t) &&
+            !t.isFreeAgent &&
+            !will.loanOnly;
+          const btnText = m.signed
+            ? "已签入"
+            : m.gone
+              ? "已转会"
+              : inNegotiation
+                ? "继续谈判"
+                : blacklisted
+                  ? "已拉黑"
+                  : refused
+                    ? "婉拒加盟"
+                    : !available
+                      ? "不可谈"
+                      : stage >= 3
+                        ? "已冻结"
+                        : !open
+                          ? "休窗"
+                          : will.loanOnly
+                            ? "纯租借"
+                            : showTrap
+                              ? "谨慎"
+                              : isWonderkid
+                                ? "谈判"
+                                : "报价";
+          const btnCls = disabled
+            ? ""
+            : inNegotiation
+              ? "pri"
+              : showTrap
+                ? "danger"
+                : isWonderkid || fits
+                  ? "pri"
+                  : "";
+
+          return `
+        <div class="row-item ${rowCls}" style="${m.signed || m.gone ? "opacity:0.52;" : refused ? "opacity:0.78;" : ""}">
+          <div class="row-left">
+            <strong>
+              ${esc(t.name)}
+              ${inNegotiation ? `<span class="tag emerald">谈判中</span>` : ""}
+              ${tagHtml}
+              <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
+              <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
+              ${!m.signed && !m.gone && will.tier !== "willing" ? `<span class="tag ${will.tagCls}" title="${esc(will.reason)}">${esc(will.label)}</span>` : ""}
+              ${showInjury ? `<span class="tag rose">旧伤隐患</span>` : ""}
+              ${t.is_newgen ? `<span class="tag royal">新生代</span>` : ""}
+            </strong>
+            <small>${esc(t.source_club_name || "转会市场")}${t.contract_years ? ` · 剩${t.contract_years}年` : ""}${priceNote ? ` · ${esc(priceNote)}` : ""} · ${esc(refused ? will.reason : visible.note)}</small>
+            <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M</small>
+            ${cmp?.incumbent ? `<small style="color:var(--muted-light);">对比队内主力：${esc(cmp.incumbent.name)}（${cmp.incumbent.age}岁 · 能力 ${cmp.incumbent.ability} · €${cmp.incumbent.wage_k}K）</small>` : ""}
+            ${!visible.known && !m.gone && !m.signed && !refused ? inspectButton(t) : ""}
+            <small class="mono" style="color:${range.isOverpriced ? "var(--rose)" : isWonderkid ? "var(--royal)" : "var(--muted)"};">
+              ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `全款底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${marketWage(s, t.desired_wage_k)}K
+            </small>
+            <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
+              <span style="font-size:10.5px;color:var(--muted-light);">耐心</span>${pipsHtml(m.clubPatience, t.club_patience)}
+            </div>
+          </div>
+          <div class="row-actions">
+            ${canBosman ? `<button class="mini-btn warn" data-act="approach-bosman" data-id="${esc(t.player_id)}">免签预签</button>` : ""}
+            ${canLoanBtn ? `<button class="mini-btn ${shelf === "loan" ? "pri" : ""}" data-act="start-loan-buy" data-id="${t.player_id}">纯租借</button>` : ""}
+            <button class="mini-btn ${btnCls}" ${disabled ? "disabled" : ""} ${refused ? `title="${esc(will.reason)}"` : ""} data-act="${will.loanOnly && !inNegotiation ? "start-loan-buy" : "start-buy"}" data-id="${t.player_id}">${btnText}</button>
+          </div>
+        </div>`;
+        })
+        .join("");
+
+      shelfContent = `${bosmanCard}<div class="filter-strip">${posPills}</div>${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">当前分类与位置暂无目标，可切换「自由身与免签」或使用「300队直查」/ 球探委托。</div>'}`;
+    }
+
     const pending = s.director.pendingBuyouts;
     const waiting = pending?.length
       ? `<section class="card amber-top">
@@ -466,67 +720,241 @@ function renderTransferTab(s) {
     </section>`
       : "";
 
-    body = `${seniorPanel(s, "market")}${waiting}${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
+    body = `${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
   } else {
-    // SubTab 3: 挂牌与租借（收到报价 + 外租练级池）
+    // SubTab 3: 报价与租借中心（经纪人施压 + AI 主动求购 + 卖人定向还价/竞价战 + 清洗清单 + 外租池 + 二转条款套现）
+    const pressureList = open
+      ? allTargets
+          .map((t) => ({ t, offer: Engine.pendingBidPressure(s, t) }))
+          .filter((x) => x.offer)
+      : [];
+    const pressureCard = pressureList.length
+      ? `<div class="card amber-top" style="margin-bottom:10px;">
+          <div class="card-kicker"><span>经纪人施压 · 待跟进重谈</span><span class="tag amber">${pressureList.length} 项</span></div>
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;">
+            ${pressureList
+              .map(
+                ({ t, offer }) => `<div class="row-item sub">
+                  <div class="row-left"><strong>${esc(t.name)} · 原报价 €${offer.fee}M</strong><small>球员有意加盟，经纪人正向卖方施压要求重启谈判</small></div>
+                  <button class="mini-btn pri" data-act="neg-pressure" data-id="${esc(t.player_id)}">跟进施压</button>
+                </div>`,
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+    const incomingQueueCard = visibleIncoming.length
+      ? `<div class="card emerald-top" style="margin-bottom:10px;">
+          <div class="card-kicker"><span>收到其他俱乐部主动报价</span><span class="tag emerald">${visibleIncoming.length} 份待处置</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px;">
+            ${visibleIncoming
+              .map(
+                (item) => `<div class="row-item sub">
+                  <div class="row-left">
+                    <strong>${esc(item.buyer)} <span class="tag ${item.type === "loan" ? "royal" : "emerald"} mono">${item.type === "loan" ? "外租邀约" : `€${item.total}M`}</span> <span class="tag amber">${esc(item.tag)}</span></strong>
+                    <small>${esc(item.desc)}</small>
+                  </div>
+                  <div class="row-actions">
+                    <button class="mini-btn" data-act="decline-incoming" data-id="${esc(item.uid)}">拒绝</button>
+                    <button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-incoming" data-id="${esc(item.uid)}">${item.type === "loan" ? "同意租出" : "谈判/还价"}</button>
+                  </div>
+                </div>`,
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
     let listingCard = "";
     if (s.listing) {
       const l = s.listing;
+      const activeOffers = l.offers.filter(
+        (o) => !o.withdrawn && o.id !== "release",
+      );
+      const canWar = activeOffers.length >= 2 && !l.warTriggered;
+      const c = l.counter;
+      const counterPanel = c
+        ? `<div class="fm-sell-counter">
+            <div class="card-kicker">
+              <strong style="color:var(--navy);">定向还价 · ${esc(c.buyer)}</strong>
+              <div style="display:flex;align-items:center;gap:5px;"><span>买方耐心</span>${pipsHtml(c.patience, 3)}</div>
+            </div>
+            <div class="feedback-box">${esc(c.lastQuote)}</div>
+            ${
+              c.buyerCounter
+                ? `<div class="fm-counter-box">
+                    <div class="fm-counter-head"><strong>买方最终让步方案</strong><span class="tag emerald">一键成交</span></div>
+                    <p>${esc(c.buyerCounter.summary)}</p>
+                    <button class="mini-btn pri block" data-act="sell-counter-accept">采纳买方让步方案</button>
+                  </div>`
+                : ""
+            }
+            <div class="slider-row">
+              <label><span>还价总价</span><strong class="mono" data-sell-live="total">€${c.total}M</strong></label>
+              <div class="stepper-row">
+                <button class="step-btn" data-act="sell-counter-step" data-field="total" data-delta="-2">−</button>
+                <input type="range" min="1" max="${Math.max(120, Math.ceil((l.value || 40) * 2.2))}" step="0.5" value="${c.total}" data-act="sell-counter-range" data-field="total" />
+                <button class="step-btn" data-act="sell-counter-step" data-field="total" data-delta="2">+</button>
+              </div>
+            </div>
+            <div class="slider-row">
+              <label><span>要求首付现金</span><strong class="mono" data-sell-live="immediate" style="${c.buyerCash != null && c.immediate > c.buyerCash ? "color:var(--rose);" : ""}">€${c.immediate}M</strong></label>
+              <div class="stepper-row">
+                <button class="step-btn" data-act="sell-counter-step" data-field="immediate" data-delta="-2">−</button>
+                <input type="range" min="0" max="${c.buyerCash != null ? Math.min(c.total, c.buyerCash) : c.total}" step="0.5" value="${Math.min(c.immediate, c.buyerCash != null ? Math.min(c.total, c.buyerCash) : c.total)}" data-act="sell-counter-range" data-field="immediate" />
+                <button class="step-btn" data-act="sell-counter-step" data-field="immediate" data-delta="2">+</button>
+              </div>
+              <div class="fm-pay-sub mono">余款下季到账${c.buyerCash != null ? ` · 对方现款上限 €${c.buyerCash}M` : ""}</div>
+            </div>
+            <div class="slider-row">
+              <label><span>附加二转分成</span><strong class="mono" data-sell-live="sellOnPct">${c.sellOnPct}%</strong></label>
+              <div class="stepper-row">
+                <button class="step-btn" data-act="sell-counter-step" data-field="sellOnPct" data-delta="-5">−</button>
+                <input type="range" min="0" max="40" step="5" value="${c.sellOnPct}" data-act="sell-counter-range" data-field="sellOnPct" />
+                <button class="step-btn" data-act="sell-counter-step" data-field="sellOnPct" data-delta="5">+</button>
+              </div>
+            </div>
+            <div class="slider-row">
+              <label><span>优先回购价（0 为不要求）</span><strong class="mono" data-sell-live="buybackPrice">${c.buybackPrice > 0 ? `€${c.buybackPrice}M` : "无"}</strong></label>
+              <div class="stepper-row">
+                <button class="step-btn" data-act="sell-counter-step" data-field="buybackPrice" data-delta="-5">−</button>
+                <input type="range" min="0" max="${Math.max(150, Math.ceil((l.value || 40) * 2.5))}" step="1" value="${c.buybackPrice}" data-act="sell-counter-range" data-field="buybackPrice" />
+                <button class="step-btn" data-act="sell-counter-step" data-field="buybackPrice" data-delta="5">+</button>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="mini-btn" style="flex:1;" data-act="sell-counter-cancel">返回列表</button>
+              <button class="mini-btn pri" style="flex:2;" data-act="sell-counter-submit">向 ${esc(c.buyer)} 提交还价</button>
+            </div>
+          </div>`
+        : "";
+
+      const listingSwitcher =
+        allListings.length > 1
+          ? `<div class="fm-neg-switcher" style="margin-bottom:8px;">
+              ${allListings
+                .map(
+                  (item) => `<button class="fm-neg-pill ${item.active ? "active" : ""}" data-act="listing-resume" data-id="${esc(item.listing.playerId)}">
+                    <span>出售 · ${esc(item.listing.playerName)}</span>
+                    <small>${item.listing.offers.filter((x) => !x.withdrawn).length} 份报价</small>
+                  </button>`,
+                )
+                .join("")}
+            </div>`
+          : "";
       listingCard = `
         <div class="card royal-top">
+          ${listingSwitcher}
           <div class="card-kicker">
-            <span>收到报价 · ${esc(l.playerName)}（身价 €${l.value}M）</span>
-            <span class="tag amber">${l.offers.length} 份报价</span>
+            <span>正在谈判出售 · ${esc(l.playerName)}（估值 €${l.value}M）</span>
+            <span class="tag amber">${l.offers.filter((o) => !o.withdrawn).length} 份有效报价</span>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px;">
             ${l.pricing ? "<small>" + esc(l.pricing.reason + " · 转会意愿 " + l.pricing.will) + "</small>" : ""}
             ${
               l.refusal
-                ? `<div class="feedback-box" style="margin:2px 0;">
-                    <div style="font-weight:700;margin-bottom:5px;">球员拒绝当前下家，可换报价或协商劝退：</div>
+                ? `<div class="feedback-box" style="margin:2px 0;border-left:3px solid var(--amber);">
+                    <div style="font-weight:700;margin-bottom:4px;">球员拒绝该下家 · 真实原因：</div>
+                    <div style="font-size:11.5px;margin-bottom:6px;">${esc(l.refusal.detail || "球员不愿接受当前方案，请对症协商或换其他报价。")}</div>
                     <div class="btn-row" style="margin-top:0;">
-                      <button class="mini-btn warn" data-act="exit" data-kind="salary">补薪 €3M</button>
-                      <button class="mini-btn" data-act="exit" data-kind="city">忠诚奖 €2M</button>
-                      <button class="mini-btn danger" data-act="exit" data-kind="pressure">下放施压</button>
+                      <button class="mini-btn ${l.refusal.reason === "salary" ? "pri" : "warn"}" data-act="exit" data-kind="salary">${l.refusal.reason === "salary" ? "✓ 对症：" : ""}补薪 €3M</button>
+                      <button class="mini-btn ${l.refusal.reason === "city" ? "pri" : ""}" data-act="exit" data-kind="city">${l.refusal.reason === "city" ? "✓ 对症：" : ""}忠诚奖 €2M</button>
+                      <button class="mini-btn ${l.refusal.reason === "pressure" ? "pri" : "danger"}" data-act="exit" data-kind="pressure">${l.refusal.reason === "pressure" ? "✓ 对症：" : ""}下放施压</button>
                     </div>
                   </div>`
                 : ""
             }
+            ${counterPanel}
             ${l.offers
               .map(
                 (o) => `
-              <div class="row-item sub">
+              <div class="row-item sub" style="${o.withdrawn ? "opacity:0.48;" : ""}">
                 <div class="row-left">
-                  <strong>${esc(o.buyer)} <span class="tag emerald mono">€${o.total}M</span></strong>
+                  <strong>
+                    ${esc(o.buyer)}
+                    <span class="tag ${o.withdrawn ? "rose" : "emerald"} mono">€${o.total}M</span>
+                    ${o.withdrawn ? `<span class="tag rose">已撤回</span>` : o.countered ? `<span class="tag royal">已还价</span>` : ""}
+                  </strong>
                   <small>${esc(o.label)} · ${esc(formatOfferDesc(o))}</small>
                 </div>
-                <button class="mini-btn" data-act="sell-refuse" data-id="${o.id}">拒绝</button>
-                <button class="mini-btn pri" data-act="sell-accept" data-id="${o.id}">接受</button>
+                ${
+                  o.withdrawn
+                    ? ""
+                    : `<div class="row-actions">
+                        ${o.id !== "release" ? `<button class="mini-btn" data-act="sell-counter-open" data-id="${o.id}">还价</button>` : ""}
+                        <button class="mini-btn" data-act="sell-refuse" data-id="${o.id}">拒绝</button>
+                        <button class="mini-btn pri" data-act="sell-accept" data-id="${o.id}">接受</button>
+                      </div>`
+                }
               </div>`,
               )
               .join("")}
           </div>
-          <div style="display:flex;gap:6px;margin-top:8px;">
-            <button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">
-              ${l.raised ? "本轮已抬价" : `抬价 15%（财务 Lv.${s.staff.cfo.level} · 谈崩将锁定挂牌）`}
-            </button>
-            <button class="mini-btn" data-act="sell-cancel">撤回挂牌</button>
+          <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+            ${
+              canWar
+                ? `<button class="mini-btn warn" style="flex:1;" data-act="sell-bidding-war">发动竞价战（向低价买家施压加价）</button>`
+                : `<button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">${l.raised ? "本轮已抬价" : `全局抬价 15%（财务 Lv.${s.staff.cfo.level}）`}</button>`
+            }
+            <button class="mini-btn" data-act="sell-cancel">撤回退出</button>
           </div>
         </div>`;
     } else {
+      const parkedListingCard = allListings.length
+        ? `<div class="card amber-top" style="margin-bottom:8px;">
+            <div class="card-kicker"><span>挂起中的出售谈判</span><span class="tag amber">${allListings.length} 组</span></div>
+            <div style="display:flex;flex-direction:column;gap:5px;margin-top:5px;">
+              ${allListings
+                .map(
+                  ({ listing }) => `<div class="row-item sub">
+                    <div class="row-left"><strong>${esc(listing.playerName)}</strong><small>${listing.offers.filter((x) => !x.withdrawn).length} 份有效报价保留中</small></div>
+                    <button class="mini-btn pri" data-act="listing-resume" data-id="${esc(listing.playerId)}">继续谈价</button>
+                  </div>`,
+                )
+                .join("")}
+            </div>
+          </div>`
+        : "";
+      const markedList = s.squad.filter((p) => {
+        const st = Engine.getTransferStatus(s, p.player_id).status;
+        return st === "listed" || st === "loan";
+      });
       const sellables = Engine.getSellablePlayers(s, false)
         .slice()
         .sort(
           (a, b) => a.contract_years - b.contract_years || b.wage_k - a.wage_k,
         )
-        .slice(0, 4);
+        .slice(0, 5);
       listingCard = `
+        ${parkedListingCard}
         <div class="card royal-top">
-          <div class="card-kicker"><span>挂牌出售与报价中心</span><span class="tag">${open ? "窗口开放" : "休窗期"}</span></div>
+          <div class="card-kicker"><span>清洗名单与 TransferRoom 推销中心</span><span class="tag">${open ? "窗口开放" : "休窗期"}</span></div>
+          ${
+            markedList.length
+              ? `<div style="margin-bottom:8px;">
+                  <div style="font-size:11px;font-weight:700;color:var(--navy);margin-bottom:4px;">当前标记待清洗/外租（${markedList.length} 人）</div>
+                  <div style="display:flex;flex-direction:column;gap:5px;">
+                    ${markedList
+                      .map((p) => {
+                        const st = Engine.getTransferStatus(s, p.player_id).status;
+                        return `<div class="row-item sub">
+                          <div class="row-left"><strong>${esc(p.name)} <span class="tag ${Engine.TRANSFER_STATUS_META[st].cls}">${esc(Engine.TRANSFER_STATUS_META[st].label)}</span></strong><small class="mono">身价 €${p.market_value_m}M · 周薪 €${p.wage_k}K · 剩${p.contract_years}年</small></div>
+                          <div class="row-actions">
+                            ${st === "loan" ? `<button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-loan-modal" data-id="${p.player_id}">选外租</button>` : `<button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-sell-modal" data-id="${p.player_id}">推销</button>`}
+                            <button class="mini-btn" data-act="set-transfer-status" data-id="${p.player_id}" data-status="normal">移出</button>
+                          </div>
+                        </div>`;
+                      })
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
           ${
             open && sellables.length
               ? `
-            <p class="card-desc">选择队内球员挂牌出售，将即时收到纯现金、高价分期或二转分成等多风格报价。</p>
+            <p class="card-desc">点「推销/清洗」可设置要价、补贴周薪、附带回购条款向俱乐部发包，或办理协商解约。</p>
             <div style="display:flex;flex-direction:column;gap:5px;">
               ${sellables
                 .map(
@@ -536,20 +964,39 @@ function renderTransferTab(s) {
                     <strong>${esc(p.name)} <span class="tag">${esc(p.position)} ${p.age}岁</span></strong>
                     <small class="mono">身价 €${p.market_value_m}M · 周薪 €${p.wage_k}K · 剩${p.contract_years}年</small>
                   </div>
-                  <button class="mini-btn danger" data-act="start-sell" data-id="${p.player_id}">挂牌</button>
+                  <button class="mini-btn danger" data-act="open-sell-modal" data-id="${p.player_id}">推销/清洗</button>
                 </div>`,
                 )
                 .join("")}
             </div>`
-              : `<p class="card-desc">${open ? "暂无可挂牌球员。" : "当前处于休窗期，夏窗（T03/T04）或冬窗（T08）开放后可在一线队名单或此处挂牌出售球员。"}</p>`
+              : `<p class="card-desc">${open ? "暂无可挂牌球员。" : "当前处于休窗期，可先在一线队名单标记「挂牌出售 / 挂牌外租」，开窗即自动吸引报价。"}</p>`
           }
         </div>`;
     }
 
     const youthLoans = (s.world?.youth || []).filter((p) => p.loan);
+    const resaleCard = activeResales.length
+      ? `<div class="card amber-top" style="margin-top:10px;">
+          <div class="card-kicker"><span>在途二转分成与回购条款</span><span class="tag amber">${activeResales.length} 笔资产</span></div>
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;">
+            ${activeResales
+              .map((fp) => {
+                const cashout = Engine.sellOnCashoutValue(s, fp);
+                return `<div class="row-item sub">
+                  <div class="row-left">
+                    <strong>${esc(fp.name)} <span class="tag emerald">${Math.round((fp.resale.share || 0) * 100)}% 二转</span>${fp.resale.price ? `<span class="tag royal">回购 €${fp.resale.price}M</span>` : ""}</strong>
+                    <small class="mono">现效力 ${esc(fp.destination || "外部俱乐部")} · ${fp.age}岁 · 能力 ${fp.ability}</small>
+                  </div>
+                  <button class="mini-btn warn" data-act="cashout-sellon" data-id="${esc(fp.player_id)}">折现卖回 +€${cashout}M</button>
+                </div>`;
+              })
+              .join("")}
+          </div>
+        </div>`
+      : "";
     const loanCard = `
       <div class="card navy-top">
-        <div class="card-kicker"><span>外租练级池（一线队 + 青年队汇总）</span><span class="tag ${loans.length + youthLoans.length ? "emerald" : ""}">${loans.length + youthLoans.length} 人在外</span></div>
+        <div class="card-kicker"><span>外租池（一线队 + 青年队汇总）</span><span class="tag ${loans.length + youthLoans.length ? "emerald" : ""}">${loans.length + youthLoans.length} 人在外</span></div>
         ${
           loans.length
             ? `
@@ -562,18 +1009,21 @@ function renderTransferTab(s) {
                 );
                 const abGain = lp.ability - (loan.abilityAtLoan || lp.ability);
                 const share = Math.round((loan.share ?? 0.5) * 100);
+                const buyoutTag = loan.buyoutMode
+                  ? `<span class="tag ${loan.buyoutMode === "required" ? "emerald" : "amber"}">${loan.buyoutMode === "required" ? "强制买断" : "选择买断"} €${loan.buyoutPrice}M</span>`
+                  : "";
                 return `
                 <div class="row-item sub">
                   <div class="row-left">
-                    <strong>${esc(lp.name)} <span class="tag royal">${esc(lp.position)} ${lp.age}岁</span></strong>
-                    <small class="mono">外租${esc(loan.club || "卫星联赛")} · 承担${share}%周薪 · 出场 ${loan.appearances || 0}/${loan.target || 2} · 能力 ${lp.ability}${abGain > 0 ? ` (+${abGain})` : ""} · 身价 €${lp.market_value_m}M${valGain > 0 ? ` (+€${valGain}M)` : ""}</small>
+                    <strong>${esc(lp.name)} <span class="tag royal">${esc(lp.position)} ${lp.age}岁</span> ${buyoutTag}</strong>
+                    <small class="mono">外租${esc(loan.club || "卫星联赛")} · 我方承担${share}%周薪 · 出场 ${loan.appearances || 0}/${loan.target || 2} · 能力 ${lp.ability}${abGain > 0 ? ` (+${abGain})` : ""} · 身价 €${lp.market_value_m}M${valGain > 0 ? ` (+€${valGain}M)` : ""}</small>
                   </div>
                   <button class="mini-btn" data-act="recall-loan" data-id="${lp.player_id}">召回 €${loan.recallFee || 0}M</button>
                 </div>`;
               })
               .join("")}
           </div>`
-            : `<p class="card-desc">暂无一线队外租球员。在转会窗期间，点击一线队中 25 岁以下或替补球员的「外租」即可送往卫星联赛练级（母队承担 50% 周薪）。</p>`
+            : `<p class="card-desc">暂无一线队外租球员。转会窗期间点一线队球员的「外租」，可在多家俱乐部的练级/高薪分担+买断方案中自由挑选。</p>`
         }
         <div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--line);">
           <div class="card-kicker" style="margin-bottom:5px;">
@@ -598,9 +1048,10 @@ function renderTransferTab(s) {
               : `<p class="card-desc" style="margin:0;">青年队暂无外租球员，可在「制服组 → 青训中心」外租培养。</p>`
           }
         </div>
+        ${resaleCard}
       </div>`;
 
-    body = `<div class="split-grid">${listingCard}${loanCard}</div>`;
+    body = `${pressureCard}${incomingQueueCard}<div class="split-grid">${listingCard}${loanCard}</div>`;
   }
 
   const incomingCards = s.squad
@@ -611,7 +1062,7 @@ function renderTransferTab(s) {
       <div class="row-item sub" style="padding:0;background:transparent;">
         <div class="row-left">
           <strong>${esc(p.name)} <span class="tag royal">${esc(Engine.incomingModes[p.incoming.mode])}</span></strong>
-          <small class="mono">已出场 ${p.stats?.games || 0} 场${p.incoming.price ? ` · 买断条款 €${p.incoming.price}M` : ""}</small>
+          <small class="mono">已出场 ${p.stats?.games || 0} 场${p.incoming.mode === "simple" ? " · 无买断条款（季末归队）" : p.incoming.price ? ` · 买断条款 €${p.incoming.price}M` : ""}</small>
         </div>
         ${p.incoming.mode === "option" ? `<button class="mini-btn ${p.incoming.exercise ? "warn" : "pri"}" data-act="exercise" data-id="${p.player_id}">${p.incoming.exercise ? "取消" : "季末"}买断 €${p.incoming.price}M</button>` : ""}
       </div>

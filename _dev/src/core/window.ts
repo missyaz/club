@@ -12,7 +12,10 @@ function elapsedDeadline(s, ms: number) {
   }
   if (!b.hoursLeft) {
     if (s.negotiation?.mode === "buy") s.negotiation = null;
+    if (Array.isArray(s.negotiations))
+      s.negotiations = s.negotiations.filter((n) => n?.mode !== "buy");
     s.listing = null;
+    s.listings = [];
   }
 }
 function deadlineBlocked(s) {
@@ -59,7 +62,7 @@ function deadlineAction(s, id: string, action: string) {
     // 加价始终作用于完整买断价，租借费按最终价格重新取一成。
     const current = line.buyout ?? line.fee;
     if (action === "loan") {
-      if (line.buyout || line.target.player_id === "mkt_05")
+      if (line.buyout || isReleaseClauseTarget(line.target))
         return { ok: false, message: "不可改租" };
       line.buyout = current;
     } else if (action === "raise" && !line.priority) {

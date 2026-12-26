@@ -274,16 +274,57 @@ function coachPinnedTargetId(s) {
   return cands[0] ? cands[0].player_id : null;
 }
 
+function isReleaseClauseTarget(t) {
+  return !!(t && (t.releaseClauseLocked || t.player_id === "mkt_05"));
+}
+function isWinterClearanceTarget(t) {
+  return !!(t && (t.winterClearance || t.player_id === "mkt_04"));
+}
+function contractAskingFactor(s, p, sellerId?: string) {
+  let factor = 1;
+  const years = Number(p?.contract_years);
+  if (years === 1) factor *= 0.68;
+  else if (years === 2) factor *= 0.9;
+  else if (years >= 4 && Number(p?.age || 25) <= 24) factor *= 1.22;
+  if (sellerId && CLUB_BY_ID[sellerId]) {
+    const club = worldClub(s, sellerId);
+    const marks = club?.marks || [];
+    const lastMark = marks[marks.length - 1];
+    const relegated =
+      lastMark &&
+      lastMark.rank &&
+      openingDivisions[worldLeague(s, sellerId)] &&
+      lastMark.rank > safeLeagueRank(openingDivisions[worldLeague(s, sellerId)].length);
+    if ((club && club.cash < 5) || relegated) factor *= 0.85;
+  }
+  return round1(factor * 100) / 100;
+}
+function contractPricingLabel(s, t) {
+  if (!t) return "";
+  const tags: string[] = [];
+  if (isReleaseClauseTarget(t)) tags.push("违约金一口价");
+  if (s && s.round === 8 && isWinterClearanceTarget(t)) tags.push("冬窗清仓 65 折");
+  const years = Number(t.contract_years);
+  if (years === 1) tags.push("合同年折价");
+  else if (years >= 4 && Number(t.age || 25) <= 24) tags.push("长约年轻核心溢价");
+  if (t.marketReason) tags.push(t.marketReason);
+  const sellerId = currentSeller(s, t);
+  if (sellerId && CLUB_BY_ID[sellerId] && worldClub(s, sellerId).cash < 5)
+    tags.push("卖方财政急售");
+  return tags.join(" · ");
+}
+
 function effectiveAskingFee(s, t) {
   if (!t) return 0;
+  if (t.isFreeAgent) return 0;
   let fee = t.asking_fee_m;
   const relation = s?.director?.relations[t.source_club_name] || 0;
   if (relation <= -20) fee = round1(fee * 1.3);
   if (relation >= 20 && t.age <= 21) fee = round1(fee * 0.9);
-  if (s && s.round === 8 && t.player_id === "mkt_04") fee = round1(fee * 0.65);
+  if (s && s.round === 8 && isWinterClearanceTarget(t)) fee = round1(fee * 0.65);
   if (s && s.mediaBuffs && s.mediaBuffs.buyDiscount > 0)
     fee = round1(fee * (1 - s.mediaBuffs.buyDiscount));
-  return Math.max(2, fee);
+  return Math.max(1, fee);
 }
 
 /* ---------- 阵容评分：严格按策划案公式（排除雪藏与伤缺球员） ---------- */
@@ -570,7 +611,9 @@ function newGame(
     ledger: [],
     eventIntensity: "normal",
     negotiation: null,
+    negotiations: [],
     listing: null,
+    listings: [],
     windowKey: null,
     inboxEvents: [],
     news: [],
@@ -1064,6 +1107,10 @@ function beginRound(s) {
     if (!s.scenario) recoverWorldPlayers(s);
   }
   if ([1, 3, 4, 8].includes(s.round)) registerPendingBuyouts(s);
+  if (!s.gameOver && [3, 4, 8].includes(s.round)) {
+    refreshWindowMarket(s);
+    generateIncomingOffers(s);
+  }
   if (s.round === 8) arrivePendingBosman(s);
   if (!s.gameOver && [4, 8].includes(s.round)) generateDeadlineBoard(s);
   if (!s.gameOver && s.round === 8) generateBosmanTargets(s);
@@ -1336,6 +1383,12 @@ function advanceRound(s) {
   if (!s.coach && s.round !== 1)
     return { ok: false, message: "帅位空缺：请先签约主帅或启用临时主帅。" };
 
+  if (s.round === 4 || s.round === 8) {
+    if (Array.isArray(s.negotiations)) {
+      s.negotiations = s.negotiations.filter((n) => n?.mode !== "buy");
+    }
+    s.listings = [];
+  }
   if ((s.round === 4 || s.round === 8) && powerStage(s) >= 1 && s.coach) {
     const pinned = coachPinnedTargetId(s);
     if (pinned && s.market[pinned] && !s.market[pinned].signed) {
@@ -1572,6 +1625,7 @@ const Engine = {
   recordFixture,
   seniorSearch,
   scoutView,
+  scoutPreview,
   inspectTarget,
   seniorOptions,
   tacticalFamily,
@@ -1582,10 +1636,53 @@ const Engine = {
   selectTour,
   settleTour,
   incomingModes,
+  incomingTiers,
   loanTerms,
   signIncoming,
   transferClauses,
   forceMedical,
+  isReleaseClauseTarget,
+  isWinterClearanceTarget,
+  contractAskingFactor,
+  contractPricingLabel,
+  installmentOfferFactor,
+  swapFitInfo,
+  inquireTarget,
+  startFreeAgentNegotiation,
+  acceptCounterOffer,
+  resolveLastCall,
+  TRANSFER_STATUS_META,
+  getTransferStatus,
+  setTransferStatus,
+  startSellCounter,
+  setSellCounterField,
+  submitSellCounter,
+  acceptSellCounter,
+  cancelSellCounter,
+  triggerBiddingWar,
+  terminationQuote,
+  terminatePlayerContract,
+  sellOnCashoutValue,
+  cashoutSellOnClause,
+  generateIncomingOffers,
+  openIncomingOffer,
+  declineIncomingOffer,
+  getLoanOutOffers,
+  isYoungLoanCandidate,
+  refreshWindowMarket,
+  ensureWindowMarket,
+  availableFreeAgents,
+  ensureFreeAgentTarget,
+  registrationOriginTag,
+  compareWithSquad,
+  searchWorldPlayers,
+  approachBosmanFromTarget,
+  approachPlayer,
+  followBidPressure,
+  pendingBidPressure,
+  resolvePlayerRequest,
+  denyRaise,
+  postponeRetirement,
   academyList,
   academyAction,
   induct,
@@ -1668,6 +1765,13 @@ const Engine = {
   allMarketTargets,
   getTargetDef,
   negotiationView,
+  installmentSurchargeMult,
+  suspendNegotiation,
+  resumeNegotiation,
+  abandonParkedNegotiation,
+  allActiveNegotiations,
+  resumeListing,
+  allActiveListings,
   startNegotiation,
   startRenewal,
   setNegotiationField,

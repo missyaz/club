@@ -998,15 +998,20 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .p-pip.low { background: var(--rose); }
 .p-pip.lost { background: #d5cfc3; }
 
-.slider-row { margin: 8px 0; font-size: 12px; }
+.slider-row { margin: 8px 0; font-size: 12px; min-width: 0; }
 .slider-row label {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  margin-bottom: 4px; color: var(--navy); font-weight: 700;
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  margin-bottom: 5px; color: var(--navy); font-weight: 700; min-width: 0;
 }
-.slider-row label > span { flex-shrink: 0; }
-.slider-row label > strong { white-space: nowrap; }
+.slider-row label > span:first-child {
+  flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+}
+.slider-row label > span:last-child:not(:first-child),
+.slider-row label > strong {
+  flex-shrink: 0; white-space: nowrap; text-align: right;
+}
 .stepper-row { display: flex; align-items: center; gap: 8px; }
-.stepper-row input[type="range"] { flex: 1; accent-color: var(--royal); margin: 0; height: 6px; cursor: pointer; }
+.stepper-row input[type="range"] { flex: 1; accent-color: var(--royal); margin: 0; height: 22px; cursor: pointer; touch-action: pan-y; }
 .step-btn {
   width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0;
   background: var(--surface-sub); border: 1px solid var(--line-strong);
@@ -2411,4 +2416,245 @@ select.native-select-hidden {
   .picker-list {
     padding: 10px 14px 16px;
   }
+}
+
+/* ============================================================
+ * FM 式深度转会升级组件（前置摸底、双向还价、队内直显诉求、卖人定向还价）
+ * ============================================================ */
+.fm-inquiry-strip {
+  background: #f5f2e9;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fm-inq-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.fm-inq-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.fm-inq-meta b {
+  color: var(--navy);
+}
+.fm-counter-box {
+  background: #fdf7ea;
+  border: 1px solid #dfc594;
+  border-left: 3.5px solid var(--amber);
+  border-radius: 9px;
+  padding: 8px 10px;
+  margin: 6px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fm-counter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--navy);
+}
+.fm-counter-box p {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--navy);
+  font-family: var(--font-mono);
+}
+.fm-squad-alert {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fdf6ec;
+  border: 1px solid #e4cfa2;
+  font-size: 11px;
+  color: var(--navy);
+  line-height: 1.42;
+}
+.fm-sell-counter {
+  background: #f6f3ea;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 10px 11px;
+  margin: 4px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.fm-search-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.fm-deal-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.fm-deal-tab {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: #f5f1e7;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fm-deal-tab.active {
+  background: var(--royal);
+  border-color: var(--royal);
+  color: #fff;
+}
+.fm-reg-note {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 8px;
+  padding: 5px 9px;
+  background: #f5f1e7;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  line-height: 1.4;
+}
+.fm-pay-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 7px 6px;
+  min-width: 0;
+  line-height: 1.25;
+}
+.fm-pay-chip small {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fm-pay-chip strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.fm-pay-chip.active small {
+  color: var(--royal);
+}
+.fm-pay-sub {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+  white-space: normal;
+}
+.fm-val-breakdown {
+  margin-top: 3px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.fm-loan-pure {
+  border-color: var(--emerald) !important;
+  background: #edf7f1 !important;
+}
+.fm-neg-switcher {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 7px 14px;
+  background: #f4efe3;
+  border-bottom: 1px solid var(--line);
+}
+.fm-neg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  color: var(--navy);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fm-neg-pill small {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.fm-neg-pill.active {
+  background: var(--royal);
+  border-color: var(--royal);
+  color: #fff;
+}
+.fm-neg-pill.active small {
+  color: rgba(255, 255, 255, 0.86);
+}
+.fm-neg-dock {
+  background: #f5f2e8;
+  border: 1px solid #d7cbb2;
+  border-left: 3px solid var(--royal);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.fm-neg-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--navy);
+  margin-bottom: 6px;
+}
+.fm-neg-dock-head small {
+  font-weight: 500;
+  color: var(--muted);
+}
+.fm-neg-dock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fm-neg-dock-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.fm-neg-dock-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--navy);
 }

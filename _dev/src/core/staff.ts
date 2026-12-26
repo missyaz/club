@@ -375,6 +375,7 @@ function fireCoach(s) {
   s.backedCoach = null;
   s.counterUses = {};
   s.negotiation = null;
+  s.negotiations = [];
   if (cost > 0) recordLedger(s, `解雇主帅违约金·${nm}`, -cost);
   s.lockerRoom = clamp(s.lockerRoom - 4, 0, 100);
   s.domino = { active: false, ticks: 0, sinceRound: null };

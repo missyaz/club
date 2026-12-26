@@ -5,20 +5,64 @@ const incomingModes = {
   games: "出场满 15 场买断",
   safe: "保级买断",
 };
-function loanTerms(s) {
+const incomingTiers = {
+  standard: {
+    label: "标准租借",
+    feeRate: 0.1,
+    wageShare: 1,
+    role: "常规主力",
+    desc: "租借费 10% · 承担 100% 周薪",
+  },
+  cap_relief: {
+    label: "省薪资帽档",
+    feeRate: 0.15,
+    wageShare: 0.6,
+    role: "常规主力",
+    desc: "租借费 15% · 母队补贴 40% 周薪",
+  },
+  develop: {
+    label: "U23 练级零租费",
+    feeRate: 0,
+    wageShare: 0.5,
+    role: "绝对核心",
+    desc: "€0 租借费 · 仅担 50% 周薪 · 须保障出场（仅 U23 纯租借）",
+  },
+};
+function loanTerms(s, tierOverride?: string) {
   const neg = s.negotiation;
   const t = getTargetDef(s, neg.targetId);
   // 媒体折扣和 AI 估价已在谈判开始时锁定。
   const price = neg.lockedAskFee ?? effectiveAskingFee(s, t);
+  const rawTier = tierOverride || neg.loanTier || "standard";
+  const tierKey =
+    rawTier === "develop" && Number(t?.age || 30) <= 23
+      ? "develop"
+      : rawTier === "cap_relief"
+        ? "cap_relief"
+        : "standard";
+  const tier = incomingTiers[tierKey];
   // 改租取消互换，原拟换出的球员仍在队。按租借周薪和全队有效条款重新计算。
-  const wage = t.desired_wage_k;
+  const wage = round1(t.desired_wage_k * tier.wageShare);
+  const fee = round1(price * tier.feeRate);
   const wages = contractWages(s, wage);
-  return { price, fee: round1(price * 0.1), wage, wages };
+  return {
+    price,
+    fee,
+    wage,
+    wages,
+    tier: tierKey,
+    tierLabel: tier.label,
+    tierDesc: tier.desc,
+    wageShare: tier.wageShare,
+    role: tier.role,
+    canDevelop: Number(t?.age || 30) <= 23,
+  };
 }
 
 // 确认改租前不动原互换球员，所有方式在真正注册前核对同一市场记录。
-function signIncoming(s, mode: string) {
+function signIncoming(s, mode: string, tierOverride?: string) {
   const neg = s.negotiation;
+  const target = neg ? getTargetDef(s, neg.targetId) : null;
   if (
     !neg ||
     neg.mode !== "buy" ||
@@ -27,7 +71,8 @@ function signIncoming(s, mode: string) {
     !isWindowOpen(s) ||
     powerStage(s) >= 3 ||
     !isTargetAvailable(s, neg.targetId) ||
-    neg.targetId === "mkt_05"
+    isReleaseClauseTarget(target) ||
+    target?.isFreeAgent
   )
     return { ok: false, message: "该目标不能租入" };
   if (neg.willingness?.loanOnly && mode !== "simple") {
@@ -36,8 +81,15 @@ function signIncoming(s, mode: string) {
       message: "声望落差较大，该新星目前仅接受「纯租借」练级，暂不接受买断条款。",
     };
   }
+  const reqTier = tierOverride || neg.loanTier || "standard";
+  if (reqTier === "develop" && (mode !== "simple" || Number(target?.age || 30) > 23)) {
+    return {
+      ok: false,
+      message: "「U23 练级零租费」仅适用于 23 岁以下球员的纯租借。",
+    };
+  }
   // 展示后可能已调整阵容，确认时须在耗时、注册和扣费之前再次核对。
-  const { price, fee, wage, wages } = loanTerms(s);
+  const { price, fee, wage, wages, tier, role } = loanTerms(s, reqTier);
   const restriction = dealRestriction(s, fee) || wages.block;
   if (restriction) return { ok: false, message: restriction };
   if (s.squad.length >= 30 || usableCash(s) < fee || wageRoom(s) < wages.change)
@@ -49,24 +101,33 @@ function signIncoming(s, mode: string) {
     fee,
     wage,
     years: 1,
-    role: "常规主力",
+    role,
     hiddenInjury: neg.field === "medical",
   });
   if (!p) return { ok: false, message: "该目标不能租入" };
   p.incoming = {
     mode,
+    tier,
     price,
     season: s.season,
     exercise: false,
     medicalWarning: neg.field === "medical",
   };
   completeMarketArrival(s, p, getTargetDef(s, neg.targetId), fee);
-  s.cash = round1(s.cash - fee);
-  s.ffpMargin = round1(s.ffpMargin - fee);
-  s.seasonStats.bought = round1(s.seasonStats.bought + fee);
-  recordLedger(s, "租入 " + p.name, -fee);
+  if (fee > 0) {
+    s.cash = round1(s.cash - fee);
+    s.ffpMargin = round1(s.ffpMargin - fee);
+    s.seasonStats.bought = round1(s.seasonStats.bought + fee);
+    recordLedger(s, "租入 " + p.name, -fee);
+  }
   s.negotiation = null;
-  return { ok: true, message: p.name + " 租借至赛季结束" };
+  pruneNegotiationsForPlayer(s, undefined, worldPersonKey(p));
+  return {
+    ok: true,
+    message:
+      p.name +
+      ` 租借至赛季结束（${incomingTiers[tier].label} · 租费 €${fee}M · 周薪 €${wage}K）`,
+  };
 }
 
 // 离任后按同一份合同结算。出场以租入球队的正式比赛为准，不带入母队场次。
@@ -142,7 +203,20 @@ function closeIncoming(s, rank: number) {
   for (const p of s.squad.slice()) {
     const loan = p.incoming;
     if (!loan) continue;
-    if (!incomingTriggered(loan, loanGames(s, s.clubId, p), stayedUp)) {
+    const games = loanGames(s, s.clubId, p);
+    if (loan.tier === "develop" && games < 4 && p.source_club_name) {
+      const rel = s.director.relations;
+      rel[p.source_club_name] = (rel[p.source_club_name] || 0) - 15;
+      addNews(
+        s,
+        "transfer",
+        "练级违约",
+        `${p.name} 租借出场不足（仅 ${games} 场）`,
+        `${p.source_club_name} 对零租费练级承诺落空不满，俱乐部外交关系 −15。`,
+        "warn",
+      );
+    }
+    if (!incomingTriggered(loan, games, stayedUp)) {
       returnToLoanOwner(s, p);
       p.destination = p.source_club_name;
       delete p.incoming;

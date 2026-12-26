@@ -1132,7 +1132,7 @@ function renderInboxTab(s) {
                           ? `<div class="dl-tools">
                               <button class="mini-btn" ${dl.paused || l.checked || dl.hoursLeft < 1 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="check">${l.checked ? "已体检" : "体检 −1h"}</button>
                               <button class="mini-btn" ${dl.paused || l.priority || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="raise">${l.priority ? "已保送" : "加€2M保送 −30m"}</button>
-                              <button class="mini-btn" ${dl.paused || l.buyout || l.target.player_id === "mkt_05" || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="loan">${l.buyout ? "已改租" : "改租 −30m"}</button>
+                              <button class="mini-btn" ${dl.paused || l.buyout || Engine.isReleaseClauseTarget(l.target) || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="loan">${l.buyout ? "已改租" : "改租 −30m"}</button>
                             </div>`
                           : ""
                       }

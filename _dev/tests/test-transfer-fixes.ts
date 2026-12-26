@@ -64,7 +64,8 @@ function schickBoard() {
   const key = "real_" + line.target.source_uid;
   const direct = structuredClone(normal);
   const displayed = E.deadlineSummary(normal, line);
-  assert.match(displayed, /巴塞罗那.*65\.4M.*148\.8K/);
+  // 竞标对手受声望匹配约束：Patrik Schick 由声望匹配的科莫领跑，不再出现巴萨跨级抬价。
+  assert.match(displayed, /科莫.*66M.*139\.5K/);
   assert(E.startNegotiation(normal, id).ok);
   assert.equal(E.deadlineSummary(normal, line), displayed);
   const pending = structuredClone(normal);
@@ -77,7 +78,7 @@ function schickBoard() {
   });
   const ordinary = E.finalizeSigning(normal);
   assert(!ordinary.ok);
-  assert.match(ordinary.message, /巴塞罗那/);
+  assert.match(ordinary.message, /科莫/);
   assert.equal(line.status, "lost");
   assert(!E.deadlineAction(normal, line.id, "raise").ok);
   assert.equal(finances(normal), before);
@@ -110,7 +111,7 @@ function schickBoard() {
   assert(E.startNegotiation(s, "mkt_01").ok);
   const open = JSON.stringify(s.negotiation);
   const result = E.resolveDeadlineLine(s, "hijack", true);
-  assert.match(result.message, /巴塞罗那/);
+  assert.match(result.message, /科莫/);
   assert.equal(JSON.stringify(s.negotiation), open);
 }
 {
@@ -150,10 +151,10 @@ function schickBoard() {
   assert(E.resolveDeadlineLine(s, sale.id, true).ok);
   const replacement = s.deadlineBoard.lines.find((l) => l.id === "replacement");
   assert.equal(replacement.target.player_id, focus.target.player_id);
-  assert.match(E.deadlineSummary(s, replacement), /巴塞罗那/);
+  assert.match(E.deadlineSummary(s, replacement), /科莫/);
   const before = finances(s);
   const lost = E.resolveDeadlineLine(s, replacement.id, true);
-  assert.match(lost.message, /巴塞罗那/);
+  assert.match(lost.message, /科莫/);
   assert.equal(focus.status, "lost");
   assert.equal(replacement.status, "lost");
   assert(!E.resolveDeadlineLine(s, focus.id, true).ok);

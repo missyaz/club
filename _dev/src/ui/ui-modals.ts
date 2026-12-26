@@ -29,26 +29,100 @@ function renderNegotiationModal(s) {
   let body = "";
   const clause = (key, label) =>
     `<button class="choice-chip ${neg[key] ? "active" : ""}" data-act="clause" data-field="${key}">${label}</button>`;
-  const rentals = () => {
-    if (!isBuy || neg.targetId === "mkt_05") return "";
+  const isRelClause = !!v.isReleaseClause;
+  const isFree = !!v.isFreeAgent;
+  const inq = v.inquiry;
+  const activeNegs = Engine.allActiveNegotiations(s);
+  const switcherBar =
+    activeNegs.length > 1
+      ? `<div class="fm-neg-switcher">
+          ${activeNegs
+            .map(
+              (item) =>
+                `<button class="fm-neg-pill ${item.active ? "active" : ""}" data-act="neg-resume" data-key="${esc(item.key)}">
+                  <span>${esc(item.name)}</span>
+                  <small>${esc(item.stageLabel)}</small>
+                </button>`,
+            )
+            .join("")}
+        </div>`
+      : "";
+  const inquiryBanner =
+    isBuy && inq
+      ? `<div class="fm-inquiry-strip">
+          <div class="fm-inq-tags">
+            <span class="tag royal">${esc(inq.stance)}</span>
+            ${inq.compare?.regTag ? `<span class="tag ${inq.compare.regTag.cls}">${esc(inq.compare.regTag.label)}</span>` : ""}
+            ${inq.contractYears != null ? `<span class="tag ${inq.contractYears === 1 ? "amber" : ""}">合同剩 ${inq.contractYears} 年</span>` : ""}
+            ${inq.prefersCash ? `<span class="tag emerald">卖方缺钱 · 全款额外认可 +6%</span>` : ""}
+          </div>
+          <div class="fm-inq-meta">
+            <span>经纪人摸底：周薪约 <b class="mono">€${inq.wageLo}K–€${inq.wageHi}K</b> · 期望「${esc(inq.desiredRole)}」</span>
+            ${
+              inq.compare?.incumbent
+                ? `<span>对比队内最强同位：<b>${esc(inq.compare.incumbent.name)}</b>（${inq.compare.incumbent.age}岁 · 能力 ${inq.compare.incumbent.ability} · 周薪 €${inq.compare.incumbent.wage_k}K）</span>`
+                : `<span>队内当前缺少正印${esc(b.position)}</span>`
+            }
+          </div>
+        </div>`
+      : "";
+  const renderLoanPanel = (embedded = false) => {
+    if (!isBuy || isRelClause || isFree) return "";
     const terms = Engine.loanTerms(s);
     const loanOnly = !!neg.willingness?.loanOnly;
     const { block, detail, change } = terms.wages;
-    return `<details class="ui-fold" ${loanOnly ? "open" : ""}><summary><span class="fold-left"><span>改为租借 · 至本季结束</span><span class="tag royal mono">租借费 €${terms.fee}M</span>${loanOnly ? `<span class="tag violet">仅接受纯租借</span>` : ""}</span></summary>
-      <div class="fold-body">
-        <p class="card-desc" style="margin:0;">租借费 €${terms.fee}M · 周薪 €${terms.wage}K · 买断 €${terms.price}M，改租将取消互换及原报价。${loanOnly ? "（声望落差较大，该新星目前仅接受纯租借练级）" : ""}</p>
-        <p class="card-desc" style="margin:0;">全队周薪增加 €${change}K${block || detail ? " · " + esc(block || detail) : ""}</p>
-        <div class="choice-list" style="margin-top:0;">
-          ${Object.entries(Engine.incomingModes)
-            .map(
-              ([key, label]) =>
-                `<button class="choice-btn" data-act="incoming" data-mode="${key}"${block || (loanOnly && key !== "simple") ? " disabled" : ""}>确认${label}</button>`,
-            )
-            .join("")}
-        </div>
+    const tierBtns = Object.entries(Engine.incomingTiers)
+      .map(([key, meta]: [string, any]) => {
+        const disabled = key === "develop" && !terms.canDevelop;
+        return `<button class="choice-chip ${terms.tier === key ? "active" : ""}" ${disabled ? "disabled" : ""} data-act="neg-loan-tier" data-tier="${key}" title="${esc(meta.desc)}">${esc(meta.label)}</button>`;
+      })
+      .join("");
+    const modeBtns = Object.entries(Engine.incomingModes)
+      .map(([key, label]) => {
+        const modeDisabled =
+          !!block ||
+          (loanOnly && key !== "simple") ||
+          (terms.tier === "develop" && key !== "simple");
+        const subDesc =
+          key === "simple"
+            ? `租借至本季末 · 租借费 €${terms.fee}M · 周薪 €${terms.wage}K · 无强制买断义务`
+            : key === "option"
+              ? `租借费 €${terms.fee}M · 季末可自主选择是否 €${terms.price}M 买断`
+              : key === "required"
+                ? `租借费 €${terms.fee}M · 季末强制 €${terms.price}M 买断（先租后买省当季预算）`
+                : key === "games"
+                  ? `租借费 €${terms.fee}M · 本季出场满 15 场触发 €${terms.price}M 买断`
+                  : `租借费 €${terms.fee}M · 球队保级成功触发 €${terms.price}M 买断`;
+        return `<button class="choice-btn ${key === "simple" && !modeDisabled ? "fm-loan-pure" : ""}" data-act="incoming" data-mode="${key}"${modeDisabled ? " disabled" : ""}>
+          <span>${key === "simple" ? "★ 确认纯租借（免买断压力）" : `确认${label}`}</span>
+          <small>${esc(subDesc)}</small>
+        </button>`;
+      })
+      .join("");
+    const inner = `
+      <div class="slider-row" style="margin-bottom:8px;">
+        <label><span>第一步：选择租借薪资与租费档位</span><span class="tag royal mono">租费 €${terms.fee}M · 周薪 €${terms.wage}K</span></label>
+        <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">${tierBtns}</div>
       </div>
-    </details>`;
+      <p class="card-desc" style="margin:0 0 6px;"><strong>${esc(terms.tierLabel)}</strong>：${esc(terms.tierDesc)} · 买断基准价 €${terms.price}M。${loanOnly ? "（声望落差较大，该新星目前仅接受纯租借练级）" : ""}</p>
+      <p class="card-desc" style="margin:0 0 8px;color:${block ? "var(--rose)" : "var(--muted)"};">全队周薪增加 €${change}K${block || detail ? " · " + esc(block || detail) : ""}</p>
+      <div class="choice-list" style="margin-top:0;">${modeBtns}</div>`;
+    if (embedded) {
+      return `<details class="ui-fold" open><summary><span class="fold-left"><span>改为租借 · 规避旧伤风险</span><span class="tag royal mono">租借费 €${terms.fee}M</span></span></summary><div class="fold-body">${inner}</div></details>`;
+    }
+    return `<div class="card royal-top fm-loan-panel">
+      <div class="card-kicker">
+        <strong style="color:var(--navy);font-size:12.5px;">租借引进方案（支持纯租借 / 先租后买）</strong>
+        <span class="tag emerald mono">可用 €${v.usable}M</span>
+      </div>
+      ${inner}
+      <div style="display:flex;gap:7px;margin-top:10px;">
+        <button class="mini-btn" style="flex:1;" data-act="neg-suspend">挂起稍后谈</button>
+        <button class="mini-btn danger" style="flex:1;" data-act="neg-cancel">放弃谈判</button>
+      </div>
+    </div>`;
   };
+  const rentals = () => renderLoanPanel(true);
   if (neg.field === "club") {
     const rg = v.reserveRange;
     const span = Math.max(1, rg.scaleMax - rg.scaleMin);
@@ -56,17 +130,48 @@ function renderNegotiationModal(s) {
     const bandWidth = clamp(((rg.hi - rg.lo) / span) * 100, 6, 96 - bandLeft);
     const markerLeft = clamp(((v.clubValue - rg.scaleMin) / span) * 100, 2, 98);
     const maxFee =
-      v.maxFixedFee || Math.max(140, Math.ceil(v.askingFee * 1.35));
+      v.maxFixedFee || Math.max(160, Math.ceil(v.askingFee * 1.65));
+    const lowBidRisk = v.clubValue < rg.lo * 0.82;
+    const tDef = Engine.getTargetDef(s, neg.targetId);
+    const loanPreviewTerms = v.canLoan ? Engine.loanTerms(s) : null;
+    const regPreview = registrationPreview(s, neg);
+    const dealModeTabs = v.canLoan
+      ? `<div class="fm-deal-tabs">
+          <button class="fm-deal-tab ${v.dealTab === "buy" ? "active" : ""}" data-act="neg-deal-tab" data-tab="buy">永久转会${neg.willingness?.loanOnly ? "（暂不接受）" : ""}</button>
+          <button class="fm-deal-tab ${v.dealTab === "loan" ? "active" : ""}" data-act="neg-deal-tab" data-tab="loan">租借引进 · 纯租借 €${loanPreviewTerms.fee}M</button>
+        </div>`
+      : "";
+    const counterCard = neg.clubCounter
+      ? `<div class="fm-counter-box">
+          <div class="fm-counter-head">
+            <strong>对方体育总监还价方案</strong>
+            <span class="tag amber">一键采纳必过</span>
+          </div>
+          <p>${esc(neg.clubCounter.summary)}</p>
+          <button class="mini-btn pri block" data-act="neg-accept-counter">采纳对方还价并进入个人条款</button>
+        </div>`
+      : "";
+    const instTag =
+      v.installmentYears > 0
+        ? `${v.installmentYears}年分期 · 多付 €${v.installmentExtra}M`
+        : "全款最低价";
+    const instSummary =
+      v.installmentYears > 0
+        ? `首付 €${v.downPayment}M · 余款 €${v.deferredTotal}M 分 ${v.installmentYears} 年付清（比全款 €${v.fullCashPrice}M 多付 €${v.installmentExtra}M）`
+        : `一次付清 €${v.fullCashPrice}M，免分期利息${v.installmentFactor > 1 ? " · 卖方缺钱额外认可 +6%" : ""}`;
 
     body = `
-        <small>${esc(registrationPreview(s, neg))}</small>
-        ${rentals()}
+        ${regPreview ? `<div class="fm-reg-note">${esc(regPreview)}</div>` : ""}
+        ${dealModeTabs}
+      ${v.canLoan ? `<div style="${v.dealTab === "loan" ? "" : "display:none;"}">${renderLoanPanel(false)}</div>` : ""}
+      <div style="${v.dealTab === "loan" && v.canLoan ? "display:none;" : ""}">
       <div class="card royal-top">
         <div class="card-kicker">
           <strong style="color:var(--navy);font-size:12.5px;">阶段一：俱乐部转会费谈判</strong>
           <div style="display:flex;align-items:center;gap:5px;"><span>耐心</span>${pipsHtml(neg.clubPatience, 3)}</div>
         </div>
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
+        ${counterCard}
         ${neg.pricing ? `<p class="card-desc" style="margin:-2px 0 6px;">${esc(neg.pricing.reason + " · 薪资诉求 " + neg.pricing.wage + " · 转会意愿 " + neg.pricing.will)}</p>` : ""}
         <div class="clause-bar">
           ${clause("games", "附加：出场 25 场 +€4M")}
@@ -74,7 +179,7 @@ function renderNegotiationModal(s) {
         </div>
         <div class="range-box">
           <div class="range-head">
-            <span>对方底价大致区间（球探${rg.scoutLv}★估算）</span>
+            <span>对方全款底价区间（球探${rg.scoutLv}★估算）</span>
             <span class="mono">€${rg.lo}M – €${rg.hi}M${showExact ? `（底线€${v.askingFee}M）` : ""}</span>
           </div>
           ${rg.isOverpriced ? `<div style="font-size:10.5px;color:var(--rose);font-weight:700;margin-bottom:5px;">球探预警：公允估值仅 €${rg.fairLo}M–€${rg.fairHi}M，对方存在严重溢价！</div>` : ""}
@@ -84,13 +189,36 @@ function renderNegotiationModal(s) {
           </div>
           <div class="range-scale mono">
             <span>€${rg.scaleMin}M</span>
-            <span data-live="clubVal" style="color:${v.clubValue >= rg.lo ? "var(--navy)" : "var(--royal)"};">当前折算 €${v.clubValue}M</span>
+            <span data-live="clubVal" style="color:${v.clubValue >= rg.lo ? "var(--navy)" : "var(--royal)"};">卖方估值 €${v.clubValue}M</span>
             <span>€${rg.scaleMax}M</span>
           </div>
+          <div class="fm-val-breakdown mono" data-live="clubValBreakdown">${v.extrasValue > 0 ? `现款等效 €${v.fixedCashEquiv}M + 附加条款/互换 €${v.extrasValue}M` : ""}</div>
         </div>
 
         <div class="slider-row">
-          <label><span>固定现金首付</span><strong class="mono" data-live="fixedFee">€${neg.fixedFee}M</strong></label>
+          <label>
+            <span>付款方式</span>
+            <strong class="mono" data-live="installmentTag" style="font-size:11px;color:${v.installmentYears > 0 ? "var(--amber)" : "var(--emerald)"};">${instTag}</strong>
+          </label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            <button class="choice-chip fm-pay-chip ${(neg.installmentYears || 0) === 0 ? "active" : ""}" data-act="neg-installment" data-years="0">
+              <small>全款 · 最低价</small>
+              <strong class="mono" data-live="instBtn0">€${v.fullCashPrice}M</strong>
+            </button>
+            <button class="choice-chip fm-pay-chip ${(neg.installmentYears || 0) === 2 ? "active" : ""}" ${isRelClause ? "disabled" : ""} data-act="neg-installment" data-years="2">
+              <small>2年分期 +8%</small>
+              <strong class="mono" data-live="instBtn2">€${v.twoYearPrice}M</strong>
+            </button>
+            <button class="choice-chip fm-pay-chip ${(neg.installmentYears || 0) === 3 ? "active" : ""}" ${isRelClause ? "disabled" : ""} data-act="neg-installment" data-years="3">
+              <small>3年分期 +16%</small>
+              <strong class="mono" data-live="instBtn3">€${v.threeYearPrice}M</strong>
+            </button>
+          </div>
+          <div class="fm-pay-sub mono" data-live="installmentInfo">${instSummary}</div>
+        </div>
+
+        <div class="slider-row">
+          <label><span>固定转会费（含分期总价）</span><strong class="mono" data-live="fixedFee">€${neg.fixedFee}M</strong></label>
           <div class="stepper-row">
             <button class="step-btn" data-act="neg-step" data-field="fixedFee" data-delta="-2">−</button>
             <input type="range" min="0" max="${maxFee}" step="0.5" value="${neg.fixedFee}" data-act="neg-range" data-field="fixedFee" />
@@ -117,52 +245,52 @@ function renderNegotiationModal(s) {
         </div>
 
         <div class="slider-row">
-          <label><span>分期付款（现金流）</span><span class="mono" data-live="installmentInfo" style="font-size:10.5px;color:var(--muted);">${v.deferredTotal > 0 ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年` : `全款首付 €${v.downPayment}M`}</span></label>
-          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
-            ${[
-              { y: 0, lbl: "全款 100%" },
-              { y: 2, lbl: "2年分期 55%" },
-              { y: 3, lbl: "3年分期 40%" },
-            ]
-              .map(
-                (opt) =>
-                  `<button class="choice-chip ${(neg.installmentYears || 0) === opt.y ? "active" : ""}" ${opt.y > 0 && neg.targetId === "mkt_05" ? "disabled" : ""} data-act="neg-installment" data-years="${opt.y}">${opt.lbl}</button>`,
-              )
-              .join("")}
-          </div>
-        </div>
-
-        <div class="slider-row">
-          <label><span>球员互换折抵</span><strong class="mono" data-live="swapVal">${v.swapValue > 0 ? `+€${v.swapValue}M` : "无"}</strong></label>
+          <label><span>球员互换折抵（按卖方需求）</span><strong class="mono" data-live="swapVal">${v.swapValue > 0 ? `+€${v.swapValue}M${v.swapFit ? `（${esc(v.swapFit.label)}）` : ""}` : "无"}</strong></label>
           <select class="ap-select" data-act="neg-swap" data-picker-title="选择球员互换折抵" style="margin:0;">
             <option value="">不加入互换球员（纯现金/条款）</option>
             ${(v.swapCandidates || [])
-              .map(
-                (p) =>
-                  `<option value="${p.player_id}" ${neg.swapPlayerId === p.player_id ? "selected" : ""}>${esc(p.name)}（${esc(p.position)} · ${p.age}岁 · 估值 €${p.market_value_m}M · 折抵 €${round1((p.market_value_m || 0) * 0.85 * (neg.targetId === "mkt_05" ? 0.25 : 1))}M）</option>`,
-              )
+              .map((p) => {
+                const fit = Engine.swapFitInfo(s, p, tDef);
+                return `<option value="${p.player_id}" ${neg.swapPlayerId === p.player_id ? "selected" : ""} ${fit.allowed ? "" : "disabled"}>${esc(p.name)}（${esc(p.position)} · ${p.age}岁 · ${fit.allowed ? `折抵 €${fit.value}M · ${esc(fit.label)}` : esc(fit.label)}）</option>`;
+              })
               .join("")}
           </select>
-          ${neg.targetId === "mkt_05" ? `<div style="font-size:10px;color:var(--rose);margin-top:3px;">违约金一口价：不支持分期；浮动、二转与互换折抵均按 25% 权重计算。</div>` : ""}
+          ${isRelClause ? `<div style="font-size:10px;color:var(--rose);margin-top:3px;">违约金一口价：不支持分期与租借；浮动、二转与互换折抵均按 25% 权重计算。</div>` : ""}
           <div data-live="swapClawbackNote" style="font-size:10px;color:${v.swapClawback > 0 ? "var(--amber)" : "var(--muted)"};margin-top:3px;">${v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : ""}</div>
         </div>
 
+        ${lowBidRisk && !neg.willingness?.loanOnly ? `<div data-live="lowBidWarn" style="font-size:10.5px;color:var(--amber);margin-top:6px;">⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。</div>` : `<div data-live="lowBidWarn" style="font-size:10.5px;color:var(--amber);margin-top:6px;"></div>`}
         <div style="display:flex;gap:7px;margin-top:9px;">
-          <button class="mini-btn" style="flex:1;" data-act="neg-cancel">退出谈判</button>
-          <button class="mini-btn pri" style="flex:2;" ${neg.willingness?.loanOnly ? "disabled" : ""} data-act="neg-submit-club">${neg.willingness?.loanOnly ? "仅接受上方纯租借" : "提交转会报价"}</button>
+          <button class="mini-btn" style="flex:0.85;" data-act="neg-suspend">挂起稍后谈</button>
+          <button class="mini-btn danger" style="flex:0.65;" data-act="neg-cancel">放弃</button>
+          <button class="mini-btn pri" style="flex:1.5;" ${neg.willingness?.loanOnly ? "disabled" : ""} data-act="neg-submit-club">${neg.willingness?.loanOnly ? "仅接受纯租借" : "提交转会报价"}</button>
         </div>
       </div>
-
-      ${renderMedicalPreviewCard(medLv)}`;
+      ${renderMedicalPreviewCard(medLv)}
+      </div>
+      ${inquiryBanner}`;
   } else if (neg.field === "contract") {
     const isMaxRole = neg.role === ROLES[0];
+    const rcTier = neg.releaseClauseTier || "standard";
+    const contractCounterCard = neg.contractCounter
+      ? `<div class="fm-counter-box">
+          <div class="fm-counter-head">
+            <strong>经纪人还价草案</strong>
+            <span class="tag emerald">一键采纳必过</span>
+          </div>
+          <p>${esc(neg.contractCounter.summary)}</p>
+          <button class="mini-btn pri block" data-act="neg-accept-counter">采纳经纪人还价并签约</button>
+        </div>`
+      : "";
     body = `
+      ${isBuy ? `${registrationPreview(s, neg) ? `<div class="fm-reg-note">${esc(registrationPreview(s, neg))}</div>` : ""}${inquiryBanner}` : ""}
       <div class="card emerald-top">
         <div class="card-kicker">
-          <strong style="color:var(--navy);font-size:12.5px;">${isBuy ? "阶段二：经纪人个人条款" : "队内续约个人条款"}</strong>
+          <strong style="color:var(--navy);font-size:12.5px;">${isBuy ? (isFree ? "自由身直签：个人条款谈判" : "阶段二：经纪人个人条款") : "队内续约个人条款"}</strong>
           <div style="display:flex;align-items:center;gap:5px;"><span>耐心</span>${pipsHtml(neg.agentPatience, 3)}</div>
         </div>
         ${isBuy && neg.willingness?.tier === "caution" ? `<div class="feedback-box" style="margin-bottom:8px;">声望观望提示：对方认为本队平台略低，个人索薪上浮；承诺「绝对核心」地位或加入「解约金条款」可有效缓和溢价。</div>` : ""}
+        ${contractCounterCard}
         <div class="slider-row">
           <label>
             <span>周薪报价</span>
@@ -200,10 +328,19 @@ function renderNegotiationModal(s) {
         <div class="switch-row" style="margin-top:4px;">
           <div>
             <div style="font-weight:700;color:var(--navy);">加入解约金条款</div>
-            <div style="font-size:10.5px;color:var(--muted);">提供跳槽通道，可压低约 8% 周薪</div>
+            <div style="font-size:10.5px;color:var(--muted);">提供跳槽通道，可压低 4%–8% 周薪</div>
           </div>
           <button class="sw-toggle ${neg.releaseClause ? "on" : ""}" data-act="neg-toggle" data-field="releaseClause" aria-label="解约金条款"></button>
         </div>
+        ${
+          neg.releaseClause
+            ? `<div class="role-grid" style="grid-template-columns:repeat(3,1fr);margin:4px 0 6px;">
+                <button class="choice-chip ${rcTier === "standard" ? "active" : ""}" data-act="neg-clause-tier" data-tier="standard">标准 1.25× · 薪−8%</button>
+                <button class="choice-chip ${rcTier === "ucl" ? "active" : ""}" data-act="neg-clause-tier" data-tier="ucl">欧冠队 1.35× · 薪−6%</button>
+                <button class="choice-chip ${rcTier === "high" ? "active" : ""}" data-act="neg-clause-tier" data-tier="high">高额 1.65× · 薪−4%</button>
+              </div>`
+            : ""
+        }
 
         <div class="slider-row">
           <label><span>经纪人佣金 / 签字费</span><strong class="mono" data-live="commission">€${neg.commission}M</strong></label>
@@ -223,12 +360,37 @@ function renderNegotiationModal(s) {
         </div>
 
         <div style="display:flex;gap:7px;">
-          <button class="mini-btn" style="flex:0.45;" data-act="neg-cancel">退出</button>
-          <button class="cta-btn royal" style="flex:1;" data-act="neg-submit-contract">${isBuy ? "确认最终合同 · 完成签约" : "提交续约合同"}</button>
+          <button class="mini-btn" style="flex:0.65;" data-act="neg-suspend">挂起</button>
+          <button class="mini-btn danger" style="flex:0.45;" data-act="neg-cancel">放弃</button>
+          <button class="cta-btn royal" style="flex:1.25;" data-act="neg-submit-contract">${isBuy ? "确认最终合同 · 完成签约" : "提交续约合同"}</button>
         </div>
       </div>
 
-      ${isBuy ? renderMedicalPreviewCard(medLv) : ""}`;
+      ${isBuy && !isFree ? renderMedicalPreviewCard(medLv) : ""}`;
+  } else if (neg.field === "last_call" && neg.lastCall) {
+    const lc = neg.lastCall;
+    body = `
+      <div class="card rose-top">
+        <div class="card-kicker"><span>竞价战白热化 · 反截胡窗口</span><span class="tag rose">Last Call</span></div>
+        <div class="card-title">${icon("bolt")} ${esc(lc.rivalName)} 临门抬价截胡！</div>
+        <p class="card-desc">${esc(neg.lastQuote)}</p>
+        <div class="kv-row"><span>竞争对手条件</span><strong class="mono">€${lc.rivalFee}M · 周薪 €${lc.rivalWage}K · ${esc(lc.rivalRole)}</strong></div>
+        <div class="kv-row"><span>我方当前报价</span><strong class="mono">€${neg.fixedFee}M · 周薪 €${neg.wage}K · ${esc(neg.role)}</strong></div>
+        <div class="choice-list" style="margin-top:8px;">
+          <button class="choice-btn" data-act="neg-last-call" data-choice="match">
+            ① 提薪反截胡（周薪提至 €${lc.neededWage}K + 签字费 +€${lc.neededBonus}M · 绝对核心）
+            <small>当场压过对手条件锁死签约（将重新校验现金与工资帽）</small>
+          </button>
+          <button class="choice-btn" data-act="neg-last-call" data-choice="hold">
+            ② 坚持原条件不动摇
+            <small>若对方综合分更高将被截胡，本队不扣款</small>
+          </button>
+          <button class="choice-btn" data-act="neg-last-call" data-choice="walk">
+            ③ 冷静放弃，退出竞价
+            <small>零损失退场，保留预算寻找替代人选</small>
+          </button>
+        </div>
+      </div>`;
   } else if (neg.field === "medical") {
     const disc = round1(neg.fixedFee * 0.7);
     const discDown = Engine.buyDownPayment(neg, disc);
@@ -287,11 +449,12 @@ function renderNegotiationModal(s) {
   return `
     <div class="modal-head">
       <div>
-        <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span></div>
+        <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span>${activeNegs.length > 1 ? `<span class="tag emerald">${activeNegs.length} 组并行</span>` : ""}</div>
         <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">€${Engine.wageRoom(s)}K/周</strong></div>
       </div>
-      <button class="icon-btn" data-act="neg-cancel" aria-label="关闭">${icon("close")}</button>
+      <button class="icon-btn" data-act="neg-suspend" title="挂起并保留谈判进度" aria-label="挂起关闭">${icon("close")}</button>
     </div>
+    ${switcherBar}
     <div class="modal-body scroll-thin">${clockBanner}${board?.paused ? '<div class="card amber-top"><p class="card-desc" style="margin:0;">截止日计时已暂停，点击上方「继续」后可调整报价或提交谈判。</p></div>' : body}</div>`;
 }
 
@@ -628,6 +791,127 @@ function renderGameOverModal(s) {
       <div class="grid-2">
         <button class="cta-btn" data-act="restart-club">原队重开</button>
         <button class="mini-btn block" data-act="back-lobby">重返选队</button>
+      </div>
+    </div>`;
+}
+
+// FM 式推销挂牌（TransferRoom）与协商解约弹窗
+function renderSellSetupModal(s) {
+  const p = Engine.findPlayer(s, App.sellModalPid);
+  if (!p) return "";
+  const d = App.sellDraft;
+  const open = Engine.isWindowOpen(s);
+  const st = Engine.getTransferStatus(s, p.player_id);
+  const subCost =
+    d.wageSubsidyPct > 0
+      ? round1(
+          Math.max(
+            0.5,
+            p.wage_k *
+              0.052 *
+              (d.wageSubsidyPct / 100) *
+              Math.min(2, Math.max(1, p.contract_years || 1)),
+          ),
+        )
+      : 0;
+  const termQ = Engine.terminationQuote(s, p);
+  const chip = (field: string, val: any, label: string) =>
+    `<button type="button" class="choice-chip ${String(d[field]) === String(val) ? "active" : ""}" data-act="sell-draft-pick" data-field="${field}" data-value="${val}">${esc(label)}</button>`;
+  return `
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("tag")} 推销出售与清洗 · ${esc(p.name)}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(p.position)} · ${p.age}岁 · 能力 ${p.ability} · 身价 €${p.market_value_m}M · 周薪 €${p.wage_k}K · 剩${p.contract_years}年</div>
+      </div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card royal-top">
+        <div class="card-kicker"><span>① 球员转会状态（常驻生效）</span><span class="tag ${Engine.TRANSFER_STATUS_META[st.status].cls}">${esc(Engine.TRANSFER_STATUS_META[st.status].label)}</span></div>
+        <div class="role-grid" style="grid-template-columns:repeat(4,1fr);">
+          ${Object.entries(Engine.TRANSFER_STATUS_META)
+            .map(
+              ([k, m]: [string, any]) =>
+                `<button type="button" class="choice-chip ${st.status === k ? "active" : ""}" data-act="set-transfer-status" data-id="${esc(p.player_id)}" data-status="${k}">${esc(m.label)}</button>`,
+            )
+            .join("")}
+        </div>
+        <p class="card-desc" style="margin:6px 0 0;">设为「挂牌出售 / 挂牌外租」后每窗自动吸引多队主动求购；设为「非卖品」屏蔽非挂牌低价骚扰。</p>
+      </div>
+
+      <div class="card emerald-top">
+        <div class="card-kicker"><span>② TransferRoom · 向俱乐部推销</span><span class="tag ${open ? "emerald" : ""}">${open ? "窗口开放" : "休窗期"}</span></div>
+        <div class="slider-row">
+          <label><span>要价策略</span></label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            ${chip("askingTier", "normal", "市场原价")}
+            ${chip("askingTier", "high", "溢价试探 +14%")}
+            ${chip("askingTier", "clearance", "折价速清 −18%")}
+          </div>
+        </div>
+        <div class="slider-row">
+          <label><span>收款结构偏好</span></label>
+          <div class="role-grid" style="grid-template-columns:repeat(2,1fr);">
+            ${chip("payMode", "any", "全部报价类型")}
+            ${chip("payMode", "cash", "只要全款现金")}
+            ${chip("payMode", "installment", "分期换高总价")}
+            ${chip("payMode", "sellon", "降价换二转/回购")}
+          </div>
+        </div>
+        <div class="slider-row">
+          <label><span>离队薪资补贴（清洗高薪包袱神器）</span><strong class="mono">${d.wageSubsidyPct > 0 ? `现付 €${subCost}M · 释 €${p.wage_k}K/周` : "不补贴"}</strong></label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            ${chip("wageSubsidyPct", 0, "不补贴")}
+            ${chip("wageSubsidyPct", 25, "补贴 25% 周薪")}
+            ${chip("wageSubsidyPct", 50, "补贴 50% 周薪")}
+          </div>
+        </div>
+        <div class="switch-row" style="margin-top:4px;">
+          <div>
+            <div style="font-weight:700;color:var(--navy);">附带优先回购条款</div>
+            <div style="font-size:10.5px;color:var(--muted);">保留未来按约 1.5× 成交价优先买回权利</div>
+          </div>
+          <button class="sw-toggle ${d.wantBuyback ? "on" : ""}" data-act="sell-draft-toggle" data-field="wantBuyback"></button>
+        </div>
+        <button class="cta-btn royal" style="margin-top:8px;" ${open ? "" : "disabled"} data-act="confirm-sell-push" data-id="${esc(p.player_id)}">${open ? "立即向俱乐部推销 · 收集报价" : "仅夏窗（T03/T04）与冬窗（T08）可推销"}</button>
+      </div>
+
+      <div class="card rose-top">
+        <div class="card-kicker"><span>③ 协商解约（Mutual Termination）</span><span class="tag rose">立腾名额与薪资帽</span></div>
+        <p class="card-desc">${termQ.ok ? `支付一次性解约赔偿金 <strong class="mono">€${termQ.fee}M</strong>（按财务 ${s.staff.cfo.level}★ 折让），立刻释放周薪 <strong class="mono">€${p.wage_k}K/周</strong>（年省 €${termQ.annualSaved}M）与 1 个一线队名额。` : esc(termQ.reason)}</p>
+        <button class="mini-btn danger block" ${termQ.ok && Engine.usableCash(s) >= termQ.fee ? "" : "disabled"} data-act="terminate-player" data-id="${esc(p.player_id)}">${termQ.ok ? `确认协商解约（赔付 €${termQ.fee}M）` : esc(termQ.reason)}</button>
+      </div>
+    </div>`;
+}
+
+// FM 式外租多方案选择弹窗（卫星练级 / 高薪分担+选买 / 租借+强买）
+function renderLoanOutModal(s) {
+  const p = Engine.findPlayer(s, App.loanModalPid);
+  if (!p) return "";
+  const offers = Engine.getLoanOutOffers(s, p.player_id);
+  return `
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("transfer")} 选择外租方案 · ${esc(p.name)}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(p.position)} · ${p.age}岁 · 能力 ${p.ability} · 周薪 €${p.wage_k}K · 身价 €${p.market_value_m}M</div>
+      </div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card royal-top">
+        <div class="card-kicker"><span>收到 ${offers.length} 家真实俱乐部租借意向</span><span class="tag royal">可自由挑选</span></div>
+        ${
+          offers.length
+            ? `<div class="choice-list">${offers
+                .map(
+                  (o, idx) => `<button class="choice-btn" data-act="confirm-loan-out" data-id="${esc(p.player_id)}" data-idx="${idx}">
+                    ${esc(o.club)} · ${esc(o.label)}
+                    <small>${esc(o.desc)}</small>
+                  </button>`,
+                )
+                .join("")}</div>`
+            : `<p class="card-desc">当前暂不可外租（仅转会窗开放且须先结清球员待办）。</p>`
+        }
       </div>
     </div>`;
 }

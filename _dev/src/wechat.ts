@@ -868,6 +868,31 @@ function bootWechat() {
         add("签约后周薪 €" + wp.total + "K / €" + wp.cap + "K · " + wp.label);
       }
       if (n.mode === "buy") add(registrationPreview(s, n));
+      if (n.field === "club" && n.clubCounter) {
+        add("对方还价 · " + n.clubCounter.summary);
+        add("采纳对方还价", () => acceptCounterOffer(s));
+      }
+      if (n.field === "contract" && n.contractCounter) {
+        add("经纪人还价 · " + n.contractCounter.summary);
+        add("采纳经纪人还价", () => acceptCounterOffer(s));
+      }
+      if (n.field === "last_call" && n.lastCall) {
+        const lc = n.lastCall;
+        add(
+          "竞争对手 · " +
+            lc.rivalName +
+            " €" +
+            lc.rivalFee +
+            "M / €" +
+            lc.rivalWage +
+            "K",
+        );
+        add("提薪反截胡 · 周薪 €" + lc.neededWage + "K", () =>
+          resolveLastCall(s, "match"),
+        );
+        add("坚持原报价", () => resolveLastCall(s, "hold"));
+        add("冷静放弃", () => resolveLastCall(s, "walk"));
+      }
       if (n.field === "club" || n.field === "contract") {
         const club = n.field === "club",
           key = club ? "fixedFee" : "wage";
@@ -897,17 +922,25 @@ function bootWechat() {
             "付款 · " +
               (n.installmentYears ? n.installmentYears + " 年分期" : "全额"),
             () =>
-              change(
+              setNegotiationField(
+                s,
                 "installmentYears",
                 n.installmentYears === 2 ? 3 : n.installmentYears === 3 ? 0 : 2,
+                true,
               ),
           );
           if ("downPayment" in preview)
             add(
-              "首付 €" +
+              "总价 €" +
+                n.fixedFee +
+                "M（全款 €" +
+                preview.fullCashPrice +
+                "M / 2年 €" +
+                preview.twoYearPrice +
+                "M / 3年 €" +
+                preview.threeYearPrice +
+                "M）· 首付 €" +
                 preview.downPayment +
-                "M · 待付 €" +
-                preview.deferredTotal +
                 "M",
             );
           add("二转分成 " + n.sellOn + "%", () =>
@@ -936,6 +969,23 @@ function bootWechat() {
           add((n.releaseClause ? "取消" : "加入") + "解约金", () =>
             change("releaseClause", !n.releaseClause),
           );
+          if (n.releaseClause) {
+            const tierLabels = {
+              standard: "标准 1.25×",
+              ucl: "欧冠队 1.35×",
+              high: "高额 1.65×",
+            };
+            const curTier = n.releaseClauseTier || "standard";
+            const nextTier =
+              curTier === "standard"
+                ? "ucl"
+                : curTier === "ucl"
+                  ? "high"
+                  : "standard";
+            add("解约金档位 · " + tierLabels[curTier], () =>
+              change("releaseClauseTier", nextTier),
+            );
+          }
           if (n.mode === "buy") {
             clause("extend", "出场 25 场续约一年");
             clause("reduction", "无缘欧冠降薪 20%");
@@ -951,9 +1001,19 @@ function bootWechat() {
       if (
         n.mode === "buy" &&
         ["club", "medical"].includes(n.field) &&
-        n.targetId !== "mkt_05"
+        !isReleaseClauseTarget(getTargetDef(s, n.targetId)) &&
+        !getTargetDef(s, n.targetId)?.isFreeAgent
       ) {
         const terms = loanTerms(s);
+        const nextTier =
+          terms.tier === "standard"
+            ? "cap_relief"
+            : terms.tier === "cap_relief" && terms.canDevelop
+              ? "develop"
+              : "standard";
+        add("租借档位 · " + terms.tierLabel, () =>
+          setNegotiationField(s, "loanTier", nextTier),
+        );
         add(
           "租借费 €" +
             terms.fee +
@@ -968,10 +1028,12 @@ function bootWechat() {
         if (block || detail) add(block || detail);
         if (!block) {
           for (const [key, label] of Object.entries(incomingModes)) {
+            if (terms.tier === "develop" && key !== "simple") continue;
             add("租入 · " + label, () => signIncoming(s, key));
           }
         }
       }
+      add("挂起谈判（保留进度）", () => suspendNegotiation(s));
       add("结束谈判", () => cancelNegotiation(s));
     } else if (s.listing) {
       if (s.deadlineBoard?.round === s.round) {
@@ -981,18 +1043,73 @@ function bootWechat() {
         });
         if (board.paused) return list;
       }
-      if (!s.listing.raised) add("向买方抬价", () => raiseListing(s));
-      if (s.listing.refusal)
+      const c = s.listing.counter;
+      if (c) {
+        add("定向还价 · " + c.buyer + " · 耐心 " + c.patience);
+        add(c.lastQuote);
+        if (c.buyerCounter) {
+          add("买方让步 · " + c.buyerCounter.summary);
+          add("采纳买方让步方案", () => acceptSellCounter(s));
+        }
+        add(
+          "还价总价 €" +
+            c.total +
+            "M · 首付 €" +
+            c.immediate +
+            "M" +
+            (c.buyerCash != null ? "（对方现款上限 €" + c.buyerCash + "M）" : ""),
+        );
+        add("总价 +€2M", () => setSellCounterField(s, "total", c.total + 2));
+        add("总价 −€2M", () => setSellCounterField(s, "total", c.total - 2));
+        add("首付 +€2M", () =>
+          setSellCounterField(s, "immediate", c.immediate + 2),
+        );
+        add("首付 −€2M", () =>
+          setSellCounterField(s, "immediate", c.immediate - 2),
+        );
+        add("二转分成 " + c.sellOnPct + "%", () =>
+          setSellCounterField(s, "sellOnPct", (c.sellOnPct + 5) % 45),
+        );
+        add(
+          "回购价 " + (c.buybackPrice > 0 ? "€" + c.buybackPrice + "M" : "无"),
+          () =>
+            setSellCounterField(
+              s,
+              "buybackPrice",
+              c.buybackPrice > 0 ? 0 : round1(c.total * 1.6),
+            ),
+        );
+        add("提交还价", () => submitSellCounter(s));
+        add("返回报价列表", () => cancelSellCounter(s));
+        return list;
+      }
+      const activeOffers = s.listing.offers.filter(
+        (o) => !o.withdrawn && o.id !== "release",
+      );
+      if (activeOffers.length >= 2 && !s.listing.warTriggered)
+        add("发动竞价战（施压对手加价）", () => triggerBiddingWar(s));
+      else if (!s.listing.raised) add("向买方抬价", () => raiseListing(s));
+      if (s.listing.refusal) {
+        if (s.listing.refusal.detail) add(s.listing.refusal.detail);
         for (const key of ["salary", "city", "pressure"])
           add(
-            "协商 · " + { salary: "补薪", city: "城市", pressure: "施压" }[key],
+            (s.listing.refusal.reason === key ? "✓ 对症 · " : "协商 · ") +
+              { salary: "补薪 €3M", city: "忠诚奖 €2M", pressure: "下放施压" }[
+                key
+              ],
             () => negotiateExit(s, key),
           );
-      else
+      } else
         for (const o of s.listing.offers) {
+          if (o.withdrawn) {
+            add(o.buyer + " · 已撤回报价");
+            continue;
+          }
           add(o.buyer + " · " + o.label + " €" + o.total + "M", () =>
             acceptListing(s, o.id),
           );
+          if (o.id !== "release")
+            add("定向还价 · " + o.buyer, () => startSellCounter(s, o.id));
           add("拒绝 · " + o.buyer, () => refuseBid(s, o.id));
         }
       add("撤销挂牌", () => cancelListing(s));
@@ -1100,6 +1217,9 @@ function bootWechat() {
         cycle("maxAge", "最大年龄", [21, 25, 28, 31, 35]);
         cycle("fee", "报价上限 €M", [5, 10, 25, 50, 100]);
         cycle("wage", "周薪上限 €K", [50, 100, 150, 200, 300]);
+        add("仅合同年 · " + (query.contractYearOnly ? "是" : "否"), () => {
+          query = { ...query, contractYearOnly: !query.contractYearOnly };
+        });
         add("下回合最多推荐 3 人 · 1 AP");
         for (const position of seniorOptions.position) {
           add("派遣一线队球探 · " + position, () => {
@@ -1108,6 +1228,26 @@ function bootWechat() {
             return result;
           });
         }
+      } else if (detail === "自由球员") {
+        go("‹ 球探中心", "");
+        const frees = availableFreeAgents(s).slice(0, 15);
+        if (!frees.length) add("暂无自由球员");
+        for (const f of frees) {
+          add(
+            "免签 · " +
+              f.name +
+              " " +
+              f.position +
+              " " +
+              f.age +
+              "岁 · 能力 " +
+              f.ability +
+              " · €" +
+              marketWage(s, f.desired_wage_k) +
+              "K",
+            () => startFreeAgentNegotiation(s, f.freeId),
+          );
+        }
       } else if (detail === "目标") {
         go("‹ 球探中心", "");
         const p = getTargetDef(s, selectedId);
@@ -1115,8 +1255,29 @@ function bootWechat() {
           add("该球员已不可谈");
         } else {
           const view = scoutView(s, p);
-          add(p.name + " · " + p.age + "岁 " + p.position);
+          const reg = registrationOriginTag(s, p);
+          const cmp = compareWithSquad(s, p);
+          add(
+            p.name +
+              " · " +
+              p.age +
+              "岁 " +
+              p.position +
+              " · " +
+              reg.label +
+              (p.contract_years ? " · 剩" + p.contract_years + "年" : ""),
+          );
           add("能力 " + view.ability + " · 潜力 " + view.potential);
+          if (cmp?.incumbent)
+            add(
+              "对比同位 · " +
+                cmp.incumbent.name +
+                "（能力 " +
+                cmp.incumbent.ability +
+                " · €" +
+                cmp.incumbent.wage_k +
+                "K）",
+            );
           add(
             "报价 €" +
               effectiveAskingFee(s, p) +
@@ -1137,12 +1298,15 @@ function bootWechat() {
               d.watched = d.watched.filter((id) => id !== selectedId);
             else d.watched.push(selectedId);
           });
+          if (s.round === 8 && p.contract_years === 1)
+            add("加入 T08 免签暗战", () => approachBosmanFromTarget(s, selectedId));
           if (isWindowOpen(s))
             add("发起谈判", () => startNegotiation(s, selectedId));
           else add("休窗期 · 待开窗");
         }
       } else {
         go("一线队委托 · 在途 " + d.trips.length, "委托");
+        go("自由球员市场 · " + availableFreeAgents(s).length + " 人", "自由球员");
         add("情报迷雾 · " + (d.fog ? "开" : "关"), () => {
           d.fog = !d.fog;
         });
@@ -1224,7 +1388,7 @@ function bootWechat() {
                 add("加价 €2M · 半小时", () =>
                   deadlineAction(s, line.id, "raise"),
                 );
-              if (!line.buyout && line.target.player_id !== "mkt_05")
+              if (!line.buyout && !isReleaseClauseTarget(line.target))
                 add("改租 · 半小时", () => deadlineAction(s, line.id, "loan"));
             }
           }
@@ -1237,6 +1401,40 @@ function bootWechat() {
               ? "可在球探中心发起谈判"
               : "休窗期",
         );
+      const parkedNegs = allActiveNegotiations(s);
+      for (const item of parkedNegs) {
+        add(
+          "继续谈判 · " + item.name + "（" + item.stageLabel + "）",
+          () => resumeNegotiation(s, item.key),
+        );
+      }
+      for (const item of s.director.incomingOffers || []) {
+        if (!findPlayer(s, item.playerId)) continue;
+        if (
+          s.listing &&
+          (s.listing.fromIncomingUid === item.uid ||
+            (item.type === "transfer" && s.listing.playerId === item.playerId))
+        )
+          continue;
+        add(item.tag + " · " + item.desc);
+        add(
+          (item.type === "loan" ? "同意租出 · " : "谈判/还价 · ") +
+            item.buyer,
+          () => openIncomingOffer(s, item.uid),
+        );
+        add("拒绝报价 · " + item.buyer, () =>
+          declineIncomingOffer(s, item.uid),
+        );
+      }
+      for (const fp of (s.world?.former || []).filter(
+        (x) => x.resale && x.resale.share > 0 && !x.retired,
+      )) {
+        const cashout = sellOnCashoutValue(s, fp);
+        add(
+          "折现二转 · " + fp.name + " +€" + cashout + "M",
+          () => cashoutSellOnClause(s, fp.player_id),
+        );
+      }
       for (const { player, price } of s.director.pendingBuyouts || []) {
         add("待注册 · " + player.name + " · 买断 €" + price + "M");
         add(
@@ -1313,11 +1511,48 @@ function bootWechat() {
           useFinancialLever(s, lever.id),
         );
       }
+    } else if (detail === "外租方案") {
+      go("‹ 返回球员", "球员", selectedId);
+      const offers = getLoanOutOffers(s, selectedId);
+      if (!offers.length) add("当前无可用外租方案");
+      for (const o of offers) {
+        add(o.club + " · " + o.label + "（" + o.desc + "）", () => {
+          const res = loanOutPlayer(s, selectedId, o);
+          if (res.ok) navigate("");
+          return res;
+        });
+      }
     } else if (detail === "球员") {
       go("‹ 阵容", "");
       const p = findPlayer(s, selectedId);
       if (p) {
-        add(p.name + " · " + faction(s, p) + " · " + p.contract_years + " 年");
+        const st = getTransferStatus(s, selectedId);
+        add(
+          p.name +
+            " · " +
+            faction(s, p) +
+            " · " +
+            registrationOriginTag(s, p).label +
+            " · " +
+            p.contract_years +
+            " 年",
+        );
+        if (p.exitRequest) {
+          add("离队申请 · " + p.exitRequest.status);
+          if (p.exitRequest.status !== "同意挂牌") {
+            add("同意放人", () => resolvePlayerRequest(s, p, "allow"));
+            if (!p.exitRequest.promise)
+              add("承诺出场和解", () => resolvePlayerRequest(s, p, "talk"));
+            if (!p.exitRequest.rejected && !p.exitRequest.promise)
+              add("拒绝离队", () => resolvePlayerRequest(s, p, "reject"));
+          }
+        }
+        if (p.payClaim) {
+          add("要求加薪 · 参照 " + p.payClaim.name + " €" + p.payClaim.wage + "K");
+          add("拒绝加薪", () => denyRaise(s, p));
+        }
+        if (p.retirement && !p.retirement.asked)
+          add("挽留多踢一季", () => postponeRetirement(s, p));
         add("任命队长", () => appointCaptain(s, selectedId));
         add("试探续约 · 1 AP", () => apTalkPlayer(s, selectedId, "probe"));
         add("安抚球员 · 1 AP", () => apTalkPlayer(s, selectedId, "soothe"));
@@ -1348,12 +1583,29 @@ function bootWechat() {
           );
         }
         if (!p.incoming) {
+          const order = ["normal", "listed", "loan", "untouchable"] as const;
+          const nextSt = order[(order.indexOf(st.status) + 1) % order.length];
+          add("转会状态 · " + TRANSFER_STATUS_META[st.status].label, () =>
+            setTransferStatus(s, selectedId, nextSt),
+          );
           add("发起续约", () => startRenewal(s, selectedId));
           add("挂牌 €" + p.market_value_m + "M", () =>
             startListing(s, selectedId),
           );
-          if (canLoanOut(s, p).ok)
-            add("外租", () => loanOutPlayer(s, selectedId));
+          add("补贴 25% 周薪速清", () =>
+            startListing(s, selectedId, {
+              askingTier: "clearance",
+              wageSubsidyPct: 25,
+            }),
+          );
+          if (canLoanOut(s, p).ok) {
+            go("选择外租方案（含买断）", "外租方案", selectedId);
+          }
+          const tq = terminationQuote(s, p);
+          if (tq.ok)
+            add("协商解约 · 赔付 €" + tq.fee + "M", () =>
+              terminatePlayerContract(s, selectedId),
+            );
         }
       } else add("球员已离队");
     } else if (detail === "国脚名单") {
