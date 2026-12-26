@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "director-"));
 const html = fs.readFileSync("index.html", "utf8");
+const testLocal = process.argv.includes("--local-storage");
 // 用真实页面入口加载后点击操作。测试脚本只进入临时副本。
 const script = `
 // 仅把测试结果传给本机测试进程。
@@ -16,6 +17,64 @@ const observer = new MutationObserver(async () => {
   const pick = act => document.querySelector('[data-act="'+act+'"]:not(:disabled)');
   if (!pick("lobby-league")) return;
   observer.disconnect();
+  if (${testLocal}) {
+    // 清空内存索引，检查启动流程能否从真实 localStorage 恢复多档。
+    const restart = async () => {
+      careers.clear();
+      activeCareer = null;
+      await bootStorage();
+    };
+    const game = Engine.newGame("eng_man_red");
+    game.cash = 1234;
+    appendMessage(game, { side: "user", text: "兼容档对话" }, "coach");
+    remember(game, "兼容档记忆");
+    await flushJournal(game);
+    await restart();
+    const saved = GameStorage.load();
+    if (saved?.cash !== 1234) throw Error("未恢复兼容存档");
+    if (saved.chatLog.at(-1)?.text !== "兼容档对话" ||
+        !memoryBody(saved).includes("兼容档记忆"))
+      throw Error("兼容存档丢失对话或记忆");
+    const copy = decodeBundle(snapshot(saved), true);
+    copy.cash = 5678;
+    await flushJournal(copy);
+    await restart();
+    if (careers.size !== 2 || activeCareer.cash !== 5678)
+      throw Error("副本或最近存档错误");
+    // 模拟配额耗尽，确认写入失败不会覆盖上次成功的整档。
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    activeCareer.cash++;
+    try {
+      await flushJournal(activeCareer);
+      throw Error("配额耗尽时误报成功");
+    } catch (e) {
+      if (!e.message.includes("空间不足")) throw e;
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    await restart();
+    if (activeCareer.cash !== 5678) throw Error("旧存档被覆盖");
+    // 恢复 OPFS 后仍可操作原来的 localStorage 存档。
+    delete navigator.storage;
+    await restart();
+    if (!saveRoot || careers.size !== 2) throw Error("恢复 OPFS 后缺档");
+    await GameStorage.clear();
+    await restart();
+    if (careers.size !== 1 || activeCareer.cash !== 1234)
+      throw Error("删除副本影响原档");
+    // 原生接口可用时，新档只写 OPFS，不再占用 localStorage 配额。
+    const nativeGame = Engine.newGame("eng_man_red");
+    await flushJournal(nativeGame);
+    const folder = await saveRoot.getDirectoryHandle(nativeGame.world.id);
+    await readFolder(folder, nativeGame.world.id);
+    if (localStorage.getItem(localSavePrefix + nativeGame.world.id))
+      throw Error("OPFS 存档重复写入 localStorage");
+    finish("PASS localStorage");
+    return;
+  }
   const click = act => {
     if (!pick(act)) throw Error("找不到 "+act+" "+document.body.innerText.slice(0,100));
     pick(act).click();
@@ -234,6 +293,28 @@ const observer = new MutationObserver(async () => {
   Engine.setRng(()=>0.35);
   click("start-club");
   checkDots(2, 2);
+  // 实际点击四个顾问入口，取消和切换时旧请求不能写到新顾问下面。
+  App.modal="ai";
+  render();
+  const advisor=(id)=>document.querySelector('[data-act="ai-persona"][data-id="'+id+'"]').click();
+  const consult=(topic)=>document.querySelector('[data-act="ai-quick"][data-topic="'+topic+'"]').click();
+  const history=App.state.chatLog;
+  const countBefore=history.length;
+  consult("tactics");
+  click("cancel-ai");
+  consult("tactics");
+  advisor("scout");
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if(history.length!==countBefore+2||App.aiBusy)throw Error("取消或切换后仍写入答复");
+  for(const [id,topic] of [["coach","tactics"],["scout","review"],["cfo","finance"],["agent","interest"]]){
+    advisor(id);
+    consult(topic);
+    await new Promise(resolve=>setTimeout(resolve,0));
+    const msg=history.at(-1);
+    if(msg.role!==id||msg.advisor?.topic!==topic||App.aiBusy)
+      throw Error("顾问面谈记录错误 "+id);
+  }
+  click("close-modal");
   tab("staff");
   tab("finance");
   // 等开档写入结束，随后只浏览市场。不能用手动存盘掩盖初评没有自动保存的问题。
@@ -373,8 +454,18 @@ const observer = new MutationObserver(async () => {
 observer.observe(document.body,{childList:true,subtree:true});
 `;
 // 单文件通过回环地址加载。保留一个未完成的图像请求直到异步读档结束，避免 Edge 在首次绘制时提前退出。
-const page = html.replace(
-  "})();\n  </script>",
+// 只在测试副本中模拟普通 HTTP 缺少的安全上下文接口。
+const setup = testLocal
+  ? `<script>
+      Object.defineProperty(navigator, "storage", {
+        value: undefined,
+        configurable: true,
+      });
+      Object.defineProperty(crypto, "randomUUID", { value: undefined });
+    `
+  : "<script>";
+const page = html.replace("<script>", setup).replace(
+  /\}\)\(\);\r?\n  <\/script>/,
   () => script + "})();\n  </script><img hidden src='/hold'>",
 );
 let pending: any;

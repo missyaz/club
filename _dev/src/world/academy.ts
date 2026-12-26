@@ -371,6 +371,8 @@ function recordParticipation(s) {
 function develop(s, p, away) {
   const a = profileOf(s, p);
   if (a.last === s.season) return;
+  // 只在真实成长结算前留下对照值，旧档缺失时不猜测往年能力。
+  a.beforeGrowth = p.ability;
   a.last = s.season;
   const r = seasonRandom(s, "growth" + personKey(p));
   const age = p.age;

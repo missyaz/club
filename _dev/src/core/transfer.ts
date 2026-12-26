@@ -1016,6 +1016,17 @@ function raiseListing(s) {
   );
   return { ok: false, message: "抬价被识破谈崩！本窗口无法再次出售该球员。" };
 }
+// 出售预览和实际到账共用同一分成口径。分期只影响当期现金。
+function saleAmounts(p, total: number, immediate: number) {
+  const share =
+    p.sellOnPercent > 0 ? round1((total * p.sellOnPercent) / 100) : 0;
+  return {
+    share,
+    net: round1(immediate - share),
+    ffp: round1(total - share),
+  };
+}
+
 function acceptListing(s, offerId) {
   if (!isWindowOpen(s)) return { ok: false, message: "当前不在可交易窗口" };
   const l = s.listing;
@@ -1064,15 +1075,16 @@ function acceptListing(s, offerId) {
   s.seasonStats.sold = round1((s.seasonStats.sold || 0) + o.total);
   recordLedger(s, `出售 ${p.name}`, o.immediate);
   // D-01：买入时承诺的二次转会分成，按成交总价从现金与 FFP 中扣回。
-  const sellOnPct = Number(p.sellOnPercent) || 0;
-  const clawback = sellOnPct > 0 ? round1((o.total * sellOnPct) / 100) : 0;
+  const {
+    share: clawback,
+    net: netCash,
+    ffp: netFfp,
+  } = saleAmounts(p, o.total, o.immediate);
   if (clawback > 0) {
     s.cash = round1(s.cash - clawback);
     s.ffpMargin = round1(s.ffpMargin - clawback);
     recordLedger(s, "原东家二转分成", -clawback);
   }
-  const netCash = round1(o.immediate - clawback);
-  const netFfp = round1(o.total - clawback);
   recordSigningSale(s, p, netFfp);
   if (rest > 0.05)
     s.receivables.push({

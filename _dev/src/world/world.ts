@@ -27,6 +27,16 @@ function remember(
   w.facts.push(entry);
   return entry;
 }
+// 普通 HTTP 缺少 randomUUID，使用随机字节生成新档和导入副本的独立标识。
+function newSaveId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+  }
+  return "save-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+}
+
 function ensureWorld(s, fresh = false) {
   if (s.world) return s.world;
   // 档案目录采用独立 UUID，不消耗比赛随机数。
@@ -35,9 +45,7 @@ function ensureWorld(s, fresh = false) {
     legacy: !fresh && !!s.youthProspect,
     version: 1,
     semanticVersion: 1,
-    id:
-      globalThis.crypto?.randomUUID?.() ||
-      "save-" + s.newgenSeed + "-" + Date.now(),
+    id: newSaveId(),
     seq: 0,
     archivedFactCount: 0,
     archivedUpToSeq: 0,
@@ -358,8 +366,8 @@ function archiveWorldFacts(s) {
   const before = w.facts.length;
   if (!before) return 0;
   const j = collectMemory(s);
-  // OPFS 以 save.json 提交为准，纯会话模式由整档快照携带记忆。
-  const dropAllowed = (f) => !saveRoot || f.id <= j.committedSeq;
+  // 两种持久化模式都要等写入成功后，才可移除已归档的事实。
+  const dropAllowed = (f) => !canAutoSave() || f.id <= j.committedSeq;
   const protectedFacts = new Set<any>();
   const active = activeStoryFactIds(s);
   for (const f of w.facts) {

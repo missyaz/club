@@ -466,7 +466,7 @@ function renderAIModal(s) {
                   (m) => `
             <div class="chat-msg ${m.side}">
               ${m.speaker ? `<div class="chat-speaker">${esc(m.speaker)}${m.viaLLM ? " · LLM" : ""}</div>` : ""}
-              <div>${esc(m.text)}</div>
+              <div style="white-space:pre-line">${esc(m.text)}</div>
               ${m.note ? `<div style="font-size:10.5px;color:var(--amber);margin-top:3px;">${esc(m.note)}</div>` : ""}
             </div>`,
                 )
@@ -475,10 +475,10 @@ function renderAIModal(s) {
         }
       </div>
 
-      <div id="chat-stream"></div>
+      <div id="chat-stream" role="status">${App.aiBusy ? "正在核对资料…" : ""}</div>
       ${App.aiBusy ? '<button class="mini-btn" data-act="cancel-ai">取消请求</button>' : ""}
       <div class="prompt-chips">
-        ${pObj.prompts.map((pr) => `<button class="prompt-chip" ${App.aiBusy ? "disabled" : ""} data-act="ai-quick" data-text="${esc(pr)}">${esc(pr)}</button>`).join("")}
+        ${pObj.prompts.map((pr, i) => `<button class="prompt-chip" ${App.aiBusy ? "disabled" : ""} data-act="ai-quick" data-topic="${advisorTopics[pObj.id][i]}" data-text="${esc(pr)}">${esc(pr)}</button>`).join("")}
       </div>
       <div class="chat-input-row">
         <input class="text-input" id="ai-input" placeholder="对${esc(pObj.role)}说点什么…" ${App.aiBusy ? "disabled" : ""} />
@@ -564,7 +564,7 @@ function renderSaveIOModal() {
   const saved = currentSave();
   const statusText = saved
     ? journalStatus(saved)
-    : saveRoot
+    : canAutoSave()
       ? "浏览器本地存档"
       : sessionReason;
   const slots = Array.from(careers.values());

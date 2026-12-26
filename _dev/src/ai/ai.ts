@@ -268,100 +268,21 @@ function offlinePersonaReply(s, personaId, userText) {
         effectText: "",
       };
     }
-    const rec = w.recommended[0];
-    return {
-      speaker: c.name,
-      text: `目前「${c.tactic}」契合度 ${fitPct}%，${w.mismatched.length ? `${w.mismatched[0].name} 踢起来非常别扭。` : "大家执行力不错。"}我最希望补强「${w.weakPos}」${rec ? `，转会市场上 ${rec.name}（€${effectiveAskingFee(s, rec)}M）我很欣赏。` : "。"}`,
-      effectText: "",
-    };
   }
 
-  if (personaId === "scout") {
-    const sc = s.staff.chief_scout;
-    const trap = TARGET_BY_ID.mkt_01;
-    if (/水分|回扣|溢价|主帅|陷阱|坑/.test(q)) {
-      if (sc.level >= 2) {
-        return {
-          speaker: `${sc.name}（Lv.${sc.level} 首席球探）`,
-          text: `${trap.name} 目前估计能力 ${Engine.scoutView(s, trap).ability}，请对照市场报价和球探报告。`,
-          effectText: "",
-        };
-      }
-      return {
-        speaker: `${sc.name}（Lv.1 首席球探）`,
-        text: `坦白说，我现在只有 1 星球探网络，只能看个集锦估区间。花 €8M 把球探部门升到 2 星，我就能帮你把真实能力和报价溢价风险查清楚！`,
-        effectText: "",
-      };
-    }
-    if (/下滑|老|卖|清理/.test(q)) {
-      const old = s.squad.slice().sort((a, b) => b.age - a.age)[0];
-      return {
-        speaker: `${sc.name}（首席球探）`,
-        text: old
-          ? `队里 ${old.name} 已经 ${old.age} 岁，周薪 €${old.wage_k}K，下赛季开始能力会逐步下滑。趁还有残值或者合同没到期，早做接班预案！`
-          : "目前阵容结构还算年轻。",
-        effectText: "",
-      };
-    }
-    const best =
-      Engine.availableTargets(s).sort(
-        (a, b) =>
-          Engine.prospectPotentialBasis(b) - Engine.prospectPotentialBasis(a),
-      )[0] || TARGET_BY_ID.mkt_02;
-    return {
-      speaker: `${sc.name}（${sc.trait}）`,
-      text: `按当前球探雷达，我强烈推荐关注 ${best.name}（${best.position}，${best.age}岁，标价 €${effectiveAskingFee(s, best)}M）。${Engine.scoutView(s, best).note}。`,
-      effectText: "",
-    };
-  }
-
-  if (personaId === "cfo") {
-    const cfo = s.staff.cfo;
-    if (/赞助|暴雷/.test(q)) {
-      return {
-        speaker: `${cfo.name}（财务主管）`,
-        text: !s.sponsor
-          ? "T01 还没签胸前赞助呢！我的建议是：如果 FFP 余量紧张，稳健或均衡合同最踏实；高价加密赞助虽然香，但尾款回收有风险！"
-          : `我们签的是「${s.sponsor.name}」，总价 €${s.sponsor.amount}M。${s.sponsor.collapsed ? "遗憾的是暴雷了，好在已经止损。" : s.sponsor.tailPaid ? "尾款已全部落袋，高枕无忧！" : `首付已到账，剩余尾款 €${s.sponsor.tailAmount}M 等 T09 结算${s.sponsor.risk >= 0.4 ? "，但我总觉得对方背景有点悬…" : "，看起来很稳。"}`}`,
-        effectText: "",
-      };
-    }
-    if (/卖|回血|套现/.test(q)) {
-      const topAsset = s.squad
-        .slice()
-        .sort(
-          (a, b) =>
-            b.wage_k * 0.2 +
-            b.market_value_m -
-            (a.wage_k * 0.2 + a.market_value_m),
-        )[0];
-      return {
-        speaker: `${cfo.name}（Lv.${cfo.level} 财务主管）`,
-        text: `${s.youthProspect ? `青训小将 ${s.youthProspect.name} 卖掉是 100% 纯利，最补 FFP！` : ""}一线队里 ${topAsset ? `${topAsset.name}（身价 €${topAsset.market_value_m}M，周薪 €${topAsset.wage_k}K）` : "冗余高薪"} 是最能回血的资产。窗口期挂牌后记得让我试着抬价 15%（目前成功率 ${[0, 38, 65, 88][cfo.level]}%）！`,
-        effectText: "",
-      };
-    }
-    return {
-      speaker: `${cfo.name}（${cfo.trait}）`,
-      text: `实时账本：总现金 €${round1(s.cash)}M（可动用 €${usableCash(s)}M），FFP 安全余量 €${round1(s.ffpMargin)}M，周薪 €${round1(totalWage(s))}K / 上限 €${s.wageCap}K。${s.ffpMargin <= 12 ? "⚠️ 极度危险！必须在审计前通过卖人或青训把 FFP 拉正，否则铁定扣 6 分！" : "财政目前在安全区，可以稳步推进引援。"}`,
-      effectText: "",
-    };
-  }
-
-  // 超级经纪人
-  const star = pickContractStar(s) || pickBestStar(s);
-  if (/压低|周薪|谈判|条款/.test(q)) {
-    return {
-      speaker: "灰狐·超级经纪人",
-      text: "哈哈哈，总监想省周薪？圈内潜规则教你三招：① 给更高队内定位（如绝对核心）；② 同意加解约金条款（省 8% 周薪）；③ 塞给我 €2M–€4M 经纪人佣金，我亲自帮你劝球员降薪！",
-      effectText: "",
-    };
-  }
+  // 未识别的离线问题也只引用当前事实，不再虚构兴趣或固定推荐某一名球员。
+  const fallback = {
+    coach: "tactics",
+    scout: "value",
+    cfo: "finance",
+    agent: "interest",
+  };
+  const topic = localTopic(personaId, q) ?? fallback[personaId];
   return {
-    speaker: "灰狐·超级经纪人",
-    text: star
-      ? `总监，圈子里都在打听 ${star.name}（身价 €${star.market_value_m}M，合同剩 ${star.contract_years} 年）。${star.contract_years <= 1 ? "他都进合同年了，沙特和死敌都在摩拳擦掌，你不早点续约或者套现，明年就人财两空咯！" : "如果想在窗口出手套现，我有几家英超和沙特大买家随时待命。"}`
-      : "欧洲转会市场暗流涌动，有买卖需求随时打我加密电话。",
+    speaker: AI_PERSONAS.find((p) => p.id === personaId).role,
+    text: advisorEvidence(s, topic, [], q)
+      .map((line) => line.text)
+      .join("\n"),
     effectText: "",
   };
 }
@@ -373,8 +294,7 @@ function supportMessage(text) {
   );
 }
 // 只有离线和请求失败时才由本地词表判断意图与指代。
-function localConversation(s, role, text) {
-  const ids = subjects(s, text, role);
+function localConversation(s, role, text, ids = subjects(s, text, role)) {
   const people = conversationRoster(s).filter((p) =>
     ids.includes(personKey(p)),
   );
@@ -408,21 +328,77 @@ function localConversation(s, role, text) {
   };
 }
 
-async function chatWithPersona(s, role, text, cfg, messageId?: number) {
+async function chatWithPersona(
+  s,
+  role,
+  text,
+  cfg,
+  messageId?: number,
+  quick?: string,
+) {
   const token = storyToken(s);
   const speaker =
     role === "coach" && s.coach
       ? s.coach.name
       : AI_PERSONAS.find((p) => p.id === role).role;
-  const online = await interpretConversation(
-    s,
-    cfg,
-    role,
-    text,
-    speaker,
-    token,
-    messageId,
-  );
+  // 快捷咨询已有范围，不让第二次意图判断把问题退回给玩家。
+  const persona = AI_PERSONAS.find((p) => p.id === role);
+  const topic = quick ?? advisorTopics[role][persona.prompts.indexOf(text)];
+  const consult = topic && topic !== "press" && topic !== "support";
+  let online = consult
+    ? await answerConsultation(
+        s,
+        cfg,
+        role,
+        text,
+        speaker,
+        topic,
+        [],
+        messageId,
+      )
+    : await interpretConversation(
+        s,
+        cfg,
+        role,
+        text,
+        speaker,
+        token,
+        messageId,
+        topic,
+      );
+  if (!online && stillCurrent(s, token) && !topic) {
+    const inferred = localTopic(role, text);
+    const named = [
+      ...conversationRoster(s).map((p) => personIndexRow(s, p)),
+      ...advisorDirectory(s, role, text),
+    ].filter((p) => text.includes(p.id) || text.includes(p.name));
+    const exact = named.filter(
+      (p) => text.includes(p.id) || text.includes(p.position),
+    );
+    const matches = exact.length ? exact : named;
+    const ids = [...new Set(matches.map((p) => p.id))];
+    if (inferred && ids.length > new Set(matches.map((p) => p.name)).size) {
+      online = {
+        speaker,
+        text: "有同名球员，请指定：" + ids.join("、"),
+        ids: [],
+        support: false,
+        delta: 0,
+        viaLLM: false,
+      };
+    } else if (inferred) {
+      online = await answerConsultation(
+        s,
+        { enabled: false },
+        role,
+        text,
+        speaker,
+        inferred,
+        ids,
+        messageId,
+      );
+    }
+  }
   // 过期的失败结果也不能走本地安抚，以免给新回合加分。
   if (!stillCurrent(s, token))
     return {
@@ -453,7 +429,8 @@ async function chatWithPersona(s, role, text, cfg, messageId?: number) {
     ids: reply.ids,
     effectText,
     viaLLM: reply.viaLLM,
-    fallbackNote: !online && cfg.enabled ? "采用本地回复" : "",
+    advisor: "advisor" in reply ? reply.advisor : undefined,
+    fallbackNote: !reply.viaLLM && cfg.enabled ? "采用本地回复" : "",
   };
 }
 const intentMap = {
@@ -474,6 +451,8 @@ function storyToken(s) {
   return [
     modeEpoch,
     s.world.id,
+    s.clubId,
+    s.career?.sim?.terms?.length,
     absTurn(s),
     s.world.seq,
     s.eventSeq,

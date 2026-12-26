@@ -299,7 +299,7 @@ function packSkills() {
     if (!skills[name]) throw Error(base + name + " 缺失");
   return { global: read(base + "AGENTS.md"), skills, routes };
 }
-const aiJs = ["harness", "simulation", "ai"]
+const aiJs = ["harness", "simulation", "advisors", "ai"]
   .map((n) => read("_dev/src/ai/" + n + ".ts"))
   .join("\n")
   .replace("/*__SKILLS__*/ null", () => JSON.stringify(packSkills()));

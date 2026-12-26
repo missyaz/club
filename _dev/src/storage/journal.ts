@@ -2,6 +2,15 @@
 const journals = new WeakMap<object, any>();
 const careers = new Map<string, any>();
 let saveRoot: any;
+// 每个生涯独立保存完整快照，与旧版单档、偏好和 AI 配置分开。
+const localSavePrefix = "fd_sim_clubsave_";
+let localSaves: Storage;
+function canAutoSave() {
+  return !!(saveRoot || localSaves);
+}
+function usesLocalSave(s) {
+  return !!localSaves && (!saveRoot || journalState(s).local);
+}
 let activeCareer: any;
 let sessionReason = "仅本次会话，请下载整档";
 const fileNames = ["conversations.md", "memory.md"];
@@ -261,7 +270,8 @@ function memoryBody(s) {
   ]);
 }
 function journalStatus(s) {
-  return saveRoot ? journalState(s).status : sessionReason;
+  if (!canAutoSave()) return sessionReason;
+  return (usesLocalSave(s) ? "localStorage · " : "") + journalState(s).status;
 }
 function notifySave(s, status) {
   journalState(s).status = status;
@@ -314,7 +324,7 @@ function decodeBundle(data, copy = false, fromDisk = false) {
     data = JSON.parse(JSON.stringify(data));
     validateCareer(data);
     if (data.commit) throw Error("请选择完整整档");
-    if (copy && data.world) data.world.id = crypto.randomUUID();
+    if (copy && data.world) data.world.id = newSaveId();
     const legacy = loadCareer(data);
     journalState(legacy);
     return legacy;
@@ -336,7 +346,7 @@ function decodeBundle(data, copy = false, fromDisk = false) {
     throw Error("进度或身份不符");
   const legacyStages = s.world.archivedUpToSeq == null;
   const facts = new Map<number, any>(s.world.facts.map((f) => [f.id, f]));
-  const newId = copy ? crypto.randomUUID() : id;
+  const newId = copy ? newSaveId() : id;
   if (copy && s.world.quotes)
     s.world.quotes = Object.fromEntries(
       Object.entries(s.world.quotes).map(([key, v]) => [
@@ -461,11 +471,26 @@ async function readFolder(dir, id) {
 // 两份正文保留上次提交段，最后原子替换 save.json。断电时依旧能按旧修订读回。
 async function commitFiles(s) {
   const j = journalState(s);
-  if (!saveRoot || j.deleted) return;
-  const { files, id } = snapshot(s);
+  if (!canAutoSave() || j.deleted) return;
+  const bundle = snapshot(s);
+  const { files, id } = bundle;
   // 只推进本次快照包含的序号，写盘期间产生的新事实仍待提交。
   const committedSeq = j.seq;
   const { stamp, versions } = JSON.parse(files["save.json"]).commit;
+  if (usesLocalSave(s)) {
+    // 一次写入整档，不先删除旧值。只有提交成功才推进记忆归档序号。
+    try {
+      localSaves.setItem(localSavePrefix + id, JSON.stringify(bundle));
+    } catch (e) {
+      if (e.name === "QuotaExceededError")
+        throw Error("本地空间不足，进度未保存，请下载整档");
+      throw e;
+    }
+    j.local = true;
+    j.committedSeq = committedSeq;
+    j.last = stamp;
+    return;
+  }
   const dir = await saveRoot.getDirectoryHandle(id, { create: true });
   const changed = fileNames.filter((n) => versions[n] !== j.versions[n]?.rev);
   for (const n of changed)
@@ -488,37 +513,69 @@ function flushJournal(s) {
   const job = j.work.then(() => commitFiles(s));
   j.work = job.then(
     () => {
+      j.saveFailed = false;
       if (ticket === j.ticket) notifySave(s, "已保存");
     },
-    (e) => notifySave(s, "待重试 · " + e.message),
+    (e) => {
+      notifySave(s, "待重试 · " + e.message);
+      // 只在连续失败的第一次提醒，避免每次自动保存都弹窗。
+      if (!j.saveFailed && App.state === s && typeof document !== "undefined")
+        showToast(e.message, "bad");
+      j.saveFailed = true;
+    },
   );
   return job;
 }
-async function bootStorage() {
+function restoreCareer(s) {
+  careers.set(s.world.id, s);
+  if (!activeCareer || journalState(s).last > journalState(activeCareer).last)
+    activeCareer = s;
+}
+
+async function openSaveRoot() {
+  if (!navigator.storage?.getDirectory) return;
   try {
     const root = await navigator.storage.getDirectory();
-    const probe = "probe-" + crypto.randomUUID();
+    const probe = "probe-" + newSaveId();
     await writeText(root, probe, "ok");
     const ok = await readText(root, probe);
     await root.removeEntry(probe);
     if (ok !== "ok") throw Error("读取探测失败");
-    saveRoot = await root.getDirectoryHandle("saves", { create: true });
+    return await root.getDirectoryHandle("saves", { create: true });
   } catch (e) {
-    sessionReason = "仅本次会话，请下载整档 · " + e.message;
+    console.warn("OPFS 不可用，尝试 localStorage", e);
   }
+}
+
+async function bootStorage() {
+  saveRoot = await openSaveRoot();
   if (saveRoot) {
     for await (const [id, dir] of saveRoot.entries()) {
       try {
-        const s = await readFolder(dir, id);
-        careers.set(id, s);
-        if (
-          !activeCareer ||
-          journalState(s).last > journalState(activeCareer).last
-        )
-          activeCareer = s;
+        restoreCareer(await readFolder(dir, id));
       } catch (e) {
         console.warn("无法读取存档", id, e);
       }
+    }
+  }
+  // 同一来源恢复 OPFS 后，兼容档仍沿用原位置，新档优先使用 OPFS。
+  try {
+    localSaves = localStorage;
+  } catch (e) {
+    console.warn("浏览器禁止访问本地存储", e);
+    return;
+  }
+  for (let i = 0; i < localSaves.length; i++) {
+    const key = localSaves.key(i);
+    if (!key.startsWith(localSavePrefix)) continue;
+    try {
+      const bundle = JSON.parse(localSaves.getItem(key));
+      if (key !== localSavePrefix + bundle.id) throw Error("存档 ID 不匹配");
+      const state = decodeBundle(bundle, false, true);
+      journalState(state).local = true;
+      restoreCareer(state);
+    } catch (e) {
+      console.warn("无法读取本地整档", key, e);
     }
   }
   if (activeCareer || localStorage.getItem(SAVE_KEY + "_opfs")) return;
@@ -528,13 +585,12 @@ async function bootStorage() {
       localStorage.getItem("fd_sim_save_v5"));
   if (!raw) return;
   const s = decodeBundle(JSON.parse(raw));
-  if (saveRoot) {
-    await flushJournal(s);
+  // 旧版单档在迁移失败时仍可继续游戏和手动下载。
+  restoreCareer(s);
+  await flushJournal(s);
+  if (saveRoot)
     await readFolder(await saveRoot.getDirectoryHandle(s.world.id), s.world.id);
-    localStorage.setItem(SAVE_KEY + "_opfs", "1");
-  }
-  activeCareer = s;
-  careers.set(s.world.id, s);
+  localStorage.setItem(SAVE_KEY + "_opfs", "1");
 }
 // 摘要只取已核实的记录，模型只能挑选来源 ID，无法改写条款。
 async function compactJournal(s, cfg = App.aiConfig) {

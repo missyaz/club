@@ -7,8 +7,6 @@
 const SAVE_KEY = "fd_sim_save_v6";
 // v5 保存为只读回退快照。
 const PREF_KEY = "fd_sim_pref_v2";
-const SAVE_WARN_CHARS = 3.5 * 1024 * 1024;
-let lastSaveWarningAt = 0;
 
 const GameStorage = {
   load() {
@@ -25,11 +23,13 @@ const GameStorage = {
       const j = journalState(s);
       j.deleted = true;
       await j.work;
-      if (saveRoot) await saveRoot.removeEntry(s.world.id, { recursive: true });
+      if (usesLocalSave(s)) localSaves.removeItem(localSavePrefix + s.world.id);
+      else if (saveRoot)
+        await saveRoot.removeEntry(s.world.id, { recursive: true });
       careers.delete(s.world.id);
     }
     activeCareer = Array.from(careers.values()).pop();
-    if (saveRoot) localStorage.setItem(SAVE_KEY + "_opfs", "1");
+    if (localSaves) localSaves.setItem(SAVE_KEY + "_opfs", "1");
   },
   loadPref() {
     try {
@@ -1102,10 +1102,12 @@ function render(preparedPage?: string) {
 /* ============================================================
  * 事件绑定
  * ============================================================ */
-async function handleAIChat(text) {
+let officeRequest = 0;
+async function handleAIChat(text, quick?: string) {
   const msg = String(text || "").trim();
   if (!msg || !App.state || App.aiBusy) return;
   App.aiBusy = true;
+  const request = ++officeRequest;
   const persona = App.aiPersona;
   const original = appendMessage(
     App.state,
@@ -1123,7 +1125,10 @@ async function handleAIChat(text) {
     msg,
     App.aiConfig,
     original.id,
+    quick,
   );
+  // 旧请求晚到时不能关闭新顾问的进度提示。
+  if (request !== officeRequest) return;
   App.aiBusy = false;
   if (!stillCurrent(chatState, version)) {
     render();
@@ -1138,6 +1143,7 @@ async function handleAIChat(text) {
       speaker: res.speaker,
       text: res.text,
       viaLLM: res.viaLLM,
+      advisor: "advisor" in res ? res.advisor : undefined,
       note: [res.effectText, "fallbackNote" in res ? res.fallbackNote : ""]
         .filter(Boolean)
         .join(" · "),
@@ -1327,6 +1333,7 @@ function bindEvents() {
       return;
     }
     if (act === "cancel-ai") {
+      officeRequest++;
       invalidateAI();
       App.aiBusy = false;
       render();
@@ -1437,7 +1444,7 @@ function bindEvents() {
     if (act === "download-save") {
       const saved = currentSave();
       try {
-        await flushJournal(saved);
+        // 直接导出内存进度，自动存档空间不足时也能下载。
         downloadFile(
           "FM27-" + saved.clubId + "-S" + saved.season + ".clubsave",
           JSON.stringify(snapshot(saved)),
@@ -1601,12 +1608,17 @@ function bindEvents() {
       return;
     }
     if (act === "ai-persona") {
+      if (App.aiBusy && App.aiPersona !== el.dataset.id) {
+        officeRequest++;
+        invalidateAI();
+        App.aiBusy = false;
+      }
       App.aiPersona = el.dataset.id;
       render();
       return;
     }
     if (act === "ai-quick") {
-      handleAIChat(el.dataset.text);
+      handleAIChat(el.dataset.text, el.dataset.topic);
       return;
     }
     if (act === "ai-send") {
@@ -2009,7 +2021,11 @@ function bindEvents() {
     if (el && el.id === "picker-search-input" && activePickerSelect) {
       activePickerQuery = el.value;
       const list = root.querySelector<HTMLElement>("#picker-list");
-      if (list) list.innerHTML = renderPickerOptionsHtml(activePickerSelect, activePickerQuery);
+      if (list)
+        list.innerHTML = renderPickerOptionsHtml(
+          activePickerSelect,
+          activePickerQuery,
+        );
       return;
     }
     if (el?.form?.matches(".senior-form")) {

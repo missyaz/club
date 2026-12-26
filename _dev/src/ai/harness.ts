@@ -108,18 +108,30 @@ async function interpretConversation(
   speaker,
   token,
   messageId,
+  interaction?: string,
 ) {
   if (!cfg.enabled || !cfg.apiKey || !["mixed", "deep"].includes(cfg.mode))
     return null;
   const roster = conversationRoster(s);
   const directory = routeDirectory(s, roster, role, question);
-  const route = await runSkill(s, cfg, "chat", {
-    phase: "route",
-    messageId,
-    role,
-    question,
-    directory,
-  });
+  // 两个互动按钮已经表明态度，不再让语义模型猜测是否安抚。
+  const route = interaction
+    ? {
+        intent: interaction === "support" ? "support" : "chat",
+        ids: [],
+        keywords: [],
+      }
+    : await runSkill(s, cfg, "chat", {
+        phase: "route",
+        messageId,
+        role,
+        question,
+        directory,
+        market: advisorDirectory(s, role, question),
+        topics: advisorTopics[role].filter(
+          (t) => t !== "press" && t !== "support",
+        ),
+      });
   if (!stillCurrent(s, token) || !route || route.local) return null;
   const { intent, ids, keywords } = route;
   const clarify = (text: string) => ({
@@ -130,12 +142,23 @@ async function interpretConversation(
     delta: 0,
     viaLLM: true,
   });
-  if (intent === "clarify")
+  if (
+    intent === "clarify" &&
+    !ids?.length &&
+    localTopic(role, question) &&
+    !subjects(s, question, role).length &&
+    !/他|这位|那个/.test(question)
+  )
+    return null;
+  // 澄清也是可见消息，不能把模型附带的未经验证的事实写进对话。
+  if (intent === "clarify") {
+    const matches = subjects(s, question, role);
     return clarify(
-      typeof route.clarification === "string" && route.clarification.trim()
-        ? route.clarification
-        : "请补充你指的人物或具体诉求。",
+      matches.length > 1
+        ? "有同名球员，请指定：" + matches.join("、")
+        : "你指的是哪一位？",
     );
+  }
   if (
     !["chat", "advice", "support"].includes(intent) ||
     !Array.isArray(ids) ||
@@ -143,20 +166,50 @@ async function interpretConversation(
     !keywords.every((word) => typeof word === "string" && word.trim())
   )
     return null;
+  // 普通聊天标签不授予直接陈述经营事实的权限。
+  const inferred = localTopic(role, question);
+  if (intent === "advice" || (intent === "chat" && inferred && !interaction)) {
+    const topics = advisorTopics[role];
+    const topic = topics.includes(route.topic)
+      ? route.topic
+      : (inferred ?? (role === "coach" && ids.length ? "tactics" : null));
+    if (!topic || topic === "press" || topic === "support") return null;
+    const market = advisorDirectory(s, role, question);
+    const allowed = new Set([
+      ...roster.map(personKey),
+      ...market.map((t) => t.id),
+    ]);
+    if (ids.some((id) => !allowed.has(id))) return null;
+    return answerConsultation(
+      s,
+      cfg,
+      role,
+      question,
+      speaker,
+      topic,
+      ids,
+      messageId,
+      keywords,
+    );
+  }
   const people = roster.filter((p) => ids.includes(personKey(p)));
   if (people.length !== ids.length || new Set(ids).size !== ids.length)
     return clarify("无法确定相关人物，请补充位置或球员 ID。");
   const support = intent === "support" && role === "coach" && !!s.coach;
-  const trigger = support
-    ? "reaction"
-    : intent === "advice"
-      ? "advice"
-      : "chat";
+  const trigger = support ? "reaction" : "chat";
   const evidence = support
     ? reactionEvidence(s, question, messageId)
     : undefined;
+  // 非经营问答也由引擎提供可展示的内容，模型只决定使用哪一种。
+  const local = localConversation(s, role, question, ids);
+  const choices = [
+    local.text,
+    "我在听。你想先谈哪件事？",
+    "收到，我们按已确认的安排来。",
+  ];
   const result = await runSkill(s, cfg, trigger, {
     evidence,
+    choices: support ? undefined : choices,
     phase: "reply",
     messageId,
     role,
@@ -166,13 +219,23 @@ async function interpretConversation(
     keywords,
     players: people.map(visiblePlayer),
   });
-  if (
-    !stillCurrent(s, token) ||
-    result?.local ||
-    typeof result?.text !== "string" ||
-    !result.text.trim()
-  )
-    return null;
+  if (!stillCurrent(s, token)) return null;
+  if (!support) {
+    const valid =
+      result &&
+      Object.keys(result).length === 1 &&
+      Number.isInteger(result.choice) &&
+      !!choices[result.choice];
+    return {
+      speaker,
+      text: valid ? choices[result.choice] : local.text,
+      ids,
+      support: false,
+      delta: 0,
+      viaLLM: !!valid,
+    };
+  }
+  if (!result || result.local) return null;
   const validDelta =
     support &&
     cfg.mode === "deep" &&
@@ -184,7 +247,11 @@ async function interpretConversation(
       coachEvidence(s, result.source));
   return {
     speaker,
-    text: result.text,
+    // 安抚只采用有凭据的关系变化，文案按真实互动结果生成。
+    text:
+      validDelta && result.delta < 0
+        ? "我听到了，但我们还需要把之前的安排落实。"
+        : "谢谢你的支持，我会和更衣室沟通。",
     ids,
     support,
     delta: validDelta ? result.delta : 3,
@@ -379,11 +446,7 @@ function skillContext(s, skill, input) {
         : people
             .filter((p) => ids.includes(personKey(p)))
             .map((p) => [personKey(p), p.wage_k, p.contract_years]),
-    get_finance: () => ({
-      cash: usableCash(s),
-      ffp: s.ffpMargin,
-      wages: wageRoom(s),
-    }),
+    get_finance: () => advisorFinance(s),
     get_relationship: () =>
       external
         ? []
@@ -661,8 +724,12 @@ async function parameterError(res: Response, apiKey: string) {
   const safe = apiKey ? reason.replaceAll(apiKey, "***") : reason;
   const failure = Error("HTTP " + res.status + (safe ? " · " + safe : ""));
   const unsupported =
-    /^(unsupported_parameter|unsupported_value|unknown_parameter)$/.test(code) ||
-    /unsupported|not supported|does not support|only .{0,40}supported|unrecognized|unknown (?:parameter|argument)|not allowed|不支持|未知参数/i.test(detail);
+    /^(unsupported_parameter|unsupported_value|unknown_parameter)$/.test(
+      code,
+    ) ||
+    /unsupported|not supported|does not support|only .{0,40}supported|unrecognized|unknown (?:parameter|argument)|not allowed|不支持|未知参数/i.test(
+      detail,
+    );
   if (![400, 422].includes(res.status) || !unsupported) throw failure;
 
   // 优先使用服务端明确指出的字段。仅有错误文本时，歧义匹配不猜测。
@@ -837,7 +904,9 @@ const LLMRunner = {
   async run(s, cfg, skill, input, isCurrent: () => boolean) {
     const { core, optional, query } = skillContext(s, skill, input);
     const trigger = skill.triggers[0];
-    const routing = trigger === "chat" && input.phase === "route";
+    const routing =
+      input.phase === "advisor" ||
+      (trigger === "chat" && (input.phase === "route" || !!input.choices));
     const plain = !routing && ["chat", "audit", "advice"].includes(trigger);
     const budget = answerBudget(trigger, input, cfg.contextWindow);
     const system = [
@@ -920,7 +989,7 @@ async function runSkill(s, cfg, name, input, current?: () => boolean) {
   const skill = skillPack.skills[skillPack.routes[name] || name];
   // 两段面谈共用外层回退，避免回复失败后重复执行本地规则。
   const fallback = () =>
-    input.phase === "route" || input.phase === "reply"
+    ["route", "reply", "advisor"].includes(input.phase)
       ? null
       : LocalRunner.run(s, skill, input);
   if (!cfg.enabled || !cfg.apiKey || !skill.modes.includes(cfg.mode))

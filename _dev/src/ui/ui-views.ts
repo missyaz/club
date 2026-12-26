@@ -217,7 +217,7 @@ function renderLobby() {
     </header>
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
-        ${!saveRoot ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
+        ${!canAutoSave() ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
         ${modeStrip}
         ${isScenarioMode ? `<div class="club-grid">${scenarioCards}</div>` : `${giantsHtml}${leagueBrowserHtml}`}
       </main>
