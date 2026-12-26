@@ -29,6 +29,39 @@ if (modIndex >= 0)
     JSON.parse(fs.readFileSync(process.argv[modIndex + 1], "utf8")),
   );
 
+// 注入离线中文译名表（data/names-zh.json），并保留英文原名索引供双语检索
+const namesZhPath = path.join(ROOT, "data/names-zh.json");
+const enNames: Record<string, string> = {};
+if (fs.existsSync(namesZhPath)) {
+  const namesZh: Record<string, string> = JSON.parse(
+    fs.readFileSync(namesZhPath, "utf8"),
+  );
+  const localizeObj = (obj: any) => {
+    if (!obj || obj.source_uid == null || !obj.name) return;
+    const key = String(obj.source_uid);
+    const zh = namesZh[key];
+    if (!zh || zh === obj.name) return;
+    if (/[A-Za-z]/.test(obj.name) && !enNames[key]) enNames[key] = obj.name;
+    obj.name = zh;
+  };
+  for (const c of clubsRaw.clubs || []) {
+    (c.core_squad || []).forEach(localizeObj);
+    (c.youth_candidates || []).forEach(localizeObj);
+    localizeObj(c.current_coach);
+    for (const st of Object.values<any>(c.staff || {})) localizeObj(st);
+  }
+  (clubsRaw.transfer_market_pool || []).forEach(localizeObj);
+  (clubsRaw.free_agent_coaches || []).forEach(localizeObj);
+  for (const arr of Object.values<any[]>(clubsRaw.prospect_pool || {})) {
+    (arr || []).forEach(localizeObj);
+  }
+  (clubsRaw.veteran_free_agents || []).forEach(localizeObj);
+  for (const arr of Object.values<any[]>(clubsRaw.staff_pool || {})) {
+    (arr || []).forEach(localizeObj);
+  }
+}
+const enNamesJson = JSON.stringify(enNames);
+
 // 将球员数组压缩为紧凑元组（显著减小单文件 index.html 体积，运行时零损耗还原）。
 function packClubsDb(db: any) {
   const posDict: string[] = [];
@@ -126,12 +159,13 @@ if (fs.existsSync(spritePngPath) && fs.existsSync(spriteMapPath)) {
 
 const css =
   logoSpriteCss +
-  ["styles", "network", "senior"]
+  ["styles", "network", "senior", "office"]
     .map((name) => read("_dev/src/ui/" + name + ".css"))
     .join("\n");
 const dataJs = read("_dev/src/core/data-base.ts")
   .replace("/*__CLUBS_DB__*/ null", () => clubsJson)
-  .replace("/*__LOGO_SPRITE__*/ null", () => logoSpriteMapJson);
+  .replace("/*__LOGO_SPRITE__*/ null", () => logoSpriteMapJson)
+  .replace("/*__EN_NAMES__*/ null", () => enNamesJson);
 const newgenJs = read("_dev/src/world/newgen.ts");
 const directory = require("./catalog.ts")();
 // 按运行时依赖顺序拼接，避免目录顺序影响全局脚本初始化。
@@ -309,6 +343,7 @@ const uiJs = [
   "ui/opening",
   "ui/ui",
   "ui/ui-views",
+  "ui/office",
   "ui/senior",
   "ui/ui-tabs",
   "ui/ui-modals",

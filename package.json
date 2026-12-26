@@ -15,6 +15,7 @@
     "import:data": "node _dev/tools/import-real-data.ts && node _dev/tools/international.ts",
     "import:sqlite": "node _dev/tools/import-sqlite.ts",
     "build:logos": "node _dev/tools/build-logo-sprite.ts",
+    "build:names": "node _dev/tools/build-names-zh.ts",
     "format": "prettier --write \"_dev/**/*.ts\"",
     "balance:strategies": "npm run build && node _dev/tests/balance-strategies.ts"
   },

@@ -500,7 +500,7 @@ function renderTransferTab(s) {
         <div class="card royal-top" style="margin-bottom:10px;">
           <div class="card-kicker"><span>300 队全库直查与主动询价</span><span class="tag royal">0 AP · 实时在籍名单</span></div>
           <div class="fm-search-bar">
-            <input type="search" id="world-player-search" class="text-input" placeholder="输入球员名、俱乐部名（如 皇马 / 曼城 / 申花）..." value="${esc(ws.keyword)}" autocomplete="off" />
+            <input type="search" id="world-player-search" class="text-input" placeholder="输入球员中/英文名、俱乐部名（如 姆巴佩 / Haaland / 皇马 / 申花）..." value="${esc(ws.keyword)}" autocomplete="off" />
             <div class="grid-2" style="margin-top:6px;">
               <select class="text-input" id="world-search-league" data-picker-title="筛选联赛">
                 <option value="">全部 16 联赛</option>

@@ -463,7 +463,7 @@ rnd(73);
 {
   let s = fresh();
   const id = s.clubId;
-  const star = s.squad.find((p) => p.name.includes("Bruno Fernandes"));
+  const star = s.squad.find((p) => p.name.includes("布鲁诺·费尔南德斯"));
   const key = E.worldPersonKey(star);
   const registered = E.currentRoster(s).map(E.worldPersonKey);
   assert(registered.includes(key));
@@ -507,7 +507,7 @@ rnd(73);
 // 退休日期届满的老将不因跳槽继续占用原队名额或出现在询价入口。
 {
   const s = fresh();
-  const p = s.squad.find((p) => p.name.includes("Heaton"));
+  const p = s.squad.find((p) => p.name.includes("希顿"));
   p.age = 40;
   p.contract_years = 1;
   p.retirement = { year: 1, untilContractEnd: true };

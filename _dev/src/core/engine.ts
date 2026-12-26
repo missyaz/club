@@ -106,6 +106,82 @@ function normalizeCareer(c) {
   return c;
 }
 
+/* ---------- 旧存档无缝升级：按 source_uid 将遗留英文人名同步刷新为中文 ---------- */
+function localizeSavedNames(s) {
+  const needsZh = (name: any) =>
+    typeof name === "string" && /[A-Za-z]/.test(name) && !/[\u4e00-\u9fff]/.test(name);
+  const syncObj = (obj: any) => {
+    if (!obj || obj.source_uid == null || !needsZh(obj.name)) return;
+    const zh = zhNameForUid(obj.source_uid);
+    if (zh) obj.name = zh;
+  };
+  const syncKeyName = (obj: any, keyStr: any) => {
+    if (!obj || !needsZh(obj.name) || typeof keyStr !== "string") return;
+    const m = /^u:(\d+)$/.exec(keyStr) || /^(?:real|free)_(\d+)$/.exec(keyStr);
+    if (!m) return;
+    const zh = zhNameForUid(m[1]);
+    if (zh) obj.name = zh;
+  };
+  (s.squad || []).forEach(syncObj);
+  (s.loanedPlayers || []).forEach(syncObj);
+  (s.dynamicTargets || []).forEach(syncObj);
+  (s.world?.youth || []).forEach(syncObj);
+  (s.world?.former || []).forEach(syncObj);
+  syncObj(s.coach);
+  (s.newgenCoaches || []).forEach(syncObj);
+  if (s.staff && typeof s.staff === "object") {
+    for (const st of Object.values(s.staff)) syncObj(st);
+  }
+  (s.staffMarket || []).forEach(syncObj);
+  syncObj(s.youthProspect);
+  (s.director?.intake || []).forEach(syncObj);
+  syncObj(s.director?.intention);
+  if (s.director?.estimates && typeof s.director.estimates === "object") {
+    for (const est of Object.values<any>(s.director.estimates)) {
+      syncKeyName(est, est?.key || est?.id);
+    }
+  }
+  const sim = s.career?.sim;
+  if (sim?.clubs && typeof sim.clubs === "object") {
+    for (const c of Object.values<any>(sim.clubs)) {
+      syncObj(c?.coach);
+      (c?.arrivals || []).forEach(syncObj);
+    }
+  }
+  if (sim?.heritage?.clubs && typeof sim.heritage.clubs === "object") {
+    for (const hc of Object.values<any>(sim.heritage.clubs)) {
+      if (hc?.people) {
+        for (const [pk, person] of Object.entries<any>(hc.people)) {
+          syncKeyName(person, pk);
+        }
+      }
+      for (const ct of hc?.coaches || []) {
+        if (ct?.id && needsZh(ct.name)) {
+          const zh = zhNameForUid(ct.id);
+          if (zh) ct.name = zh;
+        }
+      }
+    }
+  }
+  if (Array.isArray(s.world?.promises)) {
+    const byPid = new Map<string, any>(
+      [...(s.squad || []), ...(s.loanedPlayers || [])].map((p: any) => [
+        p.player_id,
+        p,
+      ]),
+    );
+    for (const q of s.world.promises) {
+      if (!needsZh(q?.name)) continue;
+      if (q.pid && byPid.has(q.pid)) q.name = byPid.get(q.pid).name;
+      else if (q.coach_id && s.coach?.coach_id === q.coach_id)
+        q.name = s.coach.name;
+    }
+  }
+  if (s.deadlineBoard?.lines) {
+    for (const line of s.deadlineBoard.lines) syncObj(line?.target);
+  }
+}
+
 /* ---------- 旧存档无缝升级 v1.1 / v1.3 字段 ---------- */
 function ensureStateV11(s) {
   if (!s) return s;
@@ -165,6 +241,7 @@ function ensureStateV11(s) {
   restoreNegotiationAuction(s);
   if (firstMigration && !s.scenario && !footballWorld(s).migrated)
     installDomesticYear(s);
+  localizeSavedNames(s);
   return s;
 }
 
@@ -1676,6 +1753,9 @@ const Engine = {
   registrationOriginTag,
   compareWithSquad,
   searchWorldPlayers,
+  zhNameForUid,
+  enNameForUid,
+  matchesPersonKeyword,
   approachBosmanFromTarget,
   approachPlayer,
   followBidPressure,

@@ -52,7 +52,7 @@ function schickBoard() {
   s.newgenSeed = 1;
   s.career.sim.seed = 1;
   const line = E.generateDeadlineBoard(s).lines[0];
-  assert.equal(line.target.name, "Patrik Schick");
+  assert.equal(line.target.name, "帕特里克·希克");
   assert.equal(line.fee, 66.8);
   assert.equal(line.target.wage_k, 131.8);
   return s;
@@ -131,7 +131,7 @@ function schickBoard() {
   assert(!s.negotiation);
   assert.equal(s.deadlineBoard.hoursLeft, 4);
   assert(!E.resolveDeadlineLine(s, line.id, true).ok);
-  assert.equal(s.ledger.filter((r) => r.label.includes("Schick")).length, 1);
+  assert.equal(s.ledger.filter((r) => r.label.includes("希克")).length, 1);
 }
 {
   const s = schickBoard();

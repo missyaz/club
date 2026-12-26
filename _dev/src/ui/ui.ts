@@ -105,6 +105,20 @@ const SVG_PATHS = {
   sprout:
     '<path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>',
   ball: '<circle cx="12" cy="12" r="10"/><polygon points="12 7 16 10 14.5 15 9.5 15 8 10 12 7"/>',
+  globe:
+    '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  building:
+    '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+  ticket:
+    '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
+  calendar:
+    '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  clipboard:
+    '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>',
+  chevronLeft: '<polyline points="15 18 9 12 15 6"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  award:
+    '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
 };
 
 function icon(name: string, cls?: string) {
@@ -410,56 +424,8 @@ function runAction(fn: () => any, opts?: { silent?: boolean }) {
  * 主渲染入口
  * ============================================================ */
 // 只保留当前呈现的动作，避免点击时按已变化的排名重新查找目标。
+// 办公室渲染实现已拆至 _dev/src/ui/office.ts。
 let deskItems: DeskItem[] = [];
-function renderDirectorDesk(s) {
-  const unemployed = footballWorld(s).unemployed;
-  const page = App.desk || "jobs";
-  // 任一子页都标亮所属栏目；首页和履历在待业状态有各自的入口。
-  const section=page.split(":")[0];
-  const activePage=section==="trade"?"trade:home":unemployed && page==="jobs:terms" ? page : section;
-  const title = unemployed ? "求职中心" : "总监办公室";
-  deskItems = directorDesk(s, page);
-  const rows = deskItems.map((item, i) => {
-    if (!item.run && !item.page)
-      return '<div class="office-note">' + esc(item.label) + "</div>";
-    return (
-      '<button class="office-action" data-act="office-item" data-index="' +
-      i +
-      '"><span>' +
-      esc(item.label) +
-      "</span><b>" +
-      (item.page ? "›" : "→") +
-      "</b></button>"
-    );
-  });
-  return `<section class="office">
-    <header><div><small>S${worldSeason(s)} · T${s.round}　${esc(unemployed ? "待业" : s.clubName)}</small><h2>${title}</h2></div>
-    <button class="mini-btn" data-act="${unemployed ? "back-lobby" : "office-close"}">${unemployed ? "保存并返回" : "返回球队"}</button></header>
-    <nav>${(unemployed
-      ? [
-          ["jobs", "职位"],
-          ["jobs:terms", "履历"],
-          ["league", "联赛"],
-          ["history", "荣誉"],
-        ]
-      : [
-          ["home", "总览"],
-          ["league", "联赛"],
-          ["jobs", "任期"],
-          ["ops", "经营"],
-          ["trade:home", "转会"],
-          ["health", "医疗"],
-          ["history", "荣誉"],
-        ]
-    )
-      .map(
-        ([id, name]) =>
-          `<button data-act="office-page" data-page="${id}" class="${activePage === id ? "selected" : ""}">${name}</button>`,
-      )
-      .join("")}</nav>
-    <section class="office-content">${rows.join("")}</section>
-  </section>`;
-}
 
 function renderGame() {
   const s = App.state;
@@ -485,9 +451,7 @@ function renderGame() {
   else mainHtml = renderFinanceTab(s);
 
   if (App.tab === "inbox" && !s.scenario) {
-    mainHtml =
-      '<button class="office-launch" data-act="office-page" data-page="home"><span>总监办公室</span><span>经营 · 任期 · 世界 ›</span></button>' +
-      mainHtml;
+    mainHtml = renderOfficeLaunch(s) + mainHtml;
   }
   // 底部主推进按钮语义（对齐原型：阻塞态 warm-sand blocked / T12 royal / 正常 navy）
   let ctaLabel = "",

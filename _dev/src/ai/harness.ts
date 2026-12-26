@@ -363,7 +363,7 @@ function skillContext(s, skill, input) {
       people
         .filter(
           (p) =>
-            p.name.includes(word) ||
+            matchesPersonKeyword(p, word) ||
             p.position.includes(word) ||
             personKey(p) === word,
         )

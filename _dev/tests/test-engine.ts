@@ -344,11 +344,11 @@ async function test(name, fn) {
       [
         "eng_man_red",
         26,
-        "Mauricio Pochettino",
+        "毛里西奥·波切蒂诺",
         4054,
-        "Gerardo Guzmán",
+        "赫拉尔多·古兹曼",
         67040584,
-        "Bruno Fernandes",
+        "布鲁诺·费尔南德斯",
         3389.9,
         3609.9,
         220,
@@ -356,11 +356,11 @@ async function test(name, fn) {
       [
         "eng_south_gulls",
         29,
-        "Fabian Hürzeler",
+        "法比安·许尔策勒",
         92016245,
-        "Tim Coe",
+        "蒂姆·凯",
         28095475,
-        "Kaoru Mitoma",
+        "三笘薰",
         1458.6,
         1728.6,
         270,
@@ -368,11 +368,11 @@ async function test(name, fn) {
       [
         "esp_mad_white",
         26,
-        "José Mourinho",
+        "何塞·穆里尼奥",
         4211733,
-        "Juni Calafat",
+        "朱尼·卡拉法特",
         67217282,
-        "Kylian Mbappé",
+        "基利安·姆巴佩",
         5514.5,
         5894.5,
         380,
@@ -380,11 +380,11 @@ async function test(name, fn) {
       [
         "ita_mil_inter",
         23,
-        "Cristian Chivu",
+        "克里斯蒂安·基伏",
         7100168,
-        "Daniele Bernazzani",
+        "达尼埃莱·贝尔纳扎尼",
         6100561,
-        "Lautaro Martínez",
+        "劳塔罗·马丁内斯",
         2347.6,
         2457.6,
         110,
@@ -392,11 +392,11 @@ async function test(name, fn) {
       [
         "ger_dor_yellow",
         27,
-        "Niko Kovač",
+        "尼科·科瓦奇",
         8679,
-        "Laurent Busser",
+        "洛朗·布塞尔",
         85013938,
-        "Gregor Kobel",
+        "格雷戈·科贝尔",
         2045.3,
         2325.3,
         280,
@@ -404,11 +404,11 @@ async function test(name, fn) {
       [
         "fra_par_crown",
         23,
-        "Luis Enrique",
+        "路易斯·恩里克",
         1122,
-        "Radouan Atil",
+        "拉杜安·阿蒂尔",
         2000591234,
-        "Ousmane Dembélé",
+        "奥斯曼·登贝莱",
         3721,
         4571,
         850,
@@ -466,11 +466,35 @@ async function test(name, fn) {
     assert.strictEqual(target("mkt_01").asking_fee_m, 69.5);
     assert.strictEqual(target("mkt_01").fair_value_m, 51.5);
     assert.strictEqual(target("mkt_01").market_value_m, 51.5);
-    assert.strictEqual(target("mkt_02").name, "Ansu Fati");
+    assert.strictEqual(target("mkt_02").name, "安苏·法蒂");
     assert.strictEqual(target("mkt_02").desired_wage_k, 47.4);
-    assert.strictEqual(target("mkt_04").name, "Willi Orbán");
-    assert.strictEqual(target("mkt_07").name, "Patrik Schick");
-    assert.strictEqual(target("mkt_08").name, "Joan García");
+    assert.strictEqual(target("mkt_04").name, "威利·奥尔班");
+    assert.strictEqual(target("mkt_07").name, "帕特里克·希克");
+    assert.strictEqual(target("mkt_08").name, "霍安·加西亚");
+    // 校验全库中文化、双语检索与旧存档英文名自动迁移
+    const hasZh = (n: string) => /[\u4e00-\u9fff]/.test(n);
+    for (const c of Engine.CLUBS_DB.clubs) {
+      assert(hasZh(c.current_coach.name), `${c.club_id} coach should be Chinese: ${c.current_coach.name}`);
+      for (const p of c.core_squad) {
+        assert(hasZh(p.name) && !/[A-Za-z]/.test(p.name.replace(/（虚构）|^[A-Za-z.]+(?=[\u4e00-\u9fff])/g, "")), `${c.club_id} player should be Chinese: ${p.name}`);
+      }
+      for (const st of Object.values<any>(c.staff)) {
+        assert(hasZh(st.name), `${c.club_id} staff should be Chinese: ${st.name}`);
+      }
+    }
+    const cnHits = Engine.searchWorldPlayers(testState, { keyword: "哈兰德" });
+    const enHits = Engine.searchWorldPlayers(testState, { keyword: "haaland" });
+    const noAccentHits = Engine.searchWorldPlayers(testState, { keyword: "mbappe" });
+    assert(cnHits.some((h) => h.player.name.includes("哈兰德")), "Chinese search finds Haaland");
+    assert(enHits.some((h) => h.player.name.includes("哈兰德")), "English search finds Haaland");
+    assert(noAccentHits.some((h) => h.player.name.includes("姆巴佩")), "Accent-stripped English search finds Mbappe");
+    const legacy = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "director-legacy.json"), "utf8"),
+    );
+    assert.strictEqual(legacy.squad[0].name, "Bruno Fernandes");
+    Engine.ensureStateV11(legacy);
+    assert.strictEqual(legacy.squad[0].name, "布鲁诺·费尔南德斯");
+    assert.strictEqual(legacy.coach.name, "毛里西奥·波切蒂诺");
     for (const target of Engine.CLUBS_DB.transfer_market_pool) {
       assert(
         target.market_value_m > 0 &&
