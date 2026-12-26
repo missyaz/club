@@ -157,7 +157,7 @@ function apMediaOp(s, opType) {
     };
   }
   if (opType === "pressure_buy") {
-    s.mediaBuffs.buyDiscount = 0.1;
+    s.mediaBuffs.buyDiscount = s.career.director.skills.press ? 0.15 : 0.1;
     addNews(
       s,
       "transfer",
@@ -174,7 +174,7 @@ function apMediaOp(s, opType) {
   // hit_coach
   if (!s.coach) return { ok: false, message: "当前无现任主帅。" };
   const prob = [0, 0.38, 0.64, 0.85][s.staff.pr.level] || 0.38;
-  if (rng() < prob) {
+  if (rng() < (s.career.director.skills.press ? (1 + prob) / 2 : prob)) {
     const drop = 10 + 3 * s.staff.pr.level;
     s.coach.power = clamp(s.coach.power - drop, 0, 100);
     s.coach.relation = clamp(s.coach.relation - 7, 0, 100);
@@ -209,7 +209,7 @@ function apMediaOp(s, opType) {
   syncDominion(s);
   return {
     ok: false,
-    message: "放风失败遭反噬！更衣室 −6，且可能留下泄密伏笔（−1 AP）。",
+    message: "放风失败遭反噬！更衣室 −6，消息来源受到质疑（−1 AP）。",
   };
 }
 

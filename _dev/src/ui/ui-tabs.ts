@@ -71,11 +71,13 @@ function renderTransferTab(s) {
             <strong>
               ${esc(p.name)}
               ${badgeHtml}
+              ${p.signedSeason === s.season && p.origin === "transfer" ? `<small>${Engine.signingReview(s, p).label} · ROI €${Engine.signingReview(s, p).profit}M · ${p.stats?.games || 0}场 ${p.stats?.goals || 0}球 ${p.stats?.assists || 0}助</small>` : ""}
               ${injured ? `<span class="tag rose">伤缺${p.injuredRounds}段</span>` : ""}
               ${rejected ? `<span class="tag rose">雪藏</span>` : ""}
               ${p.profile?.request ? '<span class="tag amber">' + esc(actionHints[p.profile.request]) + "</span>" : ""}
               ${probed ? `<span class="tag royal">压薪-8%</span>` : ""}
             </strong>
+            <small>${Engine.faction(s, p)} · ${s.director.captain === p.player_id ? "队长" : `<button class="mini-btn" data-act="captain" data-id="${p.player_id}">任命队长</button>`}</small>
             <small class="mono"><span class="nw">${esc(p.position)} ${p.age}岁</span> · <span class="nw">能力 ${p.ability} / 潜 ${potentialText}</span> · <span class="nw">周薪 €${p.wage_k}K</span> · <span class="nw">剩${p.contract_years}年</span></small>
             <small>身价 €${p.market_value_m}M · <span style="color:${fits ? "var(--emerald)" : "var(--amber)"};">${fits ? "契合战术" : "战术不合"}</span>${(p.traits || []).length ? " · " + esc(p.traits.slice(0, 2).join(" / ")) : ""}</small>
           </div>
@@ -120,21 +122,23 @@ function renderTransferTab(s) {
         const isBargain = s.round === 8 && t.player_id === "mkt_04";
         const fits = s.coach ? t.tactic_tags.includes(s.coach.tactic) : false;
         const isPinned = pinnedId === t.player_id && !m.signed && !m.gone;
-        const showTrap = scoutLv >= 2 && t.is_kickback_trap;
-        const showInjury = medLv >= 2 && t.hidden_injury_risk;
+        const visible = Engine.scoutView(s, t);
+        const showTrap = visible.known && range.isOverpriced;
+        const showInjury = visible.known && t.hidden_injury_risk;
         const isWonderkid =
-          t.age <= 22 && Engine.prospectPotentialBasis(t) >= 82;
+          visible.known &&
+          t.age <= 22 &&
+          Engine.prospectPotentialBasis(t) >= 82;
         const blacklisted = m.blacklistWindow === Engine.currentWindowKey(s);
-        const disabled =
-          !open || stage >= 3 || m.signed || m.gone || blacklisted;
-        const potentialText = Engine.prospectPotentialText(t);
+        const available = Engine.isTargetAvailable(s, t.player_id);
+        const disabled = !open || stage >= 3 || !available;
 
         let tagHtml = isWonderkid
           ? `<span class="tag emerald">高潜新星</span>`
           : fits
             ? `<span class="tag royal">契合即战力</span>`
             : `<span class="tag">${esc(t.desired_role)}</span>`;
-        if (showTrap) tagHtml = `<span class="tag rose">疑似回扣</span>`;
+        if (showTrap) tagHtml = `<span class="tag amber">估值分歧</span>`;
         else if (isBargain) tagHtml = `<span class="tag amber">冬窗65折</span>`;
         else if (isPinned) tagHtml = `<span class="tag amber">主帅钦点</span>`;
         else if (t.scoutRegion)
@@ -153,15 +157,17 @@ function renderTransferTab(s) {
             ? "已转会"
             : blacklisted
               ? "已拉黑"
-              : stage >= 3
-                ? "已冻结"
-                : !open
-                  ? "休窗"
-                  : showTrap
-                    ? "谨慎"
-                    : isWonderkid
-                      ? "谈判"
-                      : "报价";
+              : !available
+                ? "不可谈"
+                : stage >= 3
+                  ? "已冻结"
+                  : !open
+                    ? "休窗"
+                    : showTrap
+                      ? "谨慎"
+                      : isWonderkid
+                        ? "谈判"
+                        : "报价";
         const btnCls = disabled
           ? ""
           : showTrap
@@ -179,8 +185,9 @@ function renderTransferTab(s) {
               ${showInjury ? `<span class="tag rose">旧伤隐患</span>` : ""}
               ${t.is_newgen ? `<span class="tag royal">新生代</span>` : ""}
             </strong>
-            <small>${esc(scoutReport(t))}</small>
-            <small class="mono">${esc(t.position)} ${t.age}岁 · 评估能力 ${scoutLv >= 2 ? `${t.true_ability} / 潜 ${potentialText}` : esc(t.scouted_ability_range)} · 标价 €${ask}M</small>
+            <small>${esc(visible.note)}</small>
+            <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M</small>
+            ${!visible.known && !m.gone && !m.signed ? inspectButton(t) : ""}
             <small class="mono" style="color:${range.isOverpriced ? "var(--rose)" : isWonderkid ? "var(--royal)" : "var(--muted)"};">
               ${range.isOverpriced ? `公允估值：€${range.fairLo}M–€${range.fairHi}M（严重溢价）` : `底价区间：€${range.lo}M–€${range.hi}M`} · 期薪 €${t.desired_wage_k}K
             </small>
@@ -194,7 +201,6 @@ function renderTransferTab(s) {
         </div>`;
       })
       .join("");
-
     const bosmanCard =
       s.round === 8 && Array.isArray(s.bosmanTargets) && s.bosmanTargets.length
         ? `<div class="card royal-top" style="margin-bottom:10px;">
@@ -206,9 +212,21 @@ function renderTransferTab(s) {
                 <div class="row-item sub" style="${bt.signed ? "opacity:0.55;" : ""}">
                   <div class="row-left">
                     <strong>${esc(bt.name)} <span class="tag emerald">${esc(bt.position)} ${bt.age}岁</span></strong>
-                    <small class="mono">能力 ${bt.ability} / 潜 ${bt.potential} · 周薪 €${bt.wage_k}K · 签字费 €${bt.signingBonusM}M · 下季 €0 转会费</small>
+                    <small class="mono">能力 ${Engine.scoutView(s, bt).ability} / 潜 ${Engine.scoutView(s, bt).potential} · 周薪 €${bt.wage_k}K · 签字费 €${bt.signingBonusM}M · 下季 €0 转会费</small>
+                    ${!bt.signed && !bt.lost && !Engine.scoutView(s, bt).known ? inspectButton({ player_id: bt.id }) : ""}
+                    ${
+                      bt.lost
+                        ? "已被截胡"
+                        : bt.signed
+                          ? ""
+                          : `<div class="grid-2">
+                      <label>签字费 €M<input style="width:100%" type="number" min="0" step="0.1" data-bonus value="${bt.signingBonusM}"></label>
+                      <label>周薪 €K<input style="width:100%" type="number" min="1" data-wage value="${bt.wage_k}"></label>
+                      <select data-role><option>常规主力</option><option>绝对核心</option></select>
+                    </div>`
+                    }
                   </div>
-                  <button class="mini-btn pri" ${bt.signed || s.ap < 1 || stage >= 3 || Engine.usableCash(s) + 0.001 < bt.signingBonusM ? "disabled" : ""} data-act="sign-bosman" data-id="${bt.id}">${bt.signed ? "已锁定" : "1 AP 抢签"}</button>
+                  <button class="mini-btn pri" ${!open || bt.lost || bt.signed || targetReserved(s, bt) || s.ap < 1 || stage >= 3 ? "disabled" : ""} data-act="sign-bosman" data-id="${bt.id}">${bt.signed ? "已锁定" : "1 AP 抢签"}</button>
                 </div>`,
                 )
                 .join("")}
@@ -217,14 +235,25 @@ function renderTransferTab(s) {
         : Array.isArray(s.pendingBosman) && s.pendingBosman.length
           ? `<div class="card emerald-top" style="margin-bottom:10px;"><div class="card-kicker"><span>已锁定博斯曼免签</span><span class="tag emerald">${s.pendingBosman.length} 人待报到</span></div><p class="card-desc">${s.pendingBosman.map((b) => `${esc(b.name)}（${esc(b.position)} · 第${b.arrivalSeason}季报到）`).join("、")}</p></div>`
           : "";
+    const pending = s.director.pendingBuyouts;
+    const waiting = pending?.length
+      ? `<section class="card amber-top">
+      <strong>租借买断 · 待注册</strong>
+      ${pending
+        .map(
+          ({ player, price }) =>
+            `<p class="card-desc">${esc(player.name)} · €${price}M · ${esc(dealRestriction(s, price) || "待窗口开放并满足名额、预算及工资条件")}</p>`,
+        )
+        .join("")}
+    </section>`
+      : "";
 
-    body = `${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
+    body = `${seniorPanel(s)}${waiting}${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
   } else {
     // SubTab 3: 挂牌与租借（收到报价 + 外租练级池）
     let listingCard = "";
     if (s.listing) {
       const l = s.listing;
-      const cfoProb = [0, 38, 65, 88][s.staff.cfo.level] || 38;
       listingCard = `
         <div class="card royal-top">
           <div class="card-kicker">
@@ -233,13 +262,21 @@ function renderTransferTab(s) {
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px;">
             ${l.pricing ? "<small>" + esc(l.pricing.reason + " · 转会意愿 " + l.pricing.will) + "</small>" : ""}
+            ${
+              l.refusal
+                ? `<p>球员拒签，可换下家或协商。</p>
+              <button class="mini-btn" data-act="exit" data-kind="salary">补薪 €3M</button>
+              <button class="mini-btn" data-act="exit" data-kind="city">忠诚奖 €2M</button>
+              <button class="mini-btn" data-act="exit" data-kind="pressure">下放施压</button>`
+                : ""
+            }
             ${l.offers
               .map(
                 (o) => `
               <div class="row-item sub">
                 <div class="row-left">
                   <strong>${esc(o.buyer)} <span class="tag emerald mono">€${o.total}M</span></strong>
-                  <small>${esc(o.label)} · ${esc(o.desc)}</small>
+                  <small>${esc(o.label)} · ${esc(formatOfferDesc(o))}</small>
                 </div>
                 <button class="mini-btn pri" data-act="sell-accept" data-id="${o.id}">接受</button>
               </div>`,
@@ -248,7 +285,7 @@ function renderTransferTab(s) {
           </div>
           <div style="display:flex;gap:6px;margin-top:8px;">
             <button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">
-              ${l.raised ? "本轮已抬价" : `抬价 15%（财务 Lv.${s.staff.cfo.level} · ${cfoProb}%）`}
+              ${l.raised ? "本轮已抬价" : `抬价 15%（财务 Lv.${s.staff.cfo.level} · 谈崩将锁定挂牌）`}
             </button>
             <button class="mini-btn" data-act="sell-cancel">撤回挂牌</button>
           </div>
@@ -307,7 +344,7 @@ function renderTransferTab(s) {
                     <strong>${esc(lp.name)} <span class="tag royal">${esc(lp.position)} ${lp.age}岁</span></strong>
                     <small class="mono">外租${esc(loan.club || "卫星联赛")} · 承担${share}%周薪 · 出场 ${loan.appearances || 0}/${loan.target || 2} · 能力 ${lp.ability}${abGain > 0 ? ` (+${abGain})` : ""} · 身价 €${lp.market_value_m}M${valGain > 0 ? ` (+€${valGain}M)` : ""}</small>
                   </div>
-                  <button class="mini-btn" data-act="recall-loan" data-id="${lp.player_id}">召回</button>
+                  <button class="mini-btn" data-act="recall-loan" data-id="${lp.player_id}">召回 €${loan.recallFee || 0}M</button>
                 </div>`;
               })
               .join("")}
@@ -319,7 +356,16 @@ function renderTransferTab(s) {
     body = `<div class="split-grid">${listingCard}${loanCard}</div>`;
   }
 
-  return switcher + body;
+  const incomingCards = s.squad
+    .filter((p) => p.incoming)
+    .map(
+      (p) => `
+    <div class="card">${esc(p.name)} · ${Engine.incomingModes[p.incoming.mode]} · 出场 ${p.stats?.games || 0} 场
+      ${p.incoming.mode === "option" ? `<button class="mini-btn" data-act="exercise" data-id="${p.player_id}">${p.incoming.exercise ? "取消" : "季末"}买断 €${p.incoming.price}M</button>` : ""}
+    </div>`,
+    )
+    .join("");
+  return switcher + incomingCards + body;
 }
 
 /* ============================================================
@@ -345,7 +391,7 @@ function renderStaffTab(s) {
         return `
         <button class="mini-btn ${av.ok ? item.cls : ""}" style="flex-direction:column;align-items:flex-start;padding:7px 9px;white-space:normal;text-align:left;" ${av.ok ? "" : "disabled"} data-act="counter" data-kind="${item.kind}">
           <span style="font-size:12px;">${item.label}</span>
-          <span style="font-size:10px;font-weight:500;opacity:0.84;margin-top:2px;">${esc(av.ok ? (item.kind === "media" || item.kind === "report" ? `胜率 ${Math.round(av.chance * 100)}%` : item.kind === "fire" ? `违约金 €${c.release_clause_m || 0}M` : "€12M · 翻车免违约金") : av.reason)}</span>
+          <span style="font-size:10px;font-weight:500;opacity:0.84;margin-top:2px;">${esc(av.ok ? (item.kind === "media" || item.kind === "report" ? (av.chance >= 0.7 ? "把握较大" : av.chance >= 0.45 ? "胜负难料" : "风险较高") : item.kind === "fire" ? `违约金 €${c.release_clause_m || 0}M` : "€12M · 翻车免违约金") : av.reason)}</span>
         </button>`;
       })
       .join("");
@@ -599,7 +645,7 @@ function renderFinanceTab(s) {
     body = `
       <div class="kv-grid mono">
         <div class="kv-box"><span>现金转会预算</span><strong>€${Engine.usableCash(s)}M</strong></div>
-        <div class="kv-box"><span>FFP 缓冲余量</span><strong style="color:${s.ffpMargin < 0 ? "var(--rose)" : "var(--emerald)"};">${fmtEurSigned(s.ffpMargin)}</strong></div>
+        <div class="kv-box"><span>FFP 缓冲余量 · 球迷好感 ${s.director.fans ?? 60}</span><strong style="color:${s.ffpMargin < 0 ? "var(--rose)" : "var(--emerald)"};">${fmtEurSigned(s.ffpMargin)}</strong></div>
         <div class="kv-box"><span>胸前赞助合同</span><strong>${esc(sponsorVal)}</strong></div>
         <div class="kv-box"><span>当前总周薪</span><strong style="color:${Engine.wageRoom(s) < 0 ? "var(--rose)" : "var(--navy)"};">${fmtWage(Engine.totalWage(s))}</strong></div>
       </div>

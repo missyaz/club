@@ -138,12 +138,18 @@ function analyzeState(s) {
   // 转会窗推荐
   if (Engine.isWindowOpen(s)) {
     const targets = Engine.availableTargets(s)
-      .filter((t) => !t.is_kickback_trap || s.staff.chief_scout.level < 2)
+      .filter(
+        (t) =>
+          !Engine.reservePriceRange(s, t, Engine.effectiveAskingFee(s, t))
+            .isOverpriced,
+      )
       .filter((t) => !s.coach || t.tactic_tags.includes(s.coach.tactic))
       .sort(
         (a, b) =>
-          b.true_ability / Math.max(10, Engine.effectiveAskingFee(s, b)) -
-          a.true_ability / Math.max(10, Engine.effectiveAskingFee(s, a)),
+          parseInt(Engine.scoutView(s, b).ability) /
+            Math.max(10, Engine.effectiveAskingFee(s, b)) -
+          parseInt(Engine.scoutView(s, a).ability) /
+            Math.max(10, Engine.effectiveAskingFee(s, a)),
       );
     if (targets.length) {
       const best = targets[0];
@@ -277,7 +283,7 @@ function offlinePersonaReply(s, personaId, userText) {
       if (sc.level >= 2) {
         return {
           speaker: `${sc.name}（Lv.${sc.level} 首席球探）`,
-          text: `总监你问到点子上了！${trap.name} 对方叫价 €${trap.asking_fee_m}M，但我翻遍录像他真实能力只有 ${trap.true_ability}，模型公允估值才 €${trap.fair_value_m}M——这笔报价明显偏高，建议谨慎评估！`,
+          text: `${trap.name} 目前估计能力 ${Engine.scoutView(s, trap).ability}，请对照市场报价和球探报告。`,
           effectText: "",
         };
       }
@@ -304,7 +310,7 @@ function offlinePersonaReply(s, personaId, userText) {
       )[0] || TARGET_BY_ID.mkt_02;
     return {
       speaker: `${sc.name}（${sc.trait}）`,
-      text: `按当前球探雷达，我强烈推荐关注 ${best.name}（${best.position}，${best.age}岁，标价 €${effectiveAskingFee(s, best)}M）。${best.note}。`,
+      text: `按当前球探雷达，我强烈推荐关注 ${best.name}（${best.position}，${best.age}岁，标价 €${effectiveAskingFee(s, best)}M）。${Engine.scoutView(s, best).note}。`,
       effectText: "",
     };
   }
@@ -315,7 +321,7 @@ function offlinePersonaReply(s, personaId, userText) {
       return {
         speaker: `${cfo.name}（财务主管）`,
         text: !s.sponsor
-          ? "T01 还没签胸前赞助呢！我的建议是：如果 FFP 余量紧张，稳健或均衡合同最踏实；高价加密赞助虽然香，但一半概率下半程尾款归零！"
+          ? "T01 还没签胸前赞助呢！我的建议是：如果 FFP 余量紧张，稳健或均衡合同最踏实；高价加密赞助虽然香，但尾款回收有风险！"
           : `我们签的是「${s.sponsor.name}」，总价 €${s.sponsor.amount}M。${s.sponsor.collapsed ? "遗憾的是暴雷了，好在已经止损。" : s.sponsor.tailPaid ? "尾款已全部落袋，高枕无忧！" : `首付已到账，剩余尾款 €${s.sponsor.tailAmount}M 等 T09 结算${s.sponsor.risk >= 0.4 ? "，但我总觉得对方背景有点悬…" : "，看起来很稳。"}`}`,
         effectText: "",
       };
@@ -487,12 +493,32 @@ function stillCurrent(s, token) {
 function offlineCards(s) {
   return EVENTS_DATA.filter(
     (e) =>
+      (!seriousRound(s) || ![18, 19, 21, 22, 24, 25, 26, 27].includes(e.no)) &&
       [17, 18, 19, 20, 21, 22, ...Object.values(intentMap)].includes(e.no) &&
       e.rounds.includes(s.round) &&
       eligibleStory(s, e) &&
       e.when(s),
   );
 }
+// 润色只补叙事。保留年龄、梯队、轮次等背景数字，金额、条款和结算由引擎提供。
+function validNarrative(text: unknown): text is string {
+  if (typeof text !== "string" || !text.trim()) return false;
+  const line = text.normalize("NFKC").replace(/\s+/g, "");
+  const money =
+    /[€£¥$]|(?:\d|[零一二三四五六七八九十两][十百千]?)(?:万|亿|欧元|英镑|美元|元|[mkb]\b)|(?:EUR|USD|GBP)\d/i;
+  const change = /[+−]\d|(?:^|[^\dU])-\d|\d%/i;
+  const rating =
+    /(?:身价|预算|报价|周薪|奖金|潜力|能力|信任|好感|关系|士气|忠诚|体力|成功率|AP|FFP)值?(?:为|达到|升至|降至|增加|降低|下降|提升|减少|:|=)?\d/i;
+  const settlement =
+    /(?:已经?|正式)(?:签约|成交|到账|入账|扣款|续约|承诺|兑现)|(?:承诺|保证)(?:上场|出场|首发|加薪|放行)|\d+年(?:长约|合同)/;
+  // “第 15 场比赛”可作背景，“出场 15 场触发买断”则属于引擎结算条款。
+  const clause =
+    /(?:签约|续约|合约|合同|租期)(?:为|至|期为)?\d+年|\d+场(?:后|即|就|可|则)?(?:触发|激活|获得|发放|支付)?(?:强制|自动)?(?:续约|买断|奖金|加薪)/;
+  return ![money, change, rating, settlement, clause].some((rule) =>
+    rule.test(line),
+  );
+}
+
 async function generateDynamicEvent(s, cfg) {
   const fail = (message) => ({ ok: false, message, viaLLM: false });
   if (
@@ -518,8 +544,7 @@ async function generateDynamicEvent(s, cfg) {
     if (
       allowed &&
       Object.keys(proposal).every((k) => ["action", "intro"].includes(k)) &&
-      typeof proposal.intro === "string" &&
-      !/[0-9€]/.test(proposal.intro)
+      validNarrative(proposal.intro)
     ) {
       ev = allowed;
       intro = proposal.intro.slice(0, 90);
@@ -553,7 +578,11 @@ function importance(score) {
 }
 function observeClub(s) {
   const w = s.world;
-  const changes = w.facts.filter((f) => f.id > (w.observed || 0));
+  // 导演、媒体及邀谈共用同一批已公开的编号，未发生的记录不能作为证据。
+  const facts = visibleFacts(s);
+  const changes = facts.filter((f) => f.id > (w.observed || 0));
+  // 新增列表保留发生顺序，查找人物最近一次相关记录则从新到旧。
+  const newestFirst = facts.reverse();
   w.observed = w.seq;
   const breach = changes.some((f) => f.event === "promise-broken");
   const score = Math.min(
@@ -596,7 +625,7 @@ function observeClub(s) {
     ]),
   ].map((m) => ({
     ...m,
-    source: w.facts.findLast((f) => f.person === m.id || !f.person)?.id,
+    source: newestFirst.find((f) => f.person === m.id || !f.person)?.id,
   }));
   const sources = changes.map((f) => f.id);
   w.lastObservation = {
@@ -682,8 +711,7 @@ async function narrateRound(s, cfg) {
           player: visiblePlayer(rare),
         });
         if (!stillCurrent(s, token)) return;
-        if (typeof bio?.text === "string" && !/[0-9€]/.test(bio.text))
-          rare.biography = bio.text;
+        if (validNarrative(bio?.text)) rare.biography = bio.text;
       }
     }
     if (deep || (cfg.enabled && state.score >= 70)) {
@@ -702,8 +730,10 @@ async function narrateRound(s, cfg) {
           ? w.nextLead
           : null;
       const response = await runSkill(s, cfg, "round", {
-        ...eventInput(s),
         ...state,
+        // 观察结果中的 sources 只有编号，不能覆盖导演需要的事实正文。
+        recentSourceIds: state.sources,
+        ...eventInput(s),
         lead,
         themes: themes.map((t) => t[0]),
       });
@@ -757,7 +787,7 @@ async function narrateRound(s, cfg) {
           text: card.text,
         });
         if (!stillCurrent(s, token)) return;
-        if (typeof line?.intro === "string" && !/[0-9€]/.test(line.intro)) {
+        if (validNarrative(line?.intro)) {
           card.text = line.intro.slice(0, 60) + " " + card.text;
           card.narrated = true;
         }
@@ -797,66 +827,72 @@ async function parseTalk(s, p, input, cfg) {
   });
   if (!stillCurrent(s, token)) return null;
   // 明确拒绝不是服务故障，不能用预设条款替换模型指出的缺失条件。
-  if (typeof result?.unsupported !== "string") return local();
-  if (result.unsupported !== "") return null;
-  if (!Array.isArray(result.terms)) return local();
-  const fields = [
-    "terms",
-    "unsupported",
-    "topFour",
-    "youth",
-    "amount",
-    "coachSelect",
-  ];
+  if (!result) return local();
+  const { unsupported, topFour, coachSelect, amount, youth, terms, ...extra } =
+    result;
   if (
-    Object.keys(result).some((key) => !fields.includes(key)) ||
-    result.terms.some((v) => typeof v !== "string") ||
-    ("topFour" in result && typeof result.topFour !== "boolean") ||
-    ("coachSelect" in result && typeof result.coachSelect !== "boolean") ||
-    ((result.topFour || "youth" in result) &&
-      !Number.isInteger(result.youth)) ||
-    ((result.topFour || "amount" in result) && !Number.isFinite(result.amount))
+    unsupported != null &&
+    unsupported !== false &&
+    String(unsupported).trim()
+  )
+    return null;
+  // 只提取已支持的义务。允许模型补齐空字段与说明，不把未知的非空条件悄悄删掉。
+  const metadata = ["reason", "explanation", "confidence", "note"];
+  const empty = (v) => v == null || v === false || v === 0 || v === "";
+  if (
+    Object.entries(extra).some(
+      ([key, value]) =>
+        !empty(value) &&
+        !(
+          metadata.includes(key) &&
+          (typeof value === "string" || typeof value === "number")
+        ),
+    )
+  )
+    return null;
+  if (
+    (terms != null &&
+      (!Array.isArray(terms) || terms.some((v) => typeof v !== "string"))) ||
+    (topFour != null && typeof topFour !== "boolean") ||
+    (coachSelect != null && typeof coachSelect !== "boolean")
   )
     return local();
-  if (result.topFour === true) {
+  if (topFour === true) {
     if (
       !s.coach ||
       s.gameOver ||
       s.round === 12 ||
-      result.terms.length ||
-      result.youth < 1 ||
-      result.youth > s.world.level * 3 ||
-      result.amount <= 0
+      terms?.length ||
+      !Number.isInteger(youth) ||
+      youth < 1 ||
+      youth > s.world.level * 3 ||
+      !Number.isFinite(amount) ||
+      amount <= 0
     )
       return null;
-    const select = result.coachSelect || s.coach.power >= 50;
+    const select = coachSelect || s.coach.power >= 50;
     const details =
       "本季前四后，下季 T11 前引援投入 €" +
-      result.amount +
+      amount +
       "M，提拔 " +
-      result.youth +
+      youth +
       " 名新人，" +
       (select ? "主帅还价要求自己选人" : "总监选人") +
       "，未兑现关系 −12";
     return {
       term: "前四",
-      amount: result.amount,
-      youth: result.youth,
+      amount,
+      youth,
       select,
       coach_id: s.coach.coach_id,
       details,
       token,
     };
   }
-  if (
-    !result.terms.length ||
-    result.amount != null ||
-    result.youth != null ||
-    result.coachSelect
-  )
+  if (!terms?.length || !empty(amount) || !empty(youth) || coachSelect)
     return null;
-  const parts = result.terms.map((term) => offerTalk(s, p, term));
-  if (parts.some((x) => !x) || new Set(result.terms).size !== parts.length)
+  const parts = terms.map((term) => offerTalk(s, p, term));
+  if (parts.some((x) => !x) || new Set(terms).size !== parts.length)
     return null;
   return {
     ...parts[0],

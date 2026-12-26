@@ -75,7 +75,9 @@ function ownerMatchHook(s, avg) {
   const arch = OWNER_ARCHETYPES[id];
   if (!s.rank) return;
   const offTarget = s.rank > s.board.target_max_rank;
-  s.ownerOutOfTargetStreak = offTarget ? (s.ownerOutOfTargetStreak || 0) + 1 : 0;
+  s.ownerOutOfTargetStreak = offTarget
+    ? (s.ownerOutOfTargetStreak || 0) + 1
+    : 0;
 
   if (id === "oil_tycoon") {
     if (avg <= 0.85) {
@@ -296,14 +298,27 @@ function ownerBeginRoundHook(s) {
 /* ---------- 3 个短剧本挑战 ---------- */
 const SCENARIOS = [
   {
+    id: "defuse",
+    title: "《拆弹专家》",
+    clubId: "eng_man_red",
+    ownerArchetype: "impatient_family",
+    seasonsLimit: 1,
+    difficulty: "高难",
+    summary: "主帅话语权 80，两名内鬼潜伏，保持在任到季末。",
+    goalLabel: "在任通过终审",
+    targetRank: 6,
+    sackRank: 18,
+  },
+  {
     id: "leverage_survival",
     title: "《杠杆求生》",
     clubId: "esp_mad_white",
     ownerArchetype: "oil_tycoon",
     seasonsLimit: 1,
     difficulty: "高难",
-    summary: "开局 FFP −€14M、预算仅 €35M 且工资超帽，1 季内冲进前 2 并让账本转正。",
-    goalLabel: "前2 + FFP≥0 + 帽内",
+    summary:
+      "预算 €35M、FFP −€14M。出售至少一名高薪包袱，联赛前 2、FFP 转正且工资回到帽内。",
+    goalLabel: "清洗高薪 + 前2 + FFP≥0 + 帽内",
     targetRank: 2,
     sackRank: 6,
   },
@@ -314,7 +329,8 @@ const SCENARIOS = [
     ownerArchetype: "smart_us",
     seasonsLimit: 1,
     difficulty: "刺激",
-    summary: "T08 冬窗空降联赛垫底区（20 轮已赛），仅 €15M 预算带队冲出降级区。",
+    summary:
+      "T08 冬窗空降联赛垫底区（20 轮已赛），仅 €15M 预算带队冲出降级区。",
     goalLabel: "奇迹保级（前17）",
     targetRank: 17,
     sackRank: 20,
@@ -326,7 +342,7 @@ const SCENARIOS = [
     ownerArchetype: "member_club",
     seasonsLimit: 3,
     difficulty: "耐玩",
-    summary: "3 季内累计转会净盈利 ≥ €150M 且期间绝不降级（每季前 17）。",
+    summary: "每季转会净投入不得为正，3 季累计净赚 €150M 且每季前 17。",
     goalLabel: "3季净赚€150M且保级",
     targetRank: 12,
     sackRank: 18,
@@ -382,12 +398,10 @@ function seedMidSeasonRelegationTable(s) {
       }
     }
   }
-  // 兜底保证空降开局处于降级区且积分为现实保级线以下。
-  const curRank = playerRank(s);
-  if (curRank < 18) {
-    const rows = standings(s);
-    const bar = rows[18] ? rows[18].pts : 16;
-    s.table.player.pts = Math.max(0, bar - 2);
+  // 与当前垫底球队交换前半程战绩，保留真实胜平负、进球和积分合计。
+  const bottom = standings(s).at(-1);
+  if (!bottom.isPlayer) {
+    [s.table.player, s.table[bottom.id]] = [s.table[bottom.id], s.table.player];
   }
   s.rank = playerRank(s);
 }
@@ -406,18 +420,39 @@ function startScenario(scenarioId) {
   s.scenarioProgress = { seasonsDone: 0, netProfit: 0, relegated: false };
   s.scenarioResult = null;
   applyScenarioBoard(s);
-
+  if (sc.id === "defuse") {
+    s.coach.power = 80;
+    s.lockerRoom = 42;
+    s.squad[0].traits.push(COACH_TRUSTEE_TRAIT);
+    assignCaptain(s, s.squad[0]);
+    const roles = STAFF_KEYS.slice();
+    const roll = seasonRandom(s, "dual-moles");
+    s.espionage.moleRole = roles.splice(
+      Math.floor(roll() * roles.length),
+      1,
+    )[0];
+    s.espionage.reserveMole = roles[Math.floor(roll() * roles.length)];
+    syncDominion(s);
+  }
   if (sc.id === "leverage_survival") {
     s.cash = 35;
     s.ffpMargin = -14;
     s.trust = 55;
     s.wageCap = round1(totalWage(s) * 0.95);
+    s.scenarioProgress.highWages = s.squad
+      .filter((p) => hasTrait(p, "高薪包袱"))
+      .map((p) => p.player_id);
     addNews(
       s,
       "board",
       "剧本挑战",
       "《杠杆求生》启动",
-      "预算紧张、工资超帽且 FFP 亮红灯！本季必须冲进前 2、FFP≥0 且周薪回归帽内。",
+      "至少出售一名高薪包袱（" +
+        s.squad
+          .filter((p) => s.scenarioProgress.highWages.includes(p.player_id))
+          .map((p) => p.name)
+          .join("、") +
+        "），联赛前 2、FFP≥0 且周薪回归帽内。",
       "danger",
     );
   } else if (sc.id === "miracle_survival") {
@@ -467,15 +502,28 @@ function evaluateScenarioAudit(s, ctx) {
   if (ctx.finalRank >= 18) prog.relegated = true;
 
   let result = null;
+  if (sc.id === "defuse") {
+    result = {
+      won: !ctx.fired,
+      title: ctx.fired ? "拆弹失败" : "拆弹成功",
+      summary: ctx.fired ? "提前离任" : "安全通过终审",
+    };
+  }
   if (sc.id === "leverage_survival") {
     const ffpOk = s.ffpMargin >= 0;
     const wageOk = totalWage(s) <= s.wageCap;
     const rankOk = ctx.finalRank <= 2;
-    const won = !ctx.fired && rankOk && ffpOk && wageOk;
+    // 已经开始的旧剧本沿用原目标，新增任务须有真实出售记录。
+    const cleared =
+      !prog.highWages ||
+      s.world.former.some(
+        (p) => prog.highWages.includes(p.player_id) && !!p.destination,
+      );
+    const won = !ctx.fired && rankOk && ffpOk && wageOk && cleared;
     result = {
       won,
       title: won ? "剧本通关 · 杠杆破局！" : "剧本失败 · 危机失控",
-      summary: `最终第 ${ctx.finalRank} 名（需前2）、FFP ${fmtSignM(s.ffpMargin)}（需≥0）、周薪 €${totalWage(s)}K / 帽 €${s.wageCap}K。`,
+      summary: `最终第 ${ctx.finalRank} 名（需前2）、FFP ${fmtSignM(s.ffpMargin)}（需≥0）、周薪 €${totalWage(s)}K / 帽 €${s.wageCap}K。${cleared ? "" : "尚未出售高薪包袱。"}`,
     };
   } else if (sc.id === "miracle_survival") {
     const won = !ctx.fired && ctx.finalRank <= 17;
@@ -485,13 +533,16 @@ function evaluateScenarioAudit(s, ctx) {
       summary: `最终第 ${ctx.finalRank} 名（需前 17 保级）。`,
     };
   } else if (sc.id === "selling_club_3y") {
-    if (prog.relegated || ctx.fired) {
+    if (ctx.netSpend < 0) prog.overspent = true;
+    if (prog.relegated || ctx.fired || prog.overspent) {
       result = {
         won: false,
         title: "剧本失败 · 提前出局",
-        summary: prog.relegated
-          ? `第 ${s.season} 季降级（第 ${ctx.finalRank} 名），累计净赚 €${prog.netProfit}M。`
-          : `第 ${s.season} 季惨遭解雇，累计净赚 €${prog.netProfit}M。`,
+        summary: prog.overspent
+          ? "违反零净投入约束"
+          : prog.relegated
+            ? `第 ${s.season} 季降级（第 ${ctx.finalRank} 名），累计净赚 €${prog.netProfit}M。`
+            : `第 ${s.season} 季惨遭解雇，累计净赚 €${prog.netProfit}M。`,
       };
     } else if (prog.seasonsDone >= sc.seasonsLimit) {
       const won = prog.netProfit >= 150;

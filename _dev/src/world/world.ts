@@ -316,6 +316,27 @@ function isProtectedFact(s, f) {
   return false;
 }
 
+// 待办事项直接引用事实编号。每位仍有心结的球员额外保留最近一次违约，解开后恢复正常归档。
+function activeStoryFactIds(s) {
+  const w = s.world;
+  const ids = new Set<number>((w.followups || []).map((q) => q.source));
+  const unresolved = new Set(
+    [...s.squad, ...w.youth, ...s.loanedPlayers]
+      .filter((p) => p.profile?.grievance)
+      .map(personKey),
+  );
+  for (let i = w.facts.length - 1; i >= 0 && unresolved.size; i--) {
+    const f = w.facts[i];
+    if (
+      f.event === "promise-broken" &&
+      f.turn <= absTurn(s) &&
+      unresolved.delete(f.person)
+    )
+      ids.add(f.id);
+  }
+  return ids;
+}
+
 function archiveWorldFacts(s) {
   const w = s.world;
   if (!w || !Array.isArray(w.facts)) return 0;
@@ -327,7 +348,10 @@ function archiveWorldFacts(s) {
   // OPFS 以 save.json 提交为准，纯会话模式由整档快照携带记忆。
   const dropAllowed = (f) => !saveRoot || f.id <= j.committedSeq;
   const protectedFacts = new Set<any>();
-  for (const f of w.facts) if (isProtectedFact(s, f)) protectedFacts.add(f);
+  const active = activeStoryFactIds(s);
+  for (const f of w.facts) {
+    if (active.has(f.id) || isProtectedFact(s, f)) protectedFacts.add(f);
+  }
   let kept = w.facts.filter(
     (f) =>
       protectedFacts.has(f) ||

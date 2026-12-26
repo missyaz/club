@@ -4,7 +4,8 @@
  * ============================================================ */
 const CUP_STAGES = [
   { round: 6, label: "小组赛", rivalBoost: -12 },
-  { round: 7, label: "16强", rivalBoost: -5 },
+  { round: 7, label: "小组出线", rivalBoost: -8 },
+  { round: 9, label: "16强", rivalBoost: -5 },
   { round: 9, label: "8强", rivalBoost: 1 },
   { round: 10, label: "半决赛", rivalBoost: 6 },
   { round: 11, label: "决赛", rivalBoost: 10 },
@@ -27,7 +28,11 @@ function ensureCompetitions(s) {
   if (!s) return;
   if (!Array.isArray(s.pendingBosman)) s.pendingBosman = [];
   if (!Array.isArray(s.bosmanTargets)) s.bosmanTargets = [];
-  if (!s.deadlineBoard || s.deadlineBoard.season !== s.season || s.deadlineBoard.round !== s.round) {
+  if (
+    !s.deadlineBoard ||
+    s.deadlineBoard.season !== s.season ||
+    s.deadlineBoard.round !== s.round
+  ) {
     if (![4, 8].includes(s.round)) s.deadlineBoard = null;
   }
   if (!s.cupRun || s.cupRun.season !== s.season) initCupRun(s);
@@ -43,7 +48,7 @@ function initCupRun(s) {
     prevRank != null
       ? prevRank <= 4
       : (s.board && s.board.target_max_rank <= 4) || false;
-  const prizes = isUCL ? [6, 7, 8, 10, 16] : [3, 4, 5, 6, 10];
+  const prizes = isUCL ? [10, 12, 14, 16, 18, 20] : [10, 10, 11, 12, 13, 15];
   s.cupRun = {
     season: s.season || 1,
     name: isUCL ? "欧冠" : "欧联",
@@ -73,7 +78,7 @@ function tickCupRound(s) {
   if (idx < 0) return null;
   const node = cup.nodes[idx];
   const st = CUP_STAGES[idx];
-  const r = seasonRandom(s, "cup-" + s.round);
+  const r = seasonRandom(s, "cup-" + s.round + (idx === 3 ? "-qf" : ""));
   const oppName = CUP_RIVALS[Math.floor(r() * CUP_RIVALS.length)];
   const baseTarget = cup.isUCL ? 152 : 140;
   const oppPower = baseTarget + st.rivalBoost + (r() - 0.5) * 8;
@@ -89,8 +94,15 @@ function tickCupRound(s) {
   }
   node.opponent = oppName;
   node.score = score;
+  // 两场 T9 欧战使用不同场次键，点球大战只决定晋级，不计球员进球。
+  Object.assign(node, recordFixture(s, "cup-" + idx, gf), {
+    gf,
+    ga,
+    result: won ? "W" : "L",
+  });
   node.status = won ? "won" : "lost";
   cup.stageIdx = idx + 1;
+  if (s.round >= 10) buildVipBoxReport(s, s.lastWindow);
 
   if (won) {
     const prize = node.prizeM;
@@ -103,7 +115,11 @@ function tickCupRound(s) {
       s.trust = clamp(s.trust + 4, 0, 100);
       shiftFanMood(s, 1, `夺得${cup.name}冠军`);
       const badge = `${cup.name}冠军`;
-      if (s.career && Array.isArray(s.career.achievements) && !s.career.achievements.includes(badge))
+      if (
+        s.career &&
+        Array.isArray(s.career.achievements) &&
+        !s.career.achievements.includes(badge)
+      )
         s.career.achievements.push(badge);
       if (s.career && Array.isArray(s.career.milestones))
         s.career.milestones.push({
@@ -169,26 +185,40 @@ function generateDeadlineBoard(s) {
   )
     return s.deadlineBoard;
   const r = seasonRandom(s, "deadline-" + s.round);
-  const avail = allMarketTargets(s).filter((t) => isTargetAvailable(s, t.player_id));
+  const avail = allMarketTargets(s).filter((t) =>
+    isTargetAvailable(s, t.player_id),
+  );
   const focus = avail.length
     ? avail[Math.floor(r() * avail.length)]
     : NEWGEN.makeScoutProspect(s, "eredivisie");
   const focusFee = round1(
-    Math.max(8, (focus.asking_fee_m || focus.fair_value_m || 20) + 6),
+    Math.max(
+      8,
+      (focus.asking_fee_m
+        ? effectiveAskingFee(s, focus)
+        : focus.fair_value_m || 20) + 6,
+    ),
   );
 
-  const blindRaw = NEWGEN.makeScoutProspect(s, r() < 0.5 ? "south_america" : "primeira");
+  const blindRaw = NEWGEN.makeScoutProspect(
+    s,
+    r() < 0.5 ? "south_america" : "primeira",
+  );
   const blindFair = round1(Math.max(8, Number(blindRaw.market_value_m) || 16));
-  const blindFee = round1(blindFair * 0.65);
+  const blindFee = round1(blindFair * 0.5);
   const blindAbility = clamp(blindRaw.ability + 6, 70, 88);
-  const blindPotential = Math.max(blindAbility, clamp(blindRaw.potential + 4, 76, 94));
+  const blindPotential = Math.max(
+    blindAbility,
+    clamp(blindRaw.potential + 4, 76, 94),
+  );
 
   const saleCands = s.squad
-    .filter((p) => !s.saleBlocked[p.player_id])
+    .filter((p) => !p.incoming && !s.saleBlocked[p.player_id])
     .sort((a, b) => b.market_value_m - a.market_value_m);
-  const sellTarget = saleCands[Math.min(1, saleCands.length - 1)] || saleCands[0];
+  const sellTarget =
+    saleCands[Math.min(1, saleCands.length - 1)] || saleCands[0];
   const sellOffer = sellTarget
-    ? round1(Math.max(10, sellTarget.market_value_m * 1.35))
+    ? round1(Math.max(10, sellTarget.market_value_m * 1.4))
     : 0;
 
   const lines: any[] = [
@@ -202,6 +232,9 @@ function generateDeadlineBoard(s) {
       target: {
         player_id: focus.player_id,
         source_uid: focus.source_uid ?? null,
+        source_club_name: focus.source_club_name,
+        nation: focus.nation,
+        renown: focus.renown,
         name: focus.name,
         position: focus.position,
         age: focus.age,
@@ -254,7 +287,7 @@ function generateDeadlineBoard(s) {
       kind: "bid",
       hours: 2,
       title: "压哨重金砸主力",
-      desc: `沙特/豪门压哨报价 €${sellOffer}M（溢价 35%）全款收购 ${sellTarget.name}（现估值 €${sellTarget.market_value_m}M）。`,
+      desc: `沙特/豪门压哨报价 €${sellOffer}M（溢价 40%）全款收购 ${sellTarget.name}（现估值 €${sellTarget.market_value_m}M）。`,
       fee: sellOffer,
       playerId: sellTarget.player_id,
       playerName: sellTarget.name,
@@ -280,13 +313,45 @@ function resolveDeadlineLine(s, lineId, accept) {
   const line = board.lines.find((l) => l.id === lineId);
   if (!line || line.status !== "open")
     return { ok: false, message: "该战线已处理。" };
-  if (board.hoursLeft < line.hours)
+  if (board.paused || board.hoursLeft <= 0)
+    return { ok: false, message: "暂停或已关窗" };
+  if (accept && line.target) {
+    // 战线生成后也可能出现预签、外租或外交变化。先查实时状态，再决定是否发传真。
+    const target = line.target;
+    const source = getTargetDef(s, target.player_id) || target;
+    if (rivalRefuses(s, source))
+      return { ok: false, message: "双方关系破裂，对方拒绝交易" };
+    if (
+      targetReserved(s, target) ||
+      (s.market[target.player_id] && !isTargetAvailable(s, target.player_id))
+    )
+      return { ok: false, message: "目标已不可签" };
+    const why = dealRestriction(s, line.fee);
+    if (why) return { ok: false, message: why };
+  }
+  if (
+    accept &&
+    board.hoursLeft <= 1 &&
+    !line.priority &&
+    seasonRandom(s, "fax-" + s.round + lineId)() < 0.35
+  ) {
+    line.status = "expired";
+    line.outcome = "传真超时";
+    elapsedDeadline(s, 60000);
+    return { ok: false, message: line.outcome };
+  }
+  // 最后一小时允许冒险传真，失败时耗尽余下时间。
+  if (accept && board.hoursLeft > 1 && board.hoursLeft < line.hours)
     return { ok: false, message: "剩余倒计时不足，窗口即将关闭。" };
 
   if (!accept) {
     line.status = "declined";
-    board.hoursLeft -= line.hours;
     if (line.kind === "bid") {
+      const star = findPlayer(s, line.playerId);
+      if (star && star.age <= 22 && star.potential >= 82)
+        addDelayedFlag(s, "wonderkid_head_turned", 5, 0.7, {
+          pid: star.player_id,
+        });
       s.trust = clamp(s.trust + 1, 0, 100);
       if (s.coach) s.coach.relation = clamp(s.coach.relation + 2, 0, 100);
       line.outcome = `拒绝高价留住 ${line.playerName}（信任 +1 · 关系 +2）`;
@@ -302,8 +367,8 @@ function resolveDeadlineLine(s, lineId, accept) {
     if (usableCash(s) + 0.001 < line.fee)
       return { ok: false, message: `可用预算不足 €${line.fee}M。` };
     const t = line.target;
-    const exists = s.squad.some((p) => p.player_id === t.player_id);
-    const pid = exists ? `${t.player_id}_dl_${s.season}` : t.player_id;
+    if (wageRoom(s) < t.wage_k) return { ok: false, message: "周薪空间不足" };
+    const pid = t.player_id;
     s.cash = round1(s.cash - line.fee);
     s.ffpMargin = round1(s.ffpMargin - line.fee);
     s.seasonStats.bought = round1((s.seasonStats.bought || 0) + line.fee);
@@ -311,7 +376,9 @@ function resolveDeadlineLine(s, lineId, accept) {
     const p: any = {
       player_id: pid,
       source_uid: t.source_uid,
-      source_club_name: null,
+      nation: t.nation,
+      renown: t.renown,
+      source_club_name: t.source_club_name || null,
       name: t.name,
       position: t.position,
       age: t.age,
@@ -338,23 +405,42 @@ function resolveDeadlineLine(s, lineId, accept) {
     };
     if (s.market[t.player_id]) s.market[t.player_id].signed = true;
     markSourceUidUsed(s, t.source_uid);
+    s.career.director.deadline = (s.career.director.deadline || 0) + 1;
+    p.cost = line.fee;
+    if (line.buyout)
+      p.incoming = {
+        mode: "option",
+        price: line.buyout,
+        season: s.season,
+        exercise: false,
+      };
     s.squad.push(p);
     joinClub(s, p, "截止日压哨签约");
     s.lastSigning = { name: p.name, fee: line.fee, pid: p.player_id };
     if (line.riskInjury)
-      addDelayedFlag(s, "injury_bomb", 2, 0.72, { pid: p.player_id, playerName: p.name });
+      addDelayedFlag(s, "injury_bomb", 2, 0.72, {
+        pid: p.player_id,
+        playerName: p.name,
+      });
     const ownerNote = ownerSigningHook(s, p, 3);
     recordFanRoast(s, p, line.fee);
     line.status = "accepted";
-    board.hoursLeft -= line.hours;
+    elapsedDeadline(s, line.hours * 60000);
     line.outcome = `压哨签下 ${p.name}（−€${line.fee}M）${line.riskInjury ? "，体检仓促似有隐患" : ""}${ownerNote ? " · " + ownerNote : ""}`;
-    addNews(s, "transfer", "截止日快讯", line.title + " · 官宣", line.outcome, "good");
+    addNews(
+      s,
+      "transfer",
+      "截止日快讯",
+      line.title + " · 官宣",
+      line.outcome,
+      "good",
+    );
     syncDominion(s);
     checkFailures(s);
     return { ok: true, message: line.outcome };
   }
 
-  // bid: sell core player at +35%
+  // 出售核心后保留两小时寻找替代人选。
   const p = findPlayer(s, line.playerId);
   if (!p || s.squad.length <= 4)
     return { ok: false, message: "该球员已不在阵中或人数不足。" };
@@ -365,6 +451,7 @@ function resolveDeadlineLine(s, lineId, accept) {
   const sellOnPct = Number(p.sellOnPercent) || 0;
   const clawback = sellOnPct > 0 ? round1((line.fee * sellOnPct) / 100) : 0;
   const netCash = round1(line.fee - clawback);
+  recordSigningSale(s, p, netCash);
   s.cash = round1(s.cash + netCash);
   s.ffpMargin = round1(s.ffpMargin + netCash);
   s.seasonStats.sold = round1((s.seasonStats.sold || 0) + line.fee);
@@ -374,9 +461,38 @@ function resolveDeadlineLine(s, lineId, accept) {
   if (isBelovedPlayer(p)) shiftFanMood(s, -1, `压哨出售 ${p.name}`);
   const ownerNote = ownerSaleHook(s, p, netCash);
   line.status = "accepted";
-  board.hoursLeft -= line.hours;
+  s.career.director.deadline = (s.career.director.deadline || 0) + 1;
+  elapsedDeadline(s, line.hours * 60000);
+  registerPendingBuyouts(s);
+  const backup = availableTargets(s).find((t) => t.position === p.position);
+  if (backup && board.hoursLeft > 0) {
+    board.lines.push({
+      id: "replacement",
+      kind: "hijack",
+      hours: 1,
+      title: "紧急替代 · 限时 2 小时",
+      expiresAt: Math.max(0, board.hoursLeft - 2),
+      status: "open",
+      desc: backup.name + " · " + backup.position,
+      fee: effectiveAskingFee(s, backup),
+      target: {
+        ...backup,
+        ability: backup.true_ability,
+        wage_k: backup.desired_wage_k,
+      },
+      acceptLabel: "签入 €" + effectiveAskingFee(s, backup) + "M",
+      declineLabel: "放弃",
+    });
+  }
   line.outcome = `压哨套现 ${p.name}（+€${netCash}M，氛围 −3）${ownerNote ? " · " + ownerNote : ""}`;
-  addNews(s, "transfer", "截止日快讯", line.title + " · 成交", line.outcome, "warn");
+  addNews(
+    s,
+    "transfer",
+    "截止日快讯",
+    line.title + " · 成交",
+    line.outcome,
+    "warn",
+  );
   syncDominion(s);
   checkFailures(s);
   return { ok: true, message: line.outcome };
@@ -385,19 +501,37 @@ function resolveDeadlineLine(s, lineId, accept) {
 /* ---------- T08 博斯曼免签暗战 ---------- */
 function generateBosmanTargets(s) {
   if (s.round !== 8 || s.gameOver) return [];
-  if (s.bosmanSeason === s.season && s.bosmanTargets.length) return s.bosmanTargets;
+  if (s.bosmanSeason === s.season && s.bosmanTargets.length)
+    return s.bosmanTargets;
   const r = seasonRandom(s, "bosman");
-  const regions = ["south_america", "eredivisie", "primeira", "championship"];
+  // 已知合同到期日优先。后续续约周期使用稳定的三年模拟合同。
+  const pool = seniorIndex.filter(
+    ({ club, player: p }) =>
+      club !== s.clubId &&
+      p.contract_years <= s.season &&
+      (s.season - p.contract_years) % 3 === 0 &&
+      p.age + s.season <= 40 &&
+      !isSourceUidUsed(s, p.source_uid) &&
+      !s.director.transferred?.includes(sourceUidOf(p)) &&
+      !s.squad.some((x) => sourceUidOf(x) === sourceUidOf(p)),
+  );
   const list = [];
-  for (let i = 0; i < 3; i++) {
-    const raw = NEWGEN.makeScoutProspect(s, regions[(i + s.season) % regions.length]);
-    const age = 25 + Math.floor(r() * 5);
-    const ability = clamp(76 + Math.floor(r() * 10), 76, 86);
-    const potential = Math.max(ability, Math.min(90, ability + Math.floor(r() * 5)));
-    const wageK = round1(90 + (ability - 75) * 10 + Math.floor(r() * 20));
-    const signingBonusM = round1(3 + Math.floor((ability - 75) * 0.7));
+  for (let i = 0; i < 3 && pool.length; i++) {
+    const raw = pool.splice(Math.floor(r() * pool.length), 1)[0].player;
+    const age = raw.age + s.season - 1;
+    const ability = raw.ability;
+    const potential = raw.potential;
+    const wageK = raw.wage_k;
+    const signingBonusM = round1(
+      Math.max(1, 3 + Math.floor((ability - 75) * 0.7)) *
+        (s.career.director.skills.finance ? 0.85 : 1),
+    );
     list.push({
       id: `bos_${s.season}_${i + 1}`,
+      source_uid: raw.source_uid,
+      nation: raw.nation,
+      renown: raw.renown,
+      rival: 0.95 + r() * 0.4,
       name: raw.name,
       position: raw.position,
       age,
@@ -416,21 +550,42 @@ function generateBosmanTargets(s) {
   return list;
 }
 
-function signBosmanTarget(s, targetId) {
-  if (s.round !== 8 || s.gameOver)
+function signBosmanTarget(
+  s,
+  targetId,
+  offer?: { bonus: number; wage: number; role: string },
+) {
+  if (s.round !== 8 || s.gameOver || deadlineBlocked(s))
     return { ok: false, message: "博斯曼免签仅在 T08 冬窗开放。" };
   if (powerStage(s) >= 3)
     return { ok: false, message: "主帅全面夺权中，无法接触免签球星。" };
   const t = (s.bosmanTargets || []).find((x) => x.id === targetId);
-  if (!t || t.signed) return { ok: false, message: "该免签目标已不可用。" };
+  if (!t || t.signed || t.lost || targetReserved(s, t))
+    return { ok: false, message: "该免签目标已不可用" };
+  const bonus = offer?.bonus ?? t.signingBonusM;
+  const wage = offer?.wage ?? t.wage_k;
+  if (!(bonus >= 0 && wage > 0) || usableCash(s) < bonus)
+    return { ok: false, message: "请核对签字费和周薪" };
   if (s.ap < 1) return { ok: false, message: "本回合 AP 不足（需 1 AP）。" };
-  if (usableCash(s) + 0.001 < t.signingBonusM)
-    return { ok: false, message: `可用现金不足签字费 €${t.signingBonusM}M。` };
   s.ap -= 1;
+  if (
+    offer &&
+    (bonus / Math.max(1, t.signingBonusM) + wage / Math.max(1, t.wage_k)) / 2 +
+      (offer.role === "绝对核心" ? 0.2 : 0) <
+      t.rival
+  ) {
+    t.lost = true;
+    return { ok: true, message: "球员选择了竞争对手，未支付签字费" };
+  }
+  t.signingBonusM = bonus;
+  t.wage_k = wage;
+  t.role = offer?.role;
+  markSourceUidUsed(s, t.source_uid);
   s.cash = round1(s.cash - t.signingBonusM);
   s.ffpMargin = round1(s.ffpMargin - t.signingBonusM);
   recordLedger(s, `博斯曼签字费·${t.name}`, -t.signingBonusM);
   t.signed = true;
+  s.career.director.free = (s.career.director.free || 0) + 1;
   if (!Array.isArray(s.pendingBosman)) s.pendingBosman = [];
   s.pendingBosman.push({ ...copy(t), arrivalSeason: s.season + 1 });
   addNews(
@@ -452,7 +607,9 @@ function arrivePendingBosman(s) {
   const arrived = [];
   const remain = [];
   for (const b of s.pendingBosman) {
-    if (b.arrivalSeason > s.season) {
+    // 旧档可能在预签后已从另一入口买入同一人，报到不能再造一份球员。
+    if (alreadyRegistered(s, b)) continue;
+    if (b.arrivalSeason > s.season || s.director.ban === currentWindowKey(s)) {
       remain.push(b);
       continue;
     }
@@ -463,7 +620,10 @@ function arrivePendingBosman(s) {
     }
     const p: any = {
       player_id: b.id,
-      source_uid: null,
+      source_uid: b.source_uid ?? null,
+      nation: b.nation,
+      renown: b.renown,
+      cost: b.signingBonusM,
       source_club_name: "博斯曼免签",
       name: b.name,
       position: b.position,
@@ -473,7 +633,7 @@ function arrivePendingBosman(s) {
       market_value_m: b.market_value_m,
       wage_k: b.wage_k,
       contract_years: 3,
-      role_promise: b.ability >= 82 ? "常规主力" : "轮换奇兵",
+      role_promise: b.role || (b.ability >= 82 ? "常规主力" : "轮换奇兵"),
       tactic_tags: b.tactic_tags.slice(),
       traits: (b.traits || []).slice(),
       origin: "transfer",
@@ -486,7 +646,7 @@ function arrivePendingBosman(s) {
       injuryRevealed: false,
       injuredRounds: 0,
       sourceId: b.id,
-      is_newgen: true,
+      is_newgen: b.source_uid == null,
     };
     s.squad.push(p);
     joinClub(s, p, "博斯曼免签报到");

@@ -58,6 +58,13 @@ const Engine = sandbox.FD_ENGINE;
 const AI = sandbox.FD_AI;
 assert(Engine && AI, "FD_ENGINE & FD_AI exported");
 
+function advanceFixture(s) {
+  if (s.round === 2 && !s.director.tour) {
+    Engine.selectTour(s, 0);
+    Engine.settleTour(s, false);
+  }
+  return Engine.advanceRound(s);
+}
 function makeRng(seed) {
   let x = seed >>> 0;
   return () => {
@@ -77,7 +84,7 @@ async function test(name, fn) {
 (async function main() {
   console.log("Running Football Director Simulator v1.1 Tests...");
 
-  await test("T1 & T2 are non-blocking out of the box (de-formulaic opening)", () => {
+  await test("T2 requires a tour decision after retaining the coach", () => {
     const s = Engine.newGame("eng_south_gulls");
     assert(
       s.sponsor && s.sponsor.isExisting,
@@ -90,11 +97,12 @@ async function test(name, fn) {
       "T1 advances immediately without mandatory sponsor lock",
     );
     s.inboxEvents = [];
+    assert(!Engine.advanceRound(s).ok);
+    assert(Engine.selectTour(s, 0).ok);
+    assert(Engine.settleTour(s, false).ok);
+    assert(!Engine.settleTour(s, false).ok);
     const r2 = Engine.advanceRound(s);
-    assert(
-      r2.ok && s.round === 3,
-      "T2 advances immediately with incumbent coach",
-    );
+    assert(r2.ok && s.round === 3, "T2 advances after the tour");
   });
 
   await test("Condition-weighted Director yields 0, 1, and 2 events across seasons with real player names", () => {
@@ -125,7 +133,7 @@ async function test(name, fn) {
           assert(done, `resolved ${ev.eventId}`);
         }
         if (!s.coach) Engine.hireInterim(s);
-        assert(Engine.advanceRound(s).ok);
+        assert(advanceFixture(s).ok);
       }
     }
     assert(
@@ -156,7 +164,7 @@ async function test(name, fn) {
     assert(!fail.ok && fail.message.includes("AP"));
 
     // 推进到 T2：AP 刷新回 2，且南美球探发掘的真实新目标上架转会市场！
-    Engine.advanceRound(s);
+    advanceFixture(s);
     assert.strictEqual(s.ap, 2, "AP refreshed to 2 on next round");
     assert.strictEqual(
       s.dynamicTargets.length,
@@ -173,7 +181,7 @@ async function test(name, fn) {
     assert(b1.ok, `H1 board report succeeded: ${b1.message}`);
     // 推进到 T3 验证上半程限 1 次
     s.inboxEvents = [];
-    Engine.advanceRound(s);
+    advanceFixture(s);
     assert(
       !Engine.apBoardReport(s, "ffp").ok,
       "H1 board report blocked after already used",
@@ -207,7 +215,7 @@ async function test(name, fn) {
       assert.strictEqual(s.delayedFlags.length, 1);
 
       // T1 -> T2 (absTurn=2, triggerAfterTurn=3 -> 尚未引爆)
-      Engine.advanceRound(s);
+      advanceFixture(s);
       assert(
         !s.inboxEvents.some((e) => e.eventId === "flag_" + fid),
         `${fid} stays dormant before triggerAfterTurn`,
@@ -215,7 +223,7 @@ async function test(name, fn) {
       s.inboxEvents = [];
 
       // T2 -> T3 (absTurn=3 >= triggerAfterTurn -> 引爆!)
-      Engine.advanceRound(s);
+      advanceFixture(s);
       const detonated = s.inboxEvents.find((e) => e.eventId === "flag_" + fid);
       assert(
         detonated && detonated.isFlag,
@@ -498,7 +506,7 @@ async function test(name, fn) {
       );
       s.inboxEvents = [];
       assert(
-        Engine.advanceRound(s).ok,
+        advanceFixture(s).ok,
         `${regionId} newgen trip resolves next round`,
       );
       assert.strictEqual(
@@ -548,7 +556,7 @@ async function test(name, fn) {
         `${regionId} pending trip reserves one real name`,
       );
       s.inboxEvents = [];
-      assert(Engine.advanceRound(s).ok, `${regionId} real trip resolves`);
+      assert(advanceFixture(s).ok, `${regionId} real trip resolves`);
       const real = s.dynamicTargets.find((t) => !t.is_newgen);
       assert(real, `${regionId} second trip alternates back to the real pool`);
       const poolByUid = new Map<
@@ -610,7 +618,7 @@ async function test(name, fn) {
     );
     exhausted.inboxEvents = [];
     assert(
-      Engine.advanceRound(exhausted).ok,
+      advanceFixture(exhausted).ok,
       "newgen scouting resolves after real pool exhaustion",
     );
     assert.strictEqual(
@@ -862,7 +870,10 @@ async function test(name, fn) {
     );
     const beforeSale = s.cash;
     s.youthProspect = generatedYouth;
-    assert(Engine.sellProspect(s).ok, "generated youth can be released via unified academyAction");
+    assert(
+      Engine.sellProspect(s).ok,
+      "generated youth can be released via unified academyAction",
+    );
     assert.strictEqual(
       s.cash,
       beforeSale,
@@ -1187,7 +1198,7 @@ async function test(name, fn) {
       "newgen scouting trip can be scheduled in the window",
     );
     s.inboxEvents = [];
-    assert(Engine.advanceRound(s).ok, "trip resolves");
+    assert(advanceFixture(s).ok, "trip resolves");
     assert.strictEqual(s.round, 4);
     const target = s.dynamicTargets[0];
     assert(target && target.is_newgen, "trip delivers a generated prospect");
@@ -1289,7 +1300,7 @@ async function test(name, fn) {
             }
           assert(ok, `resolved ${ev.eventId} for ${cid}`);
         }
-        assert(Engine.advanceRound(s).ok);
+        assert(advanceFixture(s).ok);
       }
       assert(s.round === 12 || s.gameOver);
       if (!s.gameOver) {
@@ -1513,8 +1524,16 @@ async function test(name, fn) {
       "legacy loan record migrates to the unified loan object",
     );
     assert.strictEqual(migratedLoan.share, 0.5, "legacy loan gets share 0.5");
-    assert.strictEqual(migratedLoan.start, 1, "legacy loan restores start turn");
-    assert.strictEqual(migratedLoan.appearances, 0, "legacy loan gets appearances");
+    assert.strictEqual(
+      migratedLoan.start,
+      1,
+      "legacy loan restores start turn",
+    );
+    assert.strictEqual(
+      migratedLoan.appearances,
+      0,
+      "legacy loan gets appearances",
+    );
     assert.strictEqual(migratedLoan.target, 2, "legacy loan gets target");
     assert(
       Array.isArray(migratedLoan.results) &&
@@ -1545,14 +1564,14 @@ async function test(name, fn) {
       const sc = Engine.newGame("eng_south_gulls");
       assert(Engine.setEventIntensity(sc, "calm").ok);
       sc.inboxEvents = [];
-      Engine.advanceRound(sc);
+      advanceFixture(sc);
       calmEvents += sc.lastRoundEventCount;
 
       Engine.setRng(makeRng(seed * 1337));
       const sd = Engine.newGame("eng_south_gulls");
       assert(Engine.setEventIntensity(sd, "drama").ok);
       sd.inboxEvents = [];
-      Engine.advanceRound(sd);
+      advanceFixture(sd);
       dramaEvents += sd.lastRoundEventCount;
     }
     assert(

@@ -8,9 +8,10 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json",
     "build": "npm run typecheck && node _dev/tools/build.ts",
-    "test": "npm run build && node _dev/tests/test-engine.ts && node _dev/tests/test-career.ts",
+    "test": "npm run build && node _dev/tests/test-engine.ts && node _dev/tests/test-career.ts && node _dev/tests/test-director.ts && node _dev/tests/test-causal.ts && node _dev/tests/test-transfer-fixes.ts && node _dev/tests/test-club-fixes.ts && node _dev/tests/test-match-fixes.ts && node _dev/tests/test-ai-runner.ts && node _dev/tests/test-ai-market.ts && node _dev/tests/test-ai-language.ts && node _dev/tests/test-ai-facts.ts && node _dev/tests/test-wechat.ts",
+    "test:edge": "node _dev/tests/edge-career.ts",
     "balance": "npm run build && node _dev/tests/balance.ts --baseline && node _dev/tests/balance.ts",
-    "import:data": "node _dev/tools/import-real-data.ts",
+    "import:data": "node _dev/tools/import-real-data.ts && node _dev/tools/international.ts",
     "import:sqlite": "node _dev/tools/import-sqlite.ts",
     "build:logos": "node _dev/tools/build-logo-sprite.ts",
     "format": "prettier --write \"_dev/**/*.ts\"",

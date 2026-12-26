@@ -30,6 +30,75 @@ function conversationRoster(s) {
 function externalRole(role) {
   return role === "agent" || role === "player";
 }
+// 路由只传人物索引。优先保留直接点名和近期指代，长生涯中的旧将按需查找。
+function personIndexRow(s, p) {
+  return {
+    id: personKey(p),
+    name: p.name,
+    position: p.position,
+    status: s.world.former.includes(p)
+      ? "旧将"
+      : s.loanedPlayers.includes(p) || p.loan
+        ? "外租"
+        : s.world.youth.includes(p)
+          ? "青年队"
+          : "在队",
+  };
+}
+function routeDirectory(s, roster, role, question) {
+  const mentioned = roster.filter(
+    (p) => question.includes(p.name) || question.includes(personKey(p)),
+  );
+  const recent = new Set<string>();
+  for (let i = s.chatLog.length - 1; i >= 0 && recent.size < 8; i--) {
+    const m = s.chatLog[i];
+    if (m.save === s.world.id && m.role === role && m.turn <= absTurn(s)) {
+      for (const id of m.people) recent.add(id);
+    }
+  }
+  const priority = roster.filter((p) => recent.has(personKey(p)));
+  return [...new Set([...mentioned, ...priority, ...s.squad])]
+    .slice(0, 24)
+    .map((p) => personIndexRow(s, p));
+}
+
+// 只发本次明确支持的消息凭据和现任主帅已结算的协议。主帅变动时外层版本检查丢弃回复。
+function reactionEvidence(s, question, messageId) {
+  const coach = s.coach.coach_id;
+  const message =
+    messageId == null ||
+    s.chatLog.some(
+      (m) =>
+        m.save === s.world.id &&
+        m.id === messageId &&
+        m.turn === absTurn(s) &&
+        m.side === "user" &&
+        m.role === "coach" &&
+        m.text === question,
+    );
+  const settlements = s.world.promises
+    .filter(
+      (q) =>
+        q.coach_id === coach &&
+        q.settlement != null &&
+        coachEvidence(s, q.settlement),
+    )
+    .slice(-6)
+    .map((q) => ({
+      source: q.settlement,
+      condition: q.condition,
+      status: q.status,
+    }));
+  return {
+    coach,
+    relation: s.coach.relation,
+    supportSource: message
+      ? `support:${coach}:${absTurn(s)}:${messageId ?? "direct"}`
+      : undefined,
+    settlements,
+  };
+}
+
 // 先让模型根据最近对话和身份目录消解指代，第二步只加载选中的业务 Skill。
 async function interpretConversation(
   s,
@@ -43,17 +112,7 @@ async function interpretConversation(
   if (!cfg.enabled || !cfg.apiKey || !["mixed", "deep"].includes(cfg.mode))
     return null;
   const roster = conversationRoster(s);
-  const directory = roster.map((p) => ({
-    id: personKey(p),
-    name: p.name,
-    position: p.position,
-    status:
-      s.loanedPlayers.includes(p) || p.loan
-        ? "外租"
-        : s.world.former.includes(p)
-          ? "旧将"
-          : "在队",
-  }));
+  const directory = routeDirectory(s, roster, role, question);
   const route = await runSkill(s, cfg, "chat", {
     phase: "route",
     messageId,
@@ -93,7 +152,11 @@ async function interpretConversation(
     : intent === "advice"
       ? "advice"
       : "chat";
+  const evidence = support
+    ? reactionEvidence(s, question, messageId)
+    : undefined;
   const result = await runSkill(s, cfg, trigger, {
+    evidence,
     phase: "reply",
     messageId,
     role,
@@ -116,7 +179,9 @@ async function interpretConversation(
     Number.isInteger(result.delta) &&
     result.delta >= -2 &&
     result.delta <= 5 &&
-    coachEvidence(s, result.source);
+    ((evidence.supportSource !== undefined &&
+      result.source === evidence.supportSource) ||
+      coachEvidence(s, result.source));
   return {
     speaker,
     text: result.text,
@@ -139,7 +204,46 @@ function visiblePlayer(p) {
     played: p.profile?.played,
   };
 }
-// 只投影已公开的事实字段。未分类的俱乐部记录只提供编号和归属，禁止透传原文。
+// 旧档的通用记录可能混有合同、财务或潜力。只重建已知业务摘要，未知原文不外发。
+const clubMilestones = new Set([
+  "转会签约",
+  "截止日压哨签约",
+  "博斯曼免签报到",
+  "签约青年队",
+  "主帅引援",
+  "旧将回购",
+  "优先回购",
+  "特邀加盟",
+  "青训提拔",
+  "出场续约达成",
+  "梯队球员接受外部邀约",
+  "租期结束，回归青训",
+  "外租期满，回归一线队",
+  "外租期满但一线队已满 30 人，顺延留租一年",
+]);
+function clubSummary(kind: string, text: string) {
+  const parts = text.split(" · ");
+  if (kind === "发现") {
+    // 使用球探报告中已展示的风格与出身枚举，不透传人格、天赋或原报告。
+    const details = parts.filter(
+      (v) => styles.includes(v) || origins.includes(v),
+    );
+    return ["青训考察", ...details].join(" · ");
+  }
+  const last = parts.at(-1);
+  if (clubMilestones.has(last))
+    return parts.includes("重返球队") ? "重返球队 · " + last : last;
+  if (parts.includes("在册") && seniorOptions.position.includes(last))
+    return "在册 · " + last;
+  if (parts.includes("球探发现") && SCOUT_REGIONS.some((r) => r.name === last))
+    return "球探发现 · " + last;
+  if (/^续约 [1-5] 年$/.test(last)) return "完成续约";
+  if (/^青训设施升级至 Lv\.[1-5]/.test(text)) return "青训设施升级";
+  const rank = /^S\d+ .+ 第(\d{1,2})名(?: 冠军)?$/.exec(text);
+  return rank ? "赛季成绩 · 第" + rank[1] + "名" : kind;
+}
+
+// 角色权限和可用字段由类别决定，外部角色不能读取内部摘要。
 const publicFactKinds = new Set([
   "表现",
   "阶段",
@@ -197,7 +301,7 @@ function visibleFacts(
             ? (choice ?? kind)
             : publicFactKinds.has(kind) || internalFactKinds.has(kind)
               ? text
-              : kind,
+              : clubSummary(kind, text),
     }));
 }
 // 只有本档已知的可见字段可供查询。人物模式还需限制金融和合同访问。
@@ -210,6 +314,16 @@ function skillContext(s, skill, input) {
     (p) => !external || ids.includes(personKey(p)),
   );
   const facts = visibleFacts(s, role, ids);
+  // 预取和多轮补查共用本次授权范围内的记忆。摘要可以省略姓名，关联仍按稳定 ID 查询。
+  const memory = skill.context.includes("facts")
+    ? visibleFacts(s, role, ids, collectMemory(s).memory).reverse()
+    : [];
+  function searchIds(word: string) {
+    return new Set([
+      word,
+      ...people.filter((p) => p.name === word).map(personKey),
+    ]);
+  }
   const dialogue = s.chatLog
     .filter(
       (m) =>
@@ -239,13 +353,31 @@ function skillContext(s, skill, input) {
       round: s.round,
       theme: w.theme,
     }),
-    get_squad: () => people.map(visiblePlayer),
+    // 全队查询只返回当前队员。查找旧将仅匹配名称、位置与稳定 ID，不开放合同。
+    get_squad: () =>
+      [...s.squad, ...w.youth, ...s.loanedPlayers]
+        .filter((p) => !external || ids.includes(personKey(p)))
+        .map(visiblePlayer),
+    search_people: (word) =>
+      people
+        .filter(
+          (p) =>
+            p.name.includes(word) ||
+            p.position.includes(word) ||
+            personKey(p) === word,
+        )
+        .map((p) => personIndexRow(s, p)),
     get_player: () =>
       people.filter((p) => ids.includes(personKey(p))).map(visiblePlayer),
+    // 估价按市场 ID 而非生涯人物 ID 分批。外队只用报价中公开的合同信息。
     get_contract: () =>
-      people
-        .filter((p) => ids.includes(personKey(p)))
-        .map((p) => [personKey(p), p.wage_k, p.contract_years]),
+      input.market
+        ? input.market
+            .filter((p) => ids.includes(p.id))
+            .map((p) => [p.id, p.wage_k, p.contract_years])
+        : people
+            .filter((p) => ids.includes(personKey(p)))
+            .map((p) => [personKey(p), p.wage_k, p.contract_years]),
     get_finance: () => ({
       cash: usableCash(s),
       ffp: s.ffpMargin,
@@ -273,28 +405,59 @@ function skillContext(s, skill, input) {
           status,
         })),
     get_active_stories: () =>
-      w.queue.map((q) => [q.pid, q.source, q.target, q.due]),
-    search_conversations: (word) =>
-      dialogue.filter((m) => m.text.includes(word)),
+      w.queue.map((q) => {
+        // 暴露已发生剧情对应的人物和期限，保留下轮分支及结局。
+        const p = people.find((p) => p.player_id === q.pid);
+        return {
+          person: p ? personKey(p) : "",
+          openedSeason: q.season,
+          due: q.due,
+        };
+      }),
+    search_conversations: (word) => {
+      const matching = searchIds(word);
+      return dialogue
+        .filter(
+          (m) =>
+            m.text.includes(word) || m.people.some((id) => matching.has(id)),
+        )
+        .reverse();
+    },
     // 归档原文仍可按角色检索，但不作为新的经营结算依据。
-    search_memory: (word) =>
-      visibleFacts(s, role, ids, collectMemory(s).memory).filter((f) =>
-        f.text.includes(word),
-      ),
+    search_memory: (word) => {
+      const matching = searchIds(word);
+      return memory.filter(
+        (f) => f.text.includes(word) || matching.has(f.person),
+      );
+    },
   };
   const allowed = skill.tools.filter(
     (t) =>
       Object.hasOwn(tools, t) &&
       !(
         external &&
-        ["get_finance", "get_active_stories", "get_contract"].includes(t)
+        [
+          "get_finance",
+          "get_active_stories",
+          "get_contract",
+          "search_people",
+        ].includes(t)
       ),
   );
   function query(name, word) {
     if (!allowed.includes(name)) throw Error("未授权的查询");
+    if (
+      name.startsWith("search_") &&
+      (typeof word !== "string" || !word.trim())
+    )
+      throw Error("请提供检索词或人物 ID");
     return tools[name](word);
   }
-  const core: any = { task: input, queries: allowed };
+  const core: any = {
+    task: input,
+    queries: allowed,
+    proposals: skill.proposals,
+  };
   if (skill.context.includes("club")) core.club = tools.get_club_state();
   for (const name of allowed) {
     if (!name.startsWith("search_") && name !== "get_squad")
@@ -303,7 +466,9 @@ function skillContext(s, skill, input) {
   let optional = [];
   if (skill.context.includes("facts")) {
     const related = (f) =>
-      ids.includes(f.person) || input.sources?.includes(f.id);
+      ids.includes(f.person) ||
+      input.sources?.includes(f.id) ||
+      input.recentSourceIds?.includes(f.id);
     const keywords = input.keywords ?? [];
     const isRelevant = (m) =>
       m.people.some((id) => ids.includes(id)) ||
@@ -334,13 +499,6 @@ function skillContext(s, skill, input) {
     optional.push(...pairs.slice(-5).reverse());
     const older = pairs.slice(0, -5).reverse();
     optional.push(...older.filter((a) => a.some(isRelevant)));
-    // 归档原文和工具检索共用角色投影，不要求明细仍留在运行时事实表。
-    const memory = visibleFacts(
-      s,
-      role,
-      ids,
-      collectMemory(s).memory,
-    ).reverse();
     memory.filter(related).forEach(add);
     if (allowed.includes("get_squad")) optional.push(...tools.get_squad());
     const fallback = memory.filter((f) =>
@@ -378,15 +536,53 @@ function skillContext(s, skill, input) {
   return { core, optional, query };
 }
 const inputLimit = 150000;
-function fitMessages(system, core, optional, windowSize = 128000) {
+function fitMessages(
+  system,
+  core,
+  optional,
+  windowSize = 128000,
+  maxTokens = 2048,
+) {
   // UTF-8 字节数作为未知分词器的保守上界，另外预留输出及消息包装空间。
   const bytes = (t) =>
     typeof TextEncoder === "undefined"
       ? encodeURIComponent(t).replace(/%../g, ".").length
       : new TextEncoder().encode(t).length;
-  const required = JSON.stringify(core);
-  let room = inputLimit - codePoints(system) - codePoints(required);
-  let remaining = windowSize - 2304 - bytes(system) - bytes(required);
+  const chars = inputLimit - codePoints(system);
+  const byteLimit = windowSize - maxTokens - 256 - bytes(system);
+  let required = JSON.stringify(core);
+  if (
+    core.results &&
+    (codePoints(required) > chars || bytes(required) > byteLimit)
+  ) {
+    // 长对话可能单条就超过窗口。给各项查询轮流放入完整记录，保留命中数量，避免首项占满。
+    const results = core.results.map((row) =>
+      Array.isArray(row.data)
+        ? { ...row, count: row.data.length, data: [] }
+        : row,
+    );
+    const compact = { ...core, results };
+    const base = JSON.stringify(compact);
+    let space = chars - codePoints(base);
+    let budget = byteLimit - bytes(base);
+    const longest = Math.max(...results.map((row) => row.count ?? 0));
+    for (let i = 0; i < longest; i++) {
+      results.forEach((row, index) => {
+        if (!row.count || i >= row.count) return;
+        const item = core.results[index].data[i];
+        const line = (row.data.length ? "," : "") + JSON.stringify(item);
+        const n = codePoints(line);
+        const size = bytes(line);
+        if (n > space || size > budget) return;
+        row.data.push(item);
+        space -= n;
+        budget -= size;
+      });
+    }
+    required = JSON.stringify(compact);
+  }
+  let room = chars - codePoints(required);
+  let remaining = byteLimit - bytes(required);
   if (room < 0 || remaining < 0) throw Error("必要条款超过模型窗口");
   const parts = [required];
   for (const row of optional) {
@@ -410,19 +606,20 @@ async function requestFast(
   temperature,
   jsonMode,
   onChunk = null,
+  budget = { maxTokens: 2048, timeoutMs: 30000 },
 ) {
-  if (/reasoner|^o[134](-|$)|thinking|deepseek-r1/i.test(cfg.model))
-    throw Error("请选择支持快速响应的模型");
   const ctrl = new AbortController();
   requests.add(ctrl);
-  const timer = setTimeout(() => ctrl.abort(), 16000);
+  const timer = setTimeout(() => ctrl.abort(), budget.timeoutMs);
   const body: any = {
     model: cfg.model,
     messages,
     temperature,
-    max_tokens: 2048,
+    max_tokens: budget.maxTokens,
   };
-  if (/deepseek/i.test(cfg.baseUrl)) body.thinking = { type: "disabled" };
+  // 选择支持的关闭思考参数，再以实际响应判断是否符合快速模式。
+  if (/deepseek/i.test(cfg.baseUrl) || /deepseek/i.test(cfg.model))
+    body.thinking = { type: "disabled" };
   else if (/qwen/i.test(cfg.model)) body.enable_thinking = false;
   if (jsonMode) body.response_format = { type: "json_object" };
   if (onChunk) body.stream = true;
@@ -457,9 +654,13 @@ async function requestFast(
             if (!answer.trim()) throw Error("流式回复为空");
             return answer;
           }
-          const delta = JSON.parse(data).choices[0]?.delta;
-          if (delta?.reasoning_content) throw Error("接口开启了思考");
+          const choice = JSON.parse(data).choices[0];
+          const delta = choice?.delta;
+          if (choice?.finish_reason === "length") throw Error("流式回复被截断");
+          if (delta?.reasoning_content || delta?.reasoning)
+            throw Error("接口开启了思考");
           answer += delta?.content || "";
+          if (/<think>/i.test(answer)) throw Error("接口开启了思考");
           onChunk(answer);
         }
         if (done) throw Error("流式回复中断");
@@ -469,9 +670,10 @@ async function requestFast(
     const msg = choice.message;
     if (
       msg.reasoning_content ||
+      msg.reasoning ||
       choice.finish_reason === "length" ||
       !msg.content?.trim() ||
-      msg.content.includes("<think>")
+      /<think>/i.test(msg.content)
     )
       throw Error("回复无效或开启了思考");
     return msg.content.trim();
@@ -504,56 +706,112 @@ const LocalRunner = {
     return null;
   },
 };
+// 只去除包住整个对象的 Markdown 围栏。禁止截取混在正文中的半截 JSON。
+function parseSkillReply(raw: string, plain: boolean) {
+  const text = raw.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
+  if (plain && !fenced && !text.startsWith("{")) return { text };
+  const result = JSON.parse(fenced ? fenced[1] : text);
+  if (!result || typeof result !== "object" || Array.isArray(result))
+    throw Error("需要完整的 JSON 对象");
+  return result;
+}
+
+function answerBudget(trigger, input, windowSize = 128000) {
+  const batch = ["price", "growth", "personality"].includes(trigger);
+  const story = ["round", "story"].includes(trigger) && !input.polish;
+  // 长批次和多选项剧情预留更大输出，较小窗口优先保留问题和证据。
+  const maxTokens = Math.min(
+    batch ? 6144 : story ? 4096 : 2048,
+    Math.floor(windowSize / 3),
+  );
+  return { maxTokens, timeoutMs: batch || story ? 60000 : 30000 };
+}
+
 const LLMRunner = {
-  async run(s, cfg, skill, input, token) {
+  async run(s, cfg, skill, input, isCurrent: () => boolean) {
     const { core, optional, query } = skillContext(s, skill, input);
     const trigger = skill.triggers[0];
     const routing = trigger === "chat" && input.phase === "route";
     const plain = !routing && ["chat", "audit", "advice"].includes(trigger);
+    const budget = answerBudget(trigger, input, cfg.contextWindow);
     const system = [
       skillPack.global,
       skill.body,
       ...skill.refs,
-      plain
-        ? ""
-        : "只返回 JSON 对象。缺资料可返回 {query,word}，仅可调用 queries 中的查询。",
+      plain ? "最终回答只写中文正文。" : "最终回答只返回指定 JSON 对象。",
+      core.queries.length
+        ? '需要资料时先单独返回 {"query":"查询名","word":"关键词或人物ID"}，或 {"queries":[{"query":"查询名","word":"检索词"}]}。只读查询仅限 queries，最多补查 3 轮，每轮至多 4 项。results 为此前查询结果。'
+        : "",
+      "proposals 仅表示允许提交的提案，不能作为查询或直接执行。",
     ].join("\n");
-    const seen = new Set();
+    const seen = new Set<string>();
     const onChunk = (text) => {
-      if (typeof document === "undefined" || !stillCurrent(s, token)) return;
+      // JSON 查询在完整解析后交给本地工具，不把协议片段显示给玩家。
+      if (
+        /^\s*[{\x60<]/.test(text) ||
+        typeof document === "undefined" ||
+        !isCurrent()
+      )
+        return;
       const el = document.getElementById(
         trigger === "audit" ? "review-stream" : "chat-stream",
       );
       if (el) el.textContent = text;
     };
-    while (stillCurrent(s, token)) {
-      const messages = fitMessages(system, core, optional, cfg.contextWindow);
+    for (let round = 0; round <= 3 && isCurrent(); round++) {
+      const messages = fitMessages(
+        system,
+        core,
+        optional,
+        cfg.contextWindow,
+        budget.maxTokens,
+      );
       const raw = await requestFast(
         cfg,
         messages,
         routing ? 0.1 : input.polish ? 0.75 : (temperatures[trigger] ?? 0.5),
         !plain,
         plain ? onChunk : null,
+        budget,
       );
-      if (!stillCurrent(s, token)) return null;
-      if (plain) return { text: raw };
-      const result = JSON.parse(raw);
-      if (!result?.query) {
-        if (result?.event && !skill.tools.includes("create_event"))
+      if (!isCurrent()) return null;
+      const result = parseSkillReply(raw, plain);
+      if (!("query" in result || "queries" in result)) {
+        if (result.event && !skill.proposals.includes("create_event"))
           throw Error("未授权的事件");
-        if (result?.meeting && !skill.tools.includes("request_meeting"))
+        if (result.meeting && !skill.proposals.includes("request_meeting"))
           throw Error("未授权的面谈");
+        if (plain) {
+          if (typeof result.text !== "string" || !result.text.trim())
+            throw Error("回复缺少正文");
+          return { text: result.text.trim() };
+        }
         return result;
       }
-      const answer = JSON.stringify(query(result.query, result.word));
-      if (seen.has(answer)) throw Error("重复查询未获得新资料");
-      seen.add(answer);
-      (core.results ??= []).push(answer);
+      if (round === 3) throw Error("连续查询未能完成回答");
+      const batch = result.queries ?? [result];
+      if (!Array.isArray(batch) || batch.length < 1 || batch.length > 4)
+        throw Error("单次查询需要 1 到 4 项");
+      // 限制的是一次补查循环，玩家可继续提问。结果只保留完整记录，禁止反复读取相同内容。
+      let added = 0;
+      for (const request of batch) {
+        const name = request.query;
+        const word = request.word ?? "";
+        const rows = query(name, word);
+        const data = name.startsWith("search_") ? rows.slice(0, 20) : rows;
+        const signature = JSON.stringify([name, data]);
+        if (seen.has(signature)) continue;
+        seen.add(signature);
+        (core.results ??= []).push({ query: name, word, data });
+        added++;
+      }
+      if (!added) throw Error("重复查询未获得新资料");
     }
     return null;
   },
 };
-async function runSkill(s, cfg, name, input) {
+async function runSkill(s, cfg, name, input, current?: () => boolean) {
   const skill = skillPack.skills[skillPack.routes[name] || name];
   // 两段面谈共用外层回退，避免回复失败后重复执行本地规则。
   const fallback = () =>
@@ -562,11 +820,13 @@ async function runSkill(s, cfg, name, input) {
       : LocalRunner.run(s, skill, input);
   if (!cfg.enabled || !cfg.apiKey || !skill.modes.includes(cfg.mode))
     return fallback();
+  // 故事和谈判依赖整局版本，预测批次只检查其专属状态。
   const token = storyToken(s);
+  const isCurrent = current ?? (() => stillCurrent(s, token));
   try {
-    return await LLMRunner.run(s, cfg, skill, input, token);
+    return await LLMRunner.run(s, cfg, skill, input, isCurrent);
   } catch (e) {
-    if (stillCurrent(s, token) && typeof document !== "undefined")
+    if (isCurrent() && typeof document !== "undefined")
       showToast("已使用本地结果 · " + e.message, "warn");
     return fallback();
   }

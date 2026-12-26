@@ -15,12 +15,44 @@ function initMarketState() {
   }
   return m;
 }
+// 同一真实球员在市场、免签、租借和旧档中的 player_id 可能不同。
+function alreadyRegistered(s, target) {
+  const uid = sourceUidOf(target);
+  const same = (p) =>
+    p.player_id === (target.player_id ?? target.id) ||
+    (uid !== null && sourceUidOf(p) === uid);
+  return (
+    s.squad.some(same) ||
+    s.loanedPlayers.some(same) ||
+    !!s.director.pendingBuyouts?.some(({ player }) => same(player))
+  );
+}
+
+function targetReserved(s, target) {
+  if (alreadyRegistered(s, target)) return true;
+  const uid = sourceUidOf(target);
+  if (!uid) return false;
+  if (s.pendingBosman.some((p) => sourceUidOf(p) === uid)) return true;
+  // 球探发现时会预占 UID。允许通过这份报告本身成交，禁止另一个入口复制。
+  return (
+    isSourceUidUsed(s, uid) &&
+    !s.dynamicTargets.some(
+      (p) => p.player_id === target.player_id && sourceUidOf(p) === uid,
+    )
+  );
+}
+
+function rivalRefuses(s, target) {
+  return s.director.relations[target.source_club_name] <= -40;
+}
+
 function isTargetAvailable(s, id) {
   const m = s.market[id];
   if (!m || m.signed || m.gone) return false;
   if (m.blacklistWindow && m.blacklistWindow === currentWindowKey(s))
     return false;
-  return true;
+  const target = getTargetDef(s, id);
+  return !!target && !targetReserved(s, target) && !rivalRefuses(s, target);
 }
 function availableTargets(s) {
   if (!isWindowOpen(s)) return [];
@@ -38,6 +70,7 @@ function getSellablePlayers(s, ignoreWindow) {
   const stage = powerStage(s);
   return s.squad.filter(
     (p) =>
+      !p.incoming &&
       !s.saleBlocked[p.player_id] &&
       !(stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT)),
   );
@@ -127,6 +160,8 @@ function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
     player_id: opt.player_id || "real_" + src.source_uid,
     source_uid: src.source_uid,
     source_club_name: src.source_club_name || null,
+    nation: src.nation,
+    renown: src.renown,
     name: src.name,
     position: src.position,
     age: src.age,
@@ -155,12 +190,12 @@ function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
 }
 
 /* 定向球探：从真实球员库的对应区域挑选一名未发掘过的球员。 */
-function createScoutedWonderkid(s, regionId) {
+function createScoutedWonderkid(s, regionId, forceNewgen = false) {
   const reg = SCOUT_REGIONS.find((r) => r.id === regionId) || SCOUT_REGIONS[0];
   const pool = availableScoutProspects(s, regionId);
   const useNewgen =
     typeof NEWGEN !== "undefined" &&
-    (!pool.length || (s.scoutSeq || 0) % 2 === 0);
+    (forceNewgen || !pool.length || (s.scoutSeq || 0) % 2 === 0);
   if (!useNewgen && !pool.length) return null;
   if (useNewgen) NEWGEN.ensureState(s);
   const src = useNewgen ? NEWGEN.makeScoutProspect(s, regionId) : pickOne(pool);
@@ -317,6 +352,10 @@ function removePlayer(s, pid) {
   const i = s.squad.findIndex((p) => p.player_id === pid);
   if (i >= 0) {
     const p = s.squad.splice(i, 1)[0];
+    if (s.director.captain === pid) {
+      if (p.destination) addDelayedFlag(s, "captain_mutiny", 2, 0.9, { pid });
+      delete s.director.captain;
+    }
     p.departureDeal = true;
     depart(s, p, p.destination ? "转会至 " + p.destination : "合同结束");
     return p;
@@ -326,11 +365,13 @@ function removePlayer(s, pid) {
 function addSquadPlayerFromTarget(s, targetId, opt) {
   const t = getTargetDef(s, targetId),
     m = s.market[targetId];
-  if (!t || !m || m.signed || m.gone) return null;
+  if (!isTargetAvailable(s, targetId)) return null;
   const p = {
     player_id: t.player_id,
     source_uid: t.source_uid == null ? null : t.source_uid,
     source_club_name: t.source_club_name || null,
+    nation: t.nation,
+    renown: t.renown,
     name: t.name,
     position: t.position,
     age: t.age,
@@ -343,6 +384,17 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
     tactic_tags: t.tactic_tags.slice(),
     traits: (t.traits || []).slice(),
     origin: "transfer",
+    cost: opt.fee ?? t.asking_fee_m,
+    incoming: undefined as
+      | {
+          mode: string;
+          price: number;
+          season: number;
+          exercise: boolean;
+          medicalWarning?: boolean;
+        }
+      | undefined,
+    releasePrice: undefined as number | undefined,
     signedSeason: s.season,
     sellOnPercent: opt.sellOn || 0,
     releaseClause: !!opt.releaseClause,
@@ -366,6 +418,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
   // D-01：matchPay 老将的既有 story_87 线程会由 readyThread 自动读取
   // 新援 signedSeason/周薪（此处写入 origin / signedSeason）并在满足时触发。
   markSourceUidUsed(s, t.source_uid);
+  if (s.director.favorTarget === targetId) delete s.director.favor;
   m.signed = true;
   m.clubPatience = 0;
   m.agentPatience = 0;
@@ -381,14 +434,14 @@ function signTargetDirect(s, targetId, opt) {
     m = s.market[targetId];
   if (!t || !m || m.signed || m.gone) return null;
   const fee = round1(opt.fee);
-  if (usableCash(s) + 0.001 < fee) return null;
+  if (dealRestriction(s, fee) || usableCash(s) + 0.001 < fee) return null;
   const pinnedId = coachPinnedTargetId(s);
+  const p = addSquadPlayerFromTarget(s, targetId, { ...opt, fee });
+  if (!p) return null;
   s.cash = round1(s.cash - fee);
   s.ffpMargin = round1(s.ffpMargin - fee);
   s.seasonStats.bought = round1((s.seasonStats.bought || 0) + fee);
   recordLedger(s, `签入 ${t.name}`, -fee);
-  const p = addSquadPlayerFromTarget(s, targetId, { ...opt, fee });
-  if (!p) return null;
   if (!opt.skipRelation && s.coach) {
     if (targetId === pinnedId) {
       s.coach.relation = clamp(s.coach.relation + 10, 0, 100);

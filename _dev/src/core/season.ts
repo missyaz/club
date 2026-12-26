@@ -48,6 +48,8 @@ function eliteOffersFor(s) {
       : rep >= 75
         ? ELITE_OFFER_TIERS.slice(1)
         : ELITE_OFFER_TIERS.slice(2);
+  // 低声望只开放重建队，每次仍提供三份不同工作。
+  while (tiers.length < 3) tiers.push(ELITE_OFFER_TIERS[2]);
   const offers = [];
   const usedIds = new Set([s.clubId]);
   const r = seasonRandom(s, "elite-offers");
@@ -86,6 +88,7 @@ function eliteOffersFor(s) {
       target: c.board.target_max_rank,
       difficulty: c.difficulty,
       ownerStyle: c.board.owner_style,
+      ffp: c.finance.ffp_margin_m,
     });
   }
   return offers;
@@ -101,15 +104,45 @@ function runAudit(s) {
   const notes = [];
   let ffpPenalty = 0;
 
-  if (s.ffpMargin < 0) {
-    ffpPenalty = 6;
-    applyPointsDeduction(s, 6);
-    trustDelta -= 6;
+  if (s.career.director.skills.finance) s.ffpMargin = round1(s.ffpMargin + 3);
+  // 先算已发生的超帽罚金，再按最终赤字处罚并重排名次。
+  const wgInfo = wageOverInfo(s);
+  const wgOver = wgInfo.tier > 0;
+  if (wgOver) {
+    trustDelta -= wgInfo.trustPenalty;
     notes.push(
-      `FFP 触碰红线（−€${Math.abs(round1(s.ffpMargin))}M）：联赛扣 6 分，信任 −6`,
+      `周薪超出薪资帽（€${wgInfo.total}K / €${wgInfo.cap}K，超 ${(wgInfo.ratio * 100).toFixed(1)}%）：信任 −${wgInfo.trustPenalty}${wgInfo.ffpPenaltyM > 0 ? `、FFP −€${wgInfo.ffpPenaltyM}M` : ""}${wgInfo.tier === 3 ? "、下季引援预算 ×0.8" : ""}`,
     );
+    if (wgInfo.ffpPenaltyM > 0) {
+      s.ffpMargin = round1(s.ffpMargin - wgInfo.ffpPenaltyM);
+      recordLedger(s, "超帽 FFP 罚金", -wgInfo.ffpPenaltyM);
+    }
+  }
+  // 审查先预留夺冠合同奖金，以扣分后的最终名次决定实际支付和保级买断。
+  const titleReserve =
+    playerRank(s) === 1 ? s.squad.filter((p) => p.terms?.title).length * 6 : 0;
+  const assessedMargin = round1(s.ffpMargin - titleReserve);
+  const nextWindow = s.season + 1 + "-summer";
+  if (assessedMargin <= -10 || s.pointsDeducted >= 6) {
+    ffpPenalty =
+      s.pointsDeducted ||
+      Math.min(10, 6 + Math.floor((-assessedMargin - 10) / 5));
+    if (!s.pointsDeducted) applyPointsDeduction(s, ffpPenalty);
+    s.director.ban = nextWindow;
+    trustDelta -= 6;
+    notes.push("重度违规，扣 " + ffpPenalty + " 分，下个夏窗禁止注册");
+  } else if (assessedMargin < 0) {
+    const fine = round1(-assessedMargin * 0.2);
+    s.director.cap = nextWindow;
+    s.cash = round1(s.cash - fine);
+    recordLedger(s, "FFP 罚款", -fine);
+    notes.push("轻度违规，罚款 €" + fine + "M，下个夏窗净投入上限 €0M");
   }
   const finalRank = playerRank(s);
+  if (s.sponsor?.id === "balanced" && finalRank <= 4)
+    tourRevenue(s, finalRank === 1 ? 18 : 8, "赞助成绩对赌");
+  settlePersonalTerms(s, finalRank);
+  closeIncoming(s, finalRank);
   s.rank = finalRank;
   const met = finalRank <= target;
   if (met) {
@@ -124,19 +157,6 @@ function runAudit(s) {
     notes.push(
       `未达目标「${s.board.goal_label}」（第 ${finalRank} 名）：信任 −${d}`,
     );
-  }
-
-  const wgInfo = wageOverInfo(s);
-  const wgOver = wgInfo.tier > 0;
-  if (wgOver) {
-    trustDelta -= wgInfo.trustPenalty;
-    notes.push(
-      `周薪超出薪资帽（€${wgInfo.total}K / €${wgInfo.cap}K，超 ${(wgInfo.ratio * 100).toFixed(1)}%）：信任 −${wgInfo.trustPenalty}${wgInfo.ffpPenaltyM > 0 ? `、FFP −€${wgInfo.ffpPenaltyM}M` : ""}${wgInfo.tier === 3 ? "、下季引援预算 ×0.8" : ""}`,
-    );
-    if (wgInfo.ffpPenaltyM > 0) {
-      s.ffpMargin = round1(s.ffpMargin - wgInfo.ffpPenaltyM);
-      recordLedger(s, "超帽 FFP 罚金", -wgInfo.ffpPenaltyM);
-    }
   }
 
   const ownerAudit = ownerAuditHook(s, { finalRank, met });
@@ -239,6 +259,7 @@ function runAudit(s) {
     wageOverAnnualM: wgInfo.overAnnual,
     wageCapNext,
     ffpPenalty,
+    ffpLimited: s.director.cap === nextWindow,
     prize,
     bonusPaid,
     notes,
@@ -284,13 +305,37 @@ function runAudit(s) {
   if (repAfter >= 75 && !s.career.achievements.includes("声望达到 75"))
     s.career.achievements.push("声望达到 75");
 
+  const reviews = annualSigningReviews(s);
+  s.career.director.history.push({
+    club: s.clubName,
+    season: s.season,
+    finalRank,
+    netSpend,
+    champion: finalRank === 1,
+    cup: s.cupRun?.won ? s.cupRun.name : "",
+    cupSummary: s.cupRun
+      ? `${s.cupRun.name}${s.cupRun.won ? "夺冠" : s.cupRun.eliminated ? "出局" : "在战"}（+€${s.cupRun.earnedM}M）`
+      : "无杯赛记录",
+    moment: s.vipBoxReport?.matchLabel,
+    reviews,
+    best: reviews[0],
+    worst: reviews.at(-1),
+    fan:
+      s.fanFeed?.find((x) => x.season === s.season && x.kind === "boomerang") ||
+      s.fanFeed?.find((x) => x.season === s.season),
+  });
+  s.director.exits = [];
+  s.audit.poster = buildPosterLines(s);
+  s.career.director.history.at(-1).poster = s.audit.poster;
   const scenarioResult = evaluateScenarioAudit(s, {
     finalRank,
     met,
     fired,
     netSpend,
   });
-  if (scenarioResult) notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
+  if (scenarioResult)
+    notes.push(`${scenarioResult.title}：${scenarioResult.summary}`);
+  finishDirectorYear(s);
 
   addNews(
     s,
@@ -309,158 +354,13 @@ function runAudit(s) {
     );
 }
 
-function nextSeason(s) {
-  if (s.gameOver) return { ok: false, message: "本局已结束。" };
-  if (s.scenarioResult)
-    return { ok: false, message: "剧本已结束，请返回大厅重开或体验其他剧本。" };
-  if (s.round !== 12 || !s.audit)
-    return { ok: false, message: "尚未完成 T12 赛季审计。" };
-  const audit = s.audit,
-    c = clubDef(s);
-  // E-01：先以赛季结束时的阵容工资/薪资帽/现金结清年度工资，再进入阵容老化与重置。
-  const settlement = annualWageSettlement(s, audit);
-  const nextWageCap =
-    typeof audit.wageCapNext === "number"
-      ? audit.wageCapNext
-      : wageCapForNextSeason(s, audit);
-  s.history.push({
-    season: s.season,
-    league: s.league,
-    club: s.clubName,
-    finalRank: audit.finalRank,
-    met: audit.met,
-    trust: audit.newTrust,
-    grade: audit.grade,
-    champion: audit.finalRank === 1,
-  });
-  const plan = evaluation(s);
-  s.world.growthPlan = Object.fromEntries(plan.players);
-  const returnedLoans = careerEnd(s) || [];
-  (s.world.evaluations ??= {})[s.season] = s.world.growthPlan;
-  delete s.world.growthPlan;
-  s.season += 1;
-  s.round = 1;
-  s.cash = settlement.cashAfter;
-  s.ffpMargin = round1(
-    c.finance.ffp_margin_m * 0.85 +
-      Math.max(0, s.ffpMargin) * 0.3 -
-      settlement.shortfall,
-  );
-  s.trust = clamp(s.trust + 4, 0, 100);
-  s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100);
-
+// 留任和返聘共用同一套应收、应付及旧账 FFP 口径。
+function settleClubAccounts(s) {
   const due = s.receivables.filter((r) => r.dueSeason <= s.season);
   s.receivables = s.receivables.filter((r) => r.dueSeason > s.season);
   ensurePayables(s);
   const duePayables = s.payables.filter((p) => p.dueSeason <= s.season);
   s.payables = s.payables.filter((p) => p.dueSeason > s.season);
-
-  s.news = [];
-  s.newsSeq = 0;
-  s.inboxEvents = [];
-  s.eventSeq = 0;
-  s.audit = null;
-  s.pointsDeducted = 0;
-  s.lastWindow = null;
-  s.bet = null;
-  s.pledge = null;
-  s.backedCoach = null;
-  s.boardReportHalf = {};
-  s.coachExtendedThisSeason = false;
-  s.simMods = { boost: 0, penalty: 0 };
-  s.counterUses = {};
-  s.negotiation = null;
-  s.listing = null;
-  s.saleBlocked = {};
-  s.windowKey = null;
-  s.sponsor = null; // 下赛季胸前赞助到期，需要重新招商
-  s.aiBonusUsedRound = null;
-  s.domino = { active: false, ticks: 0, sinceRound: null };
-  s.streak = { lossStreak: 0, unbeaten: 0 };
-  s.roundResults = null;
-  s.rank = null;
-  s.seasonStats = freshSeasonStats();
-  s.ledger = [];
-
-  const leaving = [];
-  for (const p of s.squad) {
-    // 一队外租回归的球员已在 careerEnd→tickLoans 完成本季成长与老化，
-    // 这里跳过仍在本季初入队的标记，避免一年被老化两次。
-    if (p._loanReturned) {
-      delete p._loanReturned;
-      p.market_value_m = calcMarketValue(p);
-      continue;
-    }
-    p.age += 1;
-    p.contract_years = (p.contract_years || 1) - 1;
-    p.injuredRounds = 0;
-    // 成长已按全季有效参与度统一结算。
-    p.market_value_m = calcMarketValue(p);
-  }
-  for (const p of s.squad.slice()) {
-    if (p.contract_years <= 0 && s.squad.length > 4) {
-      leaving.push(p);
-      removePlayer(s, p.player_id);
-    } else if (p.contract_years <= 0) p.contract_years = 1;
-  }
-
-  if (s.coach) {
-    s.coach.contract_years = (s.coach.contract_years || 1) - 1;
-    s.coach.power = clamp(s.coach.power - 8, 0, 100);
-    if (s.coach.contract_years <= 0) {
-      const nm = s.coach.name;
-      s.coach = null;
-      closeCoachAgreements(s);
-      s.bet = null;
-      addNews(
-        s,
-        "coach",
-        "主帅离任",
-        `${nm} 合同到期离任`,
-        "教练席空缺，请物色新任主帅。",
-        "warn",
-      );
-    }
-  }
-  s.wageCap = nextWageCap;
-  s.board = copy(c.board);
-  applyScenarioBoard(s);
-  initCupRun(s);
-  s.deadlineBoard = null;
-  s.bosmanTargets = [];
-  s.vipBoxReport = null;
-  const bosmanArrived = arrivePendingBosman(s);
-  evolveLeaguePowers(s);
-  buildLeague(s);
-  NEWGEN.refreshMarkets(s);
-  for (const t of allMarketTargets(s)) {
-    const m = s.market[t.player_id];
-    if (!m || m.signed || m.gone) continue;
-    m.clubPatience = t.club_patience;
-    m.agentPatience = t.agent_patience;
-    m.blacklistWindow = null;
-  }
-  startTheme(s);
-  recruitBatch(s);
-  addNews(
-    s,
-    "board",
-    "新赛季",
-    `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`,
-    `留任开启新征程！${bosmanArrived.length ? "博斯曼免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
-    "good",
-  );
-  recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);
-  recordLedger(s, "年度工资净额结算", settlement.wageNetDelta);
-  if (settlement.levy > 0) recordLedger(s, "超额现金回流", -settlement.levy);
-  addNews(
-    s,
-    "finance",
-    "年度工资结算",
-    `工资净额 ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M · 净拨款 €${settlement.netInjection}M`,
-    `年薪 €${settlement.annualWageM}M − 薪资帽营收额度 €${settlement.wageBudgetM}M = ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M。${settlement.levy > 0 ? `超过 €${settlement.threshold}M 的沉淀现金按 20% 回流 €${settlement.levy}M。` : ""}${settlement.shortfall > 0 ? `现金缺口 €${settlement.shortfall}M 已记入下季 FFP 扣减。` : ""}`,
-    settlement.shortfall > 0 || settlement.wageNetDelta < 0 ? "warn" : "good",
-  );
   for (const r of due) {
     s.cash = round1(s.cash + r.amount);
     if (receivableNeedsFfp(r)) s.ffpMargin = round1(s.ffpMargin + r.amount);
@@ -495,6 +395,168 @@ function nextSeason(s) {
       "warn",
     );
   }
+}
+
+function ageSquad(s) {
+  const leaving = [];
+  for (const p of s.squad) {
+    // 一队外租回归的球员已在 careerEnd→tickLoans 完成本季成长与老化，
+    // 这里跳过仍在本季初入队的标记，避免一年被老化两次。
+    if (p._loanReturned) {
+      delete p._loanReturned;
+      p.market_value_m = calcMarketValue(p);
+      continue;
+    }
+    p.age += 1;
+    p.contract_years = (p.contract_years || 1) - 1;
+    p.injuredRounds = 0;
+    // 成长已按全季有效参与度统一结算。
+    p.market_value_m = calcMarketValue(p);
+  }
+  for (const p of s.squad.slice()) {
+    if (p.contract_years <= 0 && s.squad.length > 4) {
+      leaving.push(p);
+      removePlayer(s, p.player_id);
+    } else if (p.contract_years <= 0) p.contract_years = 1;
+  }
+  return leaving;
+}
+
+function nextSeason(s) {
+  if (s.gameOver) return { ok: false, message: "本局已结束。" };
+  if (s.scenarioResult)
+    return { ok: false, message: "剧本已结束，请返回大厅重开或体验其他剧本。" };
+  if (s.round !== 12 || !s.audit)
+    return { ok: false, message: "尚未完成 T12 赛季审计。" };
+  const audit = s.audit,
+    c = clubDef(s);
+  // E-01：先以赛季结束时的阵容工资/薪资帽/现金结清年度工资，再进入阵容老化与重置。
+  const settlement = annualWageSettlement(s, audit);
+  const nextWageCap =
+    typeof audit.wageCapNext === "number"
+      ? audit.wageCapNext
+      : wageCapForNextSeason(s, audit);
+  s.history.push({
+    season: s.season,
+    league: s.league,
+    club: s.clubName,
+    finalRank: audit.finalRank,
+    met: audit.met,
+    trust: audit.newTrust,
+    grade: audit.grade,
+    champion: audit.finalRank === 1,
+  });
+  const plan = evaluation(s);
+  s.world.growthPlan = Object.fromEntries(plan.players);
+  const returnedLoans = careerEnd(s) || [];
+  (s.world.evaluations ??= {})[s.season] = s.world.growthPlan;
+  delete s.world.growthPlan;
+  s.season += 1;
+  delete s.director.tour;
+  delete s.director.intake;
+  s.round = 1;
+  s.cash = settlement.cashAfter;
+  s.ffpMargin = round1(
+    c.finance.ffp_margin_m * 0.85 +
+      Math.max(0, s.ffpMargin) * 0.3 -
+      settlement.shortfall,
+  );
+  s.trust = clamp(s.trust + 4, 0, 100);
+  s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100);
+
+  s.news = [];
+  s.newsSeq = 0;
+  s.inboxEvents = [];
+  s.eventSeq = 0;
+  s.audit = null;
+  s.pointsDeducted = 0;
+  s.lastWindow = null;
+  s.lastSigning = null;
+  s.bet = null;
+  s.pledge = null;
+  s.backedCoach = null;
+  s.boardReportHalf = {};
+  s.coachExtendedThisSeason = false;
+  s.simMods = { boost: 0, penalty: 0 };
+  s.counterUses = {};
+  s.negotiation = null;
+  s.listing = null;
+  s.saleBlocked = {};
+  s.windowKey = null;
+  s.sponsor = null; // 下赛季胸前赞助到期，需要重新招商
+  s.aiBonusUsedRound = null;
+  s.domino = { active: false, ticks: 0, sinceRound: null };
+  s.streak = { lossStreak: 0, unbeaten: 0 };
+  s.roundResults = null;
+  s.rank = null;
+  s.seasonStats = freshSeasonStats();
+  s.ledger = [];
+
+  const leaving = ageSquad(s);
+
+  if (s.coach) {
+    s.coach.contract_years = (s.coach.contract_years || 1) - 1;
+    s.coach.power = clamp(s.coach.power - 8, 0, 100);
+    if (s.coach.contract_years <= 0) {
+      const nm = s.coach.name;
+      s.coach = null;
+      closeCoachAgreements(s);
+      s.bet = null;
+      addNews(
+        s,
+        "coach",
+        "主帅离任",
+        `${nm} 合同到期离任`,
+        "教练席空缺，请物色新任主帅。",
+        "warn",
+      );
+    }
+  }
+  s.wageCap = nextWageCap;
+  s.board = copy(c.board);
+  applyScenarioBoard(s);
+  initCupRun(s);
+  s.deadlineBoard = null;
+  s.bosmanTargets = [];
+  s.vipBoxReport = null;
+  const bosmanArrived = arrivePendingBosman(s);
+  evolveLeaguePowers(s);
+  buildLeague(s);
+  NEWGEN.refreshMarkets(s);
+  for (const t of allMarketTargets(s)) {
+    const m = s.market[t.player_id];
+    if (!m || m.signed || m.gone) continue;
+    // 一线队报告保留履历，到龄目标停止接受报价。
+    if (t.sourceClub && ++t.age > 40) {
+      m.gone = true;
+      continue;
+    }
+    m.clubPatience = t.club_patience;
+    m.agentPatience = t.agent_patience;
+    m.blacklistWindow = null;
+  }
+  startTheme(s);
+  recruitBatch(s);
+  addNews(
+    s,
+    "board",
+    "新赛季",
+    `第 ${s.season} 赛季启幕 · 新预算 €${audit.budgetNext}M`,
+    `留任开启新征程！${bosmanArrived.length ? "博斯曼免签报到：" + bosmanArrived.join("、") + "。" : ""}${returnedLoans.length ? "外租回归：" + returnedLoans.join("、") + "。" : ""}${leaving.length ? "合同到期离队：" + leaving.map((p) => p.name).join("、") + "。" : "核心框架保持完整。"}`,
+    "good",
+  );
+  recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);
+  recordLedger(s, "年度工资净额结算", settlement.wageNetDelta);
+  if (settlement.levy > 0) recordLedger(s, "超额现金回流", -settlement.levy);
+  addNews(
+    s,
+    "finance",
+    "年度工资结算",
+    `工资净额 ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M · 净拨款 €${settlement.netInjection}M`,
+    `年薪 €${settlement.annualWageM}M − 薪资帽营收额度 €${settlement.wageBudgetM}M = ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M。${settlement.levy > 0 ? `超过 €${settlement.threshold}M 的沉淀现金按 20% 回流 €${settlement.levy}M。` : ""}${settlement.shortfall > 0 ? `现金缺口 €${settlement.shortfall}M 已记入下季 FFP 扣减。` : ""}`,
+    settlement.shortfall > 0 || settlement.wageNetDelta < 0 ? "warn" : "good",
+  );
+  settleClubAccounts(s);
   beginRound(s);
   return {
     ok: true,
@@ -569,6 +631,8 @@ function acceptEliteOffer(s, clubId?: string) {
     }));
   career.formerNotable = [...(career.formerNotable || []), ...picks].slice(-30);
 
+  // 俱乐部资产和债务留在原队，仅履历与专精随总监转移。
+  career.director.clubs[s.clubId] = archiveClub(s);
   const next = newGame(dest, career, history);
   // 只留 1-2 条与履历/旧部有关的总监记忆摘要；旧 world.facts 绝不整包迁移。
   if (picks.length)

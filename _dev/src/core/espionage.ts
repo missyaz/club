@@ -80,8 +80,12 @@ function onStaffReplacedEspionage(s, roleKey) {
     st._loyalty = Math.round(62 + r() * 30);
   }
   const esp = s.espionage;
+  if (esp.reserveMole === roleKey) esp.reserveMole = null;
+  if (esp.canary && [esp.canary.roleA, esp.canary.roleB].includes(roleKey))
+    esp.canary = null;
   if (esp.moleRole === roleKey) {
-    esp.moleRole = null;
+    esp.moleRole = esp.reserveMole || null;
+    esp.reserveMole = null;
     esp.leakActive = false;
     esp.suspects = [];
     esp.clueText = "";
@@ -103,6 +107,8 @@ function tickEspionageRound(s) {
       const bait = esp.moleRole === c.roleA ? c.baitA : c.baitB;
       const roleLabel = STAFF_META[esp.moleRole].label;
       esp.caughtRole = esp.moleRole;
+      // 收网当轮即使马上处置，也不能再追加轻松日常事件。
+      s.director.crisis = absTurn(s);
       esp.leakActive = false;
       addNews(
         s,
@@ -153,11 +159,19 @@ function tickEspionageRound(s) {
         impactText = "我方引援底价遭竞争对手提前洞悉";
       } else if (mole === "cfo") {
         s.trust = clamp(s.trust - 2, 0, 100);
-        impactText = "财务风声被夸大递到老板案头（信任 −2）";
+        s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
+        impactText = "薪酬表外泄，老板要求核对账务（信任 −2，氛围 −2）";
       } else if (mole === "medical") {
         s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
         impactText = "球员疲劳与伤病隐私外泄引发焦虑（氛围 −2）";
       } else if (mole === "youth") {
+        const lost = academyList(s).find((p) => !p.loan);
+        if (lost) {
+          const remaining = academyList(s).filter((p) => p !== lost);
+          s.youthProspect = remaining.shift() || null;
+          s.world.batch = remaining;
+          remember(s, "梯队球员接受外部邀约", lost);
+        }
         impactText = "青训梯队考察笔记流入外部经纪人手中";
       } else {
         s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
@@ -197,7 +211,9 @@ function launchCanaryTrap(s, roleA?, roleB?) {
   s.ap -= 1;
   const r = seasonRandom(s, "canary-" + s.round);
   const idxA = Math.floor(r() * CANARY_BAITS.length);
-  const idxB = (idxA + 1 + Math.floor(r() * (CANARY_BAITS.length - 1))) % CANARY_BAITS.length;
+  const idxB =
+    (idxA + 1 + Math.floor(r() * (CANARY_BAITS.length - 1))) %
+    CANARY_BAITS.length;
   esp.canary = {
     roleA: a,
     roleB: b,
@@ -242,7 +258,14 @@ function resolveCaughtMole(s, choice) {
       _loyalty: 88,
     };
     msg = `公开开除 ${name}（免违约金）！信任 +4 · 氛围 +3 · 主帅话语权 −5。`;
-    addNews(s, "board", "谍战收网", `杀鸡儆猴：开除 ${label} ${name}`, msg, "good");
+    addNews(
+      s,
+      "board",
+      "谍战收网",
+      `杀鸡儆猴：开除 ${label} ${name}`,
+      msg,
+      "good",
+    );
   } else if (choice === "sideline") {
     s.trust = clamp(s.trust + 2, 0, 100);
     s.staff[role].level = Math.max(1, s.staff[role].level - 1);
@@ -256,19 +279,32 @@ function resolveCaughtMole(s, choice) {
     s.staff[role]._loyalty = 72;
     recordLedger(s, "反间计假情报套利", 8);
     msg = `将计就计喂假目标成功诱敌！现金 +€8M · FFP +€5M · 信任 +2。`;
-    addNews(s, "board", "谍战收网", `反间计大捷！利用 ${name} 反向误导对手`, msg, "good");
+    addNews(
+      s,
+      "board",
+      "谍战收网",
+      `反间计大捷！利用 ${name} 反向误导对手`,
+      msg,
+      "good",
+    );
   } else {
     return { ok: false, message: "无效处置方案。" };
   }
 
-  esp.moleRole = null;
+  esp.moleRole = esp.reserveMole || null;
+  if (esp.moleRole) esp.leakTriggeredSeason = 0;
+  esp.reserveMole = null;
   esp.caughtRole = null;
   esp.leakActive = false;
   esp.suspects = [];
   esp.clueText = "";
   esp.canary = null;
 
-  if (s.career && Array.isArray(s.career.achievements) && !s.career.achievements.includes("钓鱼大师")) {
+  if (
+    s.career &&
+    Array.isArray(s.career.achievements) &&
+    !s.career.achievements.includes("钓鱼大师")
+  ) {
     s.career.achievements.push("钓鱼大师");
     if (Array.isArray(s.career.milestones))
       s.career.milestones.push({

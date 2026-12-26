@@ -35,7 +35,7 @@ const classicEventsA: EventDefinition[] = [
         label: (s, a) =>
           `咬牙批钱买下（€${TARGET_BY_ID.mkt_01.asking_fee_m}M）`,
         hint: (s, a) =>
-          `现金 −${TARGET_BY_ID.mkt_01.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_01.desired_wage_k}K；关系 +8、话语权 +10（暗藏复核伏笔）`,
+          `现金 −${TARGET_BY_ID.mkt_01.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_01.desired_wage_k}K；关系 +8、话语权 +10`,
         can: (s) =>
           usableCash(s) >= TARGET_BY_ID.mkt_01.asking_fee_m &&
           !s.market.mkt_01.signed &&
@@ -231,7 +231,7 @@ const classicEventsA: EventDefinition[] = [
       return {
         text: fillTemplate(eventRow(3).texts[0], ctx),
         args: {
-          discountFee: round1(t.asking_fee_m * 0.6),
+          discountFee: round1(t.asking_fee_m * 0.7),
           origFee: t.asking_fee_m,
           targetName: t.name,
           wage: t.desired_wage_k,
@@ -255,7 +255,7 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(3).options[1].label,
         hint: (s, a) =>
-          `现金 −${a.discountFee}M（原 ${a.origFee}M）拿下强锋；但埋下「旧伤复发」延迟伏笔`,
+          `现金 −${a.discountFee}M（原 ${a.origFee}M）拿下强锋；医疗组建议继续观察`,
         can: (s, a) =>
           usableCash(s) >= a.discountFee && isTargetAvailable(s, "mkt_07"),
         resolve(s, a) {
@@ -277,15 +277,14 @@ const classicEventsA: EventDefinition[] = [
             { pid: "mkt_07", playerName: a.targetName },
           );
           return {
-            text: `你把核磁片拍在桌上砍价 40%，以 €${a.discountFee}M 抄底 ${a.targetName}。膝盖能不能撑过下半程，只有时间知道。`,
+            text: `你把核磁片拍在桌上，以 €${a.discountFee}M 签下 ${a.targetName}。膝盖能不能撑过下半程，只有时间知道。`,
             tone: "warn",
           };
         },
       },
       {
         label: eventRow(3).options[2].label,
-        hint: (s, a) =>
-          `现金 −${a.origFee}M、短期关系 +5；埋下高概率「旧伤与瞒报」伏笔`,
+        hint: (s, a) => `现金 −${a.origFee}M、短期关系 +5；尚需复查`,
         can: (s, a) =>
           usableCash(s) >= a.origFee && isTargetAvailable(s, "mkt_07"),
         resolve(s, a) {
@@ -563,11 +562,13 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(7).options[1].label,
         hint: eventRow(7).options[1].hint,
-        can: (s, a) => !!findPlayer(s, a.pid) && s.squad.length > 4,
+        can: (s, a) =>
+          getSellablePlayers(s, true).some((p) => p.player_id === a.pid),
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(7).texts[2], tone: "neutral" };
           removePlayer(s, a.pid);
+          recordSigningSale(s, p, a.sellFee);
           s.cash = round1(s.cash + a.sellFee);
           s.ffpMargin = round1(s.ffpMargin + a.sellFee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.sellFee);
@@ -676,11 +677,13 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(8).options[2].label,
         hint: eventRow(8).options[2].hint,
-        can: (s, a) => !!findPlayer(s, a.pid) && s.squad.length > 4,
+        can: (s, a) =>
+          getSellablePlayers(s, true).some((p) => p.player_id === a.pid),
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(8).texts[3], tone: "neutral" };
           removePlayer(s, a.pid);
+          recordSigningSale(s, p, a.fee);
           s.cash = round1(s.cash + a.fee);
           s.ffpMargin = round1(s.ffpMargin + a.fee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.fee);
@@ -717,11 +720,13 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(9).options[0].label,
         hint: eventRow(9).options[0].hint,
-        can: (s, a) => !!findPlayer(s, a.pid) && s.squad.length > 4,
+        can: (s, a) =>
+          getSellablePlayers(s, true).some((p) => p.player_id === a.pid),
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(9).texts[1], tone: "neutral" };
           removePlayer(s, a.pid);
+          recordSigningSale(s, p, a.fee);
           s.cash = round1(s.cash + a.fee);
           s.ffpMargin = round1(s.ffpMargin + a.fee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + a.fee);
@@ -925,7 +930,7 @@ const classicEventsA: EventDefinition[] = [
             };
           }
           return {
-            text: `${p.name} 咬牙打封闭撑过硬仗（战力 +6），但埋下了严重伤病隐患。`,
+            text: `${p.name} 咬牙打封闭撑过硬仗（战力 +6），赛后接受复查。`,
             tone: "warn",
           };
         },
@@ -984,7 +989,7 @@ const classicEventsA: EventDefinition[] = [
       return {
         title: `${p.age} 岁青训天才被豪门挖角`,
         text: fillTemplate(eventRow(12).texts[0], ctx),
-        args: { sellFee, sellOnBonus: round1(sellFee * 0.75) },
+        args: { sellFee, buyer: ctx.rivalClub },
       };
     },
     options: [
@@ -1013,15 +1018,11 @@ const classicEventsA: EventDefinition[] = [
             return { text: eventRow(12).texts[2], tone: "neutral" };
           const p = s.youthProspect;
           sellYouthProspect(s, a.sellFee);
-          s.receivables.push({
-            dueSeason: s.season + 1,
-            amount: a.sellOnBonus,
-            buyer: "豪门（50%二转）",
-            playerName: p.name,
-            ffpCounted: false,
-          });
+          // 本次出售只确立权利，第三方真正签下球员后才能结算分成。
+          p.destination = a.buyer || "豪门";
+          p.resale = { price: round1(a.sellFee * 1.1), share: 0.5 };
           return {
-            text: `卖掉 ${p.name} 立刻入账 €${a.sellFee}M 纯利，并锁定下季 50% 二转分成（预计 €${a.sellOnBonus}M）。`,
+            text: `卖掉 ${p.name} 立刻入账 €${a.sellFee}M 纯利，若下家再次出售，可优先回购或按实际成交价分成 50%。`,
             tone: "good",
           };
         },
@@ -1104,6 +1105,7 @@ const classicEventsA: EventDefinition[] = [
           s.sponsor.collapsed = true;
           s.sponsor.tailAmount = 0;
           removePlayer(s, p.player_id);
+          recordSigningSale(s, p, fee);
           s.cash = round1(s.cash + fee);
           s.ffpMargin = round1(s.ffpMargin + fee);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + fee);
@@ -1168,6 +1170,7 @@ const classicEventsA: EventDefinition[] = [
           const p = cands[0];
           if (!p) return { text: eventRow(14).texts[1], tone: "neutral" };
           removePlayer(s, p.player_id);
+          recordSigningSale(s, p, 25);
           s.cash = round1(s.cash + 25);
           s.ffpMargin = round1(s.ffpMargin + 25);
           s.seasonStats.sold = round1((s.seasonStats.sold || 0) + 25);

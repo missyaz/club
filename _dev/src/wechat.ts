@@ -1,0 +1,1298 @@
+declare const wx: any;
+// 在独立分包中启动，共享引擎与画报绘制逻辑，存档只写入微信用户目录。
+function bootWechat() {
+  const canvas = wx.createCanvas();
+  const info = wx.getWindowInfo();
+  const W = info.windowWidth,
+    H = info.windowHeight;
+  canvas.width = W * info.pixelRatio;
+  canvas.height = H * info.pixelRatio;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(info.pixelRatio, info.pixelRatio);
+  const files = wx.getFileSystemManager();
+  const dir = wx.env.USER_DATA_PATH;
+  const savePath = dir + "/career.json";
+  let s: any = null,
+    tab = "办公桌",
+    offset = 0,
+    message = "选择俱乐部开启生涯",
+    visible = true,
+    last = Date.now();
+  const tabs = ["办公桌", "球探", "阵容", "窗口", "治理"];
+  let detail = "",
+    selectedId = "";
+  let query: SeniorQuery = {};
+  let bosmanBid = { bonus: 0, wage: 0, role: "轮换奇兵" };
+  function navigate(next: string, id = "") {
+    detail = next;
+    selectedId = id;
+    offset = 0;
+  }
+  type Item = { label: string; run?: () => any };
+  let buttons: Item[] = [];
+  const save = () => {
+    if (s) files.writeFileSync(savePath, JSON.stringify(s), "utf8");
+  };
+  function share() {
+    const image = wx.createCanvas();
+    const res = exportNewspaperPoster(s, image);
+    if (!res.ok) return res;
+    image.toTempFilePath({
+      success: ({ tempFilePath }) =>
+        wx.shareAppMessage({
+          title: s.clubName + " · 年度头版",
+          imageUrl: tempFilePath,
+        }),
+      fail: (e) => wx.showToast({ title: e.errMsg, icon: "none" }),
+    });
+    return res;
+  }
+  function open(state) {
+    s = state;
+    tab = "办公桌";
+    navigate("");
+    query = {};
+    last = Date.now();
+  }
+  // 在临时对象中校验、升级。读取失败时停留在大厅，不接管或覆盖原存档。
+  function restoreCareer() {
+    try {
+      const data = JSON.parse(files.readFileSync(savePath, "utf8"));
+      validateCareer(data);
+      open(loadCareer(data));
+    } catch (error) {
+      return {
+        ok: false,
+        message: "读档失败，已保留原存档 · " + error.message,
+      };
+    }
+  }
+
+  // 把演出和比赛结算分开。每秒使用已保存的一条解说，后台暂停。
+  let vipTime = 0;
+  function pendingVip() {
+    const vip = s?.vipBoxReport;
+    return vip &&
+      vip.season === s.season &&
+      vip.round === s.round &&
+      s.director.vipSeen !== absTurn(s)
+      ? vip
+      : null;
+  }
+  function finishVip() {
+    if (s.vipBoxReport.result === "W") s.career.director.vipWin = true;
+    s.director.vipSeen = absTurn(s);
+    vipTime = 0;
+    offset = 0;
+  }
+  function entries() {
+    const list: Item[] = [];
+    function add(label, run?: () => any) {
+      list.push({ label, run });
+    }
+    function go(label: string, next: string, id = "") {
+      add(label, () => navigate(next, id));
+    }
+    function sponsors() {
+      for (const t of SPONSOR_TIERS) {
+        add("赞助 · " + t.name + " €" + sponsorDealTotal(s, t) + "M", () =>
+          chooseSponsor(s, t.id),
+        );
+      }
+    }
+    if (!s) {
+      if (detail === "球队") {
+        const c = CLUB_BY_ID[selectedId];
+        const owner = ownerArchetype(c.club_id);
+        go("‹ 重新选队", "");
+        add(c.league + " · " + c.display_name + " · " + c.difficulty);
+        add(owner.name + " · " + owner.ruleSummary);
+        add("目标 · " + c.board.goal_label);
+        add(
+          "转会预算 €" +
+            c.finance.transfer_budget_m +
+            "M · FFP €" +
+            c.finance.ffp_margin_m +
+            "M",
+        );
+        add("周薪帽 €" + c.finance.wage_cap_k + "K");
+        add("就任总监", () => open(newGame(c.club_id)));
+      } else if (detail === "剧本") {
+        const story = Engine.SCENARIOS.find((x) => x.id === selectedId);
+        go("‹ 重新选队", "");
+        add(story.title + " · " + story.difficulty);
+        add(story.summary);
+        add("目标 · " + story.goalLabel);
+        add("开启挑战", () => open(startScenario(story.id)));
+      } else {
+        if (files.readdirSync(dir).includes("career.json"))
+          add("继续生涯", restoreCareer);
+        for (const scenario of Engine.SCENARIOS)
+          go("剧本 · " + scenario.title, "剧本", scenario.id);
+        for (const c of CLUBS_DB.clubs)
+          go(c.league + " · " + c.display_name, "球队", c.club_id);
+      }
+      return list;
+    }
+    const vip = pendingVip();
+    if (vip) {
+      add("VIP 包厢 · " + vip.stageLabel);
+      add("跳过演出", finishVip);
+      for (const moment of vip.moments.slice(0, 1 + Math.floor(vipTime / 1000)))
+        add(moment);
+      if (vipTime >= 3000) add("老板 · " + vip.bossLine);
+      return list;
+    }
+    if (detail === "媒体") {
+      go("‹ 返回", "");
+      go("名记快讯", "快讯");
+      go("球迷论坛 · " + fanMoodMeta(s).label, "论坛");
+      go("内部密件", "密件");
+      add("媒体操作 · 每项 1 AP + €3M");
+      add("吹捧待售球员", () => apMediaOp(s, "hype_sale"));
+      add("压低买方报价", () => apMediaOp(s, "pressure_buy"));
+      if (s.coach) add("放风打压主帅", () => apMediaOp(s, "hit_coach"));
+      return list;
+    }
+    if (["密件", "快讯", "论坛"].includes(detail)) {
+      go("‹ 返回媒体与论坛", "媒体");
+      if (detail === "论坛") {
+        add(fanMoodMeta(s).tip);
+        for (const post of s.fanFeed)
+          add(post.tag + " · " + post.handle + " " + post.text);
+      } else {
+        for (const news of s.news.slice().reverse()) {
+          const personal = news.kind === "board" || news.tag === "内部密件";
+          if (personal === (detail === "密件"))
+            add("T" + news.round + " " + news.title + " · " + news.text);
+        }
+      }
+      return list;
+    }
+    if (detail === "财报") {
+      go("‹ 返回治理", "");
+      add("现金 €" + s.cash + "M · 可用 €" + usableCash(s) + "M");
+      add("FFP 余量 €" + s.ffpMargin + "M");
+      if (s.director.ban) add("禁注册窗口 · " + s.director.ban);
+      if (s.director.cap) add("净投入限制 · " + s.director.cap);
+      add("周薪 €" + totalWage(s) + "K / €" + s.wageCap + "K");
+      for (const due of s.payables)
+        add(
+          "第 " +
+            due.dueSeason +
+            " 季应付 · " +
+            due.label +
+            " €" +
+            due.amount +
+            "M",
+        );
+      for (const entry of s.ledger.slice().reverse())
+        add(
+          "T" +
+            entry.round +
+            " · " +
+            entry.label +
+            " " +
+            (entry.amount >= 0 ? "+" : "") +
+            "€" +
+            entry.amount +
+            "M",
+        );
+      return list;
+    }
+    if (detail === "制服组") {
+      go("‹ 返回治理", "");
+      for (const key of STAFF_KEYS) {
+        const person = s.staff[key];
+        add(
+          STAFF_META[key].label +
+            " · " +
+            person.name +
+            " " +
+            person.level +
+            " 星 · " +
+            loyaltyImpression(s, key),
+        );
+        if (person.level < 3)
+          add(
+            "升级" +
+              STAFF_META[key].label +
+              " · €" +
+              STAFF_UPGRADE_COST[person.level + 1] +
+              "M",
+            () => upgradeStaff(s, key),
+          );
+        for (const candidate of s.staffMarket.filter((x) => x.role === key)) {
+          add(
+            "聘用 " +
+              candidate.name +
+              " · " +
+              candidate.level +
+              " 星 · €" +
+              candidate.signing_fee_m +
+              "M",
+            () => hireStaffCandidate(s, candidate.id),
+          );
+        }
+      }
+      return list;
+    }
+    if (detail === "主帅") {
+      go("‹ 返回治理", "");
+      if (s.coach) {
+        add(
+          s.coach.name +
+            " · " +
+            s.coach.tactic +
+            " · 适配 " +
+            Math.round(tacticFit(s) * 100) +
+            "%",
+        );
+        add("与主帅续约", () => extendCoach(s));
+        add("公开力保主帅", () => backCoach(s));
+        for (const [key, label] of Object.entries({
+          media: "向媒体喂料 €5M",
+          report: "提交制衡报告",
+          bet: "签嫡系对赌 €12M",
+        })) {
+          if (counterAvailability(s, key).ok)
+            add(label, () => doCounter(s, key));
+        }
+        add("解雇主帅 · €" + (s.coach.release_clause_m || 0) + "M", () =>
+          fireCoach(s),
+        );
+      }
+      for (const c of coachMarket(s).slice(0, 3)) {
+        const fit = Math.round(tacticFit({ ...s, coach: c }) * 100);
+        add(
+          c.name +
+            " · " +
+            tacticalFamily(c.tactic) +
+            " · 适配 " +
+            fit +
+            "% · 权力倾向 " +
+            (c.initial_power >= 55
+              ? "强"
+              : c.initial_power >= 35
+                ? "中"
+                : "弱"),
+        );
+        if (!s.coach)
+          add("立即签约 €" + c.asking_wage_m_year + "M", () =>
+            hireCoach(s, c.coach_id),
+          );
+        else {
+          if (
+            s.round === 2 &&
+            !s.director.tour &&
+            s.director.hired !== s.season
+          ) {
+            const price = round1(
+              c.asking_wage_m_year + (s.coach.release_clause_m || 0),
+            );
+            add("改聘 · €" + price + "M", () =>
+              appointPreseasonCoach(s, c.coach_id),
+            );
+          }
+          if (!s.director.backup)
+            add("接触备胎 · 1 AP", () => contactBackup(s, c.coach_id));
+        }
+      }
+      return list;
+    }
+    if (detail === "青训") {
+      go("‹ 返回阵容", "");
+      add(
+        "设施 " +
+          s.world.level +
+          " 级 · 青年队 " +
+          s.world.youth.length +
+          " 人",
+      );
+      if (s.world.level < 5)
+        add("升级青训设施", () => academyAction(s, "upgrade", 0));
+      academyList(s).forEach((p, i) => {
+        add(p.name + " · " + p.age + "岁 " + p.position);
+        add("签约青年队", () => academyAction(s, "keep", i));
+        add("提拔一队", () => academyAction(s, "first", i));
+        add("放弃候选", () => academyAction(s, "drop", i));
+      });
+      s.world.youth.forEach((p, i) => {
+        add(
+          p.name + " · " + p.age + "岁 " + p.position + " · " + scoutReport(p),
+        );
+        if (p.loan) add("召回青年球员", () => academyAction(s, "recall", i));
+        else {
+          add(p.focus ? "停止重点培养" : "重点培养", () =>
+            academyAction(s, "focus", i),
+          );
+          add("外租培养", () => academyAction(s, "loan", i));
+          add("提拔至一线队", () => academyAction(s, "promote", i));
+        }
+      });
+      return list;
+    }
+    if (detail === "引援") {
+      go("‹ 返回", "");
+      // 终审后只读年度归档，留住季内已出售或外租的引援记录。
+      const reviews = s.audit
+        ? s.career.director.history.at(-1)?.reviews || []
+        : annualSigningReviews(s);
+      if (!reviews.length) add("本季暂无签约");
+      for (const p of reviews) {
+        add(p.name + " · " + p.label);
+        add("净收益 €" + p.profit + "M · 周薪 €" + p.wage + "K");
+        add("出场 " + p.games + " · 进球 " + p.goals + " · 助攻 " + p.assists);
+      }
+      return list;
+    }
+    if (detail === "成就") {
+      go("‹ 返回", "");
+      const badges = directorBadges(s);
+      const unlocked = badges.filter(([name]) =>
+        s.career.achievements.includes(name),
+      );
+      add("成就墙 · " + unlocked.length + " / " + badges.length);
+      for (const [name, condition] of badges) {
+        const state = s.career.achievements.includes(name)
+          ? "已解锁"
+          : "待达成";
+        add(state + " · " + name + " · " + condition);
+      }
+      return list;
+    }
+    if (detail === "履历") {
+      go("‹ 返回", "");
+      add(
+        "总监声望 " +
+          s.career.reputation +
+          " · 持有 " +
+          s.career.director.points +
+          " 专精点",
+      );
+      for (const [key, label] of Object.entries(specialties))
+        add(label + " · " + (s.career.director.skills[key] || 0));
+      for (const h of s.career.director.history.slice().reverse()) {
+        add(
+          h.club + " · 第 " + h.season + " 季 · 联赛第 " + h.finalRank + " 名",
+        );
+        add(
+          "转会净收益 €" +
+            h.netSpend +
+            "M" +
+            (h.cup ? " · " + h.cup + "冠军" : ""),
+        );
+        if (h.best) add("最佳引援 " + h.best.name + " €" + h.best.profit + "M");
+        if (h.worst)
+          add("最差引援 " + h.worst.name + " €" + h.worst.profit + "M");
+      }
+      return list;
+    }
+    if (detail === "头版") {
+      go("‹ 返回", "");
+      const paper = buildPosterLines(s);
+      add(paper.masthead);
+      add(paper.issue);
+      add(paper.headline);
+      add(paper.subline);
+      for (const metric of paper.metrics) add(metric);
+      add(paper.quoteTitle);
+      add(paper.quote);
+      add(paper.fanTitle + " · " + paper.fanText);
+      add("导出并分享年度头版", share);
+      return list;
+    }
+
+    // 只展示实际记录。旧档缺少阵容时保留原比分，不用当前阵容补历史。
+    if (detail === "战报" || detail === "比赛") {
+      const reports =
+        s.director.leagueReports?.filter((w) => w.season === s.season) || [];
+      if (
+        !reports.length &&
+        s.lastWindow &&
+        (!s.lastWindow.season || s.lastWindow.season === s.season)
+      )
+        reports.push(s.lastWindow);
+      const games = reports.flatMap((w) => w.results);
+      const cup = s.cupRun;
+      const nodes = cup?.nodes || [];
+      if (detail === "比赛") {
+        go("‹ 返回完整战报", "战报");
+        const [kind, index] = selectedId.split("-");
+        const match = (kind === "杯" ? nodes : games)[Number(index)];
+        add(
+          (match.label || "联赛第 " + match.round + " 轮") +
+            " · " +
+            match.opponent,
+        );
+        add("比分 " + (match.score || match.gf + "–" + match.ga));
+        const people = [...s.squad, ...s.loanedPlayers, ...s.world.former];
+        const name = (id) =>
+          people.find((p) => p.player_id === id)?.name || "已离队球员";
+        for (const scorer of match.scorers || []) {
+          add(
+            "进球 " +
+              name(scorer.goal) +
+              (scorer.assist ? " · 助攻 " + name(scorer.assist) : ""),
+          );
+        }
+        if (match.lineup?.length)
+          add("出场名单 · " + match.lineup.map(name).join("、"));
+        return list;
+      }
+      go("‹ 返回", "");
+      go("联赛积分榜", "积分");
+      go("战力与赛程负荷", "战力");
+      if (s.vipBoxReport?.season === s.season) go("VIP 包厢回看", "包厢");
+      if (cup) {
+        const status = cup.won ? "夺冠" : cup.eliminated ? "出局" : "进行中";
+        add(cup.name + "晋级树 · " + status + " · 累计 €" + cup.earnedM + "M");
+        nodes.forEach((n, i) => {
+          const text =
+            n.label +
+            " · " +
+            (n.opponent
+              ? n.opponent + " " + n.score
+              : "奖金 €" + n.prizeM + "M");
+          if (n.opponent && n.gf != null) go(text, "比赛", "杯-" + i);
+          else add(text);
+        });
+      }
+      if (!reports.length) add("尚无联赛战报");
+      for (const w of reports.slice().reverse()) {
+        add(
+          "第 " +
+            w.from +
+            "–" +
+            w.to +
+            " 轮 · " +
+            w.w +
+            "胜 " +
+            w.d +
+            "平 " +
+            w.l +
+            "负 · 第" +
+            w.rank +
+            "名",
+        );
+        add(
+          "疲劳 −" +
+            w.fatiguePenalty +
+            " · 错位 " +
+            (w.positionLoss || 0) +
+            " · 备战 " +
+            (w.prep || 0),
+        );
+        for (const r of w.results) {
+          go(
+            "联赛 R" +
+              r.round +
+              " " +
+              (r.home ? "主" : "客") +
+              " · " +
+              r.opponent +
+              " " +
+              r.gf +
+              "–" +
+              r.ga,
+            "比赛",
+            "联-" + games.indexOf(r),
+          );
+        }
+      }
+      return list;
+    }
+    if (detail === "战力") {
+      go("‹ 返回完整战报", "战报");
+      const power = powerBreakdown(s);
+      add("当前战力 " + power.power);
+      add("首发基础 " + power.base + " · 替补加成 " + power.benchBonus);
+      add(
+        "主帅能力 " +
+          power.coachAbility +
+          " · 适配 " +
+          Math.round(power.fit * 100) +
+          "%",
+      );
+      add("更衣室 " + power.locker + " · 错位 " + power.posPenalty);
+      if (s.lastWindow) add("上赛段疲劳 −" + s.lastWindow.fatiguePenalty);
+      return list;
+    }
+    if (detail === "包厢") {
+      go("‹ 返回完整战报", "战报");
+      const report = s.vipBoxReport;
+      add(report.stageLabel + " · " + report.matchLabel);
+      for (const moment of report.moments) add(moment);
+      add("老板 · " + report.bossLine);
+      return list;
+    }
+    if (detail === "积分") {
+      go("‹ 返回完整战报", "战报");
+      standings(s).forEach((team, i) =>
+        add(
+          i +
+            1 +
+            " " +
+            team.name +
+            " " +
+            team.pts +
+            "分 · " +
+            team.w +
+            "胜" +
+            team.d +
+            "平" +
+            team.l +
+            "负",
+        ),
+      );
+      return list;
+    }
+    if (s.audit || s.gameOver) {
+      add(s.gameOver?.title || "赛季审计 · 第 " + s.rank + " 名");
+      go("完整战报与积分榜", "战报");
+      go("成就墙", "成就");
+      go("总监履历", "履历");
+      go("本季引援评价", "引援");
+      go("预览年度头版", "头版");
+      add("导出并分享年度头版", share);
+      if (s.audit) {
+        add(
+          "评级 " +
+            s.audit.grade +
+            " · 信任 " +
+            s.audit.newTrust +
+            " · 下季预算 €" +
+            s.audit.budgetNext +
+            "M",
+        );
+        add(s.audit.boardComment);
+      }
+      if (s.scenarioResult)
+        add(s.scenarioResult.title + " · " + s.scenarioResult.summary);
+      if (!s.gameOver && !s.scenarioResult) {
+        if (
+          s.career.director.points > 0 &&
+          s.career.director.chosen !== s.career.seasons
+        ) {
+          for (const [key, name] of Object.entries(specialties))
+            add("专精 · " + name, () => chooseSpecialty(s, key));
+        }
+        add("留任 · 进入新赛季", () => nextSeason(s));
+        for (const offer of s.audit.eliteOffers || [])
+          add(
+            "跳槽 · " +
+              offer.name +
+              " · €" +
+              offer.budget +
+              "M / FFP €" +
+              offer.ffp +
+              "M · " +
+              offer.ownerStyle +
+              " · " +
+              offer.goal,
+            () => acceptEliteOffer(s, offer.clubId),
+          );
+      }
+    } else if (s.negotiation) {
+      const n = s.negotiation;
+      const preview = negotiationView(s);
+      const timed = s.deadlineBoard?.round === s.round && n.mode === "buy";
+      if (timed) {
+        const board = s.deadlineBoard;
+        add(board.paused ? "继续计时" : "暂停截止日", () => {
+          board.paused = !board.paused;
+        });
+        if (board.paused) return list;
+        add("截止日 · 修改条款或报价扣半小时，体检扣一小时");
+      }
+      // 互换、分期与附加条款只调用共用引擎；微信不另扣时间或重算金额。
+      if (detail === "互换" && n.field === "club") {
+        go("‹ 返回报价", "目标", n.targetId);
+        for (const p of swapCandidates(s)) {
+          add("互换 · " + p.name + " €" + p.market_value_m + "M", () => {
+            navigate("目标", n.targetId);
+            return setNegotiationField(s, "swapPlayerId", p.player_id);
+          });
+        }
+        return list;
+      }
+      add(n.lastQuote);
+      if (n.field === "club" || n.field === "contract") {
+        const club = n.field === "club",
+          key = club ? "fixedFee" : "wage";
+        add((club ? "转会费 €" : "周薪 €") + n[key] + (club ? "M" : "K"));
+        for (const factor of [0.9, 1.1])
+          add(factor > 1 ? "加价 10%" : "降价 10%", () =>
+            setNegotiationField(s, key, round1(n[key] * factor)),
+          );
+        if ("totalCash" in preview)
+          add(
+            "本次现金支出 €" +
+              preview.totalCash +
+              "M · 余额 €" +
+              preview.usable +
+              "M",
+          );
+        add("提交报价", () =>
+          club ? submitClubOffer(s) : submitContractOffer(s),
+        );
+        const change = (key, value) => setNegotiationField(s, key, value);
+        const clause = (key, label) =>
+          add((n[key] ? "取消" : "加入") + label, () =>
+            transferClauses(s, key),
+          );
+        if (club) {
+          add(
+            "付款 · " +
+              (n.installmentYears ? n.installmentYears + " 年分期" : "全额"),
+            () =>
+              change(
+                "installmentYears",
+                n.installmentYears === 2 ? 3 : n.installmentYears === 3 ? 0 : 2,
+              ),
+          );
+          if ("downPayment" in preview)
+            add(
+              "首付 €" +
+                preview.downPayment +
+                "M · 待付 €" +
+                preview.deferredTotal +
+                "M",
+            );
+          add("二转分成 " + n.sellOn + "%", () =>
+            change("sellOn", (n.sellOn + 5) % 35),
+          );
+          add("前四奖金 €" + n.bonusAmount + "M", () =>
+            change("bonusAmount", (n.bonusAmount + 1) % 16),
+          );
+          clause("games", "出场 25 场 +€4M");
+          clause("title", "夺冠 +€6M");
+          if (n.swapPlayerId)
+            add("取消互换 · " + findPlayer(s, n.swapPlayerId).name, () =>
+              change("swapPlayerId", ""),
+            );
+          else go("选择互换球员", "互换");
+        } else {
+          add("年限 · " + n.years + " 年", () =>
+            change("years", (n.years % 5) + 1),
+          );
+          add("角色 · " + n.role, () =>
+            change("role", ROLES[(ROLES.indexOf(n.role) + 1) % ROLES.length]),
+          );
+          add("佣金 €" + n.commission + "M", () =>
+            change("commission", (n.commission + 0.5) % 8.5),
+          );
+          add((n.releaseClause ? "取消" : "加入") + "解约金", () =>
+            change("releaseClause", !n.releaseClause),
+          );
+          if (n.mode === "buy") {
+            clause("extend", "出场 25 场续约一年");
+            clause("reduction", "无缘欧冠降薪 20%");
+            clause("raise", "签字费 €2M · 解约金提高 50%");
+          }
+        }
+      }
+      if (n.field === "medical") {
+        add("体检压价", () => acceptMedicalDiscount(s));
+        add("接受风险并签约", () => forceMedical(s));
+        add("中止体检并撤回", () => abortMedical(s));
+      }
+      if (
+        n.mode === "buy" &&
+        ["club", "medical"].includes(n.field) &&
+        n.targetId !== "mkt_05"
+      ) {
+        const terms = loanTerms(s);
+        add(
+          "租借费 €" +
+            terms.fee +
+            "M · 买断 €" +
+            terms.price +
+            "M · 周薪 €" +
+            terms.wage +
+            "K",
+        );
+        for (const [key, label] of Object.entries(incomingModes)) {
+          add("租入 · " + label, () => signIncoming(s, key));
+        }
+      }
+      add("结束谈判", () => cancelNegotiation(s));
+    } else if (s.listing) {
+      if (s.deadlineBoard?.round === s.round) {
+        const board = s.deadlineBoard;
+        add(board.paused ? "继续计时" : "暂停截止日", () => {
+          board.paused = !board.paused;
+        });
+        if (board.paused) return list;
+      }
+      if (!s.listing.raised) add("向买方抬价", () => raiseListing(s));
+      if (s.listing.refusal)
+        for (const key of ["salary", "city", "pressure"])
+          add(
+            "协商 · " + { salary: "补薪", city: "城市", pressure: "施压" }[key],
+            () => negotiateExit(s, key),
+          );
+      else
+        for (const o of s.listing.offers)
+          add(o.buyer + " · " + o.label + " €" + o.total + "M", () =>
+            acceptListing(s, o.id),
+          );
+      add("撤销挂牌", () => cancelListing(s));
+    } else if (tab === "办公桌") {
+      const ev = s.inboxEvents[0],
+        tour = s.director.tour;
+      if (!s.coach) add("任命临时主帅", () => hireInterim(s));
+      if (s.round === 1 && !s.sponsor) sponsors();
+      if (s.round === 2 && !tour) {
+        go("主帅与战术适配", "主帅");
+        tours.forEach((t, i) => {
+          const { income, star } = tourPrice(s, i);
+          add(
+            t.name +
+              " €" +
+              income +
+              "M · 备战 " +
+              t.prep +
+              " · 体能 " +
+              t.fitness +
+              "%",
+            () => selectTour(s, i),
+          );
+          if (star) add(star + " 带动球衣销量");
+        });
+      }
+      if (s.round === 2 && tour && !tour.done) {
+        const [title, ...choices] = tourStories[tour.story];
+        add(title);
+        choices.forEach((label, i) => add(label, () => settleTour(s, i === 0)));
+      }
+      if (ev) {
+        add(ev.title + " · " + ev.text);
+        ev.options.forEach((o, i) =>
+          add(o.label, () => resolveEvent(s, ev.uid, i)),
+        );
+      }
+      add("推进回合", () => advanceRound(s));
+      go("完整战报与积分榜", "战报");
+      go("媒体与论坛", "媒体");
+      const poach = s.director.poach;
+      if (poach) {
+        add("挖角邀约 · " + poach.name);
+        add("挽留职员 · €3M", () => handlePoach(s, true));
+        add("放行 · 赔偿 €" + poach.fee + "M", () => handlePoach(s, false));
+      }
+      const esp = s.espionage;
+      if (esp.caughtRole) {
+        add(
+          "泄密者 · " +
+            STAFF_META[esp.caughtRole].label +
+            " " +
+            s.staff[esp.caughtRole].name,
+        );
+        add("公开解雇", () => resolveCaughtMole(s, "fire"));
+        add("秘密雪藏", () => resolveCaughtMole(s, "sideline"));
+        add("反间误导", () => resolveCaughtMole(s, "double_agent"));
+      } else if (esp.canary) {
+        add("已放出诱饵，等待下轮收网");
+      } else if (esp.leakActive) {
+        add(esp.clueText);
+        add("启动钓鱼调查 · 1 AP", () => launchCanaryTrap(s));
+      }
+      if (s.round === 9) {
+        // 旧存档已过揭晓时机，不再补发本季候选名单。
+        for (const p of s.director.intake || []) {
+          add(
+            p.name + " · " + p.position + " " + p.age + "岁 · " + p.intakeType,
+          );
+          add("提拔到一线队", () => youthChoice(s, p.player_id, "first"));
+          add("签约青训", () => youthChoice(s, p.player_id, "keep"));
+          add("出售 €" + prospectSaleValue(p) + "M", () =>
+            youthChoice(s, p.player_id, "sell"),
+          );
+        }
+      }
+      for (const p of s.world.former.filter((p) => p.resale?.offer)) {
+        add("第三方报价 · " + p.name + " €" + p.resale.offer + "M");
+        add("回购 €" + p.resale.price + "M", () =>
+          settleFormer(s, p.player_id, true),
+        );
+        add("放行并收取 " + Math.round(p.resale.share * 100) + "% 分成", () =>
+          settleFormer(s, p.player_id, false),
+        );
+      }
+      for (const news of s.news.slice(-8).reverse())
+        add(news.title + " · " + news.text);
+    } else if (tab === "球探") {
+      const d = s.director;
+      if (detail === "委托") {
+        go("‹ 球探中心", "");
+        // 点按循环调整条件，再按位置发出委托。条件与 H5 共用同一份筛选规则。
+        function cycle(key: keyof SeniorQuery, label: string, options: any[]) {
+          add(label + " · " + (query[key] ?? "不限"), () => {
+            const i = options.indexOf(query[key]);
+            query = { ...query, [key]: options[i + 1] };
+          });
+        }
+        cycle("league", "联赛", seniorOptions.league);
+        cycle("tactic", "战术", seniorOptions.tactic);
+        cycle("minAge", "最小年龄", [18, 22, 26, 30, 32]);
+        cycle("maxAge", "最大年龄", [21, 25, 28, 31, 35]);
+        cycle("fee", "报价上限 €M", [5, 10, 25, 50, 100]);
+        cycle("wage", "周薪上限 €K", [50, 100, 150, 200, 300]);
+        add("下回合最多推荐 3 人 · 1 AP");
+        for (const position of seniorOptions.position) {
+          add("派遣一线队球探 · " + position, () => {
+            const result = seniorSearch(s, { ...query, position });
+            if (result.ok) navigate("");
+            return result;
+          });
+        }
+      } else if (detail === "目标") {
+        go("‹ 球探中心", "");
+        const p = getTargetDef(s, selectedId);
+        if (!p || !isTargetAvailable(s, selectedId)) {
+          add("该球员已不可谈");
+        } else {
+          const view = scoutView(s, p);
+          add(p.name + " · " + p.age + "岁 " + p.position);
+          add("能力 " + view.ability + " · 潜力 " + view.potential);
+          add(
+            "报价 €" +
+              effectiveAskingFee(s, p) +
+              "M · 周薪 €" +
+              p.desired_wage_k +
+              "K",
+          );
+          add(
+            (fitsSystem(p, s.coach?.tactic) ? "适合现体系" : "需磨合") +
+              " · " +
+              view.note,
+          );
+          if (!view.known)
+            add("实地考察 · 1 AP", () => inspectTarget(s, selectedId));
+          const watched = d.watched.includes(selectedId);
+          add(watched ? "取消收藏" : "收藏", () => {
+            if (watched)
+              d.watched = d.watched.filter((id) => id !== selectedId);
+            else d.watched.push(selectedId);
+          });
+          if (isWindowOpen(s))
+            add("发起谈判", () => startNegotiation(s, selectedId));
+          else add("休窗期 · 待开窗");
+        }
+      } else {
+        go("一线队委托 · 在途 " + d.trips.length, "委托");
+        add("情报迷雾 · " + (d.fog ? "开" : "关"), () => {
+          d.fog = !d.fog;
+        });
+        const seen = new Set();
+        function target(label, id) {
+          const p = getTargetDef(s, id);
+          if (p && !seen.has(id)) {
+            go(label + " · " + p.name + " " + p.position, "目标", id);
+            seen.add(id);
+          }
+        }
+        for (const id of d.watched) target("收藏", id);
+        for (const report of d.reports) {
+          if (!report.ids.length)
+            add("第 " + report.turn + " 轮没有符合条件的球员");
+          for (const id of report.ids) target("报告", id);
+        }
+        for (const r of SCOUT_REGIONS)
+          add("青训 · " + r.name, () => apScoutRegion(s, r.id));
+        for (const p of availableTargets(s)) target("市场", p.player_id);
+      }
+    } else if (tab === "窗口") {
+      const board = s.deadlineBoard;
+      if (detail === "免签" && board?.hoursLeft > 0) {
+        const target = s.bosmanTargets.find((t) => t.id === selectedId);
+        go("‹ 返回窗口", "");
+        add(
+          "免签 · " +
+            target.name +
+            " · " +
+            target.position +
+            " " +
+            target.age +
+            " 岁",
+        );
+        add("签字费 €" + bosmanBid.bonus + "M · 周薪 €" + bosmanBid.wage + "K");
+        for (const factor of [0.9, 1.1]) {
+          const change = factor > 1 ? "增加 10%" : "减少 10%";
+          add("签字费" + change, () => {
+            bosmanBid.bonus = round1(bosmanBid.bonus * factor);
+          });
+          add("周薪" + change, () => {
+            bosmanBid.wage = round1(bosmanBid.wage * factor);
+          });
+        }
+        add("角色 · " + bosmanBid.role, () => {
+          bosmanBid.role =
+            ROLES[(ROLES.indexOf(bosmanBid.role) + 1) % ROLES.length];
+        });
+        add("确认免签报价 · 1 AP", () => {
+          const result = signBosmanTarget(s, target.id, bosmanBid);
+          if (result.ok) navigate("");
+          return result;
+        });
+        return list;
+      }
+      if (board?.round === s.round && board.hoursLeft > 0) {
+        add(board.paused ? "继续计时" : "暂停截止日", () => {
+          board.paused = !board.paused;
+        });
+        if (!board.paused) {
+          for (const line of board.lines.filter((l) => l.status === "open")) {
+            add(line.title + " · " + line.desc);
+            if (line.expiresAt != null)
+              add(
+                "剩余 " +
+                  Math.ceil((board.hoursLeft - line.expiresAt) * 60) +
+                  " 分钟",
+              );
+            add(line.acceptLabel, () => resolveDeadlineLine(s, line.id, true));
+            add(line.declineLabel, () =>
+              resolveDeadlineLine(s, line.id, false),
+            );
+            if (line.target) {
+              if (!line.checked)
+                add("体检 · 1 小时", () => deadlineAction(s, line.id, "check"));
+              if (!line.priority)
+                add("加价 €2M · 半小时", () =>
+                  deadlineAction(s, line.id, "raise"),
+                );
+              if (!line.buyout && line.target.player_id !== "mkt_05")
+                add("改租 · 半小时", () => deadlineAction(s, line.id, "loan"));
+            }
+          }
+        }
+      } else
+        add(
+          board?.round === s.round
+            ? "截止日已结束"
+            : isWindowOpen(s)
+              ? "可在球探中心发起谈判"
+              : "休窗期",
+        );
+      for (const { player, price } of s.director.pendingBuyouts || []) {
+        add("待注册 · " + player.name + " · 买断 €" + price + "M");
+        add(
+          dealRestriction(s, price) || "待窗口开放并满足名额、预算及工资条件",
+        );
+      }
+      if (s.round === 8 && board?.hoursLeft > 0 && !board.paused) {
+        for (const target of s.bosmanTargets.filter(
+          (t) => !t.signed && !t.lost && !targetReserved(s, t),
+        )) {
+          add("免签 · " + target.name + " · " + target.position, () => {
+            bosmanBid = {
+              bonus: target.signingBonusM,
+              wage: target.wage_k,
+              role: "轮换奇兵",
+            };
+            navigate("免签", target.id);
+          });
+        }
+      }
+      agencies.forEach((name, i) => {
+        add(
+          "联系 " + name + " · 好感 " + s.career.director.agents[i] + " · 1 AP",
+          () => callAgent(s, i),
+        );
+        add(
+          allMarketTargets(s)
+            .filter((p) => agencyOf(p) === i)
+            .map((p) => p.name)
+            .join("、"),
+        );
+      });
+      for (const [club, value] of Object.entries<number>(
+        s.director.relations,
+      )) {
+        add(
+          club +
+            " · " +
+            (value >= 20 ? "卫星队" : value <= -20 ? "世仇" : "往来") +
+            " " +
+            value,
+        );
+      }
+    } else if (tab === "治理") {
+      go("财报与收支明细", "财报");
+      go("主帅与战术适配", "主帅");
+      go("制服组任免", "制服组");
+      go("成就墙", "成就");
+      go("总监履历", "履历");
+      add("董事会 · " + ownerDirective(s));
+      add("周薪余额 €" + wageRoom(s) + "K · 可用 €" + usableCash(s) + "M");
+      add("述职争取 FFP 支持 · 1 AP", () => apBoardReport(s, "ffp"));
+      add("申请追加预算 · 1 AP", () => apBoardReport(s, "budget"));
+      if (s.coach) {
+        add(
+          s.coach.name +
+            " · 关系 " +
+            s.coach.relation +
+            " · 权力 " +
+            s.coach.power,
+        );
+        const challenge = challengeRoute(s);
+        if (challenge) add("反制 · " + challenge, () => counterRoute(s));
+        add("安抚主帅 · 1 AP", () => apTalkCoach(s, "soothe"));
+        add("敲打主帅 · 1 AP", () => apTalkCoach(s, "warn"));
+      }
+      if (s.rank) add("联赛排名 · 第 " + s.rank + " 名");
+      if (canChangeSponsor(s)) sponsors();
+      for (const lever of FINANCIAL_LEVERS) {
+        if (leverStatus(s, lever.id).used) continue;
+        add(lever.costText);
+        add(lever.name + " +€" + lever.cash + "M", () =>
+          useFinancialLever(s, lever.id),
+        );
+      }
+    } else if (detail === "球员") {
+      go("‹ 阵容", "");
+      const p = findPlayer(s, selectedId);
+      if (p) {
+        add(p.name + " · " + faction(s, p) + " · " + p.contract_years + " 年");
+        add("任命队长", () => appointCaptain(s, selectedId));
+        add("试探续约 · 1 AP", () => apTalkPlayer(s, selectedId, "probe"));
+        add("安抚球员 · 1 AP", () => apTalkPlayer(s, selectedId, "soothe"));
+        add("身价 €" + p.market_value_m + "M · 周薪 €" + p.wage_k + "K");
+        if (p.stats?.season === s.season)
+          add(
+            "出场 " +
+              p.stats.games +
+              " · 进球 " +
+              p.stats.goals +
+              " · 助攻 " +
+              p.stats.assists,
+          );
+        if (p.incoming?.mode === "option") {
+          add(
+            (p.incoming.exercise ? "取消" : "确认") +
+              "季末买断 €" +
+              p.incoming.price +
+              "M",
+            () => {
+              p.incoming.exercise = !p.incoming.exercise;
+            },
+          );
+        }
+        if (!p.incoming) {
+          add("发起续约", () => startRenewal(s, selectedId));
+          add("挂牌 €" + p.market_value_m + "M", () =>
+            startListing(s, selectedId),
+          );
+          if (canLoanOut(s, p).ok)
+            add("外租", () => loanOutPlayer(s, selectedId));
+        }
+      } else add("球员已离队");
+    } else if (detail === "国脚名单") {
+      // 读取本届比赛已经结算的结果，翻页和重进都不再抽取涨幅。
+      go("返回阵容", "");
+      for (const p of s.director.internationals) {
+        const status = p.injured ? "受伤" : "归队";
+        const price = p.boost ? " · 身价 +" + p.boost + "%" : "";
+        add(p.name + " · " + status + price);
+      }
+    } else {
+      go("青训中心", "青训");
+      go("本季引援评价", "引援");
+      const roster = s.director.internationals;
+      if (roster?.length)
+        go("国脚名单 · 第 " + roster[0].season + " 季", "国脚名单");
+      for (const p of s.squad)
+        go(p.position + " · " + p.name + " " + p.ability, "球员", p.player_id);
+      for (const p of s.loanedPlayers)
+        add("召回 · " + p.name, () => recallLoanPlayer(s, p.player_id));
+    }
+    add("保存并返回大厅", () => {
+      save();
+      open(null);
+    });
+    return list;
+  }
+  // 长文本按实测字宽换行，分页和触摸共用同一份按钮位置。
+  const top = Math.max(48, info.statusBarHeight + 16);
+  const footer = info.safeArea?.bottom ?? H;
+  const startY = top + 68;
+  const rows = Math.floor((footer - startY - 100) / 44);
+  const canSwitch = () =>
+    s &&
+    !pendingVip() &&
+    !s.audit &&
+    !s.gameOver &&
+    !s.listing &&
+    !s.negotiation;
+  function draw() {
+    ctx.fillStyle = "#f5f0e6";
+    ctx.fillRect(0, 0, W, H);
+    function label(value, x, y, color = "#244b40") {
+      ctx.fillStyle = color;
+      ctx.fillText(String(value), x, y, W - x - 12);
+    }
+    ctx.font = "bold 18px sans-serif";
+    label(
+      s
+        ? s.clubName + " · T" + s.round + "   €" + s.cash + "M"
+        : "足球总监  /  生涯",
+      16,
+      top,
+    );
+    ctx.font = "14px sans-serif";
+    label(
+      s
+        ? "信任 " +
+            s.trust +
+            "   AP " +
+            s.ap +
+            "   FFP €" +
+            s.ffpMargin +
+            "M   " +
+            message
+        : message,
+      16,
+      top + 26,
+    );
+    const board = s?.deadlineBoard;
+    if (board && board.round === s.round) {
+      const mins = Math.ceil(board.hoursLeft * 60);
+      const status = mins === 0 ? "已关窗" : board.paused ? "已暂停" : "剩余";
+      label(
+        "截止日 · " +
+          status +
+          " " +
+          Math.floor(mins / 60) +
+          "小时" +
+          (mins % 60) +
+          "分",
+        16,
+        top + 50,
+      );
+    }
+    const all: Item[] = [];
+    for (const item of entries()) {
+      // 可点击项始终保持一整行，避免翻页后的半截按钮触发错误交易。
+      if (item.run) {
+        all.push(item);
+        continue;
+      }
+      let line = "";
+      for (const ch of String(item.label)) {
+        if (ctx.measureText(line + ch).width > W - 52) {
+          all.push({ ...item, label: line });
+          line = "";
+        }
+        line += ch;
+      }
+      all.push({ ...item, label: line });
+    }
+    offset = Math.max(
+      0,
+      Math.min(offset, Math.floor((all.length - 1) / rows) * rows),
+    );
+    buttons = all.slice(offset, offset + rows);
+    buttons.forEach((item, i) => {
+      const y = startY + i * 44;
+      ctx.fillStyle = item.run ? "#285344" : "#e5deca";
+      ctx.fillRect(12, y, W - 24, 39);
+      label(item.label, 24, y + 25, item.run ? "white" : "#244b40");
+    });
+    label("‹ 上页", 20, footer - 73);
+    label(
+      1 + offset / rows + " / " + Math.ceil(all.length / rows),
+      W / 2 - 20,
+      footer - 73,
+    );
+    label("下页 ›", W - 68, footer - 73);
+    if (canSwitch())
+      tabs.forEach((v, i) =>
+        label(
+          v,
+          12 + (i * W) / tabs.length,
+          footer - 21,
+          v === tab ? "#ab572a" : "#244b40",
+        ),
+      );
+  }
+  function tick() {
+    const now = Date.now();
+    if (visible && s) {
+      if (pendingVip()) vipTime += now - last;
+      elapsedDeadline(s, now - last);
+    }
+    last = now;
+  }
+  // 后台、暂停和读档间隔不占用截止日预算。过期后立即撤去上一帧的交易按钮。
+  function updateClock() {
+    const board = s?.deadlineBoard;
+    if (
+      !visible ||
+      !board ||
+      board.round !== s.round ||
+      board.paused ||
+      !board.hoursLeft
+    )
+      return false;
+    const minutes = Math.ceil(board.hoursLeft * 60);
+    const openLines = board.lines.filter((l) => l.status === "open");
+    tick();
+    const expired = openLines.some((l) => l.status === "expired");
+    if (Math.ceil(board.hoursLeft * 60) !== minutes || expired) {
+      if (!board.hoursLeft || expired) save();
+      draw();
+    }
+    // 过期会导致按钮重新排位，丢弃旧画面上的触摸。
+    return !board.hoursLeft || expired;
+  }
+  setInterval(() => {
+    if (!visible) return;
+    if (pendingVip()) {
+      tick();
+      if (vipTime >= 4000) {
+        finishVip();
+        save();
+      }
+      draw();
+    } else updateClock();
+  }, 1000);
+  wx.onTouchEnd((e) => {
+    if (updateClock()) return;
+    if (pendingVip()) tick();
+    const { clientX: x, clientY: y } = e.changedTouches[0];
+    if (x < 0 || x >= W || y < startY || y >= footer) return;
+    if (y >= footer - 50) {
+      if (!canSwitch()) return;
+      tab = tabs[Math.floor((tabs.length * x) / W)];
+      navigate("");
+    } else if (y >= footer - 100) {
+      if (x < W / 3) offset -= rows;
+      else if (x > (2 * W) / 3) offset += rows;
+      else return;
+    } else {
+      if (x < 12 || x > W - 12 || (y - startY) % 44 >= 39) return;
+      const item = buttons[Math.floor((y - startY) / 44)];
+      if (!item?.run) return;
+      const result = item.run();
+      if (result?.state) open(result.state);
+      message = result?.message || "";
+      last = Date.now();
+      offset = 0;
+      save();
+    }
+    draw();
+  });
+  wx.onHide(() => {
+    tick();
+    visible = false;
+    save();
+  });
+  wx.onShow(() => {
+    last = Date.now();
+    visible = true;
+    draw();
+  });
+  draw();
+}
+bootWechat();

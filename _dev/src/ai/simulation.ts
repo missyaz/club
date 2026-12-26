@@ -1,10 +1,43 @@
-// 数值建议与游戏状态分开，结算前失效的结果不会跨档或跨模式使用。
+// 数值建议只在本档、俱乐部、回合和当前 AI 模式内有效。聊天和新闻不会重置整批建议。
 const forecasts = new WeakMap<object, any>();
+function forecastScope(s) {
+  return JSON.stringify([s.world.id, s.clubId, s.season, s.round, modeEpoch]);
+}
 function evaluation(s) {
-  const key = [s.season, s.round, modeEpoch, s.world.seq].join("|");
+  const key = forecastScope(s);
   if (forecasts.get(s)?.key !== key)
     forecasts.set(s, { key, players: new Map(), prices: new Map() });
-  return forecasts.get(s);
+  const plan = forecasts.get(s);
+  // 季末结算也走这里，只丢弃离队或成长依据已变化的球员。
+  if (plan.players.size) {
+    const people = new Map(
+      [...s.squad, ...s.world.youth, ...s.loanedPlayers].map(
+        (p) => [personKey(p), p] as const,
+      ),
+    );
+    for (const [id, row] of plan.players) {
+      const p = people.get(id);
+      if (
+        !p ||
+        (row.growth ?? row.personality).source !== developmentSource(s, p)
+      )
+        plan.players.delete(id);
+    }
+  }
+  return plan;
+}
+
+// 价格、成长可并行请求。同类请求以后发批次为准，换档、切换模式或跨回合立即作废。
+function beginForecast(s, kind: "priceBatch" | "growthBatch") {
+  const plan = evaluation(s);
+  const batch = Symbol();
+  plan[kind] = batch;
+  return () =>
+    forecasts.get(s) === plan &&
+    plan.key === forecastScope(s) &&
+    plan[kind] === batch &&
+    (typeof document === "undefined" ||
+      (App.state === s && App.screen === "game"));
 }
 // 仅允许同一条线或相邻职责之间改位，门将不参与跨线转换。
 const adjacentRoles = {
@@ -27,15 +60,20 @@ function developmentSource(s, p) {
     s.season,
     personKey(p),
     p.position,
+    p.age,
+    p.ability,
+    a.played,
     a.units,
     a.form,
     a.injuries,
     !!p.focus,
     !!a.mentor,
+    p.loan?.results,
   ]);
 }
 function acceptDevelopment(s, items, personality = false) {
   if (!Array.isArray(items)) return;
+  const players = evaluation(s).players;
   for (const v of items) {
     const p = [...s.squad, ...s.world.youth, ...s.loanedPlayers].find(
       (p) => personKey(p) === v?.id,
@@ -47,7 +85,6 @@ function acceptDevelopment(s, items, personality = false) {
       v.source !== developmentSource(s, p)
     )
       continue;
-    const players = evaluation(s).players;
     const row = players.get(v.id) || {};
     if (personality) {
       if (
@@ -88,8 +125,14 @@ function acceptDevelopment(s, items, personality = false) {
 }
 async function forecastGrowth(s, cfg) {
   if (!cfg.enabled || cfg.mode !== "deep" || !s.audit) return;
-  const squad = [...s.squad, ...s.world.youth, ...s.loanedPlayers];
-  const token = storyToken(s);
+  const isCurrent = beginForecast(s, "growthBatch");
+  const known = evaluation(s).players;
+  const squad = [...s.squad, ...s.world.youth, ...s.loanedPlayers].filter(
+    (p) => {
+      const row = known.get(personKey(p));
+      return !row?.growth || !row.personality;
+    },
+  );
   for (let i = 0; i < squad.length; i += 12) {
     const players = squad.slice(i, i + 12).map((p) => ({
       ...visiblePlayer(p),
@@ -105,10 +148,10 @@ async function forecastGrowth(s, cfg) {
     const input = { players, ids: players.map((p) => p.id) };
     const [growth, traits] = await Promise.all(
       ["player-development", "personality-evolution"].map((name) =>
-        runSkill(s, cfg, name, input),
+        runSkill(s, cfg, name, input, isCurrent),
       ),
     );
-    if (!stillCurrent(s, token)) return;
+    if (!isCurrent() || !s.audit) return;
     // 模型只能评价本批提供过依据的人物。
     for (const [result, personality] of [
       [growth, false],
@@ -117,14 +160,43 @@ async function forecastGrowth(s, cfg) {
       if (Array.isArray(result?.items))
         acceptDevelopment(
           s,
-          result.items.filter((v) => input.ids.includes(v?.id)),
+          result.items.filter((v) =>
+            players.some((p) => p.id === v?.id && p.source === v.source),
+          ),
           personality,
         );
     }
   }
 }
-function marketKey(s, p, kind) {
-  return JSON.stringify([
+// 买方只能看到球探展示的区间和公开要价，不能把隐藏能力、性格、医疗风险或忠诚度发给模型。
+function marketContext(s, p, kind) {
+  const buying = kind === "buy";
+  const request = p.profile?.request;
+  const will =
+    request === "request_transfer"
+      ? "申请转会"
+      : request === "request_renewal"
+        ? "要求续约"
+        : "未表态";
+  return {
+    id: p.player_id,
+    kind,
+    name: p.name,
+    age: p.age,
+    position: p.position,
+    club: buying ? p.source_club_name : s.clubName,
+    ability: buying ? scoutView(s, p).ability : p.ability,
+    wage_k: buying ? p.desired_wage_k : p.wage_k,
+    role: buying ? p.desired_role : p.role_promise,
+    contract_years: p.contract_years ?? null,
+    reference_m: buying ? effectiveAskingFee(s, p) : p.market_value_m,
+    will,
+    source: priceEvidence(s, p, kind),
+  };
+}
+
+function marketKey(s, p, kind, row = marketContext(s, p, kind)) {
+  const key = [
     s.world.id,
     s.clubId,
     kind,
@@ -136,10 +208,25 @@ function marketKey(s, p, kind) {
     p.market_value_m,
     s.market[p.player_id]?.clubPatience,
     s.world.theme,
-    priceEvidence(s, p, kind),
+    row.source,
     s.mediaBuffs?.saleBoost,
     s.mediaBuffs?.buyDiscount,
+  ];
+  // 旧档首次命中时沿用已展示的报价，以后真实合同和意愿变化才允许重估。
+  const legacy = JSON.stringify(key);
+  const current = JSON.stringify([
+    ...key,
+    row.age,
+    row.wage_k,
+    row.role,
+    row.reference_m,
+    row.will,
   ]);
+  if (s.world.quotes?.[legacy]) {
+    s.world.quotes[current] ??= s.world.quotes[legacy];
+    delete s.world.quotes[legacy];
+  }
+  return current;
 }
 function priceEvidence(s, p, kind) {
   const count = availableTargets(s).filter(
@@ -159,8 +246,13 @@ function priceEvidence(s, p, kind) {
 function validPrice(v, source) {
   return (
     v?.source === source &&
-    // 理由是单项供需维度，不允许附加自由文本重复计算年龄、能力或合同。
-    ["同位置供应", "本队同位置人数"].includes(v.reason) &&
+    typeof v.reason === "string" &&
+    !!v.reason.trim() &&
+    v.reason.length <= 120 &&
+    // source 必须逐字对应本地供需。允许自然语言说明，不让已计价的因素再次调价。
+    !/年龄|年轻|高龄|老将|\d+\s*岁|能力|潜力|工资|薪资|周薪|年薪|合同|解约金|伤病|忠诚度|€|[\r\n]/.test(
+      v.reason,
+    ) &&
     Number.isFinite(v.factor) &&
     v.factor >= 0.7 &&
     v.factor <= 1.5 &&
@@ -170,37 +262,43 @@ function validPrice(v, source) {
 }
 async function forecastPrices(s, cfg) {
   if (!cfg.enabled || cfg.mode !== "deep" || !isWindowOpen(s)) return;
-  // 同一窗口重复发起估价时，只接收最新一批，已展示的报价始终锁定。
-  const token = storyToken(s);
+  const isCurrent = beginForecast(s, "priceBatch");
   const plan = evaluation(s);
-  const batchId = Symbol();
-  plan.priceBatch = batchId;
   for (const [kind, players] of [
     ["buy", availableTargets(s)],
     ["sell", s.squad],
   ] as const) {
     const rows = players
-      .map((p) => ({
-        id: p.player_id,
-        source: priceEvidence(s, p, kind),
-        key: marketKey(s, p, kind),
-      }))
-      .filter((r) => !s.world.quotes?.[r.key]);
+      .map((p) => {
+        const row = marketContext(s, p, kind);
+        return { row, key: marketKey(s, p, kind, row) };
+      })
+      .filter(({ key }) => !s.world.quotes?.[key] && !plan.prices.has(key));
     for (let i = 0; i < rows.length; i += 16) {
       const batch = rows.slice(i, i + 16);
-      const result = await runSkill(s, cfg, "market-valuation", {
-        market: batch.map(({ id, source }) => ({ id, source })),
-      });
-      if (
-        !stillCurrent(s, token) ||
-        plan.priceBatch !== batchId ||
-        !Array.isArray(result?.items)
-      )
-        return;
-      for (const row of batch) {
+      const market = batch.map(({ row }) => row);
+      const result = await runSkill(
+        s,
+        cfg,
+        "market-valuation",
+        {
+          market,
+          ids: market.map((row) => row.id),
+        },
+        isCurrent,
+      );
+      if (!isCurrent() || !isWindowOpen(s)) return;
+      if (!Array.isArray(result?.items)) continue;
+      for (const { row, key } of batch) {
         const v = result.items.find((x) => x?.id === row.id);
-        if (!s.world.quotes?.[row.key] && validPrice(v, row.source))
-          plan.prices.set(row.key, v);
+        if (s.world.quotes?.[key] || !validPrice(v, row.source)) continue;
+        // 回复等待期间可能已转会或续约。逐人重查，其他人无需跟着回退。
+        const current =
+          kind === "sell"
+            ? findPlayer(s, row.id)
+            : isTargetAvailable(s, row.id) && getTargetDef(s, row.id);
+        if (current && key === marketKey(s, current, kind))
+          plan.prices.set(key, v);
       }
     }
   }
@@ -235,12 +333,59 @@ const actionHints = {
   publish_news: "公开声明，信任 +1",
   sponsor: "安排赞助洽谈",
 };
+function storySources(s) {
+  const w = s.world;
+  const recent = visibleFacts(s).reverse();
+  // 只从本档仍可验证的可见事实取证。历史摘要和未发生的后果不能当作来源。
+  const priority = activeStoryFactIds(s);
+  for (const q of w.promises) {
+    if (q.status !== "进行中") continue;
+    const fact = recent.find(
+      (f) =>
+        f.kind === "承诺" &&
+        f.person === q.id &&
+        f.season === q.season &&
+        !f.event &&
+        f.text.includes(q.condition),
+    );
+    if (fact) priority.add(fact.id);
+  }
+  for (const q of w.queue) {
+    // 固定事件队列的 source 是模板号，通过当时的人物与决策找回事实编号。
+    const p = storyPerson(s, q.pid);
+    const id = p ? personKey(p) : q.pid || "";
+    const original = eventRow(q.source)?.title;
+    const relevant = (f) => f.person === id && f.season === q.season;
+    const decision = recent.find(
+      (f) =>
+        relevant(f) &&
+        f.kind === "决策" &&
+        original &&
+        f.text.startsWith(original),
+    );
+    const fact = decision || recent.find(relevant);
+    if (fact) priority.add(fact.id);
+  }
+  // 未结事项先占位，再按时间倒序装入完整记录。超长单条不能挤掉其他素材。
+  const rows = [];
+  let room = 6000;
+  recent.sort(
+    (a, b) => Number(priority.has(b.id)) - Number(priority.has(a.id)),
+  );
+  for (const f of recent) {
+    const size = codePoints(JSON.stringify(f));
+    if (size > room) continue;
+    rows.push(f);
+    room -= size;
+  }
+  return rows;
+}
+
 function eventInput(s) {
   return {
     actions: Object.keys(actionHints),
-    sources: visibleFacts(s)
-      .slice(-20)
-      .map(({ id, person, kind, text }) => ({ id, person, kind, text })),
+    sources: storySources(s),
+    blockedDaily: seriousRound(s),
     players: s.squad.map(visiblePlayer),
   };
 }
@@ -337,6 +482,11 @@ function validateEvent(s, event) {
     return null;
   // 以动作集合确定家族，选项组合确定剧情。标题和模型提供的编号都不能绕过冷却。
   const actions = [...new Set(choices.flatMap((o) => o.types))].sort();
+  // 用经审核的动作识别轻松日常，避免“日常训练引发续约争议”等标题误判。
+  const light = actions.every((type) =>
+    ["create_relationship", "publish_news", "schedule_followup"].includes(type),
+  );
+  if (seriousRound(s) && (light || event.tag === "日常")) return null;
   const family = {
     id: "original:" + actions.join(","),
     no: 0,

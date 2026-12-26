@@ -255,6 +255,7 @@ function academyAction(s, act, index) {
     if (act === "drop" || act === "release") depart(s, p, "未留队");
     else {
       p.signedSeason = s.season;
+      p.origin = "youth";
       p.contract_years = 5;
       delete p.isProspect;
       if (act === "keep") w.youth.push(p);
@@ -303,7 +304,7 @@ function recordParticipation(s) {
     const plays =
       !p.injuredRounds &&
       (p.loan
-        ? r() < 0.35 + a.adapt / 50 + (p.loan.priority ? 0.2 : 0)
+        ? p.loan.priority || r() < 0.35 + a.adapt / 50
         : active.includes(p) && !isPlayerOut(s, p));
     if (p.injuredRounds) a.injuries++;
     if (plays) {
@@ -327,6 +328,26 @@ function recordParticipation(s) {
     if (p.loan) {
       const result = p.injuredRounds ? "伤停" : plays ? "出场" : "替补";
       p.loan.results.push(result);
+      // 租方每场单独记录，成长仍只按赛段结算一次。
+      const fixtures = s.lastWindow.results.length;
+      p.loan.fixtures = (p.loan.fixtures || 0) + fixtures;
+      p.loan.matches = (p.loan.matches || 0) + (plays ? fixtures : 0);
+      if (
+        p.age < 22 &&
+        !p.loan.warned &&
+        p.loan.fixtures >= 4 &&
+        p.loan.matches / p.loan.fixtures < 0.5
+      ) {
+        p.loan.warned = true;
+        addNews(
+          s,
+          "team",
+          "外租预警",
+          p.name + " 出场不足",
+          "出场率低于 50%，可考虑提前召回",
+          "warn",
+        );
+      }
       remember(s, "外租报告 · " + result, p, "阶段");
     }
   }
@@ -357,6 +378,7 @@ function develop(s, p, away) {
         s.world.level * 0.04;
   const rate =
     curve *
+    (s.career.director?.skills.trade && p.age <= 22 ? 1.1 : 1) *
     training *
     (0.45 + a.pro / 30 + a.discipline / 65) *
     (away

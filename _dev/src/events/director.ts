@@ -38,7 +38,9 @@ function storyGroup(s, row) {
             ? p.age >= 29
             : n === 39
               ? p.contract_years <= 2
-              : true,
+              : n === 42
+                ? p.player_id !== s.director.captain && s.director.captainTurn !== absTurn(s)
+                : true,
       );
     default:
       return [];
@@ -240,7 +242,8 @@ function storyAction(s, n, j, args) {
       p.contract_years++;
       break;
     case 42:
-      for (const t of s.squad) profileOf(s, t).captain = t === p;
+      // 事件的氛围奖励由目录统一发放，此处只改选并处理派系后果。
+      changeCaptain(s, p);
       break;
     case 43:
       a.adapt = 20;
@@ -430,6 +433,7 @@ function makeStory(row): EventDefinition {
       can(s, args) {
         const p = storyPerson(s, args.pid);
         if (args.pid && !p) return false;
+        if (!o.idx && n === 42 && !storyGroup(s, row).includes(p)) return false;
         if (!o.idx && n === 78 && wageRoom(s) < p.wage_k * 0.3) return false;
         if (o.idx === 0 && n === 77 && (!p.loan || !s.world.youth.includes(p)))
           return false;
@@ -438,10 +442,13 @@ function makeStory(row): EventDefinition {
           [81, 100].includes(n) &&
           (s.squad.length >= 30 ||
             !s.world.former.includes(p) ||
+            p.resale ||
+            dealRestriction(s, args.cost) ||
             wageRoom(s) < p.wage_k)
         )
           return false;
-        if (!o.idx && n === 86 && s.squad.length <= 4) return false;
+        if (!o.idx && n === 86 && (p.incoming || s.squad.length <= 4))
+          return false;
         const spend =
           (!o.idx && [81, 100].includes(n) ? args.cost : 0) -
           Math.min(0, o.effects.find((e) => e.stat === "现金")?.delta || 0);
@@ -474,11 +481,9 @@ function makeStory(row): EventDefinition {
     })),
   };
 }
-// 家族和剧情分开记时。仅真实动机变化可打破剧情窗口。
+// 更衣室分数上下波动不改变同一张卡的剧情，沿用旧档已记录的事件时间。
 function fingerprint(s, ev) {
-  if (ev.fingerprint) return ev.id + "|" + ev.fingerprint;
-  const cause = ev.no === 7 && s.lockerRoom < 50 ? "不和" : "固定";
-  return ev.id + "|" + cause;
+  return ev.fingerprint ? ev.id + "|" + ev.fingerprint : ev.id;
 }
 function eligibleStory(s, ev, pid = null) {
   const h = s.world.history,

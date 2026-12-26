@@ -5,7 +5,9 @@ const path = require("node:path");
 const reportsDir = path.join(__dirname, "../reports");
 const reportPath = (name: string) => path.join(reportsDir, name);
 const assert = require("node:assert/strict");
-const baseline = process.argv.includes("--baseline");
+// 保留既有剧情基线，并单列本次 v2 实施前的同库版本。
+const beforeDirector = process.argv.includes("--before-director");
+const baseline = beforeDirector || process.argv.includes("--baseline");
 const mode = process.argv.find((v) => v.startsWith("--mode="))?.slice(7);
 if (mode && !["offline", "mixed", "deep", "failure"].includes(mode)) {
   throw Error("未知的回放模式 " + mode);
@@ -13,7 +15,7 @@ if (mode && !["offline", "mixed", "deep", "failure"].includes(mode)) {
 const html = baseline
   ? require("node:child_process").execFileSync(
       "git",
-      ["show", "460a581:index.html"],
+      ["show", beforeDirector ? "06114c5:index.html" : "460a581:index.html"],
       { cwd: __dirname, encoding: "utf8", maxBuffer: 32000000 },
     )
   : fs.readFileSync(path.join(__dirname, "../..", "index.html"), "utf8");
@@ -201,6 +203,10 @@ async function replay(seed) {
       }
       if (s.gameOver) break;
       if (!s.coach) E.hireInterim(s);
+      if (s.round === 2 && E.selectTour && !s.director.tour) {
+        E.selectTour(s, 0);
+        E.settleTour(s, false);
+      }
       const r = E.advanceRound(s);
       assert(r.ok, seed + " " + r.message);
     }
@@ -317,7 +323,13 @@ async function simulate() {
   const stops = {};
   for (const r of rows) if (r.stop) stops[r.stop] = (stops[r.stop] || 0) + 1;
   report[0].reasons = stops;
-  const name = baseline ? "baseline" : mode ? "harness-" + mode : "career";
+  const name = beforeDirector
+    ? "before-director"
+    : baseline
+      ? "baseline"
+      : mode
+        ? "harness-" + mode
+        : "career";
   fs.mkdirSync(reportsDir, { recursive: true });
   fs.writeFileSync(reportPath(name + ".log"), JSON.stringify(rows));
   fs.writeFileSync(

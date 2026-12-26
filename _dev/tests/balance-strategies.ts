@@ -437,6 +437,10 @@ function replay(seed, strategy) {
         );
       }
       const trustBeforeRound = s.trust;
+      if (s.round === 2 && E.selectTour && !s.director.tour) {
+        E.selectTour(s, 0);
+        E.settleTour(s, false);
+      }
       const r = E.advanceRound(s);
       assert(r.ok, seed + " " + r.message);
       if (trace)

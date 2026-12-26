@@ -1,5 +1,10 @@
 // 浏览器脚本共享同一作用域；这里只声明类型，不向单文件产物注入代码。
-interface PlayerIdentity {
+// FM 的国家编号与世界声望仅对有来源数据的球员提供。
+interface InternationalProfile {
+  nation?: number;
+  renown?: number;
+}
+interface PlayerIdentity extends InternationalProfile {
   player_id: string;
   source_uid: string | number;
   source_club_name: string | null;
@@ -61,6 +66,7 @@ interface SaleOffer {
   chance: number;
   label: string;
   futureSellOn?: number;
+  resaleShare?: number;
   desc?: string;
 }
 interface ChatRequest {
@@ -77,6 +83,8 @@ declare var FD_AI: typeof FD_AI_API;
 type PlayerSource = Pick<
   PlayerIdentity,
   | "source_uid"
+  | "nation"
+  | "renown"
   | "name"
   | "position"
   | "age"
@@ -100,7 +108,7 @@ interface PlayerOptions {
   isProspect?: boolean;
 }
 
-interface DbPlayerRecord {
+interface DbPlayerRecord extends InternationalProfile {
   player_id: string;
   source_uid: number;
   source_club_name: string | null;

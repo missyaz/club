@@ -11,7 +11,7 @@ function renderMedicalPreviewCard(medLv) {
         <span>签约体检预览（医疗 ${medLv}★）</span>
         <span class="tag ${medLv >= 2 ? "emerald" : "amber"}">${medLv >= 3 ? "顶级精密" : medLv === 2 ? "可查旧伤" : "精密度低"}</span>
       </div>
-      <p class="card-desc">${medLv >= 2 ? "当前医疗主管具备旧伤排查能力，签约前若发现隐藏伤病可选择压价 40% 或中止交易。" : "升级或更换 2★ 以上医疗主管后，可在签字前查出隐藏旧伤并压价 40%。"}</p>
+      <p class="card-desc">${medLv >= 2 ? "当前医疗主管具备旧伤排查能力，签约前若发现隐藏伤病可选择压价 30% 、改租、强签或取消。" : "升级或更换 2★ 以上医疗主管后，可在签字前查出隐藏旧伤并压价 30%。"}</p>
     </div>`;
 }
 
@@ -27,6 +27,21 @@ function renderNegotiationModal(s) {
   const wpWarn = wp.tier > 0;
 
   let body = "";
+  const clause = (key, label) =>
+    `<button class="choice-chip ${neg[key] ? "active" : ""}" data-act="clause" data-field="${key}">${label}</button>`;
+  const rentals = () => {
+    if (!isBuy || neg.targetId === "mkt_05") return "";
+    const terms = Engine.loanTerms(s);
+    return `<details><summary>改为租借 · 至本季结束</summary>
+      <p class="card-desc">租借费 €${terms.fee}M · 周薪 €${terms.wage}K · 买断 €${terms.price}M，改租取消互换及原报价。</p>
+      ${Object.entries(Engine.incomingModes)
+        .map(
+          ([key, label]) =>
+            `<button class="choice-btn" data-act="incoming" data-mode="${key}">确认${label}</button>`,
+        )
+        .join("")}
+      </details>`;
+  };
   if (neg.field === "club") {
     const rg = v.reserveRange;
     const span = Math.max(1, rg.scaleMax - rg.scaleMin);
@@ -37,6 +52,8 @@ function renderNegotiationModal(s) {
       v.maxFixedFee || Math.max(140, Math.ceil(v.askingFee * 1.35));
 
     body = `
+        ${rentals()}
+        ${clause("games", "25 场 +€4M")} ${clause("title", "夺冠 +€6M")}
       <div class="card royal-top">
         <div class="card-kicker">
           <strong style="color:var(--navy);font-size:12.5px;">阶段一：俱乐部转会费谈判</strong>
@@ -184,6 +201,7 @@ function renderNegotiationModal(s) {
           </div>
         </div>
 
+        ${isBuy ? clause("extend", "25 场续约一年") + clause("reduction", "无缘欧冠降薪 20%") + clause("raise", "签字费 €2M · 解约金提高 50%") : ""}
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
 
         <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:9px;">
@@ -199,7 +217,7 @@ function renderNegotiationModal(s) {
 
       ${isBuy ? renderMedicalPreviewCard(medLv) : ""}`;
   } else if (neg.field === "medical") {
-    const disc = round1(neg.fixedFee * 0.6);
+    const disc = round1(neg.fixedFee * 0.7);
     const discDown = Engine.buyDownPayment(neg, disc);
     body = `
       <div class="card rose-top">
@@ -208,9 +226,11 @@ function renderNegotiationModal(s) {
         <p class="card-desc">${esc(neg.lastQuote)}</p>
         <div class="choice-list">
           <button class="choice-btn" data-act="neg-med-discount">
-            ① 借伤病压价 40% 赌一把（成交价 €${disc}M${discDown < disc ? ` · 首付 €${discDown}M` : ""}）
-            <small>大幅省钱签下，但后台会埋下旧伤复发隐患</small>
+            ① 借伤病压价 30% 赌一把（成交价 €${disc}M${discDown < disc ? ` · 首付 €${discDown}M` : ""}）
+            <small>球员愿意接受进一步的医疗评估</small>
           </button>
+          ${rentals()}
+          <button class="choice-btn" data-act="force-medical">原价签约</button>
           <button class="choice-btn" data-act="neg-med-abort">
             ② 紧急叫停交易，保住转会预算
             <small>零损失退出交易，主帅关系小幅 −2</small>
@@ -227,15 +247,24 @@ function renderNegotiationModal(s) {
       </div>`;
   }
 
+  const board =
+    isBuy && s.deadlineBoard?.round === s.round ? s.deadlineBoard : null;
+  const clock = board
+    ? `<div class="card-kicker">
+    <span>截止日 · <strong data-deal-clock>${Math.ceil(board.hoursLeft * 60)} 分钟</strong></span>
+    <button class="mini-btn" data-act="pause-deals">${board.paused ? "继续" : "暂停"}</button>
+  </div><small>修改报价、条款或改租扣 30 分钟，体检扣 60 分钟。</small>`
+    : "";
   return `
     <div class="modal-head">
       <div>
         <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span></div>
+        ${clock}
         <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">€${Engine.wageRoom(s)}K/周</strong></div>
       </div>
       <button class="icon-btn" data-act="neg-cancel" aria-label="关闭">${icon("close")}</button>
     </div>
-    <div class="modal-body scroll-thin">${body}</div>`;
+    <div class="modal-body scroll-thin">${board?.paused ? "截止日已暂停，继续计时后可调整报价。" : body}</div>`;
 }
 
 /* ============================================================
@@ -274,7 +303,7 @@ function renderInlineSponsorCards(s, kicker) {
           <span class="tag ${t.id === "risky" ? "amber" : t.id === "safe" ? "emerald" : "royal"} mono">€${total}M / 季</span>
         </div>
         <div class="card-title">${esc(t.name)}</div>
-        <p class="card-desc">${brandBonus ? `<strong style="color:var(--emerald)">上季品牌排他加成 +5%</strong> · ` : ""}首付 €${up}M + T09 尾款 €${tail}M · 暴雷率 ${Math.round(t.risk * 100)}%。${esc(t.pitch)}</p>
+        <p class="card-desc">${brandBonus ? `<strong style="color:var(--emerald)">上季品牌排他加成 +5%</strong> · ` : ""}首付 €${up}M + T09 尾款 €${tail}M。${esc(t.pitch)}</p>
         <button class="mini-btn ${btnMap[t.id]} block" data-act="choose-sponsor" data-id="${t.id}">${ctaMap[t.id]}</button>
       </div>`;
     })
@@ -301,7 +330,7 @@ function renderHireModal(s) {
       return `
       <div class="card ${highAmb ? "rose-top" : "royal-top"}">
         <div class="card-kicker">
-          <span>${esc(c.tactic)}${c.tactic === fitBest ? " · 最契合现阵" : ""}</span>
+          <span>${esc(Engine.tacticalFamily(c.tactic))} · 适配 ${Math.round(Engine.tacticFit({ ...s, coach: c }) * 100)}% · 夺权倾向 ${c.initial_power >= 55 ? "强" : c.initial_power >= 35 ? "中" : "弱"}</span>
           <span class="tag ${c.is_newgen ? "emerald" : "royal"} mono">年薪 €${c.asking_wage_m_year}M</span>
         </div>
         <div class="card-title">${esc(c.name)} ${c.is_newgen ? '<span class="tag emerald">新生代少帅</span>' : ""}</div>

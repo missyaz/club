@@ -190,7 +190,9 @@ function chooseSponsor(s, tierId) {
   // 排他条款只兑现到下一次签约报价，用后清除。
   if (brandBonus > 1) delete s.world.contracts.exclusiveBrand;
   recordLedger(s, `胸前赞助首款·${tier.name.split("·")[0].trim()}`, cashGain);
-  if (tier.id === "risky") shiftFanMood(s, -1, "签约高危灰产赞助");
+  if (tier.id === "safe")
+    s.director.fans = clamp((s.director.fans ?? 60) + 8, 0, 100);
+  if (tier.id === "risky") shiftFanMood(s, -1, "签约争议品牌");
   addNews(
     s,
     "finance",
@@ -268,7 +270,11 @@ function useFinancialLever(s, leverId) {
   s.ffpMargin = round1(s.ffpMargin + lever.ffp);
   recordLedger(s, `财政杠杆·${lever.name}`, lever.cash);
   let extraNote = "";
+  if (s.director.lastLever && absTurn(s) - s.director.lastLever <= 3)
+    addDelayedFlag(s, "tax_audit", 2, 0.8, {});
+  s.director.lastLever = absTurn(s);
   if (leverId === "naming_rights") {
+    s.director.fans = clamp((s.director.fans ?? 60) - 18, 0, 100);
     s.leversUsed.naming_rights = true;
     s.trust = clamp(s.trust - 3, 0, 100);
     extraNote = "信任 −3";

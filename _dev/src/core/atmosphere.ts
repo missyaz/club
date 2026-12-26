@@ -58,9 +58,15 @@ function fanMoodMeta(s) {
 function shiftFanMood(s, delta, reason) {
   ensureAtmosphere(s);
   const curIdx = FAN_MOOD_ORDER.indexOf(s.fanMood);
-  const nextIdx = clamp(curIdx + (Number(delta) || 0), 0, FAN_MOOD_ORDER.length - 1);
+  const nextIdx = clamp(
+    curIdx + (Number(delta) || 0),
+    0,
+    FAN_MOOD_ORDER.length - 1,
+  );
   if (nextIdx === curIdx) return null;
   s.fanMood = FAN_MOOD_ORDER[nextIdx];
+  if (!reason.includes("冠名"))
+    s.director.fans = clamp((s.director.fans ?? 60) + 20 * delta, 0, 100);
   const meta = FAN_MOOD_META[s.fanMood];
   const why = reason ? `${reason}，` : "";
   pushFanComment(
@@ -119,7 +125,10 @@ function tickBoomerangComments(s, lw) {
       roast.resolved = true;
       continue;
     }
-    const shining = avg >= 1.6 && (xiIds.has(p.player_id) || p.ability >= 80);
+    const review = signingReview(s, p);
+    const shining =
+      review.profit >= 25 ||
+      (avg >= 1.6 && (xiIds.has(p.player_id) || p.ability >= 80));
     const flopping = avg <= 0.9;
     if (shining) {
       roast.resolved = true;
@@ -127,7 +136,7 @@ function tickBoomerangComments(s, lw) {
       pushFanComment(
         s,
         roast.handle,
-        `给总监磕一个！当初我骂 €${roast.fee}M 签 ${roast.name} 太大声了，现在真香！`,
+        `给总监磕一个！当初我骂 €${roast.fee}M 签 ${roast.name} 太大声了，${review.goals} 球 ${review.assists} 助，${review.label}，真香！`,
         "boomerang",
         "回旋镖",
       );
@@ -154,20 +163,84 @@ function tickBoomerangComments(s, lw) {
       : avg <= 0.85
         ? `才拿 ${lw.pts} 分掉到第 ${s.rank}，再这么踢北看台就要举牌子了！`
         : `${lw.w}胜${lw.d}平${lw.l}负第 ${s.rank} 名，稳定压住节奏就是胜利。`;
-  pushFanComment(s, handle, line, "normal", avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : "热议");
+  pushFanComment(
+    s,
+    handle,
+    line,
+    "normal",
+    avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : "热议",
+  );
+}
+
+// 同城对手用俱乐部 ID 匹配，升降级改名后不会沿用旧队的德比关系。
+const derbyGroups = [
+  ["eng_man_red", "club_679"],
+  ["club_676", "club_649"],
+  [
+    "club_602",
+    "club_728",
+    "club_630",
+    "club_617",
+    "club_654",
+    "club_735",
+    "club_642",
+  ],
+  ["ita_mil_inter", "club_1099"],
+  ["club_1100", "club_1140"],
+  ["club_1139", "club_1174"],
+  ["esp_mad_white", "club_1686", "club_1729", "club_1710"],
+  ["club_1708", "club_1725"],
+  ["club_1730", "club_1754"],
+  ["club_1773", "club_1717"],
+  ["club_947", "club_946"],
+  ["fra_par_crown", "club_867"],
+];
+
+function leagueVipStage(s, opponent, table) {
+  const rival = table.find((r) => r.name === opponent.name);
+  if (!rival) return "";
+  if (derbyGroups.some((g) => g.includes(s.clubId) && g.includes(rival.clubId)))
+    return "同城德比";
+  const team = table.find((r) => r.isPlayer);
+  // 直接竞争对手交锋，双方距榜首或保级线最多两场胜差。
+  if (table[0].pts - Math.min(team.pts, rival.pts) <= 6) return "争冠关键战";
+  const line = table[table.length - 4].pts;
+  if (Math.abs(team.pts - line) <= 6 && Math.abs(rival.pts - line) <= 6)
+    return "保级六分战";
+  return "";
 }
 
 function buildVipBoxReport(s, lw) {
-  if (![10, 11].includes(s.round) || !lw || !lw.results || !lw.results.length) {
+  if (![10, 11].includes(s.round)) {
     s.vipBoxReport = null;
     return null;
   }
-  const best = lw.results
-    .slice()
-    .sort((a, b) => Math.abs(b.gf - b.ga) - Math.abs(a.gf - a.ga) || b.gf + b.ga - (a.gf + a.ga))[0];
-  const xi = selectBestXI(s).xi;
-  const star = xi[xi.length - 1] || pickBestStar(s);
-  const gk = xi[0] || star;
+  // 优先选择本轮已结算的欧战淘汰赛，其次为德比与竞争对手交锋。
+  const cup = s.cupRun.nodes.find((n) => n.round === s.round && n.result);
+  let best = cup;
+  let stageLabel = cup ? s.cupRun.name + cup.label : "";
+  if (!cup && lw?.round === s.round) {
+    for (const match of lw.results) {
+      const stage =
+        match.vipStage ??
+        leagueVipStage(s, { name: match.opponent }, standings(s));
+      if (!stage) continue;
+      best = match;
+      stageLabel = stage;
+      if (stage === "同城德比") break;
+    }
+  }
+  if (!best) {
+    s.vipBoxReport = null;
+    return null;
+  }
+  const scorer = best.scorers?.[0];
+  const star = scorer && findPlayer(s, scorer.goal);
+  const gk = best.lineup
+    ?.map((id) => findPlayer(s, id))
+    .find((p) => p?.position === "门将");
+  const shootout = cup && best.gf === best.ga;
+  const score = best.score || `${best.gf}-${best.ga}`;
   const arch = ownerArchetypeId(s);
   const bossLine =
     best.result === "W"
@@ -193,23 +266,20 @@ function buildVipBoxReport(s, lw) {
 
   const moments = [
     `第 19' · ${gk ? gk.name : "门将"} 飞身扑出对手近距离低射，包厢一阵惊呼。`,
-    best.result === "W"
-      ? `第 63' · ${star ? star.name : "锋线核心"} 禁区冷静推射破门，客场球迷鸦雀无声！`
-      : best.result === "L"
-        ? `第 68' · 防线漏人丢球，${star ? star.name : "核心"} 摊手回望教练席。`
-        : `第 71' · 双方中场肉搏焦灼，比分咬在 ${best.gf}-${best.ga}。`,
-    best.result === "W"
-      ? `第 89' · 终场哨响锁定 ${best.gf}-${best.ga} 胜局，贵宾席爆发出欢呼！`
-      : best.result === "L"
-        ? `第 90+2' · 绝平单刀擦柱偏出，最终遗憾 ${best.gf}-${best.ga} 告负。`
-        : `第 88' · 压哨角球险些绝杀，惊险带走 ${best.gf}-${best.ga} 平局。`,
+    best.gf > 0
+      ? `第 63' · ${star ? star.name : "锋线核心"} 禁区冷静推射破门，看台欢声雷动！`
+      : best.ga > 0
+        ? "第 68' · 防线漏人丢球，教练急忙调整阵型。"
+        : "第 71' · 双方中场肉搏焦灼，比分仍是 0-0。",
+    shootout
+      ? `第 120' · 常规比赛和加时战平，点球大战决出胜负：${score}。`
+      : `第 90+2' · 终场哨响，${score} ${{ W: "获胜", L: "告负", D: "握手言和" }[best.result]}。`,
   ];
-  const stageLabel = s.round === 11 ? "收官生死战" : "争冠/保级冲刺战";
   s.vipBoxReport = {
     season: s.season,
     round: s.round,
     stageLabel,
-    matchLabel: `R${best.round} ${best.home ? "主" : "客"}场 vs ${best.opponent}（${best.gf}-${best.ga}）`,
+    matchLabel: `${cup ? stageLabel : "R" + best.round + (best.home ? " 主场" : " 客场")} vs ${best.opponent}（${score}）`,
     result: best.result,
     moments,
     bossLine,
@@ -232,21 +302,28 @@ function buildPosterLines(s) {
     reputation: (s.career && s.career.reputation) || 60,
     boardComment: "赛季圆满落幕。",
   };
-  const topFan =
-    (s.fanFeed || []).find((f) => f.kind === "boomerang") ||
-    (s.fanFeed || [])[0] ||
-    null;
-  const cup = s.cupRun
-    ? `${s.cupRun.name}${s.cupRun.won ? "夺冠" : s.cupRun.eliminated ? "出局" : "在战"}（+€${s.cupRun.earnedM}M）`
-    : "无杯赛记录";
-  const signLine = s.lastSigning
-    ? `焦点引援：${s.lastSigning.name}（€${s.lastSigning.fee}M）`
+  // 终审生成一次排版内容，后续估值、转会和热评变化不重写头版。
+  if (a.poster) return a.poster;
+  const year = s.career.director.history
+    .slice()
+    .reverse()
+    .find((h) => h.season === s.season && h.club === s.clubName);
+  const topFan = year
+    ? year.fan
+    : s.fanFeed?.find((f) => f.season === s.season);
+  const cup = year?.cupSummary || "无杯赛记录";
+  const signLine = year?.best
+    ? `年度神签 ${year.best.name} · ROI €${year.best.profit}M`
     : "本季稳守原班阵容";
-  const rep = Math.round(a.reputation || (s.career && s.career.reputation) || 60);
+  const rep = Math.round(
+    a.reputation || (s.career && s.career.reputation) || 60,
+  );
   const nickname =
     a.finalRank === 1
       ? "冠军掌舵人"
-      : (s.career && s.career.achievements && s.career.achievements.includes("钓鱼大师"))
+      : s.career &&
+          s.career.achievements &&
+          s.career.achievements.includes("钓鱼大师")
         ? "谍战清道夫"
         : a.netSpend >= 20
           ? "黑店操盘手"
@@ -256,11 +333,12 @@ function buildPosterLines(s) {
   return {
     masthead: "欧洲足球报 · 年度特刊",
     issue: `第 ${a.season} 季 · ${s.clubName} · 评级 ${a.grade}`,
-    headline: a.finalRank === 1
-      ? `${s.clubName} 加冕联赛之王！`
-      : a.met
-        ? `${s.clubName} 第 ${a.finalRank} 名圆满达标`
-        : `${s.clubName} 第 ${a.finalRank} 名惊险收官`,
+    headline:
+      a.finalRank === 1
+        ? `${s.clubName} 加冕联赛之王！`
+        : a.met
+          ? `${s.clubName} 第 ${a.finalRank} 名圆满达标`
+          : `${s.clubName} 第 ${a.finalRank} 名惊险收官`,
     subline: `${signLine} ｜ ${cup}`,
     metrics: [
       `最终排名：第 ${a.finalRank} 名`,
@@ -268,7 +346,7 @@ function buildPosterLines(s) {
       `总监声望：${rep}（${nickname}）`,
       `老板原型：${ownerArchetype(s).name}`,
     ],
-    quoteTitle: "董事会年度评语",
+    quoteTitle: year?.moment ? "名场面 · " + year.moment : "董事会年度评语",
     quote: String(a.boardComment || "年度审计完成。").slice(0, 96),
     fanTitle: topFan ? `论坛热评 Top1 · ${topFan.handle}` : "论坛风向",
     fanText: topFan ? topFan.text.slice(0, 68) : "下赛季继续冲击更高目标！",
@@ -302,10 +380,12 @@ function wrapCanvasText(ctx, text, x, y, maxW, lineH, maxLines) {
   return cy + lineH;
 }
 
-function exportNewspaperPoster(s) {
-  if (typeof document === "undefined") return { ok: false, message: "当前环境不支持画布导出。" };
-  const canvas = document.createElement("canvas");
-  if (!canvas || !canvas.getContext) return { ok: false, message: "浏览器不支持海报生成。" };
+function exportNewspaperPoster(s, outputCanvas?: any) {
+  if (!outputCanvas && typeof document === "undefined")
+    return { ok: false, message: "当前环境不支持画布导出。" };
+  const canvas = outputCanvas || document.createElement("canvas");
+  if (!canvas || !canvas.getContext)
+    return { ok: false, message: "浏览器不支持海报生成。" };
   const ctx = canvas.getContext("2d");
   if (!ctx) return { ok: false, message: "无法初始化画布。" };
   const d = buildPosterLines(s);
@@ -361,7 +441,7 @@ function exportNewspaperPoster(s) {
   // 董事会评语
   ctx.fillStyle = "#2D4C41";
   ctx.font = "bold 24px serif";
-  ctx.fillText(d.quoteTitle, 48, 624);
+  ctx.fillText(d.quoteTitle, 48, 624, 624);
   ctx.fillStyle = "#2C3A34";
   ctx.font = "22px sans-serif";
   wrapCanvasText(ctx, `“${d.quote}”`, 48, 666, 624, 36, 4);
@@ -381,6 +461,7 @@ function exportNewspaperPoster(s) {
   ctx.font = "16px sans-serif";
   ctx.fillText("《足球总监模拟器》 · 纯本地复古Canvas头版纪念", 360, 956);
 
+  if (outputCanvas) return { ok: true, message: "头版已生成" };
   const link = document.createElement("a");
   link.download = d.fileName;
   link.href = canvas.toDataURL("image/png");

@@ -236,6 +236,8 @@ function snapshot(s) {
 }
 function decodeBundle(data, copy = false, fromDisk = false) {
   if (!data.format) {
+    // 导入时在独立副本上升级，保留旧档用于回滚。
+    data = JSON.parse(JSON.stringify(data));
     validateCareer(data);
     if (data.commit) throw Error("请选择完整整档");
     if (copy && data.world) data.world.id = crypto.randomUUID();

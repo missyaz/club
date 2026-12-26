@@ -519,6 +519,7 @@ const classicEventsB: EventDefinition[] = [
             : "现金 +4M、更衣室 +5；主帅关系 −2";
         },
         can: (s, args) =>
+          !dealRestriction(s, 0) &&
           s.squad.length < 30 &&
           (CLUBS_DB.veteran_free_agents || []).some(
             (p) => String(p.source_uid) === String(args.source_uid),
@@ -656,6 +657,7 @@ const classicEventsB: EventDefinition[] = [
             : "现金 −3M，收获一名真实青训小将进入一线队";
         },
         can: (s, args) =>
+          !dealRestriction(s, 3) &&
           usableCash(s) >= 3 &&
           s.squad.length < 30 &&
           (clubDef(s).youth_candidates || []).some(
@@ -686,6 +688,7 @@ const classicEventsB: EventDefinition[] = [
           s.squad.push(p);
           joinClub(s, p, "特邀加盟");
           markSourceUidUsed(s, y.source_uid);
+          s.seasonStats.bought = round1(s.seasonStats.bought + 3);
           s.lastSigning = { name: p.name, fee: 3, pid: p.player_id };
           return {
             text: `仅花 €3M 签下 ${y.name}（${y.age}岁 ${y.position}，能力 ${y.ability} / 潜力 ${y.potential}），堪称年度捡漏佳作！`,
@@ -792,7 +795,8 @@ const classicEventsB: EventDefinition[] = [
       {
         label: eventRow(29).options[0].label,
         hint: eventRow(29).options[0].hint,
-        can: (s, a) => !!findPlayer(s, a.pid) && s.squad.length > 4,
+        can: (s, a) =>
+          getSellablePlayers(s, true).some((p) => p.player_id === a.pid),
         resolve(s, a) {
           const p = findPlayer(s, a.pid);
           if (!p) return { text: eventRow(29).texts[1], tone: "neutral" };

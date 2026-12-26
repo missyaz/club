@@ -1,7 +1,7 @@
 INSERT INTO event VALUES (1, 'kickback', 'classic', '溢价争议', '高价引援的估值争议', '[3, 4, 8]', 10, 0, NULL, 'legacy');
 INSERT INTO event_option VALUES (1, 0, '', '');
 INSERT INTO event_option VALUES (1, 1, '亮出球探报告当场拒绝', '');
-INSERT INTO event_option VALUES (1, 2, '花 €4M 委托公关团队调查传闻来源', '公关检定：澄清传闻并拿回主动权（话语权 −16、信任 +5）；失败关系 −14 且有舆论反噬伏笔');
+INSERT INTO event_option VALUES (1, 2, '花 €4M 委托公关团队调查传闻来源', '公关检定：澄清传闻并拿回主动权（话语权 −16、信任 +5）；失败关系 −14 ，后续舆论难料');
 INSERT INTO event_text VALUES (1, 0, '首席球探 {scoutName} 提交的交易评估显示：俱乐部正推进对 {targetName} 的引援，对方要价 €{askFee}M，但模型给出的公允估值仅 €{fairFee}M。有媒体把这笔交易和主帅 {coachName} 的引援偏好联系起来，管理层对这笔溢价的合理性争论不休。');
 INSERT INTO event_text VALUES (1, 1, '预算或市场状态变化，交易未成行。');
 INSERT INTO event_text VALUES (1, 2, '你把球探评估摊在桌面上当场否决。老板赞赏你守住了预算纪律，主帅摔门而去。');
@@ -17,7 +17,7 @@ INSERT INTO event_text VALUES (2, 3, '资金不足，错失压价机会。');
 INSERT INTO event_text VALUES (2, 4, '对手这次动了真格！等核查消息回来，官宣图已经挂上对方官网。');
 INSERT INTO event VALUES (3, 'medical_fail', 'classic', '体检翻车', '截止日体检翻车', '[4, 8]', 10, 0, 12, 'legacy');
 INSERT INTO event_option VALUES (3, 0, '紧急叫停交易，保住预算', '零伤病风险、老板信任 +2；主帅关系 −6');
-INSERT INTO event_option VALUES (3, 1, '借伤病大幅压价 40% 赌一把', '');
+INSERT INTO event_option VALUES (3, 1, '借伤病压价 30% 赌一把', '');
 INSERT INTO event_option VALUES (3, 2, '压下报告按原价签约，先稳舆论', '');
 INSERT INTO event_text VALUES (3, 0, '关窗前 2 小时，大牌前锋 {targetName} 正在体检。医疗主管 {medicalName} 紧急来电：“核磁显示他膝盖有隐蔽陈旧撕裂，随时可能赛季报销！”');
 INSERT INTO event_text VALUES (3, 1, '你果断撕毁草签协议。主帅气得直摇头，但医疗组称你躲过了一场大雷。');
@@ -51,7 +51,7 @@ INSERT INTO event_text VALUES (6, 3, '你按兵不动，结果对手主帅在赛
 INSERT INTO event VALUES (7, 'contract_year', 'classic', '合同年逼宫', '合同年“儿皇梦”逼宫', '[5, 6, 7, 9, 10, 11]', 9, 0, 16, 'legacy');
 INSERT INTO event_option VALUES (7, 0, '打破薪资帽强行顶薪留人', '续约 3 年保住战力；但周薪暴涨，更衣室 −4、信任 −3');
 INSERT INTO event_option VALUES (7, 1, '趁还有残值立刻高价套现', '现金 & FFP +1.25×身价；主帅关系 −8、更衣室 −4');
-INSERT INTO event_option VALUES (7, 2, '强硬施压：不续约就坐看台一年', '55% 逼其合理涨薪续约；45% 撕破脸且埋下「罢训/挖角」延迟伏笔');
+INSERT INTO event_option VALUES (7, 2, '强硬施压：不续约就坐看台一年', '续约可能破裂，核心团队将重新评估去留');
 INSERT INTO event_text VALUES (7, 0, '核心 {playerName} 合同仅剩最后一年，经纪人买通媒体大肆造势“豪门有意免签”，趁机狮子大开口索要 €{askWage}K 周薪（现 €{curWage}K）！');
 INSERT INTO event_text VALUES (7, 1, '球员已离队。');
 INSERT INTO event_text VALUES (7, 2, '球员已离队。');
@@ -82,7 +82,7 @@ INSERT INTO event_text VALUES (10, 2, '预算或市场状态变化，交易未�
 INSERT INTO event_text VALUES (10, 3, '看完第三场录像，主帅点头称赞球探团队专业，会议室内化解了分歧。');
 INSERT INTO event_text VALUES (10, 4, '“数据算不出谁敢在客场抬头！”主帅摔门而出，制服组裂痕加深。');
 INSERT INTO event VALUES (11, 'painkiller', 'classic', '打封闭硬上', '生死战“打封闭”硬上', '[10, 11]', 8, 0, 16, 'legacy');
-INSERT INTO event_option VALUES (11, 0, '支持主帅：批准打封闭带伤出战', '本阶段战力 +6、关系 +8；50% 当场重伤且埋下「旧伤伏笔」');
+INSERT INTO event_option VALUES (11, 0, '支持主帅：批准打封闭带伤出战', '本阶段战力 +6、关系 +8；医疗组建议谨慎评估负荷');
 INSERT INTO event_option VALUES (11, 1, '支持队医：强制休战保护核心资产', '保住球星与制服组，信任 +3、更衣室 +3；本阶段战力 −4、关系 −10');
 INSERT INTO event_option VALUES (11, 2, '折中：让医疗组制定限时 45 分钟方案', '医疗 ≥ Lv.2 生效（战力 +3、关系 +4）；Lv.1 失准（战力 −2）');
 INSERT INTO event_text VALUES (11, 0, '冲刺生死战前，核心 {playerName} 脚踝拉伤。{coachName} 坚持要他打封闭强上，医疗主管 {medicalName} 以辞职相逼强烈反对！');
@@ -91,7 +91,7 @@ INSERT INTO event_text VALUES (11, 2, '你签字执行医学休战令。主帅�
 INSERT INTO event_text VALUES (11, 3, '草台医疗组拿不出科学评估，赛前临时变阵打乱了节奏（战力 −2）。');
 INSERT INTO event VALUES (12, 'youth_poached', 'classic', '青训被挖', '青训天才被豪门挖角', '[6, 8, 9, 10]', 10, 0, 13, 'legacy');
 INSERT INTO event_option VALUES (12, 0, '破格提拔进一线队并签 5 年长约', '锁死摇钱树（周薪翻倍）；主帅嫌太嫩（关系 −3）');
-INSERT INTO event_option VALUES (12, 1, '卖给豪门 + 50% 二次转会分成', '立刻落袋纯利，下季预计收回丰厚二转分成');
+INSERT INTO event_option VALUES (12, 1, '卖给豪门 + 50% 二次转会分成', '立刻落袋纯利，下一次转会可优先回购或按成交价分成');
 INSERT INTO event_option VALUES (12, 2, '向国际足联举报对方违规接触', '公关检定：成功保住人并获赔 €3M；失败人财两空、信任 −4');
 INSERT INTO event_text VALUES (12, 0, '青训主管 {youthName} 焦急来报：自家天才 {kidName}（{kidPos}，潜力 {kidPot}）遭 {rivalClub} 私下重金接触，报价 €{sellFee}M 挖角！');
 INSERT INTO event_text VALUES (12, 1, '青训小将已离队。');

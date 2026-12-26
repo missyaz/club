@@ -44,7 +44,7 @@ function selectBestXI(s) {
       poolSize: 0,
     };
   const healthy = all.filter((p) => !isPlayerOut(s, p));
-  const pool = (healthy.length ? healthy : all).slice().sort(byAbilityDesc);
+  const pool = healthy.sort(byAbilityDesc);
   const remaining = pool.slice();
   const xi = [];
   const slots = [];
@@ -140,7 +140,7 @@ function teamPower(s) {
     return round1((parts.xiBase + parts.benchBonus) * 0.82 + parts.posPenalty);
   return round1(
     (parts.xiBase + parts.benchBonus) *
-      (0.7 + 0.3 * tacticFit(s)) *
+      tacticalFactor(s, tacticFit(s)) *
       (0.8 + (0.2 * s.lockerRoom) / 100) +
       s.coach.ability +
       parts.posPenalty,
@@ -170,7 +170,9 @@ function powerBreakdown(s) {
     };
   const ability = s.coach.ability;
   const power = round1(
-    (base + benchBonus) * (0.7 + 0.3 * fit) * (0.8 + (0.2 * locker) / 100) +
+    (base + benchBonus) *
+      tacticalFactor(s, fit) *
+      (0.8 + (0.2 * locker) / 100) +
       ability +
       posPenalty,
   );
@@ -313,9 +315,30 @@ function matchWindowFor(s, roundNum?) {
   const totalRounds = Math.max(2, (totalTeams - 1) * 2);
   if (totalRounds === 38) return info.matches;
   const presets = {
-    30: { 5: [1, 6], 6: [7, 11], 7: [12, 15], 9: [16, 20], 10: [21, 25], 11: [26, 30] },
-    34: { 5: [1, 7], 6: [8, 13], 7: [14, 18], 9: [19, 24], 10: [25, 29], 11: [30, 34] },
-    46: { 5: [1, 9], 6: [10, 17], 7: [18, 24], 9: [25, 32], 10: [33, 39], 11: [40, 46] },
+    30: {
+      5: [1, 6],
+      6: [7, 11],
+      7: [12, 15],
+      9: [16, 20],
+      10: [21, 25],
+      11: [26, 30],
+    },
+    34: {
+      5: [1, 7],
+      6: [8, 13],
+      7: [14, 18],
+      9: [19, 24],
+      10: [25, 29],
+      11: [30, 34],
+    },
+    46: {
+      5: [1, 9],
+      6: [10, 17],
+      7: [18, 24],
+      9: [25, 32],
+      10: [33, 39],
+      11: [40, 46],
+    },
   };
   if (presets[totalRounds] && presets[totalRounds][rd]) {
     return presets[totalRounds][rd];
@@ -432,7 +455,7 @@ function buildLeague(s) {
     rivals.push({
       id,
       clubId: renamed ? null : oc.club_id,
-      sourceUid: renamed ? null : oc.source_uid ?? null,
+      sourceUid: renamed ? null : (oc.source_uid ?? null),
       name: renamed ? renamed.name : oc.display_name,
       short: renamed
         ? renamed.short
@@ -546,10 +569,23 @@ function simulateWindow(s) {
   const [from, to] = win;
   const beforeRank = s.rank;
   const healthyAvailable = s.squad.filter((p) => !isPlayerOut(s, p)).length;
-  const fatiguePenalty =
-    [7, 10].includes(s.round) && healthyAvailable < 16 ? 2.5 : 0;
+  const tour = s.director.tour;
+  const prep = round1((tour?.prep || 0) / 5);
+  const congested =
+    !!s.cupRun &&
+    !s.cupRun.eliminated &&
+    !s.cupRun.won &&
+    CUP_STAGES.some((stage) => stage.round === s.round);
+  const thin = congested && healthyAvailable < 16;
+  const rate = thin
+    ? clamp(0.06 + (15 - healthyAvailable) * 0.015, 0.06, 0.12)
+    : 0;
+  const fatiguePenalty = round1(
+    teamPower(s) * (rate + (100 - (tour?.fitness ?? 100)) / 500),
+  );
   const playerPower =
     teamPower(s) +
+    prep +
     ((s.simMods.boost || 0) - (s.simMods.penalty || 0)) -
     fatiguePenalty;
   const results = [];
@@ -561,23 +597,29 @@ function simulateWindow(s) {
     pts = 0;
 
   for (let rd = from; rd <= to; rd++) {
+    // 排名在开球前冻结，避免同轮其他场次先结算而改变关键战判定。
+    const tableBefore = s.round >= 10 ? standings(s) : null;
     const fixtures = s.schedule[rd - 1] || [];
     for (const [hid, aid] of fixtures) {
       const ht = findTeam(s, hid),
         at = findTeam(s, aid);
       const homeAdvRate =
         hid === "player"
-          ? s.fanMood === "fervent"
-            ? 0.05
+          ? (s.director.fans ?? 60) >= 80
+            ? 0.07
             : s.fanMood === "hostile"
-              ? 0
-              : 0.03
+              ? 0.04
+              : 0.05
           : 0.03;
       const pH =
         (hid === "player" ? playerPower : ht.power) +
         randf(-8, 8) +
         Math.max(0, hid === "player" ? playerPower : ht.power) * homeAdvRate;
-      const pA = (aid === "player" ? playerPower : at.power) + randf(-8, 8);
+      const awayPressure =
+        aid === "player" && ht.power >= playerPower ? 0.98 : 1;
+      const pA =
+        (aid === "player" ? playerPower * awayPressure : at.power) +
+        randf(-8, 8);
       const diff = pH - pA;
       const gh = poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2));
       const gA = poisson(clamp(1.18 - diff * 0.052, 0.15, 4.2));
@@ -610,8 +652,29 @@ function simulateWindow(s) {
         const pg = isHome ? gh : gA,
           og = isHome ? gA : gh;
         const result = pg > og ? "W" : pg < og ? "L" : "D";
+        const ex = s.director.formerCoach;
+        if (!isHome && ex?.club === opp.name) {
+          addNews(
+            s,
+            "match",
+            "客场重逢",
+            ex.name + " 带队迎战旧主",
+            opp.name +
+              " " +
+              og +
+              "–" +
+              pg +
+              " " +
+              s.clubName +
+              (result === "L" ? "，前任复仇登上热搜" : "，赛后双方握手致意"),
+            result === "L" ? "warn" : "info",
+          );
+          delete s.director.formerCoach;
+        }
         results.push({
+          ...recordFixture(s, rd, pg),
           round: rd,
+          vipStage: tableBefore ? leagueVipStage(s, opp, tableBefore) : "",
           opponent: opp.name,
           oppShort: opp.short,
           home: isHome,
@@ -634,22 +697,6 @@ function simulateWindow(s) {
   s.simMods = { boost: 0, penalty: 0 };
   if (results.length) s.lastOpponent = results[results.length - 1].opponent;
 
-  // 伤缺倒计时恢复
-  for (const p of s.squad) {
-    if ((p.injuredRounds || 0) > 0) {
-      p.injuredRounds -= 1;
-      if (p.injuredRounds === 0)
-        addNews(
-          s,
-          "medical",
-          "伤愈复出",
-          `${p.name} 伤愈归队合练`,
-          "医疗组亮起绿灯，已恢复正式比赛出战资格。",
-          "good",
-        );
-    }
-  }
-
   for (const r of results) {
     if (r.result === "L") {
       s.streak.lossStreak++;
@@ -659,8 +706,19 @@ function simulateWindow(s) {
       if (r.result === "W") s.streak.unbeaten++;
     }
   }
+  // 赛段结束后恢复，医疗损失从下一赛段起算。
+  if (tour) {
+    tour.fitness = clamp(tour.fitness + (congested ? -8 : 10), 60, 100);
+    tour.prep = round1(tour.prep * 0.6);
+  }
+  const injuryRisk = (0.04 - s.staff.medical.level * 0.005) * (thin ? 2 : 1);
+  s.director.adapt = Math.max(0, (s.director.adapt || 0) - results.length);
   s.rank = playerRank(s);
   s.lastWindow = {
+    season: s.season,
+    prep,
+    positionLoss: xiPowerParts(s).posPenalty,
+    injuryRisk,
     round: s.round,
     from,
     to,
@@ -675,6 +733,10 @@ function simulateWindow(s) {
     rankBefore: beforeRank,
     fatiguePenalty,
   };
+  // 仅保留本季真实踢过的窗口，旧档不补造历史比赛。
+  if (s.director.leagueReports?.[0]?.season !== s.season)
+    s.director.leagueReports = [];
+  s.director.leagueReports.push(s.lastWindow);
   s.roundResults = results;
 
   const avg = pts / results.length;
@@ -721,4 +783,33 @@ function simulateWindow(s) {
   tickAtmosphereAfterMatch(s, s.lastWindow);
   syncDominion(s);
   checkFailures(s);
+}
+
+// 同一赛段的联赛与欧战共享伤停，全部结束后才恢复，新增的伤病从下赛段生效。
+function finishWindowHealth(s) {
+  const starters = selectBestXI(s).xi;
+  for (const p of s.squad) {
+    if (p.injuredRounds > 0 && --p.injuredRounds === 0)
+      addNews(
+        s,
+        "medical",
+        "伤愈复出",
+        `${p.name} 伤愈归队合练`,
+        "医疗组亮起绿灯，已恢复正式比赛出战资格。",
+        "good",
+      );
+  }
+  const roll = seasonRandom(s, "load-" + s.round);
+  if (starters.length && roll() < s.lastWindow.injuryRisk) {
+    const p = starters[Math.floor(roll() * starters.length)];
+    p.injuredRounds = 1;
+    addNews(
+      s,
+      "team",
+      "医疗报告",
+      p.name + " 肌肉拉伤",
+      "将缺席下一阶段",
+      "warn",
+    );
+  }
 }

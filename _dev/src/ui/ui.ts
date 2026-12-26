@@ -380,6 +380,16 @@ function runAction(fn: () => any, opts?: { silent?: boolean }) {
  * ============================================================ */
 function renderGame() {
   const s = App.state;
+  const vip = s.vipBoxReport;
+  if (vip && vip.round === s.round && s.director.vipSeen !== absTurn(s)) {
+    // 只回放已保存的比赛，跳过和读档都不重新抽取结果。
+    return `<section class="card emerald-top" style="margin:22vh 16px">
+      <strong>VIP 包厢 · ${esc(vip.stageLabel)}</strong>
+      ${vip.moments.map((m, i) => `<p style="animation:vip-reveal .4s ${i * 1.1}s both">${esc(m)}</p>`).join("")}
+      <p style="animation:vip-reveal .4s 3s both">${esc(vip.bossLine)}</p>
+      <button class="mini-btn" data-act="skip-vip">跳过</button>
+    </section>`;
+  }
   const unread = s.inboxEvents.length + (s.round === 1 && !s.sponsor ? 1 : 0);
   const openWin = Engine.isWindowOpen(s);
 
@@ -554,9 +564,16 @@ function renderModalLayer(root: HTMLElement) {
   App.activeModalSubKey = next.subKey;
 }
 
-function syncNegotiationDOM(root: HTMLElement) {
-  if (!App.state || !App.state.negotiation) return;
-  const v = Engine.negotiationView(App.state);
+// 拖动时只预览草案，松手产生一次 change 才提交并扣除时间。
+function editNegotiation(field: string, value: string | number | boolean) {
+  runAction(() => Engine.setNegotiationField(App.state, field, value));
+}
+
+function syncNegotiationDOM(
+  root: HTMLElement,
+  preview = App.state.negotiation,
+) {
+  const v = Engine.negotiationView({ ...App.state, negotiation: preview });
   if (!v || v.broken) return;
   const neg = v.neg;
   const showExact = !!App.pref.showExactPrice;
@@ -596,9 +613,7 @@ function syncNegotiationDOM(root: HTMLElement) {
   setTxt("swapVal", v.swapValue > 0 ? `+€${v.swapValue}M` : "无");
   setTxt(
     "swapClawbackNote",
-    v.swapClawback > 0
-      ? `含原东家二转分成现付 −€${v.swapClawback}M`
-      : "",
+    v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : "",
     "var(--amber)",
   );
   root
@@ -683,7 +698,9 @@ function syncNegotiationDOM(root: HTMLElement) {
 function syncLobbySelectionDOM(root: HTMLElement) {
   const selectedId = App.selectedClubId;
   root
-    .querySelectorAll<HTMLElement>('[data-act="select-giant"],[data-act="select-club"]')
+    .querySelectorAll<HTMLElement>(
+      '[data-act="select-giant"],[data-act="select-club"]',
+    )
     .forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.id === selectedId);
     });
@@ -708,7 +725,8 @@ function syncLobbyBrowserDOM(root: HTMLElement) {
         btn.classList.toggle("active", btn.dataset.league === activeLeague);
       });
     const section = grid.closest(".lobby-section");
-    const sub = section && section.querySelector<HTMLElement>(".lobby-section-sub");
+    const sub =
+      section && section.querySelector<HTMLElement>(".lobby-section-sub");
     if (sub) {
       sub.textContent = activeLeague
         ? `当前已选：${activeLeague}`
@@ -752,7 +770,28 @@ function syncLobbySearchDOM(root: HTMLElement) {
   );
 }
 
+// 计时锚点只属于当前前台战线，不写进存档。
+let clockBoard = null;
+let previous = 0;
+function syncDeadlineClock() {
+  const board = App.state?.deadlineBoard;
+  const active =
+    App.screen === "game" &&
+    !document.hidden &&
+    board &&
+    board.round === App.state.round &&
+    !board.paused &&
+    board.hoursLeft > 0
+      ? board
+      : null;
+  if (active !== clockBoard) {
+    clockBoard = active;
+    previous = Date.now();
+  }
+}
+
 function render(preparedPage?: string) {
+  syncDeadlineClock();
   const root = document.getElementById("phone-frame");
   if (!root) return;
   ensureShellLayers(root);
@@ -768,6 +807,13 @@ function render(preparedPage?: string) {
 
   view.innerHTML = preparedPage ?? (isGame ? renderGame() : renderLobby());
   renderModalLayer(root);
+  const vipSkip = view.querySelector<HTMLButtonElement>(
+    '[data-act="skip-vip"]',
+  );
+  if (vipSkip)
+    setTimeout(() => {
+      if (vipSkip.isConnected) vipSkip.click();
+    }, 4200);
 
   const newWs = document.getElementById("workspace");
   if (newWs) newWs.scrollTop = App.resetScroll ? 0 : prevScroll;
@@ -869,7 +915,9 @@ function bindEvents() {
   const root = document.getElementById("phone-frame");
   root.addEventListener("click", async (ev) => {
     const el = (ev.target as Element).closest<HTMLElement>("[data-act]");
-    if (!el || (el instanceof HTMLButtonElement && el.disabled)) return;
+    // 捕获阶段的时钟可能已关闭过期的谈判窗口。
+    if (!el?.isConnected || (el instanceof HTMLButtonElement && el.disabled))
+      return;
     const act = el.dataset.act;
     const s = App.state;
 
@@ -891,6 +939,21 @@ function bindEvents() {
       runAction(() => Engine.resolveCaughtMole(s, el.dataset.choice));
       return;
     }
+    if (act === "pause-deals") {
+      runAction(() => {
+        s.deadlineBoard.paused = !s.deadlineBoard.paused;
+        return { ok: true };
+      });
+      return;
+    }
+    if (act === "deadline-edit" || act === "exit") {
+      runAction(() =>
+        act === "exit"
+          ? Engine.negotiateExit(s, el.dataset.kind)
+          : Engine.deadlineAction(s, el.dataset.line, el.dataset.kind),
+      );
+      return;
+    }
     if (act === "deadline-act") {
       runAction(() =>
         Engine.resolveDeadlineLine(
@@ -902,7 +965,15 @@ function bindEvents() {
       return;
     }
     if (act === "sign-bosman") {
-      runAction(() => Engine.signBosmanTarget(s, el.dataset.id));
+      const row = el.closest(".row-item");
+      const offer = {
+        bonus: Number(
+          row.querySelector<HTMLInputElement>("[data-bonus]").value,
+        ),
+        wage: Number(row.querySelector<HTMLInputElement>("[data-wage]").value),
+        role: row.querySelector<HTMLSelectElement>("[data-role]").value,
+      };
+      runAction(() => Engine.signBosmanTarget(s, el.dataset.id, offer));
       return;
     }
     if (act === "use-lever") {
@@ -1226,6 +1297,37 @@ function bindEvents() {
     if (!s) return;
 
     // 2 AP 总监主动行动
+    if (act === "senior-dispatch") {
+      const form = el.closest("form");
+      if (!form.reportValidity()) return;
+      const query = {};
+      new FormData(form).forEach((value, key) => {
+        if (value !== "")
+          query[key] = ["minAge", "maxAge", "fee", "wage"].includes(key)
+            ? Number(value)
+            : value;
+      });
+      runAction(() => Engine.seniorSearch(s, query));
+      return;
+    }
+    if (act === "inspect-player") {
+      runAction(() => Engine.inspectTarget(s, el.dataset.id));
+      return;
+    }
+    if (act === "toggle-fog" || act === "watch-player") {
+      runAction(() => {
+        const d = s.director;
+        if (act === "toggle-fog") d.fog = !d.fog;
+        else {
+          const id = el.dataset.id;
+          d.watched = d.watched.includes(id)
+            ? d.watched.filter((x) => x !== id)
+            : [...d.watched, id];
+        }
+        return { ok: true };
+      });
+      return;
+    }
     if (act === "ap-scout") {
       runAction(() => Engine.apScoutRegion(s, el.dataset.id));
       return;
@@ -1263,6 +1365,54 @@ function bindEvents() {
     if (act === "resolve-event") {
       runAction(() =>
         Engine.resolveEvent(s, el.dataset.uid, Number(el.dataset.idx)),
+      );
+      return;
+    }
+    if (act === "specialty") {
+      runAction(() => Engine.chooseSpecialty(s, el.dataset.id));
+      return;
+    }
+    if (act === "skip-vip") {
+      if (s.vipBoxReport.result === "W") s.career.director.vipWin = true;
+      s.director.vipSeen = absTurn(s);
+      GameStorage.save(s);
+      render();
+      return;
+    }
+    if (act === "intake" || act === "backup") {
+      runAction(() =>
+        act === "intake"
+          ? Engine.youthChoice(s, el.dataset.id, el.dataset.kind)
+          : Engine.contactBackup(s, el.dataset.id),
+      );
+      return;
+    }
+    if (act === "agency" || act === "former" || act === "poach") {
+      runAction(() => {
+        if (act === "agency") return Engine.callAgent(s, Number(el.dataset.id));
+        if (act === "poach")
+          return Engine.handlePoach(s, el.dataset.kind === "stay");
+        return Engine.settleFormer(s, el.dataset.id, el.dataset.kind === "buy");
+      });
+      return;
+    }
+    if (act === "pre-coach") {
+      runAction(() => Engine.appointPreseasonCoach(s, el.dataset.id));
+      return;
+    }
+    if (act === "captain" || act === "counter-route") {
+      runAction(() =>
+        act === "captain"
+          ? Engine.appointCaptain(s, el.dataset.id)
+          : Engine.counterRoute(s),
+      );
+      return;
+    }
+    if (act === "tour" || act === "tour-event") {
+      runAction(() =>
+        act === "tour"
+          ? Engine.selectTour(s, Number(el.dataset.id))
+          : Engine.settleTour(s, el.dataset.id === "0"),
       );
       return;
     }
@@ -1368,31 +1518,19 @@ function bindEvents() {
               ? 8
               : 0
           : s.negotiation[fld] || 0;
-      Engine.setNegotiationField(s, fld, curVal + Number(el.dataset.delta));
-      syncNegotiationDOM(root);
+      editNegotiation(fld, curVal + Number(el.dataset.delta));
       return;
     }
     if (act === "neg-toggle") {
-      Engine.setNegotiationField(
-        s,
-        el.dataset.field,
-        !s.negotiation[el.dataset.field],
-      );
-      syncNegotiationDOM(root);
+      editNegotiation(el.dataset.field, !s.negotiation[el.dataset.field]);
       return;
     }
     if (act === "neg-role") {
-      Engine.setNegotiationField(s, "role", el.dataset.role);
-      syncNegotiationDOM(root);
+      editNegotiation("role", el.dataset.role);
       return;
     }
     if (act === "neg-installment") {
-      Engine.setNegotiationField(
-        s,
-        "installmentYears",
-        Number(el.dataset.years),
-      );
-      syncNegotiationDOM(root);
+      editNegotiation("installmentYears", Number(el.dataset.years));
       return;
     }
     if (act === "neg-submit-club") {
@@ -1401,6 +1539,27 @@ function bindEvents() {
     }
     if (act === "neg-submit-contract") {
       runAction(() => Engine.submitContractOffer(s));
+      return;
+    }
+    if (
+      act === "clause" ||
+      act === "incoming" ||
+      act === "force-medical" ||
+      act === "exercise"
+    ) {
+      runAction(() => {
+        if (act === "clause")
+          return Engine.transferClauses(s, el.dataset.field);
+        if (act === "incoming") return Engine.signIncoming(s, el.dataset.mode);
+        if (act === "force-medical") return Engine.forceMedical(s);
+        const loan = s.squad.find(
+          (p) => p.player_id === el.dataset.id,
+        )?.incoming;
+        if (loan?.mode !== "option")
+          return { ok: false, message: "该买断选项已失效" };
+        loan.exercise = !loan.exercise;
+        return { ok: true };
+      });
       return;
     }
     if (act === "neg-med-discount") {
@@ -1503,8 +1662,10 @@ function bindEvents() {
       App.state &&
       App.state.negotiation
     ) {
-      Engine.setNegotiationField(App.state, el.dataset.field, Number(el.value));
-      syncNegotiationDOM(root);
+      syncNegotiationDOM(root, {
+        ...App.state.negotiation,
+        [el.dataset.field]: Number(el.value),
+      });
     }
   });
 
@@ -1539,8 +1700,7 @@ function bindEvents() {
       App.state &&
       App.state.negotiation
     ) {
-      Engine.setNegotiationField(App.state, "swapPlayerId", el.value);
-      syncNegotiationDOM(root);
+      editNegotiation("swapPlayerId", el.value);
       return;
     }
     if (
@@ -1550,8 +1710,7 @@ function bindEvents() {
       App.state &&
       App.state.negotiation
     ) {
-      Engine.setNegotiationField(App.state, el.dataset.field, Number(el.value));
-      syncNegotiationDOM(root);
+      editNegotiation(el.dataset.field, Number(el.value));
     }
   });
 
@@ -1579,6 +1738,44 @@ function bindEvents() {
 }
 
 function boot() {
+  // 只在前台计时，不用每秒重新构建表单。
+  const tick = () => {
+    syncDeadlineClock();
+    const b = clockBoard;
+    if (!b) return;
+    const s = App.state;
+    const now = Date.now();
+    const ms = Math.max(0, now - previous);
+    previous = now;
+    const before = Math.ceil(b.hoursLeft * 60);
+    const openBefore = b.lines.filter((l) => l.status === "open").length;
+    Engine.elapsedDeadline(s, ms);
+    const left = Math.ceil(b.hoursLeft * 60);
+    document
+      .querySelectorAll("#deal-clock, [data-deal-clock]")
+      .forEach((label) => {
+        label.textContent = left + " 分钟";
+      });
+    if (left !== before && left % 10 === 0) GameStorage.save(s);
+    // 到达末小时或战线到期时刷新可用按钮，避免停留在之前的禁用状态。
+    if (
+      !left ||
+      (before > 60 && left <= 60) ||
+      (before >= 120 && left < 120) ||
+      (before >= 60 && left < 60) ||
+      (before >= 30 && left < 30) ||
+      b.lines.filter((l) => l.status === "open").length !== openBefore
+    )
+      render();
+  };
+  document.addEventListener("visibilitychange", () => {
+    syncDeadlineClock();
+    if (document.hidden && App.state?.deadlineBoard)
+      GameStorage.save(App.state);
+  });
+  document.addEventListener("click", tick, true);
+  document.addEventListener("change", tick, true);
+  setInterval(tick, 1000);
   bootStorage().then(
     () => {
       bindEvents();

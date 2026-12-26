@@ -75,6 +75,16 @@ function coachMarket(s): CoachCandidate[] {
   return picked.concat(extra);
 }
 
+// 同季聘任会清空该岗位市场。被挖走后仅补发空缺岗位，不改变其他部门的候选。
+function refreshScoutVacancy(s) {
+  if (s.staffMarket.some((candidate) => candidate.role === "chief_scout"))
+    return;
+  const replacements = NEWGEN.makeStaffMarket(s).filter(
+    (candidate) => candidate.role === "chief_scout",
+  );
+  s.staffMarket.push(...replacements);
+}
+
 function hireStaffCandidate(s, candidateId) {
   if (!s || s.gameOver) return { ok: false, message: "本局已结束。" };
   const market = Array.isArray(s.staffMarket) ? s.staffMarket : [];
@@ -122,7 +132,7 @@ function counterAvailability(s, kind) {
     return {
       ok: true,
       chance: ch,
-      label: `花 €5M 向名记喂料 · 公关 Lv.${s.staff.pr.level}（胜率 ${Math.round(ch * 100)}%）`,
+      label: `花 €5M 向名记喂料 · 公关 Lv.${s.staff.pr.level}`,
     };
   }
   if (kind === "report") {
@@ -131,10 +141,12 @@ function counterAvailability(s, kind) {
     return {
       ok: true,
       chance: ch,
-      label: `球探/财务数据制衡 · 最高 Lv.${lv}（胜率 ${Math.round(ch * 100)}%）`,
+      label: `球探/财务数据制衡 · 最高 Lv.${lv}`,
     };
   }
   if (kind === "bet") {
+    const restriction = dealRestriction(s, 12);
+    if (restriction) return { ok: false, reason: restriction };
     if (powerStage(s) < 1)
       return { ok: false, reason: "话语权 ≥ 50 时解锁对赌" };
     if (s.bet && s.bet.active) return { ok: false, reason: "对赌协议生效中" };
@@ -241,6 +253,7 @@ function doCounter(s, kind) {
     s.counterUses.bet = true;
     s.cash = round1(s.cash - 12);
     s.ffpMargin = round1(s.ffpMargin - 12);
+    s.seasonStats.bought = round1(s.seasonStats.bought + 12);
     recordLedger(s, "战绩对赌签入嫡系", -12);
     const src = pickOne(candidates);
     s.betSeq = (s.betSeq || 0) + 1;
@@ -334,6 +347,15 @@ function fireCoach(s) {
   if (s.cash + 0.001 < cost)
     return { ok: false, message: `总现金不足违约金 €${cost}M。` };
   const nm = s.coach.name;
+  if (s.coach.power >= 50 || s.coach.ability >= 80) {
+    addDelayedFlag(s, "ex_coach_revenge", 3 + randi(0, 2), 0.8, { coach: nm });
+    // 新东家必须在本联赛，只有客场实际相遇才播报。
+    const peers = s.leagueTeams.filter((t) => !t.isPlayer);
+    const next =
+      peers[Math.floor(seasonRandom(s, "coach-" + nm)() * peers.length)];
+    s.director.formerCoach = { name: nm, club: next.name };
+  }
+  s.director.priorSystem = tacticalFamily(s.coach.tactic);
   s.cash = round1(s.cash - cost);
   s.coach = null;
   closeCoachAgreements(s);
@@ -368,6 +390,30 @@ function fireCoachToInterim(s) {
   );
   return { ok: true, message: "已解雇原主帅并由助教团免费临时过渡！" };
 }
+function appointPreseasonCoach(s, id: string) {
+  const pick = coachMarket(s)
+    .slice(0, 3)
+    .find((c) => c.coach_id === id);
+  if (
+    s.round !== 2 ||
+    s.director.tour ||
+    !pick ||
+    s.director.hired === s.season
+  )
+    return { ok: false, message: "当前不能更换季前人选" };
+  const total = round1(
+    (s.coach?.release_clause_m || 0) + pick.asking_wage_m_year,
+  );
+  if (usableCash(s) < total)
+    return { ok: false, message: "违约金及首年工资共需 €" + total + "M" };
+  if (s.coach) {
+    const result = fireCoach(s);
+    if (!result.ok) return result;
+  }
+  s.director.hired = s.season;
+  return hireCoach(s, id);
+}
+
 function hireCoach(s, coachId) {
   if (s.coach || s.gameOver)
     return { ok: false, message: "请先解雇现任主帅。" };
@@ -380,14 +426,20 @@ function hireCoach(s, coachId) {
     return { ok: false, message: `总现金不足首年年薪 €${cost}M。` };
   s.cash = round1(s.cash - cost);
   if (cost > 0) recordLedger(s, `聘任主帅·${def.name}`, -cost);
+  if (
+    s.director.priorSystem &&
+    s.director.priorSystem !== tacticalFamily(def.tactic)
+  )
+    s.director.adapt = 4;
   s.coach = {
     ...copy(def),
     power: def.initial_power,
-    relation: 62,
+    relation: s.director.backup === coachId ? 77 : 62,
     contract_years: 2,
     isInterim: false,
     hiredSeason: s.season,
   };
+  delete s.director.backup;
   if (s.round >= 5) {
     s.simMods.boost = (s.simMods.boost || 0) + 3;
     s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);

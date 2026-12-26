@@ -11,6 +11,22 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 const clubsRaw = JSON.parse(read("clubs_database.json").trim());
 
+// 常规构建使用离线索引，不依赖原始 SQLite 文件。
+const nations = JSON.parse(read("data/international.json"));
+for (const player of [
+  ...clubsRaw.clubs.flatMap((c) => c.core_squad),
+  ...clubsRaw.transfer_market_pool,
+]) {
+  const record = nations[player.source_uid];
+  if (record) [player.nation, player.renown] = record;
+}
+const modIndex = process.argv.indexOf("--mod");
+if (modIndex >= 0)
+  require("./roster-mod.ts")(
+    clubsRaw,
+    JSON.parse(fs.readFileSync(process.argv[modIndex + 1], "utf8")),
+  );
+
 // 将球员数组压缩为紧凑元组（显著减小单文件 index.html 体积，运行时零损耗还原）。
 function packClubsDb(db: any) {
   const posDict: string[] = [];
@@ -50,6 +66,7 @@ function packClubsDb(db: any) {
       trIds,
     ];
     if (isVeteran) tuple.push(p.offer_wage_k ?? 30);
+    else if (p.nation) tuple.push(p.nation, p.renown);
     return tuple;
   };
 
@@ -77,10 +94,12 @@ function packClubsDb(db: any) {
     transfer_market_pool: db.transfer_market_pool || [],
     free_agent_coaches: db.free_agent_coaches || [],
     prospect_pool: Object.fromEntries(
-      Object.entries(db.prospect_pool || {}).map(([region, arr]: [string, any]) => [
-        region,
-        (arr || []).map((p: any) => packPlayer(p, false)),
-      ]),
+      Object.entries(db.prospect_pool || {}).map(
+        ([region, arr]: [string, any]) => [
+          region,
+          (arr || []).map((p: any) => packPlayer(p, false)),
+        ],
+      ),
     ),
     veteran_free_agents: (db.veteran_free_agents || []).map((p: any) =>
       packPlayer(p, true),
@@ -135,6 +154,15 @@ const engineJs = [
   "competitions",
   "espionage",
   "atmosphere",
+  "progression",
+  "network",
+  "governance",
+  "window",
+  "contracts",
+  "midseason",
+  "tour",
+  "performance",
+  "director",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))
@@ -157,22 +185,27 @@ function packSkills() {
     "price",
     "personality",
   ]);
+  // 只读查询对应运行时函数，提案权限按业务触发器单独校验。
   const tools = new Set([
     "get_active_stories",
     "get_promises",
     "get_relationship",
-    "create_event",
-    "request_meeting",
     "get_squad",
     "search_conversations",
+    "search_people",
     "get_contract",
     "get_player",
-    "publish_news",
     "get_finance",
-    "trigger_development",
     "get_club_state",
     "search_memory",
   ]);
+  const proposals = {
+    round: ["create_event", "request_meeting"],
+    story: ["create_event"],
+    growth: ["trigger_development"],
+    personality: ["trigger_development"],
+    news: ["publish_news"],
+  };
   const skills = Object.create(null);
   const routes = Object.create(null);
   for (const entry of fs.readdirSync(path.join(ROOT, base), {
@@ -197,18 +230,26 @@ function packSkills() {
               .filter(Boolean)
           : value;
     }
+    meta.proposals ??= [];
     if (
       meta.name !== entry.name ||
       skills[meta.name] ||
       !meta.description ||
-      !["modes", "triggers", "tools", "context"].every((k) =>
+      !["modes", "triggers", "tools", "proposals", "context"].every((k) =>
         Array.isArray(meta[k]),
       ) ||
       !meta.modes.length ||
       !meta.triggers.length ||
       meta.modes.some((m) => !["mixed", "deep"].includes(m)) ||
       meta.tools.some((t) => !tools.has(t)) ||
-      meta.triggers.some((t) => !triggers.has(t))
+      meta.triggers.some((t) => !triggers.has(t)) ||
+      meta.triggers.some((t) => {
+        const allowed = proposals[t] || [];
+        return (
+          meta.proposals.length !== allowed.length ||
+          allowed.some((name) => !meta.proposals.includes(name))
+        );
+      })
     )
       throw Error(file + " 元数据或权限错误");
     const refs = Array.from(parts[2].matchAll(/references\/[\w-]+\.md/g), (m) =>
@@ -247,6 +288,7 @@ const uiJs = [
   "ui/career-ui",
   "ui/ui",
   "ui/ui-views",
+  "ui/senior",
   "ui/ui-tabs",
   "ui/ui-modals",
 ]
@@ -310,6 +352,37 @@ ${safeScript(uiJs)}
 
 const outPath = path.join(ROOT, "index.html");
 fs.writeFileSync(outPath, html, "utf8");
+// 主包仅加载分包。微信端与 H5 复用相同的数据、事件与规则代码。
+const gameDir = path.join(ROOT, "wechat-dist");
+fs.mkdirSync(path.join(gameDir, "season"), { recursive: true });
+const bundles = {
+  "game.js":
+    'wx.loadSubpackage({name:"season",success(){require("./season/play.js")},fail(e){wx.showToast({title:e.errMsg,icon:"none"})}});',
+  "game.json": JSON.stringify({
+    deviceOrientation: "portrait",
+    subpackages: [{ name: "season", root: "season/" }],
+  }),
+  "project.config.json": JSON.stringify({
+    compileType: "game",
+    appid: "touristappid",
+    projectname: "director",
+  }),
+  "season/play.js":
+    html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("})();")) +
+    safeScript(read("_dev/src/wechat.ts")) +
+    "\n})();",
+};
+let mainBytes = 0,
+  totalBytes = 0;
+for (const [file, body] of Object.entries(bundles)) {
+  const bytes = Buffer.byteLength(body);
+  totalBytes += bytes;
+  if (!file.startsWith("season/")) mainBytes += bytes;
+  fs.writeFileSync(path.join(gameDir, file), body);
+}
+if (mainBytes > 4 * 1024 ** 2 || totalBytes > 30 * 1024 ** 2)
+  throw Error("微信包超出体积上限");
+console.log("微信主包 / 总包（字节）", mainBytes, totalBytes);
 console.log(
   `[build] Generated ${outPath} (${(Buffer.byteLength(html, "utf8") / 1024).toFixed(1)} KB)`,
 );

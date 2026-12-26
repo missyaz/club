@@ -52,21 +52,20 @@ function loanCandidate(p) {
   return p.age <= 25 || ["未来之星", "轮换奇兵"].includes(p.role_promise);
 }
 function loanDestination(s, playerId): string {
-  const destList =
-    typeof LOAN_DESTINATIONS !== "undefined"
-      ? LOAN_DESTINATIONS
-      : ["英冠主力", "荷甲练级", "葡超主力"];
-  return (
-    destList[
-      Math.floor(
-        stableUnitHash(`${playerId}|${s.season}|${s.round}`) * destList.length,
-      )
-    ] || destList[0]
+  const clubs = CLUBS_DB.clubs.filter(
+    (c) => c.club_id !== s.clubId && c.reputation < 7000,
   );
+  const partner = clubs.find((c) => s.director.relations[c.display_name] >= 20);
+  if (partner) return partner.display_name;
+  const index = Math.floor(
+    stableUnitHash(playerId + "|" + s.season) * clubs.length,
+  );
+  return clubs[index].display_name;
 }
 function canLoanOut(s, p, offer = null) {
   if (!s || !p || s.gameOver || s.audit)
     return { ok: false, reason: "当前阶段不可外租" };
+  if (p.incoming) return { ok: false, reason: "租入球员不能再次外租" };
   if (s.listing || s.negotiation)
     return { ok: false, retry: true, reason: "请先结束当前谈判或挂牌" };
   if (!isWindowOpen(s))
@@ -95,8 +94,10 @@ function loanOutPlayer(s, playerId, offer = null) {
   s.squad.splice(idx, 1);
   p.loan = {
     club: dest,
+    priority: (s.director.relations[dest] || 0) >= 20,
     share,
     start: absTurn(s),
+    recallFee: p.age < 22 ? 0 : 1,
     appearances: 0,
     target: 2,
     results: [],
@@ -127,7 +128,10 @@ function recallLoanPlayer(s, playerId) {
     return { ok: false, message: "一线队已满 30 人，请先腾出名额。" };
   const lp = s.loanedPlayers[idx];
   const loan = ensureLoanShape(s, lp);
-  if (!loan || absTurn(s) <= loan.start)
+  const emergency = s.squad.some(
+    (p) => p.injuredRounds >= 2 && p.position === lp.position,
+  );
+  if (!loan || (!emergency && absTurn(s) <= loan.start))
     return { ok: false, message: "租期未满 1 个回合，暂时无法召回。" };
   const increase = round1((lp.wage_k || 0) * (1 - (loan.share ?? 0.5)));
   if (wageRoom(s) + 0.001 < increase)
@@ -135,6 +139,15 @@ function recallLoanPlayer(s, playerId) {
       ok: false,
       message: `周薪预算还差 €${round1(increase - wageRoom(s))}K，无法召回。`,
     };
+  const cost = loan.recallFee || 0;
+  if (usableCash(s) < cost)
+    return { ok: false, message: "召回需支付 €" + cost + "M" };
+  if (cost) {
+    s.cash = round1(s.cash - cost);
+    recordLedger(s, "提前召回 " + lp.name, -cost);
+  }
+  const relations = s.director.relations;
+  relations[loan.club] = (relations[loan.club] || 0) - 10;
   s.loanedPlayers.splice(idx, 1);
   const gain = round1(
     lp.market_value_m - (loan.valueAtLoan || lp.market_value_m),
@@ -160,6 +173,19 @@ function tickLoans(s) {
   for (const lp of s.loanedPlayers.slice()) {
     ensureLoanShape(s, lp);
     // 与一线队/青训同一套 develop：受潜力与 profile.limit 约束，不再走 randf(1.2,3.4) 后门。
+    if (lp.age <= 22 && lp.loan.appearances >= lp.loan.target) {
+      const name = lp.loan.club;
+      const rel = s.director.relations;
+      rel[name] = (rel[name] || 0) + (s.career.director.skills.trade ? 30 : 20);
+      addNews(
+        s,
+        "transfer",
+        "卫星合作",
+        name + " 保级成功",
+        lp.name + " 获得稳定出场，双方建立优先合作",
+        "good",
+      );
+    }
     develop(s, lp, false);
     lp.age += 1;
     lp.contract_years = Math.max(1, (lp.contract_years || 1) - 1);

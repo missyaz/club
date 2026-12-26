@@ -13,7 +13,9 @@ function unpackClubsDb(raw: any): GameDatabase {
     for (let i = 0; i < d.tactic.length; i++) {
       if (mask & (1 << i)) tacticTags.push(d.tactic[i]);
     }
-    const traits = (t[12] || []).map((idx: number) => d.trait[idx]).filter(Boolean);
+    const traits = (t[12] || [])
+      .map((idx: number) => d.trait[idx])
+      .filter(Boolean);
     const base: any = {
       player_id: (isVeteran ? "free_" : "real_") + uid,
       source_uid: uid,
@@ -30,6 +32,10 @@ function unpackClubsDb(raw: any): GameDatabase {
       tactic_tags: tacticTags,
       traits,
     };
+    if (!isVeteran && t[13]) {
+      base.nation = t[13];
+      base.renown = t[14];
+    }
     if (isVeteran) {
       base.offer_wage_k = t[13] ?? 30;
       base.free_agent_note =
@@ -45,7 +51,9 @@ function unpackClubsDb(raw: any): GameDatabase {
     featured_giant_club_ids: raw.featured_giant_club_ids,
     clubs: (raw.clubs || []).map((c: any) => ({
       ...c,
-      core_squad: (c.core_squad || []).map((t: any[]) => unpackPlayer(t, false)),
+      core_squad: (c.core_squad || []).map((t: any[]) =>
+        unpackPlayer(t, false),
+      ),
       youth_candidates: (c.youth_candidates || []).map((t: any[]) =>
         unpackPlayer(t, false),
       ),
@@ -53,10 +61,12 @@ function unpackClubsDb(raw: any): GameDatabase {
     transfer_market_pool: raw.transfer_market_pool || [],
     free_agent_coaches: raw.free_agent_coaches || [],
     prospect_pool: Object.fromEntries(
-      Object.entries(raw.prospect_pool || {}).map(([reg, arr]: [string, any]) => [
-        reg,
-        (arr || []).map((t: any[]) => unpackPlayer(t, false)),
-      ]),
+      Object.entries(raw.prospect_pool || {}).map(
+        ([reg, arr]: [string, any]) => [
+          reg,
+          (arr || []).map((t: any[]) => unpackPlayer(t, false)),
+        ],
+      ),
     ),
     veteran_free_agents: (raw.veteran_free_agents || []).map((t: any[]) =>
       unpackPlayer(t, true),
@@ -352,7 +362,7 @@ const STAFF_META = {
   medical: {
     label: "医疗与体能主管",
     short: "医疗",
-    desc: "Lv.2 起在签约体检中查出隐藏旧伤（可压价 40% 或叫停）；降低圣诞赛程与旧伤伏笔引爆率。",
+    desc: "Lv.2 起在签约体检中查出隐藏旧伤（可压价 40% 或叫停）；降低圣诞赛程与旧伤复发率。",
   },
   youth: {
     label: "青训主管",
@@ -362,7 +372,7 @@ const STAFF_META = {
   pr: {
     label: "媒体公关官",
     short: "公关",
-    desc: "提升媒体放风、舆论操作、识破假抬价与查内鬼成功率；低星操作易埋下匿名泄密伏笔。",
+    desc: "提升媒体放风、舆论操作、识破假抬价与查内鬼成功率；低星时较难保护消息来源。",
   },
 };
 const STAFF_UPGRADE_COST = { 2: 8, 3: 18 };
@@ -464,7 +474,7 @@ const ROUND_INFO = [
     phase: "魔鬼",
     title: "圣诞魔鬼赛程（16–20 轮）",
     blurb:
-      "伤病与旧伤伏笔高发期，考验医疗主管与板凳深度。下半程董事会汇报额度刷新。",
+      "伤病与旧伤高发期，考验医疗主管与板凳深度。下半程董事会汇报额度刷新。",
     window: null,
     matches: [16, 20],
   },
@@ -483,7 +493,7 @@ const ROUND_INFO = [
     code: "T09",
     phase: "联赛",
     title: "下半程开局（21–26 轮）",
-    blurb: "赞助尾款结算点；续约逼宫、更衣室风暴与前期埋下的伏笔开始发酵。",
+    blurb: "赞助尾款结算点；续约逼宫、更衣室风暴与前期争议开始发酵。",
     window: null,
     matches: [21, 26],
   },
@@ -528,19 +538,19 @@ const SPONSOR_TIERS = [
   },
   {
     id: "balanced",
-    name: "跨国科技品牌 · 均衡合同",
+    name: "跨国科技品牌 · 成绩对赌",
     mult: 1.05,
-    risk: 0.16,
+    risk: 0,
     tone: "gold",
-    pitch: "符合主流市场价，极低概率在下半程触发条款复核波折。",
+    pitch: "联赛前四奖励 €8M，夺冠奖励 €18M，按最高档结算。",
   },
   {
     id: "risky",
-    name: "加密金融新贵 · 高价暴雷风险",
+    name: "加密金融新贵 · 高额合同",
     mult: 1.58,
     risk: 0.5,
     tone: "danger",
-    pitch: "溢价高达 58%，但有一半概率老板跑路导致下半程尾款归零。",
+    pitch: "品牌扩张迅速，财务披露较少。",
   },
 ];
 
