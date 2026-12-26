@@ -10,6 +10,8 @@ const ROOT = path.resolve(__dirname, "../..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 const clubsRaw = JSON.parse(read("clubs_database.json").trim());
+// 共用离线名单和联赛配置，网页与小程序从同一份底库打包。
+require("./divisions.ts")(clubsRaw, JSON.parse(read("data/second-tiers.json")));
 
 // 常规构建使用离线索引，不依赖原始 SQLite 文件。
 const nations = JSON.parse(read("data/international.json"));
@@ -122,7 +124,11 @@ if (fs.existsSync(spritePngPath) && fs.existsSync(spriteMapPath)) {
   JSON.parse(logoSpriteMapJson);
 }
 
-const css = logoSpriteCss + read("_dev/src/ui/styles.css");
+const css =
+  logoSpriteCss +
+  ["styles", "network", "senior"]
+    .map((name) => read("_dev/src/ui/" + name + ".css"))
+    .join("\n");
 const dataJs = read("_dev/src/core/data-base.ts")
   .replace("/*__CLUBS_DB__*/ null", () => clubsJson)
   .replace("/*__LOGO_SPRITE__*/ null", () => logoSpriteMapJson);
@@ -166,6 +172,16 @@ const engineJs = [
   "career-modes",
   "promotion",
   "league-rules",
+  "universe",
+  "domestic",
+  "world-market",
+  "jobs",
+  "desk",
+  "operations",
+  "player-career",
+  "bidding",
+  "availability",
+  "heritage",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))

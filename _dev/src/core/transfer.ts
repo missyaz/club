@@ -71,7 +71,10 @@ function demandedWage(s, neg) {
   }
   if (neg.mode === "renew") {
     const p = findPlayer(s, neg.playerId);
-    if (p?.profile) w *= 1 + (p.profile.money - 10 - p.profile.bond / 5) / 200;
+    if (p?.profile) {
+      w *= 1 + (p.profile.money - 10 - p.profile.bond / 5) / 200;
+      w /= careerPreference(s, p.profile.goal, s.clubId);
+    }
     if (s.world.theme === "经纪人战争") w *= 1.08;
   }
   if (roleDelta > 0) w *= Math.max(0.62, 1 - 0.08 * roleDelta);
@@ -147,18 +150,10 @@ function negotiationView(s) {
     neg.mode === "buy" && neg.swapPlayerId
       ? findPlayer(s, neg.swapPlayerId)
       : null;
-  const currentWage =
-    neg.mode === "renew"
-      ? Number(findPlayer(s, neg.playerId)?.wage_k) || 0
-      : swapPlayer
-        ? Number(swapPlayer.wage_k) || 0
-        : 0;
-  const projectedWageTotal = round1(
-    totalWage(s) + (Number(neg.wage) || 0) - currentWage,
-  );
-  const wageProjection = wageOverInfo(s, projectedWageTotal);
-  const wageBlock = ligaWageBlock(s, neg.wage - currentWage);
-  if (wageBlock) wageProjection.label = wageBlock;
+  const signer = neg.mode === "renew" ? findPlayer(s, neg.playerId) : null;
+  const plan = contractWages(s, neg.wage, signer, swapPlayer);
+  const wageProjection = wageOverInfo(s, totalWage(s) + plan.change);
+  if (plan.limit) wageProjection.label = plan.limit;
   const downPayment = neg.mode === "buy" ? buyDownPayment(neg) : 0;
   const deferredTotal =
     neg.mode === "buy"
@@ -201,6 +196,9 @@ function negotiationView(s) {
         : round1(neg.commission || 0),
     usable: usableCash(s),
     wageProjection,
+    wageMatch: plan.detail,
+    competition: t ? auctionSummary(s, t) : "",
+    pressure: t ? pendingBidPressure(s, t) : undefined,
     hiddenInjury:
       neg.mode === "buy" &&
       !!t &&
@@ -222,6 +220,8 @@ function startNegotiation(s, targetId) {
     m = s.market[targetId];
   if (!t || !m || m.signed || m.gone)
     return { ok: false, message: "该目标已不可签。" };
+  const unavailable = dealRestriction(s, 0) || marketBlock(s, t);
+  if (unavailable) return { ok: false, message: unavailable };
   if (targetReserved(s, t))
     return { ok: false, message: "该球员已签约或被预订" };
   if (rivalRefuses(s, t))
@@ -259,7 +259,10 @@ function startNegotiation(s, targetId) {
         ? `对方总监表态：“€${ask}M 违约金一口价，别拿分期和二转来试探。”`
         : `对方俱乐部开价 €${ask}M${usedMediaDisc ? "（舆论施压已压低 10%！）" : ""}。灵活搭配「浮动奖金」与「二转分成」可省下首付现金。`,
   };
-  return { ok: true, message: `已开启 ${t.name} 谈判。` };
+  openAuction(s, t);
+  const competitors = auctionSummary(s, t);
+  if (competitors) s.negotiation.lastQuote += " 已有竞争报价，请留意对手条件。";
+  return { ok: true, message: "已开启 " + t.name + " 谈判。" + competitors };
 }
 function startRenewal(s, playerId) {
   if (s.negotiation || s.listing)
@@ -267,7 +270,8 @@ function startRenewal(s, playerId) {
   if (s.gameOver) return { ok: false, message: "本局已结束。" };
   const p = findPlayer(s, playerId);
   if (!p) return { ok: false, message: "球员不在阵中。" };
-  if (p.incoming) return { ok: false, message: "租入球员不能续约" };
+  const block = renewalBlock(s, p);
+  if (block) return { ok: false, message: block };
   const hasProbe = !!(
     s.playerRenewalDiscount && s.playerRenewalDiscount[playerId]
   );
@@ -352,15 +356,25 @@ function submitClubOffer(s) {
   if (!neg || neg.mode !== "buy" || neg.field !== "club")
     return { ok: false, message: "不在转会费阶段。" };
   const t = getTargetDef(s, neg.targetId);
-  const ask =
-    neg.lockedAskFee != null ? neg.lockedAskFee : effectiveAskingFee(s, t);
+  if (!isWindowOpen(s) || !isTargetAvailable(s, neg.targetId))
+    return { ok: false, message: "该目标当前不可谈" };
+  const ask = neg.lockedAskFee ?? effectiveAskingFee(s, t);
   const value = clubOfferValue(s, neg);
+  // 兼容旧版已进入谈判、尚未触发普通竞价的存档。
+  openAuction(s, t);
   if (value >= ask) {
     neg.field = "contract";
     neg.lastGapTier = null;
     neg.lastQuote = `${t.name} 经纪人步入会议室：“俱乐部转会费谈妥了，现在来聊聊我客户的个人合同吧。”`;
+    const competitors = auctionSummary(s, t);
+    if (competitors) neg.lastQuote += " 仍有竞争，球员将比较各家待遇。";
+    const offer = pendingBidPressure(s, t);
+    if (offer) offer.answer = "新报价已获接受，原报价不再处理";
     syncMarketFromNeg(s);
-    return { ok: true, message: "俱乐部接受报价！进入球员与经纪人合同博弈。" };
+    return {
+      ok: true,
+      message: "俱乐部接受报价！进入球员与经纪人合同博弈。" + competitors,
+    };
   }
   const gf = gapFeedback(value, ask);
   const drop = gf.tier === "far" ? 2 : 1;
@@ -372,9 +386,11 @@ function submitClubOffer(s) {
     neg.field = "club_failed";
     neg.lastQuote =
       "对方体育总监冷笑挂断：“拿这种毫无诚意的报价浪费时间，本窗口拉黑！”";
-    return { ok: false, message: "对方耐心耗尽并将你拉黑：本窗口不再谈判。" };
+    noteRefusedBid(s, t, neg, value);
+    return { ok: false, message: neg.lastQuote };
   }
   neg.lastQuote = `对方拒绝了报价：${gf.label}。可调整固定转会费、勾选浮动奖金或二转分成。`;
+  noteRefusedBid(s, t, neg, value);
   return { ok: false, message: `报价被拒（${gf.label}），耐心 −${drop}。` };
 }
 function finalizeSigning(s, feeOverride?: number) {
@@ -411,9 +427,13 @@ function finalizeSigning(s, feeOverride?: number) {
       message: `可用现金不足 €${round1(down + agentFee + swapClawback)}M。`,
     };
   // 体检复核可跨操作，确认强签或压价时重新按实时工资判断。
-  const restriction = dealRestriction(s, fee) ||
-    (neg.field === "medical" && ligaWageBlock(s, neg.wage - (swapP?.wage_k ?? 0)));
+  const restriction =
+    dealRestriction(s, fee) ||
+    contractWages(s, neg.wage, null, swapP).block;
   if (restriction) return { ok: false, message: restriction };
+  // 体检、买方现金及交换资格全部通过后，才允许竞争者成交。
+  const purchase = preparePurchase(s, t, neg, fee, down, swapP);
+  if (purchase.block) return { ok: false, message: purchase.block };
   const pinnedId = coachPinnedTargetId(s);
   // 最终注册可能因同一 UID 已被其他交易锁定而失败。成功前不做互换或记账。
   const p = addSquadPlayerFromTarget(s, neg.targetId, {
@@ -447,6 +467,22 @@ function finalizeSigning(s, feeOverride?: number) {
   ensurePayables(s);
   let swapOwnerNote = "";
   if (swapP) {
+    if (purchase.deal) {
+      const swap = marketDeal(
+        s,
+        swapP,
+        s.clubId,
+        purchase.deal.from,
+        0,
+        0,
+        swapP.wage_k,
+        swapP.contract_years,
+        swapP.role_promise,
+      );
+      commitWorldDeal(s, swap);
+    } else {
+      outsideTransfer(s, swapP, "sale", 0);
+    }
     swapP.destination = `球员互换·${t.name}`;
     removePlayer(s, swapP.player_id);
     if (swapClawback > 0) {
@@ -480,8 +516,7 @@ function finalizeSigning(s, feeOverride?: number) {
         label: `引援分期·${t.name}`,
       });
     } else if (neg.installmentYears === 3) {
-      const p1 = round1(deferred / 2);
-      const p2 = round1(deferred - p1);
+      const [p1, p2] = futureTransferFees(deferred, neg.installmentYears);
       s.payables.push(
         {
           dueSeason: s.season + 1,
@@ -500,6 +535,7 @@ function finalizeSigning(s, feeOverride?: number) {
       );
     }
   }
+  completePurchase(s, purchase.deal, p, fee);
   if (t.is_kickback_trap && fee >= t.fair_value_m * 1.6) {
     addDelayedFlag(s, "kickback_audit", 2, 0.75, { signingName: p.name, fee });
   }
@@ -557,7 +593,9 @@ function finalizeRenewalOffer(s) {
   if (usableCash(s) + 0.001 < agentFee)
     return { ok: false, message: `可用现金不足支付佣金 €${agentFee}M。` };
   const oldWage = p.wage_k;
-  const restriction = ligaWageBlock(s, neg.wage - oldWage);
+  const block = renewalBlock(s, p);
+  if (block) return { ok: false, message: block };
+  const restriction = contractWages(s, neg.wage, p).block;
   if (restriction) return { ok: false, message: restriction };
   s.cash = round1(s.cash - agentFee);
   if (agentFee > 0) recordLedger(s, `续约佣金·${p.name}`, -agentFee);
@@ -566,6 +604,16 @@ function finalizeRenewalOffer(s) {
   remember(s, "续约 " + neg.years + " 年", p);
   p.contract_years = neg.years;
   p.role_promise = neg.role;
+  wageWave(s, p, oldWage);
+  if (p.exitRequest?.reasons.pay && neg.wage > oldWage) {
+    delete p.exitRequest.reasons.pay;
+    if (!Object.keys(p.exitRequest.reasons).length) closePlayerRequest(s, p);
+  }
+  const goal = p.profile?.goal;
+  if (goal?.kind === "stay" && goal.club === s.clubId && !goal.done) {
+    goal.done = worldTurn(s);
+    remember(s, "续约留队，兑现长期效力的心愿", p, "生涯");
+  }
   p.releaseClause = !!neg.releaseClause;
   if (p.releaseClause) ensureReleasePrice(p);
   else delete p.releasePrice;
@@ -621,6 +669,7 @@ function submitContractOffer(s) {
         "经纪人合上文件夹起身离席：“我们感受不到俱乐部的诚意，谈判破裂！”";
       if (neg.mode === "renew") {
         const p = findPlayer(s, neg.playerId);
+        if (p) p.renewAfter = worldTurn(s) + 1;
         if (p && hasContractYear(p))
           addDelayedFlag(s, "unhappy_star", 2, 0.72, {
             pid: p.player_id,
@@ -638,7 +687,7 @@ function submitContractOffer(s) {
     const t = getTargetDef(s, neg.targetId);
     const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
     // 先抵扣换出球员工资，超帽时保留体检时间和当前报价。
-    const restriction = ligaWageBlock(s, neg.wage - (swapP?.wage_k ?? 0));
+    const restriction = contractWages(s, neg.wage, null, swapP).block;
     if (restriction) return { ok: false, message: restriction };
     const swapRawVal = swapP ? round1((swapP.market_value_m || 0) * 0.85) : 0;
     const swapClawback =
@@ -707,7 +756,14 @@ function abortMedical(s) {
 function cancelNegotiation(s) {
   const neg = s.negotiation;
   if (!neg) return { ok: false, message: "无谈判。" };
-  if (neg.mode === "buy") syncMarketFromNeg(s);
+  if (neg.mode === "buy") {
+    syncMarketFromNeg(s);
+    const auction = activeAuction(
+      s,
+      marketPerson(getTargetDef(s, neg.targetId)),
+    );
+    if (auction) auction.exited = true;
+  }
   s.negotiation = null;
   return { ok: true, message: "已退出谈判桌。" };
 }
@@ -766,14 +822,19 @@ function startListing(s, playerId) {
   const structTotal = round1(val * randf(1.12, 1.28)),
     structImm = round1(structTotal * 0.55);
   // 报价和询价共用真实俱乐部名称，公开抬价才会影响下一次往来。
-  const buyers = CLUBS_DB.clubs
-    .filter(
-      (c) =>
-        c.club_id !== s.clubId && c.display_name !== s.director.domino?.buyer,
-    )
-    .map((c) => c.display_name);
-  const buyerA = pickOne(buyers),
-    buyerB = pickOne(buyers.filter((b) => b !== buyerA));
+  const buyers = listingBuyers(s, p, Math.max(cashFee, structImm));
+  const dream = p.profile?.goal;
+  const preferred =
+    dream?.kind === "dream" &&
+    !dream.done &&
+    buyers.includes(CLUB_BY_ID[dream.club].display_name);
+  const buyerA = preferred
+    ? CLUB_BY_ID[dream.club].display_name
+    : buyers.length
+      ? pickOne(buyers)
+      : "海外买家";
+  const others = buyers.filter((b) => b !== buyerA);
+  const buyerB = others.length ? pickOne(others) : "海外分期买家";
   const offers: SaleOffer[] = [
     {
       id: "cash",
@@ -795,7 +856,8 @@ function startListing(s, playerId) {
     },
   ];
   if (p.age <= 26 || hasTrait(p, "自家青训")) {
-    const buyerC = pickOne(buyers.filter((b) => b !== buyerA && b !== buyerB));
+    const resale = others.filter((b) => b !== buyerB);
+    const buyerC = resale.length ? pickOne(resale) : "海外培养俱乐部";
     const lowFee = round1(val * 0.76),
       futureSellOn = round1(Math.max(8, val * 0.42));
     offers.push({
@@ -911,7 +973,7 @@ function raiseListing(s) {
   return { ok: false, message: "抬价被识破谈崩！本窗口无法再次出售该球员。" };
 }
 function acceptListing(s, offerId) {
-  if (deadlineBlocked(s)) return { ok: false, message: "截止日已暂停或结束" };
+  if (!isWindowOpen(s)) return { ok: false, message: "当前不在可交易窗口" };
   const l = s.listing;
   if (!l) return { ok: false, message: "无有效报价。" };
   const o = l.offers.find((x) => x.id === offerId);
@@ -929,6 +991,9 @@ function acceptListing(s, offerId) {
     s.listing = null;
     return { ok: false, message: "球员已离队。" };
   }
+  const deal = listingDeal(s, p, o);
+  const buyerBlock = deal && worldDealBlock(s, deal);
+  if (buyerBlock) return { ok: false, message: buyerBlock };
   if (
     o.kind === "structured" &&
     l.acceptedByPlayer !== offerId &&
@@ -943,6 +1008,12 @@ function acceptListing(s, offerId) {
   const rest = round1(o.total - o.immediate);
   p.destination = o.buyer;
   removePlayer(s, l.playerId);
+  if (deal) {
+    fulfillPlayerGoal(s, p, deal.to);
+    commitWorldDeal(s, deal);
+  } else {
+    outsideTransfer(s, p, "sale", o.total);
+  }
   s.listing = null;
   s.cash = round1(s.cash + o.immediate);
   s.ffpMargin = round1(s.ffpMargin + o.total);
@@ -980,6 +1051,15 @@ function acceptListing(s, offerId) {
       price: round1(o.total * 1.1),
       share: o.resaleShare ?? 0.3,
     };
+    if (deal) {
+      const sim = footballWorld(s);
+      (sim.shares ??= {})[deal.key] = {
+        payer: deal.to,
+        owner: s.clubId,
+        share: p.resale.share,
+        name: p.name,
+      };
+    }
   }
   registerPendingBuyouts(s);
   if (s.coach) {
@@ -1008,6 +1088,11 @@ function acceptListing(s, offerId) {
   };
 }
 function cancelListing(s) {
+  // 挂牌界面整体撤回时，按真实收到的最高报价记录拒售原因。
+  if (s.listing?.offers.length && isWindowOpen(s)) {
+    const best = s.listing.offers.slice().sort((a, b) => b.total - a.total)[0];
+    return refuseBid(s, best.id);
+  }
   s.listing = null;
   return { ok: true, message: "已撤回挂牌。" };
 }

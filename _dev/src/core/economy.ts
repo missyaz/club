@@ -66,8 +66,9 @@ function wageCapForNextSeason(s, audit) {
   return round1(clamp(next, base * 0.85, base * 1.6));
 }
 
-function annualWageSettlement(s, audit) {
-  const annualWageM = round1(totalWage(s) * 0.052);
+// 后台可提供终审时冻结的周薪，避免先还租将再按新阵容倒算上季支出。
+function annualWageSettlement(s, audit, weeklyWage = totalWage(s)) {
+  const annualWageM = round1(weeklyWage * 0.052);
   const wageBudgetM = round1((Number(s.wageCap) || 0) * 0.052);
   // 节余最多返还薪资预算的 15%，避免清空阵容变成每年白领巨额奖金。
   const maxSavings = round1(wageBudgetM * 0.15);
@@ -128,6 +129,44 @@ function recordLedger(s, label, amount) {
 }
 
 /* ---------- 胸前赞助签约（支持到期签约、暴雷重签或任意财报页主动更换） ---------- */
+// 赞助按俱乐部合同记账，离任期间到期也只能支付一次。
+function paySponsorTail(account, sponsor, ledger) {
+  if (
+    ledger.round !== 9 ||
+    !sponsor ||
+    sponsor.collapsed ||
+    sponsor.tailPaid ||
+    sponsor.collapseAt === 9
+  )
+    return 0;
+  sponsor.tailPaid = true;
+  const tail = round1(sponsor.tailAmount || 0);
+  if (tail <= 0) return 0;
+  account.cash = round1(account.cash + tail);
+  account.ffpMargin = round1(account.ffpMargin + round1(tail * 0.5));
+  recordLedger(ledger, "胸前赞助尾款到账", tail);
+  return tail;
+}
+
+function updateArchivedSponsors(s) {
+  if (s.round < 7 || s.round > 9) return;
+  for (const [id, prior] of Object.entries<any>(s.career.director.clubs)) {
+    const desk = prior.seasonDesk;
+    const sponsor = desk?.sponsor;
+    if (!sponsor || sponsor.collapsed || sponsor.tailPaid) continue;
+    if (sponsor.collapseAt && sponsor.collapseAt <= s.round) {
+      sponsor.collapsed = true;
+      sponsor.tailAmount = 0;
+      continue;
+    }
+    paySponsorTail(worldClub(s, id), sponsor, {
+      season: prior.season,
+      round: s.round,
+      ledger: desk.ledger,
+    });
+  }
+}
+
 function canChangeSponsor(s) {
   if (!s || s.gameOver || s.round >= 9) return false;
   if (!s.sponsor || s.sponsor.collapsed) return true;

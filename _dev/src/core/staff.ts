@@ -30,7 +30,12 @@ function upgradeStaff(s, key) {
 
 function coachMarket(s): CoachCandidate[] {
   const extra = s && Array.isArray(s.newgenCoaches) ? s.newgenCoaches : [];
-  const allReal = CLUBS_DB.free_agent_coaches || [];
+  // 已在别队任职的主帅不进入自由市场。本人已锁定的意向仍可在解雇后正式聘用。
+  const unavailable = s?.career?.sim ? occupiedCoaches(s) : new Set<string>();
+  const locked = s?.director?.backup;
+  const allReal = CLUBS_DB.free_agent_coaches.filter(
+    (c) => !unavailable.has(c.coach_id) || c.coach_id === locked,
+  );
   if (allReal.length <= 4) return allReal.concat(extra);
   const curUid =
     s && s.coach && s.coach.source_uid != null
@@ -40,7 +45,7 @@ function coachMarket(s): CoachCandidate[] {
     (c) => !curUid || String(c.source_uid) !== curUid,
   );
   const club = s && s.clubId ? CLUB_BY_ID[s.clubId] : null;
-  const rep = Number((club && club.reputation) || 7000);
+  const rep = club ? worldReputation(s, club.club_id) : 7000;
   const season = (s && s.season) || 1;
   const seed = (s && s.newgenSeed) || 1;
   const rand = NEWGEN.stream(
@@ -72,7 +77,12 @@ function coachMarket(s): CoachCandidate[] {
   };
   for (const b of buckets) pickFrom(b);
   while (picked.length < 4 && picked.length < pool.length) pickFrom(pool);
-  return picked.concat(extra);
+  const result = picked.concat(extra);
+  if (locked && !result.some((c) => c.coach_id === locked)) {
+    const intention = COACH_BY_ID[locked] ?? s.director.intention;
+    if (intention) result.unshift(intention);
+  }
+  return result;
 }
 
 // 同季聘任会清空该岗位市场。被挖走后仅补发空缺岗位，不改变其他部门的候选。
@@ -266,6 +276,7 @@ function doCounter(s, kind) {
     });
     s.squad.push(p);
     joinClub(s, p, "主帅引援");
+    completePurchase(s, null, p, 12);
     markSourceUidUsed(s, src.source_uid);
     s.coach.relation = clamp(s.coach.relation + 8, 0, 100);
     s.bet = { active: true, createdRound: s.round };
@@ -358,6 +369,7 @@ function fireCoach(s) {
   s.director.priorSystem = tacticalFamily(s.coach.tactic);
   s.cash = round1(s.cash - cost);
   s.coach = null;
+  recordCoachTerm(s, s.clubId, null);
   closeCoachAgreements(s);
   s.bet = null;
   s.backedCoach = null;
@@ -414,11 +426,14 @@ function appointPreseasonCoach(s, id: string) {
   return hireCoach(s, id);
 }
 
-function hireCoach(s, coachId) {
+function hireCoach(s, coachId, graduate?: CoachCandidate) {
   if (s.coach || s.gameOver)
     return { ok: false, message: "请先解雇现任主帅。" };
+  // 退役球员转教练时使用原人物档案，同样支付首年年薪。
   const def =
+    graduate ||
     COACH_BY_ID[coachId] ||
+    (s.director.backup === coachId && s.director.intention) ||
     (s.newgenCoaches || []).find((c) => c.coach_id === coachId);
   if (!def) return { ok: false, message: "未知主帅。" };
   const cost = round1(def.asking_wage_m_year || 0);
@@ -439,7 +454,10 @@ function hireCoach(s, coachId) {
     isInterim: false,
     hiredSeason: s.season,
   };
+  // 任期从实际签约的回合开始，同一回合换帅也要保留两段履历。
+  recordCoachTerm(s, s.clubId, s.coach);
   delete s.director.backup;
+  delete s.director.intention;
   if (s.round >= 5) {
     s.simMods.boost = (s.simMods.boost || 0) + 3;
     s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);

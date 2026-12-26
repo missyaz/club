@@ -524,7 +524,7 @@ const classicEventsB: EventDefinition[] = [
           (CLUBS_DB.veteran_free_agents || []).some(
             (p) =>
               String(p.source_uid) === String(args.source_uid) &&
-              !ligaWageBlock(s, p.offer_wage_k),
+              !contractWages(s, p.offer_wage_k).block,
           ),
         resolve(s, args) {
           const v = (CLUBS_DB.veteran_free_agents || []).find(
@@ -554,6 +554,7 @@ const classicEventsB: EventDefinition[] = [
           });
           s.squad.push(p);
           joinClub(s, p, "特邀加盟");
+          completePurchase(s, null, p, 0);
           markSourceUidUsed(s, v.source_uid);
           s.lastSigning = { name: p.name, fee: 0, pid: p.player_id };
           s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
@@ -665,7 +666,7 @@ const classicEventsB: EventDefinition[] = [
           (clubDef(s).youth_candidates || []).some(
             (p) =>
               String(p.source_uid) === String(args.source_uid) &&
-              !ligaWageBlock(s, p.wage_k),
+              !contractWages(s, p.wage_k).block,
           ),
         resolve(s, args) {
           const y = (clubDef(s).youth_candidates || []).find(
@@ -691,6 +692,7 @@ const classicEventsB: EventDefinition[] = [
           });
           s.squad.push(p);
           joinClub(s, p, "特邀加盟");
+          completePurchase(s, null, p, 3);
           markSourceUidUsed(s, y.source_uid);
           s.seasonStats.bought = round1(s.seasonStats.bought + 3);
           s.lastSigning = { name: p.name, fee: 3, pid: p.player_id };
@@ -743,6 +745,7 @@ const classicEventsB: EventDefinition[] = [
           const p = a.pid ? findPlayer(s, a.pid) : null;
           if (p) {
             p.injuredRounds = 2;
+            p.treatment = { plan: "event", risk: 0.12, progress: 0 };
             p.injuryRevealed = true;
           }
           if (a.cover) s.trust = clamp(s.trust - 8, 0, 100);
@@ -760,6 +763,7 @@ const classicEventsB: EventDefinition[] = [
           const p = a.pid ? findPlayer(s, a.pid) : null;
           if (p) {
             p.injuredRounds = 2;
+            p.treatment = { plan: "event", risk: 0.25, progress: 0 };
             // 能力扣减最低到 1，避免低能力球员被旧 55 点下限反向抬高。
             p.ability = Math.max(1, p.ability - 2);
             p.injuryRevealed = true;

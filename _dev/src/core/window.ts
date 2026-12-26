@@ -20,6 +20,7 @@ function deadlineBlocked(s) {
   return b?.round === s.round && (b.paused || b.hoursLeft <= 0);
 }
 function dealRestriction(s, fee: number) {
+  if (s.gameOver || footballWorld(s)?.unemployed) return "离任后不能操作原球队";
   if (deadlineBlocked(s)) return "截止日已暂停或结束";
   if (s.director.ban === currentWindowKey(s)) return "本窗禁止注册新援";
   if (
@@ -72,7 +73,7 @@ function deadlineAction(s, id: string, action: string) {
       line.fee = round1(line.buyout * 0.1);
       line.acceptLabel =
         "租入 €" + line.fee + "M · 可买断 €" + line.buyout + "M";
-    } else line.acceptLabel = "锁定 €" + line.fee + "M";
+    } else line.acceptLabel = "提交报价 €" + line.fee + "M";
     elapsedDeadline(s, 30000);
   }
   return { ok: true, message: line.desc };
@@ -85,6 +86,13 @@ function negotiateExit(s, kind: string) {
   const { offer, reason } = refusal;
   if (kind !== reason)
     return { ok: false, message: "球员仍然拒绝，尝试其他条件或下家" };
+  // 先核实原买家仍能接收球员，避免在无效交易上付出补薪或士气代价。
+  const player = findPlayer(s, s.listing.playerId);
+  const bid = s.listing.offers.find((x) => x.id === offer);
+  if (!player || !bid || !isWindowOpen(s)) return { ok: false, message: "原报价已失效" };
+  const deal = listingDeal(s, player, bid);
+  const block = deal && worldDealBlock(s, deal);
+  if (block) return { ok: false, message: block };
   const cost = kind === "salary" ? 3 : kind === "city" ? 2 : 0;
   if (usableCash(s) < cost) return { ok: false, message: "预算不足" };
   if (kind === "pressure") s.lockerRoom = clamp(s.lockerRoom - 6, 0, 100);

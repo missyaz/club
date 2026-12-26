@@ -1,3 +1,49 @@
+/* 办公室使用独立滚动区域，长名单不会挤出顶部返回和分类。 */
+.office {display:flex;flex-direction:column;height:100%;background:var(--bg,#f5f0e6);color:var(--ink,#244b40);}
+.office header {padding:22px 16px 14px;display:flex;align-items:center;justify-content:space-between;background:#174439;color:#fff9e9;}
+.office h2 {margin:6px 0 0;font-size:21px;}
+.office header small {color:#c8dece;letter-spacing:1px;}
+.office nav {display:flex;gap:5px;padding:10px;overflow:auto;flex-shrink:0;}
+.office nav button {border:0;background:transparent;padding:8px 10px;white-space:nowrap;border-radius:14px;font-weight:700;color:#496359;}
+.office nav button.selected {background:#235444;color:white;}
+.office-content {min-height:0;overflow:auto;padding:0 12px 32px;}
+.office-action,.office-note {width:100%;text-align:left;padding:12px 14px;line-height:1.65;overflow-wrap:anywhere;font-size:14px;}
+.office-note {color:#475b52;}
+.office-action {display:flex;justify-content:space-between;align-items:center;gap:10px;margin:5px 0;border:1px solid #d5ded5;border-radius:12px;color:#153c33;background:#fffdf7;cursor:pointer;}
+.office-action:hover,.office-action:focus-visible {border-color:#23775d;background:#f1fbf3;}
+.office-action b {color:#26725c;font-size:18px;}
+.office {
+  grid-area: 1 / 1 / -1 / -1;
+  min-width: 0;
+  min-height: 0;
+}
+.office header, .office nav {flex-shrink:0;}
+.office .mini-btn,.office nav button {min-height:36px;}
+.office nav button {flex-shrink:0;}
+@media (max-width:639px) {
+  .office nav {
+    display:grid;
+    grid-auto-flow:column;
+    grid-auto-columns:minmax(0,1fr);
+    padding:8px 6px;
+    gap:2px;
+  }
+  .office nav button {padding-inline:0; font-size:13px;}
+}
+.office .office-action span {min-width:0;}
+@media (min-width:960px) {
+  .phone-frame.mode-game .office {
+    display:grid;
+    grid-template-columns:204px minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr);
+  }
+  .office header { grid-column:1 / -1; padding:20px 24px; background:var(--navy); }
+  .office nav {flex-direction:column; padding:16px 12px; background:var(--surface);border-right:1px solid var(--line);}
+  .office nav button {text-align:left; padding:12px 14px;border-radius:9px;}
+  .office-content {padding:14px 24px 28px;}
+  .office-action {padding:13px 17px;margin:7px 0;}
+}
+.office-launch {font-weight:700;color:#1f5747;border:1px solid #ced7cb;border-radius:12px;background:#fffdf7;padding:10px 14px;display:flex;justify-content:space-between;width:100%;margin:0 0 10px;cursor:pointer;}
 /* ============================================================
  * 足球总监模拟器 v1.3 · 暖砂森绿护眼风样式表
  * 对齐《足球总监模拟器》产品原型图 v1.3（FM27 JSON · 暖砂森绿护眼风）
@@ -5,7 +51,139 @@
 .career-panel {font-size:12px;line-height:1.65;overflow-wrap:anywhere}
 .career-panel .card-head {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
 .career-panel p {color:var(--muted);margin:5px 0}
-.career-panel summary {cursor:pointer;padding:8px 0;color:var(--royal)}
+/* 保留原生 details 键盘与无障碍行为，统一替换浏览器的三角和标题底色。 */
+details { min-width: 0; }
+details > summary,
+.career-panel details > summary {
+  position: relative;
+  display: block;
+  list-style: none;
+  padding: 10px 30px 10px 11px;
+  min-height: 40px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 700;
+  color: var(--navy);
+  background: #f2ebdd;
+  border: 1px solid #e2d7c2;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+}
+details > summary::marker { content: ""; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: calc(50% - 5px);
+  height: 7px;
+  width: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .16s ease-out;
+  pointer-events: none;
+}
+details[open] > summary { margin-bottom: 9px; }
+details[open] > summary::after { transform: rotate(45deg); }
+details > summary:hover { border-color: #baa682; }
+details > summary:focus-visible {
+  outline: 2px solid var(--royal);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  details > summary::after { transition: none; }
+}
+.btn-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.btn-row > button {
+  min-height: 36px;
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.card.violet-top { border-top: 3px solid #776192; }
+.youth-explore { margin-top: 10px; }
+.youth-explore .card-kicker { flex-wrap: wrap; }
+.youth-explore p { font-size: 12px; color: var(--muted); margin: 4px 0 10px; }
+.coach-grid, .youth-grid {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0,1fr);
+}
+.youth-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.coach-brief,.coach-option,.youth-region {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--muted);
+}
+.coach-option,.youth-region {
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.coach-option strong,.youth-region strong {
+  font-size: 14px;
+  color: var(--navy);
+  max-width: 100%;
+}
+.youth-region { padding: 9px; }
+.youth-region:disabled { opacity: 1; background: var(--surface-sub); }
+.youth-region:hover:enabled { border-color: var(--royal); }
+.youth-price { font-size: 13px; font-weight: 700; color: var(--emerald); }
+.youth-price s { color: var(--muted); font-weight: 400; }
+.youth-region b {
+  margin-top: auto;
+  background: var(--royal-dim);
+  color: var(--royal);
+  border-radius: 6px;
+  padding: 5px;
+  width: 100%;
+  text-align: center;
+}
+.youth-region:disabled b { color: #7d562c; background: #efe2cc; }
+.coach-brief { background: #f3eef8; color: #584770; margin: 8px 0; }
+.coach-option.is-locked { background: #f8f5fb; border-color: #a891c0; }
+.coach-option .mini-btn, .coach-lock {
+  min-height: 36px;
+  margin-top: auto;
+  padding: 7px;
+  white-space: normal;
+  width: 100%;
+  text-align: center;
+  border-radius: 7px;
+  color: white;
+  background: #6d5889;
+  border: 1px solid #6d5889;
+}
+.coach-option .mini-btn:hover:enabled { background: #594671; }
+.coach-tactic {
+  background: var(--royal-dim);
+  color: var(--royal);
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+@media (min-width:640px) {
+  .youth-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .coach-grid:not(:has(.is-locked)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .coach-option.is-locked {flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px;}
+  .coach-lock { width: auto; margin-left: auto; }
+}
 .career-panel details details {padding-left:10px}
 .career-panel .mini-btn {margin:3px 5px 3px 0}
 .career-row {border-top:1px solid rgba(155,192,190,.18);padding:10px 0}
@@ -154,6 +332,29 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .p-header.light .club-title { color: var(--navy); }
 .club-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 窄屏把回合放在队名下方，避免老板标签压住右侧的主帅按钮。 */
+@media (max-width:420px) {
+  .mode-game .p-header-top { gap:5px; }
+  .mode-game .club-title {
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr) auto;
+    gap:3px;
+    flex:1;
+    font-size:13px;
+  }
+  .mode-game .club-title .turn-pill {grid-area:2 / 1 / 3 / -1; justify-self:start;}
+  .mode-game .club-title .tag {grid-area:1 / 3;}
+  .mode-game .header-right {gap:3px;}
+  .mode-game .p-metrics {grid-template-columns:1.15fr 1fr 1fr;gap:4px;}
+  .mode-game .m-box {padding:4px 6px;}
+  .mode-game .m-box strong {font-size:11.5px;}
+}
+@media (min-width:960px) and (max-width:1100px) {
+  .youth-grid .youth-region {padding:7px 5px;font-size:11px;}
+  .youth-grid .youth-region strong {font-size:12px;}
+  .youth-grid .youth-price {font-size:11px;}
+  .youth-grid .youth-region b {padding:5px 1px;}
+}
 .header-sub { font-size: 11px; color: rgba(255, 255, 255, 0.78); margin: 0; line-height: 1.4; }
 .p-header.light .header-sub { color: var(--muted); }
 .header-sub code {

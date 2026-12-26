@@ -32,12 +32,14 @@ function renderNegotiationModal(s) {
   const rentals = () => {
     if (!isBuy || neg.targetId === "mkt_05") return "";
     const terms = Engine.loanTerms(s);
+    const { block, detail, change } = terms.wages;
     return `<details><summary>改为租借 · 至本季结束</summary>
       <p class="card-desc">租借费 €${terms.fee}M · 周薪 €${terms.wage}K · 买断 €${terms.price}M，改租取消互换及原报价。</p>
+      <p class="card-desc">全队周薪增加 €${change}K${block || detail ? " · " + esc(block || detail) : ""}</p>
       ${Object.entries(Engine.incomingModes)
         .map(
           ([key, label]) =>
-            `<button class="choice-btn" data-act="incoming" data-mode="${key}">确认${label}</button>`,
+            `<button class="choice-btn" data-act="incoming" data-mode="${key}"${block ? " disabled" : ""}>确认${label}</button>`,
         )
         .join("")}
       </details>`;
@@ -52,6 +54,7 @@ function renderNegotiationModal(s) {
       v.maxFixedFee || Math.max(140, Math.ceil(v.askingFee * 1.35));
 
     body = `
+        <small>${esc(registrationPreview(s, neg))}</small>
         ${rentals()}
         ${clause("games", "25 场 +€4M")} ${clause("title", "夺冠 +€6M")}
       <div class="card royal-top">
@@ -165,6 +168,7 @@ function renderNegotiationModal(s) {
 
         <div data-live="wageWarning" style="border:1px solid ${wpWarn ? "var(--rose)" : "var(--line)"};background:${wpWarn ? "rgba(225,29,72,0.06)" : "transparent"};border-radius:8px;padding:7px 9px;margin:6px 0 9px;font-size:10.5px;line-height:1.5;color:${wpWarn ? "var(--rose)" : "var(--muted)"};">
           <div><strong>签约后薪资帽检查</strong> · 总周薪 <strong class="mono" data-live="wageAfterTotal">€${wp.total}K</strong> / 薪资帽 €${wp.cap}K（<span data-live="wageAfterRatio">${(wp.ratio * 100).toFixed(1)}%</span>）</div>
+          <div data-live="wageMatch">${esc(v.wageMatch)}</div>
           <div data-live="wagePenalty">${esc(wp.label)}${wp.tier > 0 ? ` · 超帽 €${wp.over}K（年薪约 €${wp.overAnnual}M）` : ` · 余量 €${round1(wp.cap - wp.total)}K`}</div>
         </div>
 
@@ -247,6 +251,16 @@ function renderNegotiationModal(s) {
       </div>`;
   }
 
+  // 竞争与施压展示实时状态，不从上次谈判对白推断，避免展示已无资格的报价。
+  if (v.pressure)
+    body = `<button class="choice-btn" data-act="neg-pressure" data-id="${esc(neg.targetId)}">
+      跟进经纪人施压 · 原报价 €${v.pressure.fee}M
+      <small>查看卖方是否同意重谈，不自动提交或扣款</small>
+    </button>` + body;
+  if (v.competition)
+    body = `<div class="card amber-top">
+      <strong>竞争报价</strong><p class="card-desc">${esc(v.competition)}</p>
+    </div>` + body;
   const board =
     isBuy && s.deadlineBoard?.round === s.round ? s.deadlineBoard : null;
   const clock = board

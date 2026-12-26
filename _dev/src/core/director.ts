@@ -32,6 +32,46 @@ function ensureDirector(s) {
   }
 }
 
+// 只保留已出具的评估和仍在生效的谈判限制，不复制候选球员库与整份市场。
+function archiveTransferDesk(s) {
+  const d = s.director;
+  const window = currentWindowKey(s);
+  const limits = {};
+  for (const [id, state] of Object.entries<any>(s.market)) {
+    if (state.signed || state.gone) continue;
+    const target = getTargetDef(s, id);
+    if (
+      state.blacklistWindow === window ||
+      (target &&
+        (state.clubPatience < target.club_patience ||
+          state.agentPatience < target.agent_patience))
+    )
+      limits[id] = state;
+  }
+  const inquiries = Object.fromEntries(
+    Object.entries<any>(d.inquiries ?? {}).filter(
+      ([, x]) => x.window === window,
+    ),
+  );
+  return {
+    estimates: d.estimates,
+    inspected: d.inspected,
+    limits,
+    window,
+    inquiries,
+  };
+}
+
+function restoreTransferDesk(s, data, sameYear: boolean) {
+  if (!data) return;
+  const d = s.director;
+  d.estimates = data.estimates;
+  d.inspected = data.inspected;
+  if (!sameYear || currentWindowKey(s) !== data.window) return;
+  d.inquiries = data.inquiries;
+  Object.assign(s.market, data.limits);
+}
+
 // 只保存会跨季发生变化的队属和财务，不递归复制总监履历、战报或整份世界。
 function archiveClub(s) {
   const { relations, ban, cap, pendingBuyouts, captain, transferred, budgets } =
@@ -61,8 +101,33 @@ function archiveClub(s) {
     cash: s.cash,
     ffpMargin: s.ffpMargin,
     wageCap: s.wageCap,
-    budgetNext: s.audit.budgetNext,
-    wageCapNext: s.audit.wageCapNext,
+    // 季中离任只保留已发生的账款，不能虚构终审拨款。
+    budgetNext: s.audit?.budgetNext,
+    wageCapNext: s.audit?.wageCapNext ?? s.wageCap,
+    ownerArchetype: s.ownerArchetype,
+    seasonAtExit: worldSeason(s),
+    rosterYear: worldSeason(s),
+    youthYear: worldSeason(s),
+    // 赞助和青训属于俱乐部当季，辞职不重置已领首款、已处理候选及巡回状态。
+    tour: s.director.tour,
+    seasonDesk: {
+      sponsor: s.sponsor,
+      youthProspect: s.youthProspect,
+      batch: s.world.batch,
+      intake: s.director.intake,
+      ledger: s.ledger,
+      stats: s.seasonStats,
+      cupRun: s.cupRun,
+      theme: s.world.theme,
+      fanMood: s.fanMood,
+    },
+    transferDeskArchive: archiveTransferDesk(s),
+    // 返聘不可重抽刚经历的剧情，只带回仍在 36 回合冷却内的指纹。
+    storyHistory: Object.fromEntries(
+      Object.entries<number>(s.world.history).filter(
+        ([, last]) => absTurn(s) - last < 36,
+      ),
+    ),
     receivables: s.receivables,
     payables: s.payables,
     usedSourceUids: s.usedSourceUids,
@@ -79,7 +144,10 @@ function restoreClubObligations(s) {
   const prior = s.career.director.clubs[s.clubId];
   if (!prior) return;
   delete s.career.director.clubs[s.clubId];
-  const elapsed = s.career.seasons - prior.left;
+  const elapsed =
+    prior.seasonAtExit && s.career.sim
+      ? s.career.sim.year - prior.seasonAtExit - 1
+      : s.career.seasons - prior.left;
   s.director.relations = prior.relations;
   if (!prior.squad) {
     // 旧档只保存应付及关系。离任期间到期的款项已归属往季，不再扣新赛季预算。
@@ -90,8 +158,24 @@ function restoreClubObligations(s) {
     return;
   }
 
+  // 直接接任旧档也只补离任后已结束的赛季，同季返聘保留外租和培养进度。
+  advancePriorYouth(
+    s,
+    s.clubId,
+    prior,
+    (prior.seasonAtExit ?? prior.left) + elapsed + 1,
+  );
   const {
     left,
+    seasonAtExit,
+    rosterYear,
+    youthYear,
+    tour,
+    seasonDesk,
+    transferDeskArchive,
+    storyHistory,
+    paidThrough,
+    currentLedger,
     relations,
     ban,
     cap,
@@ -109,6 +193,8 @@ function restoreClubObligations(s) {
     ...club
   } = prior;
   Object.assign(s, club);
+  if (storyHistory) s.world.history = storyHistory;
+  restoreTransferDesk(s, transferDeskArchive, elapsed === -1);
   Object.assign(s.director, {
     ban,
     cap,
@@ -118,28 +204,34 @@ function restoreClubObligations(s) {
     budgets,
   });
   Object.assign(s.world, { former, youth, level, hall, contracts });
+  const joiningRound = s.round;
+  // 旧档队内季序可能与世界季序不同。已在读档时补过的年份不能在接任时重算。
+  const accountedYears = rosterYear
+    ? rosterYear - (seasonAtExit ?? prior.season)
+    : 0;
   // 逐季还原原队账本，已付尾款只影响到期季的现金和合规余额。
   for (let gap = 0; gap <= elapsed; gap++) {
     const finance = clubDef(s).finance;
-    const settlement = annualWageSettlement(s, {
-      budgetNext: gap === 0 ? budgetNext : finance.transfer_budget_m,
-    });
-    s.cash = settlement.cashAfter;
-    s.ffpMargin = round1(
-      finance.ffp_margin_m * 0.85 +
-        Math.max(0, s.ffpMargin) * 0.3 -
-        settlement.shortfall,
-    );
-    s.wageCap = wageCapNext;
-    tickLoans(s);
+    // 后台已经支付的年份只推进人员，不重复领拨款和扣工资。
+    if (paidThrough === undefined || s.season >= paidThrough) {
+      const settlement = annualWageSettlement(s, {
+        budgetNext: gap === 0 ? budgetNext : finance.transfer_budget_m,
+      });
+      s.cash = settlement.cashAfter;
+      s.ffpMargin = round1(
+        finance.ffp_margin_m * 0.85 +
+          Math.max(0, s.ffpMargin) * 0.3 -
+          settlement.shortfall,
+      );
+      s.wageCap = wageCapNext;
+    }
+    const needsAging = gap >= accountedYears;
+    if (needsAging) tickLoans(s);
     s.season++;
-    ageSquad(s);
-    for (const p of [...s.world.former, ...s.world.youth]) {
-      if (
-        !p.retired &&
-        p.departed !== s.season &&
-        p.departed !== s.season - 1
-      ) {
+    if (needsAging) ageBackgroundSquad(s.squad);
+    // 返聘只补离队后的旧将年龄，超龄前的青年队年份已按季结算。
+    for (const p of s.world.former) {
+      if (!p.retired && (p.departed == null || p.departed < s.season - 1)) {
         p.age++;
         if (p.age >= 36) p.retired = true;
       }
@@ -157,14 +249,28 @@ function restoreClubObligations(s) {
       s.round = 1;
     }
   }
+  s.round = joiningRound;
+  if (s.season === paidThrough) s.ledger.unshift(...currentLedger);
   if (s.director.ban !== currentWindowKey(s)) delete s.director.ban;
   if (s.director.cap !== currentWindowKey(s)) delete s.director.cap;
-  s.sponsor = null;
+  const resume = elapsed === -1 && seasonDesk;
+  if (resume) {
+    s.sponsor = seasonDesk.sponsor;
+    s.youthProspect = seasonDesk.youthProspect;
+    s.world.batch = seasonDesk.batch;
+    s.world.theme = seasonDesk.theme;
+    s.director.intake = seasonDesk.intake;
+    s.director.tour = tour;
+    s.ledger = seasonDesk.ledger;
+    s.seasonStats = seasonDesk.stats;
+    s.cupRun = seasonDesk.cupRun;
+    s.fanMood = seasonDesk.fanMood;
+  } else if (elapsed >= 0) s.sponsor = null;
   s.news = s.news.filter((item) => item.season === s.season);
   s.world.facts = s.world.facts.filter((f) => !f.text.includes(" · 在册 · "));
   for (const p of s.squad) remember(s, "在册 · " + p.position, p);
   NEWGEN.refreshMarkets(s);
-  initCupRun(s);
+  return !!resume;
 }
 
 // 直接复用打包的 FM 一线队名单，避免在存档中复制全库。
@@ -173,31 +279,80 @@ const seniorIndex = CLUBS_DB.clubs.flatMap((c) =>
 );
 const seniorOptions = {
   position: [...new Set(seniorIndex.map((x) => x.player.position))],
-  league: [...new Set(CLUBS_DB.clubs.map((c) => c.league))],
+  league: LEAGUES.slice(),
   tactic: [...new Set(TACTICS.map(tacticalFamily))],
 };
 
-function scoutView(s, t) {
-  const known =
-    !s.director.fog || s.director.inspected.includes(t.player_id ?? t.id);
-  const error = [11, 11, 7, 3][s.staff.chief_scout.level];
-  const estimate = (v: number) => {
-    if (known) return String(v);
-    const step = error + 1;
-    const lo = Math.floor((v - 1) / step) * step + 1;
-    return lo + "–" + Math.min(99, lo + error);
+// 每份报告冻结评估当日真值和估值。读档和换球探都不会改变原始判断。
+function scoutEstimate(s, t) {
+  const id = t.player_id ?? t.id;
+  const level = s.staff.chief_scout.level;
+  const network = getScoutBonus(s);
+  const width = Math.max(1, [11, 11, 7, 3][level] - network);
+  const estimate = (actual: number, kind: string) => {
+    const roll = stableUnitHash(s.newgenSeed + "|" + id + "|" + kind);
+    const offset = s.director.fog
+      ? Math.floor(roll * (2 * width + 1)) - width
+      : 0;
+    const predicted = clamp(actual + offset, 1, 99);
+    const lo = clamp(
+      Math.floor((actual + predicted - width) / 2),
+      1,
+      99 - width,
+    );
+    return { actual, predicted, range: lo + "–" + (lo + width) };
   };
+  return {
+    id,
+    name: t.name,
+    key: marketPerson(t),
+    turn: worldTurn(s),
+    level,
+    network,
+    ca: estimate(t.true_ability ?? t.ability, "能力"),
+    pa: estimate(t.potential, "潜力"),
+  };
+}
+
+function freezeEstimate(s, t) {
+  const reports = (s.director.estimates ??= {});
+  const id = t.player_id ?? t.id;
+  return (reports[id] ??= scoutEstimate(s, t));
+}
+
+function revealEstimate(s, p) {
+  for (const report of Object.values<any>(s.director.estimates ?? {})) {
+    if (report.key === worldPersonKey(p) || report.id === p.player_id)
+      report.revealed = true;
+  }
+}
+
+// 对外展示即出具初评，和精查、换球探、切换迷雾及签约后复盘共用同一份快照。
+function scoutView(s, t) {
+  return scoutPreview(s, t, freezeEstimate(s, t));
+}
+
+// 全库筛选和内部估价只试算。没有真正展示的数千名候选不应写入存档。
+function scoutPreview(s, t, report = null) {
+  const d = s.director;
+  const id = t.player_id ?? t.id;
+  const estimate = report ?? d.estimates?.[id] ?? scoutEstimate(s, t);
+  const known = !d.fog || d.inspected.includes(id) || !!estimate.revealed;
   const concern =
     t.hidden_injury_risk || t.traits.some((x) => /伤|玻璃/.test(x));
   return {
     known,
-    ability: estimate(t.true_ability ?? t.ability),
-    potential: estimate(t.potential),
+    ability: known ? String(t.true_ability ?? t.ability) : estimate.ca.range,
+    potential: known ? String(t.potential) : estimate.pa.range,
     note: known
       ? concern
         ? "建议复查负荷记录"
         : t.traits.join(" · ")
-      : "待实地考察",
+      : "估计能力 " +
+        estimate.ca.predicted +
+        "，潜力 " +
+        estimate.pa.predicted +
+        " · 待精查",
   };
 }
 
@@ -209,23 +364,33 @@ function inspectTarget(s, id: string) {
     (free
       ? free.signed || free.lost || s.round !== 8
       : !isTargetAvailable(s, id)) ||
-    scoutView(s, t).known
+    scoutPreview(s, t).known
   )
     return { ok: false, message: "当前无需考察" };
   const paid = consumeAp(s, 1, 0);
   if (!paid.ok) return paid;
+  freezeEstimate(s, t).revealed = true;
   s.director.inspected.push(id);
   return { ok: true, message: t.name + " 的详细报告已解锁" };
 }
 
+// 预览与真正派遣共用年龄边界。所有错误在扣除 AP 和登记任务之前返回。
+function seniorQueryError(q: SeniorQuery) {
+  for (const age of [q.minAge, q.maxAge]) {
+    if (age != null && (!Number.isInteger(age) || age < 15 || age > 45))
+      return "年龄请填 15–45 岁的整数";
+  }
+  if (q.minAge > q.maxAge) return "最小年龄不能大于最大年龄";
+  for (const limit of [q.fee, q.wage]) {
+    if (limit != null && (!Number.isFinite(limit) || limit < 0))
+      return "报价和周薪上限不能小于 0";
+  }
+  return "";
+}
+
 function seniorSearch(s, q: SeniorQuery) {
-  if (
-    q.minAge > q.maxAge ||
-    Object.values(q).some(
-      (v) => typeof v === "number" && (!Number.isFinite(v) || v < 0),
-    )
-  )
-    return { ok: false, message: "请检查年龄范围及预算" };
+  const error = seniorQueryError(q);
+  if (error) return { ok: false, message: error };
   const paid = consumeAp(s, 1, 0);
   if (!paid.ok) return paid;
   s.director.trips.push({ q: copy(q), due: absTurn(s) + 1 });
@@ -237,99 +402,54 @@ function deliverSeniorReports(s) {
   while (d.trips.length && d.trips[0].due <= absTurn(s)) {
     const { q } = d.trips.shift();
     const existing = new Map(
-      allMarketTargets(s).map((t) => [sourceUidOf(t), t] as const),
+      allMarketTargets(s).map((t) => [marketPerson(t), t] as const),
     );
     const excluded = new Set(
-      [
-        ...s.squad,
-        ...s.loanedPlayers,
-        ...s.world.former,
-        ...(s.pendingBosman || []),
-        ...d.reports.flatMap((r) => r.ids.map((id) => getTargetDef(s, id))),
-      ]
-        .filter(Boolean)
-        .map(sourceUidOf),
+      [...s.squad, ...s.loanedPlayers, ...s.pendingBosman].map(worldPersonKey),
     );
-    // 按交付时的联赛分组筛选，英冠以下的候补队不进入当前九个联赛的考察名单。
-    const eligibleClubs = new Set(
-      CLUBS_DB.clubs.filter((c) => {
-        if (c.club_id === s.clubId) return false;
-        const league = englishLeagueFor(s.career.director.england, c);
-        return league && (!q.league || q.league === league);
-      }).map((c) => c.club_id),
-    );
+    const priorReports = new Set(d.reports.flatMap((r) => r.ids));
     const pool = [];
-    for (const { player: p, club } of seniorIndex) {
-      const uid = sourceUidOf(p);
-      if (
-        !uid ||
-        !eligibleClubs.has(club) ||
-        excluded.has(uid) ||
-        d.transferred?.includes(uid)
-      )
-        continue;
-      const known: any = existing.get(uid);
-      if (
-        known ? !isTargetAvailable(s, known.player_id) : isSourceUidUsed(s, uid)
-      )
-        continue;
-      const age = p.age + s.season - 1;
-      if (
-        age > 40 ||
-        age < q.minAge ||
-        age > q.maxAge ||
-        (q.position && q.position !== p.position) ||
-        (q.tactic && !fitsSystem(p, q.tactic))
-      )
-        continue;
-      const t = known || {
-        ...p,
-        age,
-        player_id: "senior_" + uid,
-        true_ability: p.ability,
-        fair_value_m: p.market_value_m,
-        asking_fee_m: p.market_value_m,
-        desired_wage_k: p.wage_k,
-        desired_role: p.role_promise,
-        club_patience: 3,
-        agent_patience: 3,
-        sourceClub: club,
-      };
-      if (
-        effectiveAskingFee(s, t) > q.fee ||
-        marketWage(s, t.desired_wage_k) > q.wage
-      )
-        continue;
-      const report = scoutView(s, t);
-      const fit = fitsSystem(t, s.coach?.tactic);
-      const priority = t.age <= 21 && d.relations[t.source_club_name] >= 20;
-      pool.push({
-        t,
-        score:
-          (priority ? 200 : 0) + (fit ? 100 : 0) + parseInt(report.ability),
-        known,
-      });
-      excluded.add(uid);
+    // 按交付日的合同与联赛筛选，不能把已转队的人再次报告为原队球员。
+    for (const { clubId, league } of worldClubList(s)) {
+      if (clubId === s.clubId || (q.league && q.league !== league)) continue;
+      for (const p of worldRoster(s, clubId)) {
+        const key = worldPersonKey(p);
+        if (
+          excluded.has(key) ||
+          p.incoming ||
+          p.retired ||
+          p.age > 40 ||
+          p.age < q.minAge ||
+          p.age > q.maxAge ||
+          (q.position && q.position !== p.position) ||
+          (q.tactic && !fitsSystem(p, q.tactic))
+        )
+          continue;
+        const known: any = existing.get(key);
+        const same = known && currentSeller(s, known) === clubId;
+        const t = same ? known : seniorTarget(s, p, clubId);
+        if (
+          priorReports.has(t.player_id) ||
+          (same && !isTargetAvailable(s, t.player_id)) ||
+          (!same && targetReserved(s, t)) ||
+          effectiveAskingFee(s, t) > q.fee ||
+          marketWage(s, t.desired_wage_k) > q.wage
+        )
+          continue;
+        const fit = fitsSystem(t, s.coach?.tactic);
+        const priority = t.age <= 21 && d.relations[t.source_club_name] >= 20;
+        const score =
+          (priority ? 200 : 0) +
+          (fit ? 100 : 0) +
+          parseInt(scoutPreview(s, t).ability);
+        pool.push({ t, score });
+        excluded.add(key);
+      }
     }
-    // 只注册最终入选的目标，挂牌球员复用原有耐心与交易状态。
     pool.sort(
       (a, b) => b.score - a.score || a.t.player_id.localeCompare(b.t.player_id),
     );
-    const ids = pool.slice(0, 3).map(({ t, known }) => {
-      if (!known) {
-        t.scouted_ability_range = scoutView(s, t).ability;
-        s.dynamicTargets.push(t);
-        markSourceUidUsed(s, t.source_uid);
-        s.market[t.player_id] = {
-          clubPatience: 3,
-          agentPatience: 3,
-          blacklistWindow: null,
-          signed: false,
-          gone: false,
-        };
-      }
-      return t.player_id;
-    });
+    const ids = pool.slice(0, 3).map(({ t }) => publishTarget(s, t));
     d.reports.unshift({ q, ids, turn: absTurn(s) });
     addNews(
       s,

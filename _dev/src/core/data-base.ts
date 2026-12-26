@@ -120,7 +120,7 @@ function clubLogoSlot(clubIdOrUid: number | string | null | undefined) {
   };
 }
 
-/* 俱乐部识别色与简称（兼容原 6 队并自动覆盖扩展 172 队） */
+/* 俱乐部识别色与简称（兼容原 6 队并自动覆盖各级联赛） */
 const CLUB_STYLE: Record<string, DbClubStyle> = {
   eng_man_red: {
     color: "#e64855",
@@ -574,10 +574,17 @@ const LOAN_DESTINATIONS = [
   "德乙主力",
   "比甲轮换",
 ];
-const LEAGUES =
-  Array.isArray(CLUBS_DB.leagues) && CLUBS_DB.leagues.length
-    ? CLUBS_DB.leagues.slice()
-    : ["英超", "西甲", "意甲", "德甲", "法甲", "英冠", "中超", "葡超", "荷甲"];
+const LEAGUES = CLUBS_DB.leagues.slice();
+
+// 上下级共用一套国家配置，跨级后按当季级别读取规则。
+const DOMESTIC_PAIRS = CLUBS_DB.notes.domestic;
+const DOMESTIC_PAIR = Object.fromEntries(
+  DOMESTIC_PAIRS.flatMap((pair) => [[pair.top, pair], [pair.lower, pair]]),
+);
+
+function isSecondTier(league: string) {
+  return DOMESTIC_PAIR[league]?.lower === league;
+}
 const EVENT_INTENSITIES = [
   {
     id: "calm",

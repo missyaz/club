@@ -1,0 +1,174 @@
+/* 人脉、外交和同组决策共用标题与长名称换行规则。折叠箭头沿用全局样式。 */
+.network-panel,
+.network-internationals,
+.network-former,
+.network-poach {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.network-summary,
+.network-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 8px;
+  min-width: 0;
+  color: var(--navy);
+}
+.network-summary {
+  flex: 1;
+}
+.network-line {
+  font-size: 13px;
+}
+.network-line > strong {
+  min-width: 0;
+}
+.network-poach > .network-line,
+.network-former > .network-line,
+.network-panel > .network-line {
+  margin-bottom: 6px;
+}
+.network-poach > .network-line {
+  color: var(--rose);
+}
+.network-internationals > .network-line {
+  padding: 8px 0;
+}
+.network-internationals > .network-line + .network-line {
+  border-top: 1px dashed var(--line);
+}
+
+/* 网格内的每张卡用独立底栏对齐按钮，参与人数不会改变相邻卡片的操作位置。 */
+.agency-grid,
+.diplomacy-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.agency-grid {
+  margin-bottom: 14px;
+}
+.agency-card,
+.diplomacy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--muted);
+}
+.agency-card.unlocked,
+.diplomacy-card[data-level="ally"] {
+  background: #f5faf6;
+  border-color: #bdd4c7;
+}
+.agency-dots {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+.agency-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-sub);
+}
+.agency-dots .on {
+  border-color: var(--emerald);
+  background: var(--emerald);
+}
+.agency-clients {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.agency-client {
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-sub);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.agency-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px dashed var(--line);
+  margin-top: auto;
+  padding-top: 7px;
+}
+.agency-action > span {
+  flex: 1 1 104px;
+  font-size: 11.5px;
+}
+.agency-card.unlocked .agency-action > span {
+  color: var(--emerald);
+  font-weight: 600;
+}
+.agency-action > .mini-btn,
+.network-poach .mini-btn,
+.network-former .mini-btn {
+  min-height: 42px;
+  white-space: normal;
+}
+.network-poach .mini-btn,
+.network-former .mini-btn {
+  flex: 1 1 115px;
+}
+
+/* 同时用色条和文字区分外交等级，拒谈沿用世仇的玫红色。 */
+.diplomacy-card {
+  border-left: 3px solid var(--line-strong);
+}
+.diplomacy-card[data-level="ally"] {
+  border-left-color: var(--emerald);
+}
+.diplomacy-card[data-level="ally"] .tag {
+  color: var(--emerald);
+  background: var(--emerald-dim);
+}
+.diplomacy-card[data-level="rival"],
+.diplomacy-card[data-level="blocked"] {
+  border-left-color: var(--rose);
+  background: #fcf6f6;
+}
+.diplomacy-card[data-level="rival"] .tag,
+.diplomacy-card[data-level="blocked"] .tag {
+  color: var(--rose);
+  background: var(--rose-dim);
+}
+
+@media (min-width: 640px) {
+  .agency-grid,
+  .diplomacy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agency-action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .agency-action > span {
+    flex: none;
+  }
+}
+
+/* PC 的待办区与侧栏并排，给每张经纪卡留出姓名和按钮所需的宽度。 */
+@media (min-width: 1200px) {
+  .agency-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

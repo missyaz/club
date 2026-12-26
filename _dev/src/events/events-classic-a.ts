@@ -749,6 +749,7 @@ const classicEventsA: EventDefinition[] = [
           s.cash = round1(s.cash - 5);
           p.wage_k = round1(p.wage_k * 0.5);
           p.contract_years = 2;
+          p.playerAssistant = true;
           p.role_promise = "轮换奇兵";
           s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100);
           s.trust = clamp(s.trust + 4, 0, 100);

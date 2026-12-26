@@ -1,0 +1,243 @@
+// 在最终离线包的闭包中运行，与网页和微信共用同一套经营逻辑。
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const html = fs.readFileSync("index.html", "utf8");
+const source = html
+  .match(/<script>([\s\S]*?)<\/script>/)[1]
+  .replace(
+    "const Engine = {",
+    "const Engine = { beginOperations, clubOperations, startFacility, facilityLevel, trainingBonus, develop, medicalLevel, getScoutBonus, selectTicket, ticketForecast, recordGate, investMarket, marketForecast, settleOperations, submitClubPlan, signClubPlan, reviewOperations, finishOperations, decideTakeover, operationsDesk, recordDomesticFixture, worldPersonKey,",
+  );
+const context: any = { console };
+vm.runInNewContext(source, context);
+const E = context.FD_ENGINE;
+E.setRng(E.NEWGEN.stream("club-tests"));
+const fresh = () => E.newGame("eng_man_red");
+function turn(s, year: number, round: number) {
+  s.career.sim.year = s.season = year;
+  s.career.sim.turn = s.round = round;
+}
+
+// 现金边界、重复确认及跨季待业后的绝对投用日期。
+{
+  const s = fresh();
+  turn(s, 1, 11);
+  s.cash = 9;
+  const margin = s.ffpMargin;
+  assert.match(E.startFacility(s, "stadium").message, /还差 €1M/);
+  assert.equal(s.cash, 9);
+  s.cash = 10;
+  assert(E.startFacility(s, "stadium").ok);
+  assert(!E.startFacility(s, "stadium").ok);
+  assert.equal(s.cash, 0);
+  assert.equal(s.ffpMargin, margin);
+  assert.equal(s.ledger.filter((x) => x.label === "施工·球场").length, 1);
+  s.cash = 500;
+  for (const key of ["training", "medical", "scout"])
+    assert(E.startFacility(s, key).ok);
+  turn(s, 1, 12);
+  s.career.sim.unemployed = true;
+  E.beginOperations(s);
+  assert.equal(E.trainingBonus(s), 0);
+  assert.equal(E.getScoutBonus(s), 0);
+  assert.equal(E.medicalLevel(s), 0);
+  const next = JSON.parse(JSON.stringify(s));
+  turn(next, 2, 1);
+  E.beginOperations(next);
+  next.career.sim.unemployed = false;
+  E.beginOperations(next);
+  assert.equal(E.trainingBonus(next), 0.05);
+  assert.equal(E.getScoutBonus(next), 1);
+  assert.equal(E.medicalLevel(next), 1);
+  assert.equal(next.world.level, s.world.level);
+  assert.equal(E.facilityLevel(next, "stadium", "eng_south_gulls"), 0);
+  assert.equal(
+    E.ticketForecast(next, next.clubId, "eng_south_gulls", 1).capacity,
+    25000,
+  );
+  assert.equal(next.cash, s.cash);
+  // 对照相同球员、教练和种子，检查小数成长也按投用后倍率计入。
+  const control = JSON.parse(JSON.stringify(next));
+  delete E.clubOperations(control).completions.training;
+  function growth(game) {
+    const p = game.squad[0];
+    p.age = 19;
+    p.ability = 55;
+    p.potential = 90;
+    p.profile.units = 4;
+    p.profile.fraction = 0;
+    E.develop(game, p, false);
+    return p.ability - 55 + p.profile.fraction;
+  }
+  const base = growth(control);
+  assert(base > 0);
+  assert(Math.abs(growth(next) - base * 1.05) < 1e-6);
+  for (const round of [3, 5]) {
+    assert(E.startFacility(next, "stadium").ok);
+    turn(next, 2, round);
+    E.beginOperations(next);
+  }
+  assert(!E.startFacility(next, "stadium").ok);
+}
+{
+  const s = fresh();
+  const away = "eng_south_gulls";
+  s.director.fans = 1;
+  const attendance = [0, 1, 2].map(
+    (n) => E.ticketForecast(s, s.clubId, away, n).attendance,
+  );
+  assert(attendance[0] > attendance[1] && attendance[1] > attendance[2]);
+  E.selectTicket(s, 2);
+  E.selectTicket(s, 1);
+  assert.equal(s.director.fans, 1);
+  s.director.fans = 100;
+  const cash = s.cash;
+  const margin = s.ffpMargin;
+  E.recordGate(s, s.league, 1, s.clubId, away);
+  E.recordGate(s, s.league, 2, away, s.clubId);
+  const loaded = JSON.parse(JSON.stringify(s));
+  E.selectTicket(loaded, 2);
+  E.recordGate(loaded, s.league, 1, s.clubId, away);
+  assert.equal(loaded.cash, cash + 0.5);
+  assert.equal(loaded.ffpMargin, margin + 0.5);
+  assert.equal(loaded.director.fans, 100);
+  E.recordGate(loaded, s.league, 3, s.clubId, away);
+  assert.equal(loaded.director.fans, 99);
+  E.selectTicket(loaded, 0);
+  E.recordGate(loaded, s.league, 4, s.clubId, away);
+  assert.equal(loaded.director.fans, 100);
+}
+// 东亚巡回的既有收入和球衣款独立于市场推广。
+{
+  const s = fresh();
+  const p = s.squad[0];
+  Object.assign(p, { nation: 61, ability: 80, renown: 5500 });
+  s.director.tour = { index: 3, star: p.name, done: true };
+  const empty = { lineup: [], players: [], scorers: [] };
+  const side = { lineup: [E.worldPersonKey(p)], players: [p], scorers: [] };
+  const prior = E.marketForecast(s, 0).revenue;
+  E.recordDomesticFixture(
+    s,
+    s.league,
+    2,
+    "eng_south_gulls",
+    s.clubId,
+    1,
+    0,
+    empty,
+    side,
+  );
+  assert.equal(E.marketForecast(s, 0).revenue, prior + 1.5);
+  assert(!E.marketForecast(s, 1).detail.includes(p.name));
+  const cash = s.cash;
+  const margin = s.ffpMargin;
+  assert(E.investMarket(s, 0).ok);
+  assert(!E.investMarket(s, 0).ok);
+  assert(E.investMarket(s, 1).ok);
+  turn(s, 1, 12);
+  E.settleOperations(s);
+  const loaded = JSON.parse(JSON.stringify(s));
+  E.settleOperations(loaded);
+  const markets = E.clubOperations(loaded).campaigns;
+  const income = markets[0].revenue + markets[1].revenue;
+  assert.equal(loaded.cash, cash - 6 + income);
+  assert.equal(loaded.ffpMargin, margin - 6 + income);
+  assert.equal(markets[0].influence, 10);
+  assert.equal(markets[1].influence, 5);
+  turn(loaded, 2, 1);
+  E.beginOperations(loaded);
+  assert.equal(markets[0].fee, 0);
+  assert.equal(markets[0].revenue, undefined);
+  assert.equal(markets[0].influence, 10);
+}
+{
+  const s = fresh();
+  assert(!E.submitClubPlan(s, ["保级", "保级", "财政合规"]).ok);
+  assert(!E.signClubPlan(s).ok);
+  assert(E.submitClubPlan(s, ["保级", "青训两人", "前十"]).ok);
+  assert.equal(E.clubOperations(s).draft.status, "还价");
+  assert(E.signClubPlan(s).ok);
+  assert(!E.signClubPlan(s).ok);
+  assert.match(s.board.goal_label, /前17/);
+  const title = s.news.find((n) => n.title.startsWith("S1 赛季定调")).title;
+  assert(title.includes(s.board.goal_label));
+  turn(s, 1, 12);
+  s.audit = {
+    finalRank: 16,
+    met: true,
+    notes: [],
+    budgetNext: 40,
+    boardComment: "€40M",
+  };
+  E.reviewOperations(s);
+  E.reviewOperations(s);
+  assert.equal(s.audit.budgetNext, 43);
+  assert.equal(s.audit.notes.length, 1);
+  assert.equal(s.audit.boardComment, "€43M");
+  const plan = E.clubOperations(s).plans[0];
+  const first = plan.reviews[0];
+  plan.goals[2] = "升级";
+  turn(s, 2, 1);
+  s.audit = null;
+  E.beginOperations(s);
+  assert.equal(plan.goals[2], "保级");
+  assert.equal(plan.reviews[0], first);
+  const other = fresh();
+  assert(
+    E.submitClubPlan(other, ["保级", "青训两人", "前十", "财政合规", "争冠"])
+      .ok,
+  );
+  assert.equal(E.clubOperations(other).draft.status, "接受");
+  assert(E.signClubPlan(other).ok);
+}
+{
+  const s = fresh();
+  s.payables.push({ amount: 30, dueSeason: 4 });
+  const original = s.ownerArchetype;
+  const cash = s.cash;
+  const ffp = s.ffpMargin;
+  for (const [year, amount] of [
+    [1, 10],
+    [2, 0],
+    [3, 1],
+  ]) {
+    turn(s, year, 12);
+    E.finishOperations(s, amount);
+    E.finishOperations(s, amount);
+    assert.equal(E.clubOperations(s).bids, undefined);
+  }
+  turn(s, 4, 12);
+  E.finishOperations(s, 1);
+  const alternative = JSON.parse(JSON.stringify(s));
+  assert(E.decideTakeover(alternative, false).ok);
+  assert.equal(alternative.ownerArchetype, original);
+  assert.equal(alternative.cash, cash);
+  assert(E.decideTakeover(s, true).ok);
+  const bid = E.clubOperations(s).bids[0];
+  assert.notEqual(s.ownerArchetype, original);
+  assert.equal(s.cash, cash + bid.cash);
+  assert.equal(s.ffpMargin, ffp);
+  assert.equal(s.payables.at(-1).amount, 30);
+  const loaded = JSON.parse(JSON.stringify(s));
+  assert(!E.decideTakeover(loaded, true).ok);
+  assert.equal(
+    loaded.ledger.filter((r) => r.label.includes("收购注资")).length,
+    1,
+  );
+  for (const page of [
+    "ops",
+    "ops:ticket",
+    "ops:market",
+    "ops:build",
+    "ops:plan",
+    "ops:bid",
+  ]) {
+    const labels = [];
+    E.operationsDesk(loaded, page, (label) => labels.push(label));
+    assert(
+      labels.length && labels.every((line) => !line.includes("undefined")),
+    );
+  }
+}
+console.log("经营测试通过 · 工程、票房、地区推广、长期计划及收购");

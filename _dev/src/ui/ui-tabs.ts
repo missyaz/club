@@ -249,7 +249,7 @@ function renderTransferTab(s) {
     </section>`
       : "";
 
-    body = `${seniorPanel(s)}${waiting}${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
+    body = `${seniorPanel(s, "market")}${waiting}${bosmanCard}<div class="filter-strip">${posPills}</div>${stageNotice}${items ? `<div class="row-grid">${items}</div>` : '<div class="card" style="text-align:center;color:var(--muted);">该位置暂无目标，可尝试使用 AP 定向挖宝。</div>'}`;
   } else {
     // SubTab 3: 挂牌与租借（收到报价 + 外租练级池）
     let listingCard = "";
@@ -279,6 +279,7 @@ function renderTransferTab(s) {
                   <strong>${esc(o.buyer)} <span class="tag emerald mono">€${o.total}M</span></strong>
                   <small>${esc(o.label)} · ${esc(formatOfferDesc(o))}</small>
                 </div>
+                <button class="mini-btn" data-act="sell-refuse" data-id="${o.id}">拒绝</button>
                 <button class="mini-btn pri" data-act="sell-accept" data-id="${o.id}">接受</button>
               </div>`,
               )
@@ -571,8 +572,9 @@ function renderFinanceTab(s) {
     const rows = Engine.standings(s);
     const totalTeams = rows.length;
     const relStart = safeLeagueRank(totalTeams) + 1;
-    const topZoneMax = s.league === "英冠" ? 2 : s.league === "中超" ? 3 : 4;
-    const secondZoneMax = s.league === "英冠" ? 6 : topZoneMax + 2;
+    const secondTier=isSecondTier(s.league);
+    const topZoneMax = s.league === "英冠" ? 2 : secondTier ? totalTeams-safeLeagueRank(totalTeams) : s.league === "中超" ? 3 : 4;
+    const secondZoneMax = s.league === "英冠" ? 6 : secondTier ? topZoneMax : topZoneMax + 2;
     const sackRank = s.board.sack_trigger_rank;
     const trs = rows
       .map((r) => {
@@ -607,7 +609,7 @@ function renderFinanceTab(s) {
       })
       .join("");
     const topZoneLabel =
-      s.league === "英冠"
+      secondTier
         ? `直升区(1–${topZoneMax})`
         : s.league === "中超"
           ? `亚冠区(1–${topZoneMax})`
@@ -628,9 +630,9 @@ function renderFinanceTab(s) {
           </table>
           <div class="legend-bar">
             <span><i class="sw" style="background:#3a7a61;"></i>${topZoneLabel}</span>
-            <span><i class="sw" style="background:#4a7682;"></i>${secondZoneLabel}</span>
+            ${secondZoneMax>topZoneMax ? `<span><i class="sw" style="background:#4a7682;"></i>${secondZoneLabel}</span>`:""}
             <span><i class="sw-dash"></i>换帅警戒线</span>
-            <span><i class="sw" style="background:#ab5a5a;"></i>降级区(${relStart}–${totalTeams})${s.league === "英冠" ? " · 仅其他球队降级" : ""}</span>
+            <span><i class="sw" style="background:#ab5a5a;"></i>${secondTier?"保级条款未达线":"降级区"}(${relStart}–${totalTeams})</span>
           </div>
         </div>
       </div>`;

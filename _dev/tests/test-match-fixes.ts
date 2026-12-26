@@ -106,6 +106,13 @@ const safetyLines = {
   荷甲: 16,
   中超: 14,
   英冠: 21,
+  西乙: 17,
+  意乙: 17,
+  德乙: 16,
+  法乙: 16,
+  葡甲: 16,
+  荷乙: 16,
+  中甲: 14,
 };
 function auditAtRank(league, rank, deduct = false) {
   const club = E.CLUBS_DB.clubs.find((c) => c.league === league);

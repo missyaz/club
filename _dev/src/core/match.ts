@@ -32,8 +32,9 @@ function xiCandidateScore(p) {
   return p.ability + (p.role_promise === "绝对核心" ? 2 : 0);
 }
 
-function selectBestXI(s) {
-  const all = Array.isArray(s.squad) ? s.squad : [];
+function selectBestXI(s, league = true) {
+  const all = league ? currentRoster(s) : s.squad;
+  const limits = squadRules(s.league);
   if (!all.length)
     return {
       xi: [],
@@ -58,8 +59,8 @@ function selectBestXI(s) {
       let kind = "missing";
       // 达到外援上限后，正选、相邻位置和临时补位都只从本土球员中挑选。
       const eligible =
-        foreignStarts === CSL_FOREIGN_LIMIT
-          ? remaining.filter(isCslDomestic)
+        foreignStarts === limits.starters
+          ? remaining.filter((p) => localPlayer(p, limits, s.clubId))
           : remaining;
       if (eligible.length) {
         kind = "exact";
@@ -83,7 +84,7 @@ function selectBestXI(s) {
       }
       if (chosen) {
         remaining.splice(remaining.indexOf(chosen), 1);
-        if (s.league === "中超" && !isCslDomestic(chosen)) foreignStarts++;
+        if (!localPlayer(chosen, limits, s.clubId)) foreignStarts++;
         xi.push(chosen);
         slots.push({
           key: spec.key,
@@ -429,7 +430,8 @@ function promotionCandidates(s) {
 }
 
 function repairDuplicatePromotions(s) {
-  if (isEnglishLeague(s.league) || !s.leagueTeams) return;
+  if (!s.leagueTeams) return;
+  if (isEnglishLeague(s.league)) return restoreEnglishIdentities(s);
   // 旧版按赛季循环取名，可能再次抽到仍在联赛的升班马。玩家和真实球队优先保留。
   const names = new Set(s.leagueTeams.map((team) => team.name));
   const seen = new Map();
@@ -466,9 +468,14 @@ function ensureLeaguePowers(s) {
     s.world.leaguePowers = {};
   if (!s.world.leaguePromoted || typeof s.world.leaguePromoted !== "object")
     s.world.leaguePromoted = {};
+  // 待业时界面保留离任时的赛程。老东家可能已跨级，不可再用新分区修复这张旧表。
+  if (s.career.sim?.unemployed) return s.world.leaguePowers[s.league];
   repairDuplicatePromotions(s);
   // 升降级后只能从当季参赛名单补表，静态库会把已降级的对手再加回来。
-  if (isEnglishLeague(s.league) && s.career.director.england) {
+  if (
+    s.career.sim?.domestic ||
+    (isEnglishLeague(s.league) && s.career.director.england)
+  ) {
     return (s.world.leaguePowers[s.league] ??= Object.fromEntries(
       s.leagueTeams.filter((t) => !t.isPlayer).map((t) => [t.id, t.power]),
     ));
@@ -668,9 +675,16 @@ function standings(s) {
       pts: r.pts,
     };
   });
+  // 同分末位按当前俱乐部身份打破平局，转任不改变同一场比赛后的排名。
+  const key = (row) =>
+    s.career?.sim?.domestic
+      ? row.isPlayer
+        ? s.clubId
+        : row.id.replace(/^db_/, "")
+      : row.id;
   rows.sort(
     (a, b) =>
-      b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || (a.id < b.id ? -1 : 1),
+      b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || (key(a) < key(b) ? -1 : 1),
   );
   rows.forEach((r, i) => {
     r.rank = i + 1;
@@ -701,8 +715,27 @@ function poisson(lambda) {
 function simulateWindow(s) {
   const win = matchWindowFor(s) || ROUND_INFO[s.round].matches;
   const [from, to] = win;
+  const group: DomesticGroup = footballWorld(s).domestic?.groups[s.league];
+  if (group && group.played >= to) return;
+  // 保留原比分流，后台战术和阵容变动只影响本场对手的实力。
+  const sides = {};
+  const scorers = worldRandom(s, "scorers/" + s.league);
+  if (group) {
+    for (const team of s.leagueTeams) {
+      group.table[domesticId(team)] = s.table[team.id];
+      if (team.isPlayer) continue;
+      const side = domesticSide(s, s.league, domesticId(team));
+      sides[team.id] = side;
+      team.power = side.power;
+      s.world.leaguePowers[s.league][team.id] = side.power;
+    }
+  }
   const beforeRank = s.rank;
-  const healthyAvailable = s.squad.filter((p) => !isPlayerOut(s, p)).length;
+  // 首个比赛日正式登记，冬窗可重新选人。
+  lockRegistration(s);
+  const healthyAvailable = currentRoster(s).filter(
+    (p) => !isPlayerOut(s, p),
+  ).length;
   const tour = s.director.tour;
   const prep = round1((tour?.prep || 0) / 5);
   const congested =
@@ -734,7 +767,8 @@ function simulateWindow(s) {
     // 排名在开球前冻结，避免同轮其他场次先结算而改变关键战判定。
     const tableBefore = s.round >= 10 ? standings(s) : null;
     const fixtures = s.schedule[rd - 1] || [];
-    for (const [hid, aid] of fixtures) {
+    for (let slot = 0; slot < fixtures.length; slot++) {
+      const [hid, aid] = fixtures[slot];
       const ht = findTeam(s, hid),
         at = findTeam(s, aid);
       const homeAdvRate =
@@ -755,32 +789,50 @@ function simulateWindow(s) {
         (aid === "player" ? playerPower * awayPressure : at.power) +
         randf(-8, 8);
       const diff = pH - pA;
-      const gh = poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2));
-      const gA = poisson(clamp(1.18 - diff * 0.052, 0.15, 4.2));
-      const th = s.table[hid],
-        ta = s.table[aid];
-      th.p++;
-      ta.p++;
-      th.gf += gh;
-      th.ga += gA;
-      ta.gf += gA;
-      ta.ga += gh;
-      if (gh > gA) {
-        th.w++;
-        ta.l++;
-        th.pts += 3;
-      } else if (gh < gA) {
-        ta.w++;
-        th.l++;
-        ta.pts += 3;
-      } else {
-        th.d++;
-        ta.d++;
-        th.pts++;
-        ta.pts++;
+      // 伤停导致已报名的队员全部缺席时，不能产生没有进球者的进球。
+      const canHomeScore =
+        hid === "player"
+          ? healthyAvailable
+          : !group || sides[hid].lineup.length;
+      const canAwayScore =
+        aid === "player"
+          ? healthyAvailable
+          : !group || sides[aid].lineup.length;
+      const gh = canHomeScore
+        ? poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2))
+        : 0;
+      const gA = canAwayScore
+        ? poisson(clamp(1.18 - diff * 0.052, 0.15, 4.2))
+        : 0;
+      scoreDomesticGame(s.table[hid], s.table[aid], gh, gA);
+      const managed = hid === "player" || aid === "player";
+      const fixture = managed
+        ? recordFixture(s, rd, hid === "player" ? gh : gA)
+        : null;
+      let revenge = [];
+      if (group) {
+        // 玩家出场和射手沿用原实际记录，不再抽取或重复计算个人条款。
+        const left =
+          hid === "player"
+            ? managedGoals(s, fixture)
+            : domesticGoals(sides[hid], gh, scorers);
+        const right =
+          aid === "player"
+            ? managedGoals(s, fixture)
+            : domesticGoals(sides[aid], gA, scorers);
+        revenge = domesticFixture(
+          s,
+          group,
+          s.league,
+          rd,
+          slot,
+          domesticId(ht),
+          domesticId(at),
+          left,
+          right,
+        );
       }
-
-      if (hid === "player" || aid === "player") {
+      if (managed) {
         const isHome = hid === "player",
           opp = isHome ? at : ht;
         const pg = isHome ? gh : gA,
@@ -806,7 +858,8 @@ function simulateWindow(s) {
           delete s.director.formerCoach;
         }
         results.push({
-          ...recordFixture(s, rd, pg),
+          ...fixture,
+          revenge,
           round: rd,
           vipStage: tableBefore ? leagueVipStage(s, opp, tableBefore) : "",
           opponent: opp.name,
@@ -922,8 +975,8 @@ function simulateWindow(s) {
 // 同一赛段的联赛与欧战共享伤停，全部结束后才恢复，新增的伤病从下赛段生效。
 function finishWindowHealth(s) {
   const starters = selectBestXI(s).xi;
-  for (const p of s.squad) {
-    if (p.injuredRounds > 0 && --p.injuredRounds === 0)
+  for (const p of [...s.squad, ...s.loanedPlayers, ...s.world.youth]) {
+    if (recoverPlayer(s, p))
       addNews(
         s,
         "medical",
@@ -936,7 +989,10 @@ function finishWindowHealth(s) {
   const roll = seasonRandom(s, "load-" + s.round);
   if (starters.length && roll() < s.lastWindow.injuryRisk) {
     const p = starters[Math.floor(roll() * starters.length)];
+    if (p.injuredRounds) return;
     p.injuredRounds = 1;
+    profileOf(s, p).injuries++;
+    delete p.treatment;
     addNews(
       s,
       "team",

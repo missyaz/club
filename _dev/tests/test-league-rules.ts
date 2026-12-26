@@ -159,4 +159,17 @@ for (const club of E.CLUBS_DB.clubs.filter((c) => c.league === "中超")) {
   sell(s, player, 3);
   audit(s, 4);
 }
-console.log("九个联赛的首发、薪资限制、人才输出与分红结算通过");
+// 新增两级沿用本国签约/报名约束，中甲收紧至 3 名首发外援。
+{
+  const s = openLeague("西乙");
+  const p = s.squad[0];
+  s.wageCap = E.totalWage(s);
+  assert.ok(E.startRenewal(s, p.player_id).ok);
+  s.negotiation.wage = E.demandedWage(s, s.negotiation) + 5;
+  assert.match(E.submitContractOffer(s).message, /西乙工资限制/);
+  const china = openLeague("中甲");
+  const xi = E.selectBestXI(china).xi;
+  assert.ok(xi.filter((p) => !E.isCslDomestic(p)).length <= 3);
+  assert.match(E.leagueRule("中甲").summary, /最多 3 名外援/);
+}
+console.log("联赛首发、薪资限制、人才输出与分红结算通过");

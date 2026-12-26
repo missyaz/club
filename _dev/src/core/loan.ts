@@ -21,6 +21,20 @@ function ensureLoanShape(s, p) {
   return l;
 }
 function migrateLoanPlayers(s) {
+  const sim = footballWorld(s);
+  if (!sim.loanIndexVersion) {
+    // 旧版只在返聘时处理旧主租约。先结清已过期的，再登记本季仍有效的。
+    sim.loanIndexVersion = 1;
+    closeArchivedLoans(s, true);
+    for (const [id, prior] of Object.entries<any>(s.career.director.clubs)) {
+      if (!prior.squad) continue;
+      for (const p of loanOwnerPool(s, id)) {
+        if (!p.loan.clubId) registerOutgoingLoan(s, p, id);
+      }
+    }
+  }
+  // 待业界面保留的最后一份球队画面不是当前阵容，变更只落在原队档案。
+  if (sim.unemployed) return;
   for (const p of s.loanedPlayers || []) {
     if (!p.loan) {
       p.loan = {
@@ -37,13 +51,153 @@ function migrateLoanPlayers(s) {
       };
     }
     ensureLoanShape(s, p);
+    if (!p.loan.clubId) registerOutgoingLoan(s, p, s.clubId);
     delete p.loanClub;
     delete p.loanSeason;
     delete p.loanRound;
     delete p.valueAtLoan;
     delete p.abilityAtLoan;
   }
-  for (const p of s.world?.youth || []) ensureLoanShape(s, p);
+  for (const p of s.world.youth) {
+    const loan = ensureLoanShape(s, p);
+    if (loan && !loan.clubId) registerOutgoingLoan(s, p, s.clubId);
+  }
+}
+
+// 登记簿只索引合同归属，不在每支球队的存档里再复制一份伤情、成长和租约。
+function registerOutgoingLoan(s, p, ownerId: string) {
+  const loan = p.loan;
+  let host = CLUBS_DB.clubs.find((c) => c.display_name === loan.club);
+  if (!host || host.club_id === ownerId || !worldLeague(s, host.club_id))
+    host = loanRecipient(s, p.player_id, ownerId);
+  const id = host.club_id;
+  const key = worldPersonKey(p);
+  const club = worldClub(s, id);
+  (club.loans ??= {})[key] = ownerId;
+  footballWorld(s).owners[key] = id;
+  loan.clubId = id;
+  loan.club = host.display_name;
+  // 冬窗接收的球员从此刻起计算出场，不追记租入前的比赛。
+  loan.through =
+    footballWorld(s).domestic?.groups[worldLeague(s, id)].played ?? 0;
+  if (operationsActive(s, id)) s.squad.push(...hostedLoanPlayers(s, id));
+}
+
+function loanOwnerPool(s, id: string) {
+  const active = operationsActive(s, id);
+  const club = active ? s : s.career.director.clubs[id];
+  const youth = active ? s.world.youth : club.youth;
+  return [...club.loanedPlayers, ...youth.filter((p) => p.loan)];
+}
+
+// 在效力队以租入身份参加报名、首发和历史统计。母队的场次和合同不随球衣转移。
+function hostedLoanPlayers(s, id: string) {
+  const loans = footballWorld(s).clubs[id]?.loans;
+  if (!loans) return [];
+  const current = operationsActive(s, id)
+    ? s.squad
+    : s.career.director.clubs[id]?.squad;
+  const players = [];
+  for (const [key, ownerId] of Object.entries<string>(loans)) {
+    if (current?.some((p) => p.incoming?.hosted && worldPersonKey(p) === key))
+      continue;
+    const source = loanOwnerPool(s, ownerId).find(
+      (p) => worldPersonKey(p) === key,
+    );
+    const { loan, stats, terms, ...fields } = source;
+    players.push({
+      ...(operationsActive(s, id) ? copy(fields) : fields),
+      worldKey: key,
+      player_id: "loan_" + key,
+      wage_k: round1(source.wage_k * (1 - loan.share)),
+      origin: "租入",
+      contract_years: 1,
+      incoming: {
+        mode: "simple",
+        ownerId,
+        hosted: true,
+        priority: loan.priority,
+        price: 0,
+        season: s.season,
+      },
+    });
+  }
+  return players;
+}
+
+function endOutgoingLoan(s, p, ownerId = s.clubId) {
+  const key = worldPersonKey(p);
+  const host = p.loan.clubId;
+  const sim = footballWorld(s);
+  const loans = sim.clubs[host]?.loans;
+  if (loans) {
+    delete loans[key];
+    if (!Object.keys(loans).length) delete sim.clubs[host].loans;
+  }
+  // 总监季中曾执教租入方时，归档名单中可能有一份用于手动管理的注册记录。
+  const roster = operationsActive(s, host)
+    ? s.squad
+    : s.career.director.clubs[host]?.squad;
+  if (roster) {
+    const i = roster.findIndex(
+      (q) => q.incoming?.hosted && worldPersonKey(q) === key,
+    );
+    if (i >= 0) {
+      const [borrower] = roster.splice(i, 1);
+      copyLoanHealth(borrower, p);
+    }
+  }
+  sim.owners[key] = ownerId;
+  delete p.loan;
+}
+
+// 只读取已落盘的接收队赛果。逐场登记，周报和成长仍按整段更新一次。
+function recordLoanRounds(s) {
+  const sim = footballWorld(s);
+  const sources = Object.keys(s.career.director.clubs);
+  if (!sim.unemployed) sources.push(s.clubId);
+  for (const id of sources) {
+    if (!operationsActive(s, id) && !s.career.director.clubs[id].squad)
+      continue;
+    for (const p of loanOwnerPool(s, id)) {
+      const loan = p.loan;
+      const host = loan.clubId;
+      if (!host) continue;
+      const league = worldLeague(s, host);
+      if (!league) continue;
+      const played = sim.domestic.groups[league].played;
+      if (played <= loan.through) continue;
+      const key = worldPersonKey(p);
+      for (let rd = loan.through + 1; rd <= played; rd++) {
+        const fixture = domesticFixtureAt(s, league, rd, host);
+        const side = fixture.homeId === host ? fixture.left : fixture.right;
+        if (!side) continue;
+        loan.fixtures = (loan.fixtures ?? 0) + 1;
+        loan.matches ??= 0;
+        if (side.lineup.includes(key)) {
+          loan.matches++;
+          loan.appearances++;
+          loan.lastPlayed = worldTurn(s);
+        }
+      }
+      loan.through = played;
+      if (!operationsActive(s, id)) {
+        const result =
+          loan.lastPlayed === worldTurn(s)
+            ? "出场"
+            : medicallyOut(p)
+              ? "伤停"
+              : "替补";
+        loan.results.push(result);
+        // 只有旧主的青年外租未经过在任的 recordParticipation。through 保证同一赛段只累计一次。
+        const prior = s.career.director.clubs[id];
+        if (result === "出场" && prior.youth.includes(p)) {
+          const { r } = participationRoll(prior, p, s.round);
+          addStageForm(p.profile, r() * 2, r);
+        }
+      }
+    }
+  }
 }
 
 /* ---------- 外租练级池（挂牌与租借子页） ---------- */
@@ -51,16 +205,26 @@ function migrateLoanPlayers(s) {
 function loanCandidate(p) {
   return p.age <= 25 || ["未来之星", "轮换奇兵"].includes(p.role_promise);
 }
-function loanDestination(s, playerId): string {
+function loanRecipient(s, playerId, ownerId = s.clubId) {
   const clubs = CLUBS_DB.clubs.filter(
-    (c) => c.club_id !== s.clubId && c.reputation < 7000,
+    (c) =>
+      c.club_id !== ownerId && c.reputation < 7000 && worldLeague(s, c.club_id),
   );
-  const partner = clubs.find((c) => s.director.relations[c.display_name] >= 20);
-  if (partner) return partner.display_name;
+  const relations = operationsActive(s, ownerId)
+    ? s.director.relations
+    : s.career.director.clubs[ownerId].relations;
+  const accepts = (c) => worldRoster(s, c.club_id).length < 30;
+  const partner = clubs.find(
+    (c) => relations[c.display_name] >= 20 && accepts(c),
+  );
+  if (partner) return partner;
   const index = Math.floor(
     stableUnitHash(playerId + "|" + s.season) * clubs.length,
   );
-  return clubs[index].display_name;
+  return clubs.slice(index).concat(clubs.slice(0, index)).find(accepts);
+}
+function loanDestination(s, playerId): string {
+  return loanRecipient(s, playerId).display_name;
 }
 function canLoanOut(s, p, offer = null) {
   if (!s || !p || s.gameOver || s.audit)
@@ -105,6 +269,7 @@ function loanOutPlayer(s, playerId, offer = null) {
     abilityAtLoan: p.ability,
   };
   s.loanedPlayers.push(p);
+  registerOutgoingLoan(s, p, s.clubId);
   remember(s, "外租至 " + dest, p, "阶段");
   const retainedWage = round1((p.wage_k || 0) * share);
   addNews(
@@ -121,6 +286,7 @@ function loanOutPlayer(s, playerId, offer = null) {
   };
 }
 function recallLoanPlayer(s, playerId) {
+  if (s.gameOver) return { ok: false, message: "离任后不能召回球员" };
   ensureStateV11(s);
   const idx = s.loanedPlayers.findIndex((p) => p.player_id === playerId);
   if (idx < 0) return { ok: false, message: "该球员不在外租名单中。" };
@@ -152,7 +318,7 @@ function recallLoanPlayer(s, playerId) {
   const gain = round1(
     lp.market_value_m - (loan.valueAtLoan || lp.market_value_m),
   );
-  delete lp.loan;
+  endOutgoingLoan(s, lp);
   remember(s, "提前召回", lp, "阶段");
   s.squad.push(lp);
   addNews(
@@ -189,17 +355,17 @@ function tickLoans(s) {
     develop(s, lp, false);
     lp.age += 1;
     lp.contract_years = Math.max(1, (lp.contract_years || 1) - 1);
-    lp.injuredRounds = 0;
     lp.market_value_m = calcMarketValue(lp);
     if (s.squad.length < 30) {
       const idx = s.loanedPlayers.indexOf(lp);
       if (idx >= 0) s.loanedPlayers.splice(idx, 1);
-      delete lp.loan;
+      endOutgoingLoan(s, lp);
       lp._loanReturned = true;
       s.squad.push(lp);
       returned.push(lp.name);
       remember(s, "外租期满，回归一线队", lp);
     } else {
+      lp.loan.through = 0;
       remember(s, "外租期满但一线队已满 30 人，顺延留租一年", lp);
     }
   }

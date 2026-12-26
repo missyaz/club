@@ -1,0 +1,879 @@
+// 工程和经营合同归俱乐部所有，绝对回合保证换队、跨季不会重置工期。
+const facilityRules = {
+  stadium: { title: "球场", costs: [10, 16, 25], turns: 2, step: 5000 },
+  training: { title: "训练基地", costs: [10, 15, 22], turns: 2, step: 5 },
+  medical: { title: "医疗中心", costs: [8, 13, 20], turns: 2, step: 1 },
+  scout: { title: "球探网络", costs: [5, 10, 16], turns: 2, step: 1 },
+};
+type FacilityId = keyof typeof facilityRules;
+const ticketOptions = [
+  { label: "优惠", rate: 0.8, fans: 1 },
+  { label: "标准", rate: 1, fans: 0 },
+  { label: "高价", rate: 1.2, fans: -1 },
+];
+const regionalMarkets = [
+  { name: "亚洲", tour: 3, cost: 3 },
+  { name: "美洲", tour: 2, cost: 3 },
+];
+type PlanGoal = "保级" | "青训两人" | "前十" | "财政合规" | "争冠" | "升级";
+interface ClubPlan {
+  start: number;
+  goals: PlanGoal[];
+  bonus: number;
+  status: "接受" | "还价" | "拒绝" | "签订";
+  reviews: string[];
+  adjustment?: string;
+  youth?: { year: number; people: string[] };
+}
+interface ClubOperations {
+  building?: Partial<Record<FacilityId, number>>;
+  completions?: Partial<Record<FacilityId, number[]>>;
+  ticket?: number;
+  campaigns?: {
+    year: number;
+    fee: number;
+    revenue?: number;
+    detail?: string;
+    influence: number;
+  }[];
+  draft?: ClubPlan;
+  plans?: ClubPlan[];
+  planBonus?: { year: number; amount: number };
+  wageOverYear?: number;
+  deficit?: number;
+  payrollYear?: number;
+  owner?: string;
+  bids?: {
+    year: number;
+    buyer: string;
+    owner: string;
+    cash: number;
+    goal: PlanGoal;
+    votes: number;
+    decision?: string;
+    reviewFrom?: number;
+  }[];
+}
+
+function clubOperations(s, id = s.clubId): ClubOperations {
+  return (worldClub(s, id).operations ??= {});
+}
+
+function operationsActive(s, id: string) {
+  return id === s.clubId && !footballWorld(s).unemployed;
+}
+
+// 展示和每名球员的计算都只读等级，不能为未投资的后台球队建工程档案。
+function facilityLevel(s, key: FacilityId, id = s.clubId): number {
+  return (
+    footballWorld(s).clubs[id]?.operations?.completions?.[key]?.length ?? 0
+  );
+}
+function getScoutBonus(s) {
+  return facilityLevel(s, "scout") * facilityRules.scout.step;
+}
+function medicalLevel(s) {
+  return facilityLevel(s, "medical") * facilityRules.medical.step;
+}
+function trainingBonus(s) {
+  return (facilityLevel(s, "training") * facilityRules.training.step) / 100;
+}
+function facilityEffect(key: FacilityId, level: number) {
+  const value = level * facilityRules[key].step;
+  if (key === "stadium") return 20000 + value + " 座";
+  if (key === "training") return "正成长 +" + value + "%";
+  if (key === "medical")
+    return `康复 +${value * 20}%、许可复发率 −${value * 5} 个百分点`;
+  return "新报告误差 −" + value + "（最低 1）";
+}
+function operationDate(turn: number) {
+  return `S${Math.ceil(turn / 12)} T${((turn - 1) % 12) + 1}`;
+}
+function operationsBlock(s, cost = 0) {
+  if (s.audit || s.gameOver || footballWorld(s).unemployed)
+    return "当前不能签订经营合同";
+  const missing = round1(cost - usableCash(s));
+  return missing > 0 ? `可用预算还差 €${missing}M` : "";
+}
+function startFacility(s, key: FacilityId) {
+  const op = clubOperations(s);
+  const rule = facilityRules[key];
+  const cost = rule.costs[facilityLevel(s, key)];
+  if (op.building?.[key]) return { ok: false, message: rule.title + "施工中" };
+  if (cost == null) return { ok: false, message: rule.title + "已满级" };
+  const reason = operationsBlock(s, cost);
+  if (reason) return { ok: false, message: reason };
+  const due = worldTurn(s) + rule.turns;
+  (op.building ??= {})[key] = due;
+  s.cash = round1(s.cash - cost);
+  recordLedger(s, "施工·" + rule.title, -cost);
+  return {
+    ok: true,
+    message: rule.title + "已开工，投用 " + operationDate(due),
+  };
+}
+
+function beginOperations(s) {
+  const sim = footballWorld(s);
+  beginHeritage(s);
+  updateArchivedSponsors(s);
+  for (const id in sim.clubs) {
+    const op: ClubOperations = sim.clubs[id].operations;
+    if (!op) continue;
+    // 离任后仍待表决的提案交由原队自行处理，不再依赖旧页面上的按钮。
+    const bid = op.bids?.at(-1);
+    if (bid && !bid.decision && !operationsActive(s, id)) {
+      settleTakeover(s, bid.votes > 0, id);
+    }
+    for (const key of Object.keys(op.building ?? {}) as FacilityId[]) {
+      const due = op.building[key];
+      if (due > worldTurn(s)) continue;
+      ((op.completions ??= {})[key] ??= []).push(due);
+      delete op.building[key];
+      if (operationsActive(s, id)) {
+        addNews(
+          s,
+          "finance",
+          "工程投用",
+          facilityRules[key].title + "竣工",
+          facilityEffect(key, facilityLevel(s, key)),
+          "good",
+        );
+      }
+    }
+    for (const market of op.campaigns ?? []) {
+      if (market.year === worldSeason(s)) continue;
+      market.year = worldSeason(s);
+      market.fee = 0;
+      delete market.revenue;
+      delete market.detail;
+    }
+    // 离任后的原队也在新季按实际联赛调整未到期的条款。
+    if (s.round === 1 && op.plans && !operationsActive(s, id)) {
+      const league = worldLeague(s, id);
+      if (league) adjustClubPlan(s, op, league);
+    }
+  }
+  if (sim.unemployed) return;
+  recordCoachTerm(s, s.clubId, s.coach);
+  const op = clubOperations(s);
+  const pending = op.bids?.at(-1);
+  if (
+    s.round === 1 &&
+    pending &&
+    !pending.decision &&
+    pending.year + 1 === worldSeason(s)
+  ) {
+    addNews(
+      s,
+      "board",
+      "收购提案",
+      pending.buyer + "申请收购",
+      `拟注资 €${pending.cash}M，请到经营页表态。`,
+      "warn",
+    );
+  }
+  if (op.owner) {
+    s.ownerArchetype = op.owner;
+    s.board.owner_style = ownerArchetype(s).name;
+  }
+  if (!s.audit && !s.scenario) mergeClubPlan(s);
+}
+
+function ticketForecast(s, id: string, awayId: string, option: number) {
+  const price = Math.round(ticketOptions[option].rate * 25);
+  const capacity =
+    20000 + facilityLevel(s, "stadium", id) * facilityRules.stadium.step;
+  const support = operationsActive(s, id)
+    ? (s.director.fans ?? 60)
+    : (footballWorld(s).clubs[id]?.fans ?? 60);
+  const draw = CLUB_BY_ID[awayId] ? worldReputation(s, awayId) : 3000;
+  const demand = Math.round(
+    (6000 + support * 140 + draw * 0.95) * (1 + (25 - price) * 0.03),
+  );
+  const attendance = Math.min(capacity, demand);
+  const revenue = round1((attendance * price) / 1e6);
+  return { price, capacity, attendance, revenue };
+}
+
+// 十季约五万张票据。每张用三个码位保留轮次和原价、实到人数、客队身份与实际入账的十分之一百万欧元。
+// 客队序号来自存档里的固定字典，不依赖以后数据库的排列。十季换队后仍可查到原票据。
+function ticketEntries(s, book) {
+  const entries = [];
+  for (let i = 0; i < book.slips.length; i += 3) {
+    const cost = book.slips.charCodeAt(i) - 256;
+    const gate = book.slips.charCodeAt(i + 2) - 256;
+    entries.push({
+      rd: Math.floor(cost / 100),
+      price: cost % 100,
+      attendance: book.slips.charCodeAt(i + 1) - 256,
+      awayId: footballWorld(s).ticketIds[Math.floor(gate / 20)],
+      revenue: (gate % 20) / 10,
+    });
+  }
+  return entries;
+}
+function recordGate(
+  s,
+  league: string,
+  rd: number,
+  homeId: string,
+  awayId: string,
+) {
+  if (!CLUB_BY_ID[homeId]) return;
+  const club = worldClub(s, homeId);
+  const year = worldSeason(s);
+  const books = (club.gates ??= {});
+  const book = (books[year] ??= { league, slips: "" });
+  for (let i = 0; i < book.slips.length; i += 3) {
+    if (Math.floor((book.slips.charCodeAt(i) - 256) / 100) === rd) return;
+  }
+  const option = club.operations?.ticket ?? 1;
+  const { price, attendance, revenue } = ticketForecast(
+    s,
+    homeId,
+    awayId,
+    option,
+  );
+  const fans = ticketOptions[option].fans;
+  const ids = (footballWorld(s).ticketIds ??= []);
+  const away = ids.indexOf(awayId);
+  const index = away < 0 ? ids.push(awayId) - 1 : away;
+  // 当前最高票价 €30、最大容量 35,000，对应最大票房 €1.1M。
+  book.slips += String.fromCharCode(
+    256 + rd * 100 + price,
+    256 + attendance,
+    256 + index * 20 + Math.round(revenue * 10),
+  );
+  if (operationsActive(s, homeId)) {
+    s.director.fans = clamp((s.director.fans ?? 60) + fans, 0, 100);
+    tourRevenue(
+      s,
+      revenue,
+      `${league}第${rd}轮主场票房 · ${attendance} 人 × €${price}`,
+    );
+  } else {
+    if (fans) club.fans = clamp((club.fans ?? 60) + fans, 0, 100);
+    club.cash = round1(club.cash + revenue);
+    club.ffpMargin = round1(club.ffpMargin + revenue);
+  }
+}
+function selectTicket(s, option: number) {
+  const reason = operationsBlock(s);
+  if (reason) return { ok: false, message: reason };
+  clubOperations(s).ticket = option;
+  return {
+    ok: true,
+    message: "下场联赛主场采用" + ticketOptions[option].label + "票价",
+  };
+}
+function nextHomeFixture(s) {
+  for (let rd = 1; rd <= s.schedule.length; rd++) {
+    const fixture = domesticFixtureAt(s, s.league, rd, s.clubId);
+    if (fixture) {
+      if (fixture.homeId === s.clubId && fixture.hg == null)
+        return { rd, awayId: fixture.awayId };
+    } else if (rd > s.table.player.p) {
+      const game = s.schedule[rd - 1].find(([home]) => home === "player");
+      if (game) return { rd, awayId: findTeam(s, game[1]).clubId };
+    }
+  }
+}
+
+// 市场沿用巡回球星门槛。签约、传闻和未登场名单不计作本队商业贡献。
+function marketForecast(s, index: number, id = s.clubId) {
+  const market = regionalMarkets[index];
+  const influence = clubOperations(s, id).campaigns?.[index]?.influence ?? 0;
+  // 巡回属于原俱乐部。只取该队本季记录，不能引用现任球队或上一季的行程。
+  const prior = s.career.director.clubs[id];
+  const route = operationsActive(s, id)
+    ? s.director.tour
+    : prior?.seasonAtExit === worldSeason(s)
+      ? prior.tour
+      : undefined;
+  const tour = route?.index === market.tour;
+  const stars = new Map<string, string>();
+  for (const p of worldRoster(s, id)) {
+    if (!simulatedInternational(p)) continue;
+    const n = p.nation;
+    const local =
+      index === 0
+        ? n >= 49 && n <= 90
+        : (n >= 91 && n <= 125) || (n >= 187 && n <= 196);
+    if (!local) continue;
+    const key = worldPersonKey(p);
+    if (playedForClub(s, id, key)) {
+      stars.set(key, p.name);
+    }
+  }
+  const gain = 5 + (tour ? 3 : 0) + stars.size * 2;
+  const revenue = round1(
+    2 + influence * 0.08 + (tour ? 2 : 0) + stars.size * 1.5,
+  );
+  const detail = `推广 +5 · ${tour ? "匹配巡回 +3" : "无匹配巡回"} · 球星${stars.size ? " " + [...stars.values()].join("、") + " +" + stars.size * 2 : "暂无"}`;
+  return { gain, revenue, detail };
+}
+function investMarket(s, index: number) {
+  const market = regionalMarkets[index];
+  const op = clubOperations(s);
+  const reason = operationsBlock(s, market.cost);
+  if (reason) return { ok: false, message: reason };
+  op.campaigns ??= regionalMarkets.map(() => ({
+    year: worldSeason(s),
+    fee: 0,
+    influence: 0,
+  }));
+  const campaign = op.campaigns[index];
+  if (campaign.fee) return { ok: false, message: "本季已推广" };
+  campaign.fee = market.cost;
+  tourRevenue(s, -market.cost, market.name + "推广费");
+  return { ok: true, message: market.name + "市场推广已启动" };
+}
+function settleOperations(s) {
+  const clubs = footballWorld(s).clubs;
+  for (const id in clubs) {
+    const op: ClubOperations = clubs[id].operations;
+    if (!op?.campaigns) continue;
+    op.campaigns.forEach((campaign, index) => {
+      if (
+        campaign.year !== worldSeason(s) ||
+        !campaign.fee ||
+        campaign.revenue != null
+      )
+        return;
+      const { gain, revenue, detail } = marketForecast(s, index, id);
+      campaign.revenue = revenue;
+      campaign.detail = detail;
+      campaign.influence = Math.min(100, campaign.influence + gain);
+      if (operationsActive(s, id)) {
+        tourRevenue(s, revenue, regionalMarkets[index].name + "市场商业收入");
+      } else {
+        clubs[id].cash = round1(clubs[id].cash + revenue);
+        clubs[id].ffpMargin = round1(clubs[id].ffpMargin + revenue);
+      }
+    });
+  }
+}
+
+// 同季排名目标只有一份，排名奖惩沿用终审。其余里程碑按合约只调整下一季预算。
+function planChoices(s): PlanGoal[] {
+  const choices: PlanGoal[] = ["保级", "青训两人", "前十", "财政合规", "争冠"];
+  if (isSecondTier(s.league)) choices.push("升级");
+  return choices;
+}
+function planRank(league: string, count: number, goal: PlanGoal) {
+  switch (goal) {
+    case "保级":
+      return safeLeagueRank(count);
+    case "前十":
+      return 10;
+    case "争冠":
+      return 1;
+    case "升级":
+      return league === "英冠" ? 6 : count - safeLeagueRank(count);
+  }
+}
+function currentPlan(s, op: ClubOperations) {
+  const plan = op.plans?.at(-1);
+  if (plan && worldSeason(s) < plan.start + plan.goals.length) return plan;
+}
+function adjustClubPlan(s, op: ClubOperations, league: string) {
+  const plan = currentPlan(s, op);
+  if (!plan) return;
+  const at = worldSeason(s) - plan.start;
+  if (plan.reviews[at]) return;
+  const acquisition = op.bids?.at(-1);
+  // 新老板和提前升级只涉及尚未执行的条款，已封存的考核维持原文。
+  if (acquisition?.reviewFrom === worldSeason(s) && at > 0) {
+    plan.goals[at] = acquisition.goal;
+    plan.adjustment = `新老板提出本季${acquisition.goal}，T1 可重新协商剩余条款`;
+  }
+  if (!isSecondTier(league) && plan.goals.slice(at).includes("升级")) {
+    plan.goals = plan.goals.map((goal, i) =>
+      i >= at && goal === "升级" ? "保级" : goal,
+    );
+    plan.adjustment = "已升入顶级联赛，未到期的升级目标改为保级，T1 可重新协商";
+  }
+  return plan;
+}
+
+// 共用当前级别与已签条款。非排名类计划保留赛季原有的名次目标。
+function planRankTarget(league: string, count: number, goal: PlanGoal) {
+  const rank = planRank(league, count, goal);
+  if (rank)
+    return {
+      target_max_rank: rank,
+      goal_label: `${league}${goal}（前${rank}）`,
+    };
+}
+function currentClubBoard(s, id: string, league: string) {
+  const board = boardForLeague(
+    CLUB_BY_ID[id],
+    league,
+    s.career.director.england,
+  );
+  const op = footballWorld(s).clubs[id]?.operations;
+  const plan = op && currentPlan(s, op);
+  if (!plan) return board;
+  const goal = plan.goals[worldSeason(s) - plan.start];
+  const count =
+    footballWorld(s).domestic?.groups[league]?.members.length ??
+    s.leagueTeams.length;
+  return { ...board, ...planRankTarget(league, count, goal) };
+}
+function mergeClubPlan(s) {
+  const plan = adjustClubPlan(s, clubOperations(s), s.league);
+  if (!plan) return;
+  const at = worldSeason(s) - plan.start;
+  const goal = plan.goals[at];
+  Object.assign(s.board, planRankTarget(s.league, s.leagueTeams.length, goal));
+  s.board.plan = `多年计划第${at + 1}年 · ${goal}`;
+  for (const news of s.news) {
+    if (news.season !== s.season || news.kind !== "board") continue;
+    if (news.title.startsWith("S" + s.season + " 赛季定调"))
+      news.title = seasonDirectiveTitle(s);
+    if (news.tag === "升降级") {
+      news.text = `本季参加${s.league}，共 ${s.schedule.length} 轮。董事会目标为${s.board.goal_label}。`;
+    }
+  }
+}
+function canPlan(s) {
+  if (s.scenario || s.round !== 1 || operationsBlock(s)) return false;
+  const plan = currentPlan(s, clubOperations(s));
+  return !plan || (plan.adjustment && plan.start < worldSeason(s));
+}
+function submitClubPlan(s, proposals: PlanGoal[]) {
+  if (!canPlan(s)) return { ok: false, message: "季初才能谈判" };
+  const op = clubOperations(s);
+  const prior = currentPlan(s, op);
+  const years = prior && prior.start + prior.goals.length - worldSeason(s);
+  if (
+    (prior ? years !== proposals.length : ![3, 5].includes(proposals.length)) ||
+    proposals.some((g) => !planChoices(s).includes(g))
+  ) {
+    return { ok: false, message: "请选择本级联赛适用的逐年目标" };
+  }
+  const goals = [...proposals];
+  const bid = op.bids?.at(-1);
+  const takeover = bid?.reviewFrom === worldSeason(s);
+  // 连年回避竞技指标会被否决。缺少足够进取的远期目标时，董事会先给出还价。
+  const soft = goals.every((g) => g === "财政合规" || g === "保级");
+  let status: ClubPlan["status"] = "接受";
+  if (soft && goals.length > 1) status = "拒绝";
+  else if (takeover && goals[0] !== bid.goal) {
+    goals[0] = bid.goal;
+    status = "还价";
+  } else if (
+    goals.length > 1 &&
+    !goals.includes("争冠") &&
+    !goals.includes("升级")
+  ) {
+    status = "还价";
+  }
+  op.draft = {
+    start: worldSeason(s),
+    goals,
+    status,
+    reviews: [],
+    bonus: status === "还价" ? 3 : 5,
+  };
+  return {
+    ok: status !== "拒绝",
+    message:
+      `董事会${status}` +
+      (status === "拒绝" ? "，请增加竞技或青训目标" : "，请核对后签订"),
+    page: "ops:plan",
+  };
+}
+function signClubPlan(s) {
+  const op = clubOperations(s);
+  const draft = op.draft;
+  if (
+    !canPlan(s) ||
+    draft?.start !== worldSeason(s) ||
+    draft.status === "拒绝"
+  ) {
+    return { ok: false, message: "暂无可签约的董事会方案" };
+  }
+  const prior = currentPlan(s, op);
+  if (prior) prior.goals.length = worldSeason(s) - prior.start;
+  draft.status = "签订";
+  (op.plans ??= []).push(draft);
+  delete op.draft;
+  mergeClubPlan(s);
+  addNews(
+    s,
+    "board",
+    "长期计划",
+    s.board.plan,
+    `本季排名目标${s.board.goal_label}。履约后下季追加 €${draft.bonus}M。`,
+    "good",
+  );
+  return { ok: true, message: "计划生效 · " + s.board.plan };
+}
+// 换队后事实日志随新任期更新，只保留原队本季提拔过的人员身份。
+function rememberPlanYouth(s, id: string, promoted?: string) {
+  const op = footballWorld(s).clubs[id]?.operations;
+  const plan = op && currentPlan(s, op);
+  const year = worldSeason(s);
+  if (!plan) return;
+  const at = year - plan.start;
+  if (plan.reviews[at] || plan.goals[at] !== "青训两人") return;
+  const people = new Set<string>(
+    plan.youth?.year === year ? plan.youth.people : [],
+  );
+  if (promoted) {
+    people.add(promoted);
+  } else {
+    for (const fact of s.world.facts) {
+      if (fact.season === s.season && fact.event === "academy-promotion")
+        people.add(fact.person);
+    }
+  }
+  plan.youth = { year, people: [...people] };
+}
+
+// 在职与后台球队按同一套规则封存里程碑。后台没有玩家审计，不能借用新东家的成绩。
+function reviewOperations(
+  s,
+  id = s.clubId,
+  standing?: { league: string; rank: number },
+) {
+  const op: ClubOperations = footballWorld(s).clubs[id]?.operations;
+  if (!op || s.scenario) return;
+  const plan = currentPlan(s, op);
+  if (!plan) return;
+  const at = worldSeason(s) - plan.start;
+  if (plan.reviews[at]) return;
+  const goal = plan.goals[at];
+  const audit = standing ? null : s.audit;
+  const rank = standing ? standing.rank : audit.finalRank;
+  let met = standing
+    ? rank <= currentClubBoard(s, id, standing.league).target_max_rank
+    : audit.met;
+  let evidence = `第 ${rank} 名`;
+  if (goal === "青训两人") {
+    if (!standing) rememberPlanYouth(s, id);
+    const count =
+      plan.youth?.year === worldSeason(s) ? plan.youth.people.length : 0;
+    met = count >= 2;
+    evidence = `提拔 ${count}/2 人`;
+    delete plan.youth;
+  } else if (goal === "财政合规") {
+    met = standing
+      ? worldClub(s, id).ffpMargin >= 0 && op.wageOverYear !== worldSeason(s)
+      : !audit.ffpPenalty && !audit.ffpLimited && !audit.wageOver;
+    evidence = met ? "无超帽及 FFP 处罚" : "超帽或 FFP 违规";
+  } else if (goal === "升级") {
+    const next = standing
+      ? domesticLeague(s, id, true)
+      : audit.promotion?.nextLeague;
+    met = !!next && !isSecondTier(next);
+    evidence += met ? "，已升级" : "，未升级";
+  }
+  const outcome = met ? `下季追加 €${plan.bonus}M` : "不追加预算";
+  const note = `${goal} · ${evidence} · ${met ? "达标" : "未达标"}，${outcome}`;
+  plan.reviews[at] = note;
+  delete plan.adjustment;
+  if (standing) {
+    if (met) op.planBonus = { year: worldSeason(s), amount: plan.bonus };
+    return;
+  }
+  if (met) {
+    const prior = audit.budgetNext;
+    audit.budgetNext = round1(prior + plan.bonus);
+    audit.boardComment = audit.boardComment.replace(
+      `€${prior}M`,
+      `€${audit.budgetNext}M`,
+    );
+  }
+  audit.notes.push("多年计划 · " + note);
+}
+
+// 工资结算已把现金截到零，必须依据结算前的实际缺口，不能依据期末余额推断。
+function finishOperations(s, shortfall: number, id = s.clubId) {
+  if (!CLUB_BY_ID[id]) return;
+  const club = worldClub(s, id);
+  if (!club.operations && shortfall <= 0) return;
+  const op = clubOperations(s, id);
+  const year = worldSeason(s);
+  if (op.payrollYear === year) return;
+  op.deficit =
+    shortfall > 0 ? (op.payrollYear === year - 1 ? op.deficit + 1 : 1) : 0;
+  op.payrollYear = year;
+  if (op.deficit < 2 || (op.bids?.length && !op.bids.at(-1).decision)) return;
+  const active = operationsActive(s, id);
+  const random = worldRandom(s, "acquisition-" + id);
+  const options = Object.keys(OWNER_ARCHETYPES).filter(
+    (type) => type !== (op.owner ?? ownerArchetypeId(active ? s : id)),
+  );
+  const owner = options[Math.floor(random() * options.length)];
+  const names = ["海港联合投资", "新桥体育集团", "蓝山控股", "恒星资本"];
+  const buyer = names[Math.floor(random() * names.length)];
+  const cash = 20 + 5 * Math.floor(random() * 9);
+  const goal: PlanGoal =
+    owner === "member_club"
+      ? "青训两人"
+      : owner === "smart_us"
+        ? "财政合规"
+        : "前十";
+  const votes = Math.floor(random() * 3);
+  (op.bids ??= []).push({ year, buyer, cash, goal, owner, votes });
+  if (active) {
+    addNews(
+      s,
+      "board",
+      "收购提案",
+      buyer + "申请收购",
+      `拟注资 €${cash}M，请到经营页表态。`,
+      "warn",
+    );
+  } else {
+    settleTakeover(s, votes > 0, id);
+  }
+}
+// 表态必须属于展示该提案时的任期。同一俱乐部离任后再受聘，也不能重用上份授权。
+function decideTakeover(
+  s,
+  support: boolean,
+  term = footballWorld(s).terms.at(-1),
+  offer = footballWorld(s).clubs[s.clubId]?.operations?.bids?.at(-1),
+) {
+  if (!holdsDirectorPost(s, term)) {
+    return { ok: false, message: "原任期已结束，不能参与表决" };
+  }
+  if (offer !== footballWorld(s).clubs[s.clubId]?.operations?.bids?.at(-1)) {
+    return { ok: false, message: "提案已变更，请重新查看" };
+  }
+  return settleTakeover(s, support, s.clubId);
+}
+
+function settleTakeover(s, support: boolean, id: string) {
+  const op = clubOperations(s, id);
+  const bid = op.bids?.at(-1);
+  if (!bid || bid.decision) return { ok: false, message: "暂无待表决收购" };
+  const approved = bid.votes + (support ? 3 : 0) >= 3;
+  bid.decision =
+    (support ? "总监支持" : "总监反对") +
+    (approved ? " · 董事会批准交割" : " · 董事会否决");
+  if (approved) {
+    // 若总监在次年才表态，交割当季已经发布的指标也不能追溯更改。
+    bid.reviewFrom = worldSeason(s) + 1;
+    op.owner = bid.owner;
+    op.deficit = 0;
+    const club = worldClub(s, id);
+    club.owner = bid.owner;
+    if (operationsActive(s, id)) {
+      s.ownerArchetype = bid.owner;
+      s.board.owner_style = ownerArchetype(s).name;
+      s.cash = round1(s.cash + bid.cash);
+      recordLedger(s, "收购注资·" + bid.buyer, bid.cash);
+    } else {
+      club.cash = round1(club.cash + bid.cash);
+      const prior = s.career.director.clubs[id];
+      if (prior) {
+        (prior.currentLedger ??= []).push({
+          season: worldSeason(s) + 1,
+          round: 1,
+          label: "收购注资·" + bid.buyer,
+          amount: bid.cash,
+        });
+      }
+    }
+  }
+  if (operationsActive(s, id)) {
+    addNews(
+      s,
+      "board",
+      "收购决定",
+      bid.buyer,
+      bid.decision,
+      approved ? "good" : "neutral",
+    );
+  }
+  return { ok: true, message: bid.decision };
+}
+
+// 双端复用页面与动作。谈判中的逐年选择编码在页名内，预览不修改正式条款。
+function operationsDesk(s, page: string, add: DeskAdd) {
+  if (footballWorld(s).unemployed) {
+    add("待业期间，工程和已签合同由原俱乐部继续执行。");
+    return;
+  }
+  const op = clubOperations(s);
+  const [, section, arg] = page.split(":");
+  const year = worldSeason(s);
+  const bid = op.bids?.at(-1);
+  if (section === "build") {
+    add(`可用预算 €${usableCash(s)}M · 开工仅扣现金`);
+    for (const key of Object.keys(facilityRules) as FacilityId[]) {
+      const level = facilityLevel(s, key);
+      const rule = facilityRules[key];
+      const due = op.building?.[key];
+      const completed = op.completions?.[key]?.at(-1);
+      add(
+        `${rule.title} Lv.${level} · ${facilityEffect(key, level)}${completed ? " · 投用 " + operationDate(completed) : ""}`,
+      );
+      if (level === rule.costs.length) {
+        add("已满级");
+        continue;
+      }
+      const effect = facilityEffect(key, level + 1);
+      if (due) {
+        add(`施工中 · ${operationDate(due)} 投用 · ${effect}`);
+        continue;
+      }
+      const cost = rule.costs[level];
+      add(
+        `€${cost}M · ${rule.turns} 回合 · ${operationDate(worldTurn(s) + rule.turns)} 投用后${effect}`,
+      );
+      const reason = operationsBlock(s, cost);
+      if (reason) add(reason);
+      else add("确认开工 · " + rule.title, () => startFacility(s, key));
+    }
+  } else if (section === "ticket") {
+    const game = nextHomeFixture(s);
+    if (game && !operationsBlock(s)) {
+      add(
+        `第 ${game.rd} 轮主场 · 对阵${englishClub(game.awayId)?.display_name ?? "联赛对手"}`,
+      );
+      ticketOptions.forEach((option, index) => {
+        const { price, capacity, attendance, revenue } = ticketForecast(
+          s,
+          s.clubId,
+          game.awayId,
+          index,
+        );
+        add(
+          `€${price} · 上座 ${attendance}/${capacity}（${Math.round((attendance / capacity) * 100)}%）· 预计 €${revenue}M · 支持度 ${option.fans > 0 ? "+" : ""}${option.fans}`,
+        );
+        if ((op.ticket ?? 1) === index) add("当前 · " + option.label);
+        else add("改为" + option.label + "票价", () => selectTicket(s, index));
+      });
+    } else add("本季没有待赛联赛主场。");
+    const books = worldClub(s, s.clubId).gates;
+    const season = Number(arg) || year;
+    add("S" + season + " · 主场实收");
+    const book = books?.[season];
+    if (book) {
+      for (const { rd, awayId, price, attendance, revenue } of ticketEntries(
+        s,
+        book,
+      )) {
+        add(
+          `${book.league}第${rd}轮 对${englishClub(awayId).display_name} · ${attendance}人 × €${price} · €${revenue}M`,
+        );
+      }
+    } else add("暂无票据");
+    if (season > 1) add("上一季票据", null, "ops:ticket:" + (season - 1));
+    if (season < year) add("下一季票据", null, "ops:ticket:" + (season + 1));
+  } else if (section === "market") {
+    add("当地球星需能力 ≥75、声望 ≥5000、本季为本队登场且结算时在队。");
+    regionalMarkets.forEach((market, index) => {
+      const campaign = op.campaigns?.[index];
+      add(
+        `${market.name} · 影响力 ${campaign?.influence ?? 0}/100 · 当季投入 €${campaign?.fee ?? 0}M`,
+      );
+      if (campaign?.revenue != null) {
+        add(`已入账 €${campaign.revenue}M · ${campaign.detail}`);
+        return;
+      }
+      const preview = marketForecast(s, index);
+      add(`T12 预计 €${preview.revenue}M · ${preview.detail}`);
+      if (campaign?.fee) add("推广中");
+      else {
+        const reason = operationsBlock(s, market.cost);
+        if (reason) add(reason);
+        else
+          add(`确认推广${market.name} · €${market.cost}M`, () =>
+            investMarket(s, index),
+          );
+      }
+    });
+  } else if (section === "bid") {
+    const term = footballWorld(s).terms.at(-1);
+    add(
+      `连续工资缺口 ${op.deficit ?? 0}/2 季 · 老板 ${ownerArchetype(s).name}`,
+    );
+    for (const offer of op.bids ?? []) {
+      add(
+        `S${offer.year} · ${offer.buyer} · ${OWNER_ARCHETYPES[offer.owner].name} · 注资 €${offer.cash}M · 未来目标 ${offer.goal}`,
+      );
+      if (offer.decision) add(offer.decision);
+      else {
+        add("注资只增加现金，既有应付款和处罚继续执行。");
+        add("支持收购", () => decideTakeover(s, true, term, offer));
+        add("反对收购", () => decideTakeover(s, false, term, offer));
+      }
+    }
+    if (!bid) add("暂无收购提案");
+  } else if (section === "plan" || section === "propose") {
+    if (s.scenario) {
+      add("短剧本按通关条件独立结算。");
+      return;
+    }
+    const prior = currentPlan(s, op);
+    if (section === "propose" && canPlan(s)) {
+      const choices = planChoices(s);
+      const selected = arg.split("").map(Number);
+      add("逐年选择里程碑 · 提议每年达标后下季预算 +€5M");
+      selected.forEach((code, i) => {
+        const next = [...selected];
+        next[i] = (code + 1) % choices.length;
+        add(
+          `S${year + i} · ${choices[code]} · 点击更换`,
+          null,
+          "ops:propose:" + next.join(""),
+        );
+      });
+      add("提交董事会", () =>
+        submitClubPlan(
+          s,
+          selected.map((n) => choices[n]),
+        ),
+      );
+      return;
+    }
+    for (const plan of op.plans ?? []) {
+      add(`S${plan.start} 签约 · 达标下季 +€${plan.bonus}M`);
+      if (plan.adjustment) add(plan.adjustment);
+      plan.goals.forEach((goal, i) =>
+        add(`S${plan.start + i} · ${plan.reviews[i] ?? goal}`),
+      );
+    }
+    if (!prior) add("未签多年计划，按单季考核。");
+    if (!canPlan(s)) return;
+    if (op.draft?.start === year) {
+      const draft = op.draft;
+      add("董事会" + draft.status + " · " + draft.goals.join(" → "));
+      if (draft.status !== "拒绝") {
+        add(
+          `达标下季预算 +€${draft.bonus}M，未达标不追加。排名只按董事会指标评一次。`,
+        );
+        add("双方确认签订", () => signClubPlan(s));
+      }
+    }
+    if (prior) {
+      const rest = prior.goals.slice(year - prior.start);
+      add(
+        "重谈剩余计划",
+        null,
+        "ops:propose:" + rest.map((g) => planChoices(s).indexOf(g)).join(""),
+      );
+    } else {
+      add("提出三年计划", null, "ops:propose:012");
+      add("提出五年计划", null, "ops:propose:01234");
+    }
+  } else {
+    add(`${s.clubName} · 可用预算 €${usableCash(s)}M · FFP €${s.ffpMargin}M`);
+    add("设施工程", null, "ops:build");
+    add("主场定价与票房", null, "ops:ticket");
+    add("海外市场", null, "ops:market");
+    if (!s.scenario) add("董事会多年计划", null, "ops:plan");
+    add(
+      bid && !bid.decision ? "收购提案 · 待表决" : "收购历史",
+      null,
+      "ops:bid",
+    );
+  }
+}

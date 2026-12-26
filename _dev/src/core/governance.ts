@@ -130,7 +130,13 @@ function resolveDirectorFlag(s, fl) {
     tourRevenue(s, -5, "合规审查罚款");
     text = "连续处置资产触发审查，罚款 €5M";
   } else if (id === "backup_coach_leak") {
-    if (s.coach?.name !== fl.payload.coach) return true;
+    // 旧档只有姓名，新密谈按主帅 ID 核对，避免同名继任者承担后果。
+    if (
+      fl.payload.coachId
+        ? s.coach?.coach_id !== fl.payload.coachId
+        : s.coach?.name !== fl.payload.coach
+    )
+      return true;
     s.coach.relation = 0;
     s.trust = clamp(s.trust - 12, 0, 100);
     s.lockerRoom = clamp(s.lockerRoom - 20, 0, 100);

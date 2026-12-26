@@ -146,9 +146,9 @@ function analyzeState(s) {
       .filter((t) => !s.coach || t.tactic_tags.includes(s.coach.tactic))
       .sort(
         (a, b) =>
-          parseInt(Engine.scoutView(s, b).ability) /
+          parseInt(scoutPreview(s, b).ability) /
             Math.max(10, Engine.effectiveAskingFee(s, b)) -
-          parseInt(Engine.scoutView(s, a).ability) /
+          parseInt(scoutPreview(s, a).ability) /
             Math.max(10, Engine.effectiveAskingFee(s, a)),
       );
     if (targets.length) {

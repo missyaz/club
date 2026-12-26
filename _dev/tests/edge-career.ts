@@ -100,6 +100,131 @@ const observer = new MutationObserver(async () => {
   checkDots(1, 0);
   click("goto-settings");
   click("back-lobby");
+  // 与微信模拟回放相同的办公室决策。仅从真实入口取按钮，后台持久化走浏览器 OPFS。
+  {
+    Engine.setRng(() => 0.35);
+    document.querySelector('[data-act="select-giant"][data-id="eng_man_red"]').click();
+    click("start-club");
+    const original = App.state;
+    const id = original.clubId;
+    const initialCash = original.cash;
+    const initialMargin = original.ffpMargin;
+    const club = () => App.state.career.sim.clubs[id].operations;
+    function officePage(page) {
+      const button = document.querySelector('[data-act="office-page"][data-page="' + page + '"]');
+      if (!button) throw Error("缺少办公室入口 " + page);
+      button.click();
+    }
+    function officeAction(label) {
+      const button = [...document.querySelectorAll('[data-act="office-item"]')]
+        .find(element => element.textContent.startsWith(label));
+      if (!button) throw Error("缺少办公室动作 " + label + " · " + document.body.innerText.slice(0, 260));
+      button.click();
+    }
+    async function reloadOffice() {
+      const game = App.state;
+      await flushJournal(game);
+      const dir = await saveRoot.getDirectoryHandle(game.world.id);
+      const restored = await readFolder(dir, game.world.id);
+      if (game.career.sim.unemployed) {
+        click("back-lobby");
+      } else {
+        click("office-close");
+        click("goto-settings");
+        click("back-lobby");
+      }
+      careers.set(game.world.id, restored);
+      activeCareer = restored;
+      click("resume-save");
+      if (App.state !== restored) throw Error("未从磁盘重载办公室进度");
+    }
+    officePage("home");
+    officeAction("俱乐部建设与经营");
+    officeAction("设施工程");
+    officeAction("确认开工 · 球场");
+    if (club().building.stadium !== 3 || original.cash !== initialCash - 10 ||
+        original.ffpMargin !== initialMargin) throw Error("设施工程扣款错误");
+    officePage("ops");
+    officeAction("海外市场");
+    officeAction("确认推广亚洲");
+    if (club().campaigns[0].fee !== 3 || original.cash !== initialCash - 13 ||
+        original.ffpMargin !== initialMargin - 3) throw Error("市场扣款错误");
+    officePage("ops");
+    officeAction("主场定价与票房");
+    officeAction("改为优惠票价");
+    if (club().ticket !== 0) throw Error("票价未更新");
+    officePage("ops");
+    officeAction("董事会多年计划");
+    officeAction("提出三年计划");
+    officeAction("提交董事会");
+    if (!document.body.innerText.includes("董事会还价")) throw Error("未收到还价");
+    officeAction("双方确认签订");
+    officePage("health");
+    officeAction("联赛报名");
+    officeAction("使用自动建议");
+    const size = original.director.rosterDraft.keys.length;
+    officeAction("✓ ");
+    officeAction("提交报名");
+    const keys = original.director.registration.keys;
+    if (keys.length !== size - 1) throw Error("报名草稿未生效");
+    await reloadOffice();
+    if (JSON.stringify(App.state.director.registration.keys) !== JSON.stringify(keys) ||
+        club().building.stadium !== 3 || club().plans[0].bonus !== 3)
+      throw Error("重载后名单、工程或计划改变");
+    officePage("home");
+    officeAction("历史馆与年度荣誉");
+    officeAction("年度颁奖");
+    if (!document.body.innerText.includes("本季排名终审后颁奖")) throw Error("未打开年度颁奖");
+    officePage("jobs");
+    officeAction("主动辞职");
+    officeAction("确认辞职并保留生涯");
+    officeAction("推进下一回合");
+    await reloadOffice();
+    const waiting = App.state;
+    if (!waiting.career.sim.unemployed || waiting.round !== 2) throw Error("待业进度丢失");
+    const openings = Engine.vacanciesNow(waiting);
+    const target = Engine.worldClubList(waiting).find(c =>
+      c.league === "英冠" && c.prestige < 7000 && openings.includes(c.clubId));
+    officeAction(target.league + " · " + target.name);
+    officeAction("投递简历");
+    officeAction(INTERVIEW_PLANS[Engine.ownerArchetypeId(target.clubId)]);
+    officeAction("接受聘书");
+    const hired = App.state;
+    if (hired.world.id !== original.world.id || hired.clubId !== target.clubId ||
+        hired.career.sim.terms.length !== 2 || hired.round !== 2 ||
+        club().building.stadium !== 3 || hired.career.sim.clubs[target.clubId].operations.building)
+      throw Error("求职换队或资产归属错误");
+
+    // 将缺失任期的副本从文件选择框送入导入流程，失败后校验当前档身份和三个文件逐字不变。
+    await flushJournal(hired);
+    const folder = await saveRoot.getDirectoryHandle(hired.world.id);
+    const files = async () => Promise.all(["save.json", "memory.md", "conversations.md"].map(name => readText(folder, name)));
+    const previous = await files();
+    const count = careers.size;
+    click("goto-settings");
+    document.querySelector('[data-act="open-modal"][data-modal="saveio"]').click();
+    const broken = JSON.parse(JSON.stringify(hired));
+    broken.career.sim.terms = null;
+    const input = document.getElementById("save-file");
+    const data = new DataTransfer();
+    data.items.add(new File([JSON.stringify(broken)], "broken.json", { type: "application/json" }));
+    input.files = data.files;
+    const error = document.getElementById("save-error");
+    const done = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(error, { childList: true });
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await done;
+    const after = await files();
+    if (!error.textContent.includes("生涯时间") || App.state !== hired || careers.size !== count ||
+        previous.some((text, i) => text !== after[i])) throw Error("异常读档污染本地存档");
+    click("close-modal");
+    click("back-lobby");
+  }
   document.querySelector('[data-act="select-giant"][data-id="eng_man_red"]').click();
   if (pick("start-club").dataset.id !== "eng_man_red" || App.lobbyLeague !== "英超")
     throw Error("速选与联赛不一致");
@@ -111,7 +236,21 @@ const observer = new MutationObserver(async () => {
   checkDots(2, 2);
   tab("staff");
   tab("finance");
+  // 等开档写入结束，随后只浏览市场。不能用手动存盘掩盖初评没有自动保存的问题。
+  const marketState = App.state;
+  const journal = journalState(marketState);
+  await journal.work;
+  if (marketState.director.estimates?.mkt_01) throw Error("未看市场就生成初评");
   market();
+  await journal.work;
+  const marketFolder = await saveRoot.getDirectoryHandle(marketState.world.id);
+  const savedMarket = await readFolder(marketFolder, marketState.world.id);
+  const report = savedMarket.director.estimates?.mkt_01;
+  if (!report || report.ca.range !== marketState.director.estimates.mkt_01.ca.range)
+    throw Error("仅浏览市场后，磁盘缺少初评");
+  const ticket = journal.ticket;
+  market();
+  if (journal.ticket !== ticket) throw Error("重复浏览同一批球员再次写档");
   document.querySelector('form [name="position"]').value="中卫";
   document.querySelector('form [name="wage"]').value="50";
   click("senior-dispatch");

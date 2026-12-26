@@ -50,6 +50,9 @@ function curveIndex(r) {
 }
 // 人格由人物身份决定，不依赖报告查询顺序。
 function profileOf(s, p) {
+  // 各俱乐部的生成序号独立，从出生队建立跨队身份，保留本地 player_id。
+  if (p.is_newgen)
+    p.worldKey ??= s.newgenSeed + ":" + s.clubId + ":" + p.player_id;
   if (p.profile) return p.profile;
   const r = NEWGEN.stream(s.newgenSeed + "|profile|" + personKey(p));
   const roll = () => 1 + Math.floor(r() * 20);
@@ -217,8 +220,10 @@ function academyAction(s, act, index) {
     p.focus = !p.focus;
   } else if (act === "loan") {
     if (p.loan || s.round >= 11) return fail("已外租或租期不足");
+    const destination = loanDestination(s, p.player_id);
     p.loan = {
-      club: "青年卫星队",
+      club: destination,
+      priority: s.director.relations[destination] >= 20,
       share: 0.5,
       start: absTurn(s),
       appearances: 0,
@@ -227,6 +232,7 @@ function academyAction(s, act, index) {
       valueAtLoan: p.market_value_m,
       abilityAtLoan: p.ability,
     };
+    registerOutgoingLoan(s, p, s.clubId);
   } else if (act === "recall") {
     if (
       !p.loan ||
@@ -237,12 +243,17 @@ function academyAction(s, act, index) {
     const increase = p.wage_k * (1 - p.loan.share);
     if (wageRoom(s) < increase)
       return fail("周薪预算还差 €" + round1(increase - wageRoom(s)) + "K");
-    delete p.loan;
+    endOutgoingLoan(s, p);
     pledgeCareer(s, p, "出场", 5);
   } else if (["keep", "drop", "first", "promote", "release"].includes(act)) {
     if (p.loan) return fail("须先召回");
     if (act === "keep" && w.youth.length >= cap * 2)
       return fail("青年队满员，需释放一个名额");
+    if (
+      ["first", "promote"].includes(act) &&
+      s.director.ban === currentWindowKey(s)
+    )
+      return fail("本窗禁止注册新援");
     if (["first", "promote"].includes(act) && s.squad.length >= 30)
       return fail("一队已满");
     if (candidate && act !== "drop" && wageRoom(s) < p.wage_k)
@@ -286,7 +297,18 @@ function academyAction(s, act, index) {
   remember(s, message, p, "培养");
   return { ok: true, message: message + " · " + p.name };
 }
-// 按比赛阶段估计参赛，不伪造逐场分钟数。
+// 伤病与表现沿用同一随机流。离任后仍在外租的青年球员按原队的流计算表现。
+function participationRoll(s, p, round: number) {
+  const r = seasonRandom(s, "phase" + round + personKey(p));
+  return { injury: r(), r };
+}
+function addStageForm(a, perf: number, r: () => number) {
+  a.units++;
+  a.form +=
+    perf * (0.75 + a.pressure / 40) + ((r() - 0.5) * (20 - a.steady)) / 10;
+}
+
+// 租方逐场记录决定本段是否有过出场，成长仍按赛段累计。
 function recordParticipation(s) {
   const w = s.world;
   if (w.theme === "更衣室政变" && s.coach)
@@ -296,21 +318,20 @@ function recordParticipation(s) {
   const loanPool = Array.isArray(s.loanedPlayers) ? s.loanedPlayers : [];
   for (const p of [...s.squad, ...w.youth, ...loanPool]) {
     const a = profileOf(s, p);
-    const r = seasonRandom(s, "phase" + s.round + personKey(p));
-    if ((w.youth.includes(p) || loanPool.includes(p)) && p.injuredRounds > 0)
-      p.injuredRounds--;
-    if (r() < a.injury / 1000 + (w.theme === "伤病危机" ? 0.04 : 0))
+    const { injury, r } = participationRoll(s, p, s.round);
+    // 一队、外租和梯队统一在赛段末康复。新伤从下一赛段开始计算。
+    const injured =
+      injury < a.injury / 1000 + (w.theme === "伤病危机" ? 0.04 : 0);
+    const plays = p.loan
+      ? p.loan.lastPlayed === worldTurn(s)
+      : active.includes(p) && !isPlayerOut(s, p);
+    if (injured && !p.injuredRounds) {
       p.injuredRounds = 2;
-    const plays =
-      !p.injuredRounds &&
-      (p.loan
-        ? p.loan.priority || r() < 0.35 + a.adapt / 50
-        : active.includes(p) && !isPlayerOut(s, p));
-    if (p.injuredRounds) a.injuries++;
+      p.lastRecovery = worldTurn(s);
+      a.injuries++;
+    }
     if (plays) {
-      a.units++;
-      if (p.loan) p.loan.appearances++;
-      else a.played++;
+      if (!p.loan) a.played++;
       if (p.autoRenew && a.played >= p.autoRenew) {
         p.contract_years++;
         delete p.autoRenew;
@@ -319,19 +340,14 @@ function recordParticipation(s) {
       const perf = p.loan
         ? r() * 2
         : s.lastWindow.pts / s.lastWindow.results.length;
-      a.form +=
-        perf * (0.75 + a.pressure / 40) + ((r() - 0.5) * (20 - a.steady)) / 10;
+      addStageForm(a, perf, r);
       if (perf >= 2 && a.played === 1)
         remember(s, "一队首次高光阶段", p, "表现");
     }
     if (w.youth.includes(p) && !p.loan && p.focus) a.form += 0.6;
     if (p.loan) {
-      const result = p.injuredRounds ? "伤停" : plays ? "出场" : "替补";
+      const result = plays ? "出场" : medicallyOut(p) ? "伤停" : "替补";
       p.loan.results.push(result);
-      // 租方每场单独记录，成长仍只按赛段结算一次。
-      const fixtures = s.lastWindow.results.length;
-      p.loan.fixtures = (p.loan.fixtures || 0) + fixtures;
-      p.loan.matches = (p.loan.matches || 0) + (plays ? fixtures : 0);
       if (
         p.age < 22 &&
         !p.loan.warned &&
@@ -436,9 +452,12 @@ function develop(s, p, away) {
       : 0) -
     a.injuries * 0.4 -
     decline;
+  // 基地只提高在队正成长，外租、衰退和此前积攒的小数不追溯重算。
+  const trainingFactor = away || p.loan ? 1 : 1 + trainingBonus(s);
   const change =
-    (baseChange > 0 ? baseChange * (growth?.multiplier ?? 1) : baseChange) +
-    a.fraction;
+    (baseChange > 0
+      ? baseChange * (growth?.multiplier ?? 1) * trainingFactor
+      : baseChange) + a.fraction;
   a.fraction = change - Math.trunc(change);
   p.ability = clamp(
     p.ability + Math.trunc(change),
@@ -448,6 +467,25 @@ function develop(s, p, away) {
   p.potential = Math.max(p.potential, p.ability);
   p.market_value_m = calcMarketValue(p);
   a.units = a.form = a.injuries = 0;
+}
+
+// 在任与离任共用同一年龄线。先按本季身份完成成长和归还，再让满 24 岁者转入旧将。
+function ageAcademy(s) {
+  for (const p of s.world.youth) p.age++;
+  releaseOverageYouth(s);
+}
+
+// 旧版已经返聘的超龄球员也要退出，仍在履行的租约留到归队当天处理。
+function releaseOverageYouth(s) {
+  const youth = s.world.youth;
+  for (const p of youth.slice()) {
+    if (p.age <= 23 || p.loan) continue;
+    youth.splice(youth.indexOf(p), 1);
+    const owners = footballWorld(s).owners;
+    const key = worldPersonKey(p);
+    if (owners[key] === s.clubId) delete owners[key];
+    depart(s, p, "青年队超龄离队");
+  }
 }
 
 // 专项试训占独立培养决策位，不计为固定剧情。

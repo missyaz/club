@@ -1,4 +1,6 @@
 const agencies = ["北岸体育", "绿茵联合", "环球经纪"];
+const agencyPerkThreshold = 2;
+const poachRetentionFee = 3;
 function agencyOf(p) {
   return Math.floor(
     stableUnitHash(sourceUidOf(p) || p.player_id || p.id) * agencies.length,
@@ -7,22 +9,29 @@ function agencyOf(p) {
 
 function agencyFee(s, n) {
   const t = getTargetDef(s, n.targetId);
-  const rate = t && s.career.director.agents?.[agencyOf(t)] >= 2 ? 0.75 : 1;
+  const favor = t ? s.career.director.agents[agencyOf(t)] : 0;
+  const rate = favor >= agencyPerkThreshold ? 0.75 : 1;
   return round1((n.commission || 0) * rate);
 }
 
+// 三家公司共享同一个世界回合，转任和待业也不会重置本轮的联络名额。
+function agencyContactBlock(s) {
+  if (s.career.director.lastAgent === worldTurn(s)) return "本轮已联系经纪人";
+  if (deadlineBlocked(s)) return "截止日已暂停或结束";
+  return "";
+}
+
 function callAgent(s, index: number) {
-  const d = s.career.director;
-  const turn = s.career.seasons * 12 + s.round;
-  if (deadlineBlocked(s)) return { ok: false, message: "截止日已暂停或结束" };
-  if (d.lastAgent === turn || !agencies[index])
-    return { ok: false, message: "本轮已联系经纪人" };
+  const block = agencyContactBlock(s);
+  if (block) return { ok: false, message: block };
+  if (!agencies[index]) return { ok: false, message: "请选择经纪公司" };
   const cost = consumeAp(s, 1, 0);
   if (!cost.ok) return cost;
-  d.lastAgent = turn;
+  const d = s.career.director;
+  d.lastAgent = worldTurn(s);
   d.agents[index]++;
   let message = "已建立联系";
-  if (d.agents[index] >= 2) {
+  if (d.agents[index] >= agencyPerkThreshold) {
     const client = availableTargets(s).find((x) => agencyOf(x) === index);
     const free = s.bosmanTargets.find(
       (x) => agencyOf(x) === index && s.round === 8 && !x.signed && !x.lost,
@@ -32,6 +41,7 @@ function callAgent(s, index: number) {
       message = free.name + " 倾向加盟，常规报价即可";
     } else if (client) {
       message = "推荐 " + client.name + "，已解锁详细报告";
+      freezeEstimate(s, client).revealed = true;
       if (!s.director.inspected.includes(client.player_id))
         s.director.inspected.push(client.player_id);
       // 救火只为旗下客户加急传真，不延长所有战线的剩余时间。
@@ -63,15 +73,20 @@ function networkRound(s) {
   s.career.director.agents ??= [0, 0, 0];
   if (isWindowOpen(s)) {
     d.domino = null;
-    const foreign = CLUBS_DB.clubs.filter((c) => c.club_id !== s.clubId);
+    const foreign = CLUBS_DB.clubs.filter(
+      (c) => c.club_id !== s.clubId && worldLeague(s, c.club_id),
+    );
     const seller = foreign[Math.floor(r() * foreign.length)];
     // 各档单独记账，不能改动下一局复用的静态俱乐部库。
     d.budgets ??= {};
-    const budget = (c) => d.budgets[c.club_id] ?? c.finance.transfer_budget_m;
+    const budget = (c) =>
+      footballWorld(s).clubs[c.club_id]?.cash ??
+      d.budgets[c.club_id] ??
+      c.finance.transfer_budget_m;
     const buyer = foreign.find((c) => c !== seller && budget(c) > 40);
     // 不从本队已持有、已预约或已成交的来源中再卖出同一人。
     d.transferred ??= [];
-    const star = seller.core_squad.find(
+    const star = worldRoster(s, seller.club_id).find(
       (p) =>
         p.position === "前锋" &&
         !isSourceUidUsed(s, p.source_uid) &&
@@ -81,8 +96,21 @@ function networkRound(s) {
     );
     if (star && buyer && r() < 0.6) {
       const fund = round1(Math.min(budget(buyer), star.market_value_m * 1.5));
-      d.budgets[buyer.club_id] = round1(budget(buyer) - fund);
-      d.budgets[seller.club_id] = round1(budget(seller) + fund);
+      const deal = marketDeal(
+        s,
+        star,
+        seller.club_id,
+        buyer.club_id,
+        fund,
+        fund,
+        star.wage_k,
+        3,
+        star.role_promise,
+      );
+      if (worldDealBlock(s, deal) || holdRivalBid(s, deal)) return;
+      commitWorldDeal(s, deal);
+      d.budgets[buyer.club_id] = budget(buyer);
+      d.budgets[seller.club_id] = budget(seller);
       d.transferred.push(sourceUidOf(star));
       d.domino = {
         clubId: seller.club_id,
@@ -130,7 +158,10 @@ function networkRound(s) {
         (c) =>
           c.club_id !== s.clubId &&
           c.display_name !== p.destination &&
-          (d.budgets?.[c.club_id] ?? c.finance.transfer_budget_m) >= amount,
+          c.club_id !== footballWorld(s).owners[worldPersonKey(p)] &&
+          (footballWorld(s).clubs[c.club_id]?.cash ??
+            d.budgets?.[c.club_id] ??
+            c.finance.transfer_budget_m) >= amount,
       );
       if (!bidder) continue;
       p.resale.bidder = bidder.display_name;
@@ -182,35 +213,30 @@ function networkRound(s) {
 }
 
 function settleFormer(s, id: string, buy: boolean) {
+  if (s.gameOver || footballWorld(s).unemployed)
+    return { ok: false, message: "离任后不能处理旧将交易" };
   const p = s.world.former.find((x) => x.player_id === id && x.resale?.offer);
   if (!p) return { ok: false, message: "回购窗口已结束" };
   const { price, offer, share } = p.resale;
+  const member = worldMember(s, worldPersonKey(p));
   if (buy) {
-    if (
-      s.squad.length >= 30 ||
-      usableCash(s) < price ||
-      wageRoom(s) < p.wage_k ||
-      dealRestriction(s, price)
-    )
-      return { ok: false, message: "无法满足回购条件" };
+    const block = formerBuyBlock(s, p, price);
+    if (block) return { ok: false, message: block };
+    if (usableCash(s) < price) return { ok: false, message: "回购预算不足" };
     tourRevenue(s, -price, "优先回购 " + p.name);
     s.seasonStats.bought = round1(s.seasonStats.bought + price);
-    p.contract_years = 3;
-    p.cost = price;
-    p.signedSeason = s.season;
-    p.origin = "transfer";
-    delete p.departed;
-    delete p.destination;
-    delete p.departureDeal;
-    delete p.isProspect;
-    s.squad.push(p);
-    joinClub(s, p, "优先回购");
+    repurchaseFormer(s, p, price, "优先回购");
   } else {
+    if (member?.block || member?.clubId === s.clubId || p.retired ||
+        footballWorld(s).owners[worldPersonKey(p)] === "retired")
+      return { ok: false, message: "球员当前不能转会" };
     const bidder = CLUB_BY_ID[p.resale.bidderId];
     if (bidder) {
       const budgets = (s.director.budgets ??= {});
       const remaining =
-        budgets[bidder.club_id] ?? bidder.finance.transfer_budget_m;
+        footballWorld(s).clubs[bidder.club_id]?.cash ??
+        budgets[bidder.club_id] ??
+        bidder.finance.transfer_budget_m;
       if (remaining < offer) {
         delete p.resale.offer;
         delete p.resale.bidder;
@@ -223,6 +249,41 @@ function settleFormer(s, id: string, buy: boolean) {
     p.contract_years = 3;
     p.market_value_m = offer;
     const portion = round1(offer * share);
+    // 原队只入分成；成交纪录按第三方之间的固定总价分别记给买卖双方。
+    if (bidder && member) {
+      const deal = marketDeal(
+        s,
+        member.player,
+        member.ownerId,
+        bidder.club_id,
+        offer,
+        offer,
+        p.wage_k,
+        3,
+        p.role_promise,
+      );
+      deal.shareSettled = true;
+      commitWorldDeal(s, deal);
+      const seller = worldClub(s, member.ownerId);
+      seller.cash = round1(seller.cash - portion);
+      seller.ffpMargin = round1(seller.ffpMargin - portion);
+    } else if (bidder || member) {
+      recordClubTransfer(
+        s,
+        p,
+        member?.ownerId ?? "",
+        bidder?.club_id ?? "",
+        offer,
+      );
+      if (bidder) {
+        const club = worldClub(s, bidder.club_id);
+        club.cash = round1(club.cash - offer);
+        club.ffpMargin = round1(club.ffpMargin - offer);
+        club.arrivals.push(copy(p));
+      }
+      footballWorld(s).owners[worldPersonKey(p)] =
+        bidder?.club_id ?? "external";
+    }
     tourRevenue(s, portion, "二转分成 " + p.name);
     s.seasonStats.sold = round1(s.seasonStats.sold + portion);
     addNews(
@@ -243,8 +304,9 @@ function handlePoach(s, retain: boolean) {
   const person = item?.scout ? s.staff.chief_scout : s.coach;
   if (!item || item.name !== person?.name)
     return { ok: false, message: "人员已变动" };
-  if (retain && usableCash(s) < 3) return { ok: false, message: "续约需 €3M" };
-  if (retain) tourRevenue(s, -3, "留任奖金");
+  if (retain && usableCash(s) < poachRetentionFee)
+    return { ok: false, message: `续约需 €${poachRetentionFee}M` };
+  if (retain) tourRevenue(s, -poachRetentionFee, "留任奖金");
   else {
     tourRevenue(s, item.fee, "挖角赔偿");
     if (item.scout) {

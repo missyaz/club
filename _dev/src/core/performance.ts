@@ -33,19 +33,22 @@ function fitsSystem(p, tactic) {
 
 // 按每场实际入选阵容计数，进球归属使用独立随机流，不改变比分。
 function recordFixture(s, rd: number | string, goals: number) {
-  const xi = selectBestXI(s).xi;
+  const league = typeof rd === "number";
+  const xi = selectBestXI(s, league).xi;
   // 联赛轮次是数字，杯赛使用独立的字符串标识。
   if (typeof rd === "number") recordLeagueStarts(s, xi);
   const rng = seasonRandom(s, "fixture-" + rd);
-  for (const p of s.squad) {
-    if (p.terms && !isPlayerOut(s, p)) p.terms.available++;
+  for (const p of league ? currentRoster(s) : s.squad) {
+    if (isPlayerOut(s, p)) continue;
+    if (p.stats?.season !== s.season)
+      p.stats = { season: s.season, games: 0, goals: 0, assists: 0 };
+    p.stats.available = (p.stats.available ?? 0) + 1;
+    if (p.terms) p.terms.available++;
   }
   const outfield = xi.filter((p) => p.position !== "门将");
   const shots = outfield.length ? outfield : xi;
   const scorers = [];
   for (const p of xi) {
-    if (p.stats?.season !== s.season)
-      p.stats = { season: s.season, games: 0, goals: 0, assists: 0 };
     p.stats.games++;
     if (p.stats.games === 25 && p.terms) {
       if (p.terms.extend) {
