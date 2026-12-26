@@ -33,7 +33,8 @@ cleanup() { rm -rf -- "$stage_dir"; }
 trap cleanup EXIT
 tmp="$stage_dir/index.html"
 
-cat > "$tmp"
+# 最多把 16 MiB + 1 字节写入磁盘；超限流由下面的尺寸检查拒绝，不能耗尽 /var/www。
+head -c $((MAX_BYTES + 1)) > "$tmp"
 
 size=$(wc -c < "$tmp")
 if (( size < MIN_BYTES || size > MAX_BYTES )); then
