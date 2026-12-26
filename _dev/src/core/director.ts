@@ -76,8 +76,19 @@ function restoreTransferDesk(s, data, sameYear: boolean) {
 
 // 只保存会跨季发生变化的队属和财务，不递归复制总监履历、战报或整份世界。
 function archiveClub(s) {
-  const { relations, ban, cap, pendingBuyouts, captain, transferred, budgets } =
-    s.director;
+  const {
+    relations,
+    ban,
+    cap,
+    pendingBuyouts,
+    captain,
+    transferred,
+    budgets,
+    impeachUsedSeason,
+    crisisHearingSeason,
+    probationSeason,
+    delegation,
+  } = s.director;
   const { former, youth, level, hall, contracts } = s.world;
   return copy({
     season: s.season,
@@ -89,6 +100,10 @@ function archiveClub(s) {
     captain,
     transferred,
     budgets,
+    impeachUsedSeason,
+    crisisHearingSeason,
+    probationSeason,
+    delegation,
     former,
     youth,
     level,
@@ -185,6 +200,10 @@ function restoreClubObligations(s) {
     captain,
     transferred,
     budgets,
+    impeachUsedSeason,
+    crisisHearingSeason,
+    probationSeason,
+    delegation,
     former,
     youth,
     level,
@@ -204,6 +223,10 @@ function restoreClubObligations(s) {
     captain,
     transferred,
     budgets,
+    ...(impeachUsedSeason != null ? { impeachUsedSeason } : {}),
+    ...(crisisHearingSeason != null ? { crisisHearingSeason } : {}),
+    ...(probationSeason != null ? { probationSeason } : {}),
+    ...(delegation ? { delegation } : {}),
   });
   Object.assign(s.world, { former, youth, level, hall, contracts });
   const joiningRound = s.round;

@@ -753,7 +753,12 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
   // D-01：matchPay 老将的既有 story_87 线程会由 readyThread 自动读取
   // 新援 signedSeason/周薪（此处写入 origin / signedSeason）并在满足时触发。
   markSourceUidUsed(s, t.source_uid);
-  if (s.director.favorTarget === targetId) delete s.director.favor;
+  if (s.director.favorTarget === targetId) {
+    delete s.director.favor;
+    delete s.director.favorTarget;
+    if (typeof settleDebt === "function")
+      settleDebt(s, targetId, "favor_agent_owe");
+  }
   m.signed = true;
   m.clubPatience = 0;
   m.agentPatience = 0;

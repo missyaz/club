@@ -353,6 +353,27 @@ function skillContext(s, skill, input) {
       season: s.season,
       round: s.round,
       theme: w.theme,
+      ...(external
+        ? {}
+        : {
+            delegation: ensureDelegation(s),
+            leverage: listLeverage(s).map((c) => ({
+              kind: c.kind,
+              code: c.code,
+              title: c.title,
+              target: c.target,
+              summary: c.summary,
+            })),
+            hearing: s.director?.hearing
+              ? {
+                  mode: s.director.hearing.mode,
+                  active: !!s.director.hearing.active,
+                  verdict: s.director.hearing.verdict,
+                  threshold: s.director.hearing.threshold,
+                  outcome: s.director.hearing.outcome?.title || "",
+                }
+              : null,
+          }),
     }),
     // 全队查询只返回当前队员。查找旧将仅匹配名称、位置与稳定 ID，不开放合同。
     get_squad: () =>

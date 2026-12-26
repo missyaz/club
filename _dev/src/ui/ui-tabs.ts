@@ -720,7 +720,48 @@ function renderTransferTab(s) {
     </section>`
       : "";
 
-    body = `${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
+    const proposals = open ? Engine.ensurePoliticalProposals(s) : [];
+    const proposalDeck =
+      open && proposals.length
+        ? `<section class="card amber-top" style="margin-bottom:10px;">
+            <div class="card-kicker">
+              <span>${icon("briefcase", "ico-sm")} 政治化转会提案桌（本窗 5 份利益卷宗）</span>
+              <span class="tag amber">${proposals.filter((x) => x.status === "open").length} 份待拍板</span>
+            </div>
+            <p class="card-desc" style="margin-bottom:4px;">每一笔引援与清洗都是政治站队：批准、暗查取证或驳回都会直接改写势力天平与筹码手牌。</p>
+            <div class="proposal-grid">
+              ${proposals
+                .map((pr) => {
+                  const canInv =
+                    (pr.slot === "coach_pick" || pr.slot === "agent_bundle") &&
+                    !pr.investigated &&
+                    pr.status === "open" &&
+                    s.ap >= 1;
+                  return `<div class="proposal-card ${pr.status !== "open" ? "is-done" : ""}">
+                    <div class="lev-head">
+                      <strong style="font-size:12px;">${esc(pr.title)}</strong>
+                      <span class="tag ${pr.slot === "coach_pick" ? "rose" : pr.slot === "owner_wish" ? "amber" : pr.slot === "scout_gem" ? "emerald" : pr.slot === "agent_bundle" ? "violet" : "royal"}">${esc(pr.badge)}</span>
+                    </div>
+                    <small style="color:var(--navy);font-weight:600;">${esc(pr.sponsorLabel)} · ${esc(pr.position)} ${pr.age}岁 · 能力 ${esc(pr.abilityHint)} · ${esc(pr.feeHint)}</small>
+                    <p class="lev-summary">${esc(pr.status === "open" ? pr.pitch : pr.outcome || pr.pitch)}</p>
+                    ${
+                      pr.status === "open"
+                        ? `<div style="font-size:10px;color:var(--muted-light);">✓ ${esc(pr.approveStakes)}<br/>✗ ${esc(pr.rejectStakes)}</div>
+                           <div class="btn-row" style="margin-top:4px;">
+                             <button class="mini-btn pri" data-act="proposal-act" data-id="${esc(pr.id)}" data-kind="approve">${pr.kind === "sell" ? "挂牌清洗" : "批准谈判"}</button>
+                             ${pr.slot === "coach_pick" || pr.slot === "agent_bundle" ? `<button class="mini-btn warn" ${canInv ? "" : "disabled"} data-act="proposal-act" data-id="${esc(pr.id)}" data-kind="investigate">${pr.investigated ? "已暗查" : "暗查 1 AP"}</button>` : ""}
+                             <button class="mini-btn" data-act="proposal-act" data-id="${esc(pr.id)}" data-kind="reject">${pr.kind === "sell" ? "公开力保" : "回绝提案"}</button>
+                           </div>`
+                        : `<span class="tag ${pr.status === "approved" ? "emerald" : ""}">${pr.status === "approved" ? "已推进" : "已表态回绝"}</span>`
+                    }
+                  </div>`;
+                })
+                .join("")}
+            </div>
+          </section>`
+        : "";
+
+    body = `${proposalDeck}${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
   } else {
     // SubTab 3: 报价与租借中心（经纪人施压 + AI 主动求购 + 卖人定向还价/竞价战 + 清洗清单 + 外租池 + 二转条款套现）
     const pressureList = open
@@ -1218,8 +1259,9 @@ function renderStaffTab(s) {
         <p class="card-desc">假情报已证实「<strong>${esc(STAFF_META[esp.caughtRole].label)} · ${esc(s.staff[esp.caughtRole].name)}</strong>」走漏风声！选择处置方案（解锁「钓鱼大师」成就）：</p>
         <div class="choice-list">
           <button class="choice-btn" data-act="mole-dispose" data-choice="fire">① 公开开除杀鸡儆猴<small>免违约金 · 信任 +4 · 氛围 +3 · 话语权 −5 · 代理接任降 1★</small></button>
-          <button class="choice-btn" data-act="mole-dispose" data-choice="sideline">② 秘密架空雪藏<small>避免家丑外扬 · 信任 +2 · 该岗位暂降 1★</small></button>
+          <button class="choice-btn" data-act="mole-dispose" data-choice="sideline">② 秘密架空并留存铁证<small>避免家丑外扬 · 信任 +2 · 降 1★ · 获得【内鬼泄密铁证】筹码</small></button>
           <button class="choice-btn" data-act="mole-dispose" data-choice="double_agent">③ 将计就计反间计<small>诱骗对手高价接盘 · 现金 +€8M · FFP +€5M · 信任 +2</small></button>
+          <button class="choice-btn leverage-choice" data-act="mole-dispose" data-choice="asset">④ 收编留作暗棋（权谋王牌）<small>保留原岗位星级 · 信任 +2 · 获得核弹级 3★【内鬼泄密铁证】把柄牌</small></button>
         </div>
       </div>`
     : esp.canary
@@ -1235,9 +1277,28 @@ function renderStaffTab(s) {
           </div>`
         : "";
 
+  const impeachChk = Engine.canStartImpeachHearing(s);
+  const curHearing = Engine.activeHearing(s);
+  const impeachCard = s.coach
+    ? `<div class="card rose-top">
+        <div class="card-kicker">
+          <span>${icon("shield", "ico-sm")} 主动政变 · 紧急董事会弹劾主帅</span>
+          <span class="tag ${impeachChk.ok ? "rose" : ""}">${curHearing ? "听证进行中" : "每季限 1 次 · 1 AP"}</span>
+        </div>
+        <p class="card-desc">你可主动向主席申请召开 3 轮闭门董事会，当庭弹劾 <strong>${esc(s.coach.name)}</strong>：<br/>• <strong>成功（天平 ≥70）</strong>：零违约金即刻免职主帅，老板信任 +8；<br/>• <strong>失败（天平 &lt;70 · 惨烈反噬）</strong>：董事会信任 <strong>−20</strong>、主帅话语权 <strong>+20</strong>、关系 <strong>−35</strong>！建议攒够把柄/人情牌再拍桌。</p>
+        ${
+          curHearing
+            ? `<button class="mini-btn warn block" data-act="open-hearing">回到进行中的董事会听证会</button>`
+            : `<button class="mini-btn danger block" ${impeachChk.ok ? "" : "disabled"} data-act="start-impeach">${impeachChk.ok ? `主动申请召开紧急董事会 · 弹劾 ${esc(s.coach.name)}（−1 AP）` : esc(impeachChk.reason)}</button>`
+        }
+      </div>`
+    : "";
+
   return `
     <div class="staff-layout">
       <div class="staff-col">
+        ${renderLeverageBox(s, false)}
+        ${impeachCard}
         ${espionageCard}
         ${coachCard}
         <div class="card navy-top">
@@ -1354,7 +1415,16 @@ function renderFinanceTab(s) {
     const sponsorVal = s.sponsor ? `€${s.sponsor.amount}M / 季` : "已到期";
     const ledger = (s.ledger || []).slice().reverse().slice(0, 10);
 
+    const delOps = Engine.ensureDelegation(s).operations;
     body = `
+      <div class="card ${delOps ? "emerald-top" : "amber-top"}" style="margin-bottom:10px;">
+        <div class="card-kicker">
+          <span>设施与票价运营 · ${delOps ? "CFO 自动托管中" : "总监手动模式"}</span>
+          <button class="mini-btn" data-act="toggle-delegation" data-key="operations">${delOps ? "切回手动管理" : "恢复自动托管"}</button>
+        </div>
+        <p class="card-desc" style="margin:0;">${delOps ? "CFO 正按稳健标准票价维持日常运营，不擅自动用转会预算，让你专注核心权谋与交易。" : "手动运营模式已开启：可前往总监办公室管理球场/训练基地建设、票价与海外市场投资。"}</p>
+        ${!delOps ? `<button class="mini-btn pri" style="margin-top:6px;" data-act="open-desk" data-page="ops">打开俱乐部建设与经营</button>` : ""}
+      </div>
       <div class="kv-grid mono">
         <div class="kv-box"><span>现金转会预算</span><strong>€${Engine.usableCash(s)}M</strong></div>
         <div class="kv-box"><span>FFP 缓冲余量 · 球迷好感 ${s.director.fans ?? 60}</span><strong style="color:${s.ffpMargin < 0 ? "var(--rose)" : "var(--emerald)"};">${fmtEurSigned(s.ffpMargin)}</strong></div>
@@ -1474,6 +1544,31 @@ function renderFinanceTab(s) {
               </div>
               <button class="mini-btn pri" data-act="cycle-intensity" title="点击循环切换：平稳经营 / 真实足坛 / 抓马宫斗">${esc(curInt.label)} ↻</button>
             </div>
+            ${(() => {
+              const del = Engine.ensureDelegation(s);
+              return `
+              <div class="switch-row">
+                <div>
+                  <div style="font-weight:700;color:var(--navy);">大名单注册 · 制服组自动托管</div>
+                  <div style="font-size:10.5px;color:var(--muted);">默认开启（自动按最优名单合规报名，关闭可切回手动）</div>
+                </div>
+                <button class="sw-toggle ${del.roster ? "on" : ""}" data-act="toggle-delegation" data-key="roster" aria-label="切换大名单自动托管"></button>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div style="font-weight:700;color:var(--navy);">设施与票价运营 · CFO 自动托管</div>
+                  <div style="font-size:10.5px;color:var(--muted);">默认开启（聚焦核心权谋转会，关闭可在办公室手动微调）</div>
+                </div>
+                <button class="sw-toggle ${del.operations ? "on" : ""}" data-act="toggle-delegation" data-key="operations" aria-label="切换设施票价自动托管"></button>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div style="font-weight:700;color:var(--navy);">常规伤病疗程 · 队医自动托管</div>
+                  <div style="font-size:10.5px;color:var(--muted);">默认开启（常规伤病自动稳健康复，生死战打封闭仍由你拍板）</div>
+                </div>
+                <button class="sw-toggle ${del.medical ? "on" : ""}" data-act="toggle-delegation" data-key="medical" aria-label="切换伤病疗程自动托管"></button>
+              </div>`;
+            })()}
             ${settingsAI(cfg)}
           </div>
 

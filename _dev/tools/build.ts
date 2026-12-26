@@ -183,6 +183,9 @@ const engineJs = [
   "bidding",
   "availability",
   "heritage",
+  "leverage",
+  "hearing",
+  "proposals",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))

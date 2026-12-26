@@ -336,6 +336,10 @@ function backCoach(s) {
   s.coach.power = clamp(s.coach.power + 6, 0, 100);
   s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
   s.backedCoach = { dueRound: due, startRank: s.rank };
+  grantLeverage(s, "favor_coach_owe", {
+    actorId: s.coach.coach_id,
+    summary: `你在帅位危机中顶住压力死保 ${s.coach.name}，主帅欠你一份投名状。`,
+  });
   addNews(
     s,
     "coach",

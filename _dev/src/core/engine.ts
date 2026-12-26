@@ -141,6 +141,8 @@ function ensureStateV11(s) {
     };
   normalizeCareer(s.career);
   ensureDirector(s);
+  ensureDelegation(s);
+  ensureLeverage(s);
   s.ownerArchetype = ownerArchetypeId(s);
   if (typeof s.ownerOutOfTargetStreak !== "number")
     s.ownerOutOfTargetStreak = 0;
@@ -1072,6 +1074,7 @@ function beginRound(s) {
   s.ap = s.maxAp;
   s.counterUses = {};
   s.apUsesThisRound = {};
+  runAutoDelegation(s);
   resolveScoutTrips(s);
   careerRound(s);
   playerCareerRound(s);
@@ -1086,6 +1089,7 @@ function beginRound(s) {
       "info",
     );
     runAudit(s);
+    initAnnualHearing(s);
     return;
   }
 
@@ -1211,10 +1215,19 @@ function beginRound(s) {
       });
   }
 
+  if (s.round === 1 && s.director.probationSeason === s.season) {
+    grantLeverage(s, "debt_owed", {
+      title: "戴罪立功军令状",
+      summary: `上季听证会惊险留任，本季须完成「${s.board.goal_label}」，否则终审面临重罚。`,
+      target: "owner",
+    });
+  }
+  checkAutoSettleDebts(s);
   syncDominion(s);
   spawnEvents(s);
   ownerBeginRoundHook(s);
   checkFailures(s);
+  checkCrisisHearing(s);
 }
 
 function evaluatePostMatch(s) {
@@ -1366,6 +1379,12 @@ function advanceRound(s) {
   if (s.gameOver) return { ok: false, message: "本局已结束。" };
   if (s.round >= 12)
     return { ok: false, message: "T12 赛季审计已完成，请点击进入下赛季。" };
+  const midHearing = activeHearing(s);
+  if (midHearing && midHearing.mode !== "annual")
+    return {
+      ok: false,
+      message: "请先完成进行中的董事会闭门听证会，再推进回合。",
+    };
   if (s.inboxEvents.length > 0)
     return {
       ok: false,
@@ -1478,6 +1497,11 @@ function resolveEvent(s, uid, optionIndex) {
     if (ef.boost > 0) s.simMods.boost = (s.simMods.boost || 0) + ef.boost;
     else if (ef.boost < 0)
       s.simMods.penalty = (s.simMods.penalty || 0) + Math.abs(ef.boost);
+    if (inst.isOwner && optionIndex === 0) {
+      grantLeverage(s, "favor_owner_owe", {
+        summary: `你顺从处理了「${inst.title}」，主席欠你一次政治庇护。`,
+      });
+    }
     recordChoice(s, inst, optionIndex, opt.outcome);
     s.inboxEvents.splice(i, 1);
     addNews(
@@ -1863,6 +1887,35 @@ const Engine = {
   buildLeague,
   coachRejectsPlayer,
   isPlayerOut,
+  LEVERAGE_CAP,
+  LEVERAGE_CATALOG,
+  INVESTIGATE_META,
+  ensureDelegation,
+  setDelegation,
+  ensureLeverage,
+  resetSeasonLeverage,
+  listLeverage,
+  grantLeverage,
+  discardLeverage,
+  consumeLeverage,
+  settleDebt,
+  canUseLeverageOnDeadline,
+  counterDebtWithDirt,
+  apInvestigate,
+  apLeverageCoach,
+  playLeverageOnDeadline,
+  leverageOptionForEvent,
+  resolveEventWithLeverage,
+  activeHearing,
+  canStartImpeachHearing,
+  startImpeachHearing,
+  initAnnualHearing,
+  checkCrisisHearing,
+  hearingOptionsForCurrentRound,
+  submitHearingChoice,
+  hearingSackCoachFree,
+  ensurePoliticalProposals,
+  actOnProposal,
 };
 if (typeof globalThis !== "undefined") {
   globalThis.FD_ENGINE = Engine;

@@ -555,19 +555,19 @@ function renderGame() {
     </div>
     <nav class="p-tabbar">
       <button class="tab ${App.tab === "inbox" ? "active" : ""}" data-act="goto-tab" data-tab="inbox">
-        ${icon("inbox", "ico-lg")}<span>待办消息</span>
+        ${icon("inbox", "ico-lg")}<span>办公桌</span>
         ${unread > 0 ? `<span class="tab-badge mono">${unread}</span>` : ""}
       </button>
       <button class="tab ${App.tab === "transfer" ? "active" : ""}" data-act="goto-tab" data-tab="transfer">
-        ${icon("transfer", "ico-lg")}<span>阵容转会</span>
+        ${icon("transfer", "ico-lg")}<span>转会提案</span>
         ${openWin || s.listing || (s.director?.incomingOffers?.length || 0) > 0 ? `<span class="tab-dot"></span>` : ""}
       </button>
       <button class="tab ${App.tab === "staff" ? "active" : ""}" data-act="goto-tab" data-tab="staff">
-        ${icon("staff", "ico-lg")}<span>制服组</span>
-        ${Engine.powerStage(s) >= 2 ? `<span class="tab-dot danger"></span>` : ""}
+        ${icon("staff", "ico-lg")}<span>权力中心</span>
+        ${Engine.powerStage(s) >= 2 || Engine.activeHearing(s) ? `<span class="tab-dot danger"></span>` : ""}
       </button>
       <button class="tab ${App.tab === "finance" ? "active" : ""}" data-act="goto-tab" data-tab="finance">
-        ${icon("chart", "ico-lg")}<span>积分财报</span>
+        ${icon("chart", "ico-lg")}<span>账本生涯</span>
       </button>
     </nav>`;
 }
@@ -625,6 +625,17 @@ function getActiveModalDescriptor(): {
     const html = renderLoanOutModal(s);
     return html
       ? { key: "loan-out", subKey: `loan:${App.loanModalPid}`, html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "hearing") {
+    const html = renderHearingModal(s);
+    const h = s.director?.hearing;
+    return html
+      ? {
+          key: "hearing",
+          subKey: `hearing:${h?.id || ""}:${h?.roundIndex ?? 0}:${h?.resolved ? 1 : 0}`,
+          html,
+        }
       : { key: null, subKey: "", html: "" };
   }
   if (App.modal === "hire")
@@ -2351,6 +2362,84 @@ function bindEvents() {
     }
     if (act === "recall-loan") {
       runAction(() => Engine.recallLoanPlayer(s, el.dataset.id));
+      return;
+    }
+    if (act === "ap-investigate") {
+      runAction(() => Engine.apInvestigate(s, el.dataset.scope as any));
+      return;
+    }
+    if (act === "leverage-discard") {
+      runAction(() => Engine.discardLeverage(s, el.dataset.id));
+      return;
+    }
+    if (act === "leverage-coach") {
+      runAction(() => Engine.apLeverageCoach(s, el.dataset.id));
+      return;
+    }
+    if (act === "counter-debt") {
+      runAction(() => Engine.counterDebtWithDirt(s, el.dataset.id));
+      return;
+    }
+    if (act === "open-desk") {
+      App.desk = el.dataset.page || "home";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "resolve-event-leverage") {
+      runAction(() =>
+        Engine.resolveEventWithLeverage(s, el.dataset.uid, el.dataset.card),
+      );
+      return;
+    }
+    if (act === "deadline-leverage") {
+      runAction(() =>
+        Engine.playLeverageOnDeadline(s, el.dataset.line, el.dataset.card),
+      );
+      return;
+    }
+    if (act === "start-impeach") {
+      const r = runAction(() => Engine.startImpeachHearing(s));
+      if (r && r.ok) {
+        App.modal = "hearing";
+        render();
+      }
+      return;
+    }
+    if (act === "open-hearing") {
+      if (s.director?.hearing) {
+        App.modal = "hearing";
+        render();
+      }
+      return;
+    }
+    if (act === "hearing-choice") {
+      runAction(() => Engine.submitHearingChoice(s, el.dataset.id));
+      return;
+    }
+    if (act === "hearing-sack-coach") {
+      runAction(() => Engine.hearingSackCoachFree(s));
+      return;
+    }
+    if (act === "proposal-act") {
+      const r = runAction(() =>
+        Engine.actOnProposal(
+          s,
+          el.dataset.id,
+          el.dataset.kind as "approve" | "reject" | "investigate",
+        ),
+      );
+      if (r && r.ok && r.opened === "listing") {
+        App.tab = "transfer";
+        App.transferSub = "listed";
+        render();
+      }
+      return;
+    }
+    if (act === "toggle-delegation") {
+      const k = el.dataset.key as "roster" | "operations" | "medical";
+      const cur = Engine.ensureDelegation(s)[k];
+      runAction(() => Engine.setDelegation(s, k, !cur));
       return;
     }
   });

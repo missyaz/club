@@ -2663,3 +2663,109 @@ select.native-select-hidden {
   font-size: 12px;
   color: var(--navy);
 }
+
+/* v3 · 足坛权谋筹码、提案卷宗与董事会听证会样式 */
+.choice-btn.leverage-choice {
+  border-color: #c28e34;
+  background: linear-gradient(135deg, rgba(194, 142, 52, 0.15), rgba(252, 250, 246, 0.96));
+  color: #6a450b;
+  font-weight: 700;
+}
+.choice-btn.leverage-choice:hover:not(:disabled) {
+  border-color: #9d6b2d;
+  background: linear-gradient(135deg, rgba(194, 142, 52, 0.24), rgba(252, 250, 246, 1));
+}
+.lev-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+@media (min-width: 640px) {
+  .lev-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.lev-card {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: 9px;
+  padding: 7px 9px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.lev-card.kind-dirt { border-left-color: #b57b1f; background: rgba(181, 123, 31, 0.05); }
+.lev-card.kind-favor { border-left-color: var(--emerald); background: rgba(58, 107, 85, 0.05); }
+.lev-card.kind-debt { border-left-color: var(--rose); background: rgba(171, 90, 90, 0.06); }
+.lev-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--navy);
+}
+.lev-summary {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0;
+}
+.proposal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 6px;
+}
+@media (min-width: 720px) {
+  .proposal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.proposal-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.proposal-card.is-done {
+  opacity: 0.68;
+}
+.hearing-meter {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(45, 76, 65, 0.12);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.hearing-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.hearing-fill.emerald { background: var(--emerald); }
+.hearing-fill.amber { background: var(--amber); }
+.hearing-fill.rose { background: var(--rose); }
+.hearing-thr {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--navy);
+  box-shadow: 0 0 0 1px #fff;
+}
+.scenario-spotlight {
+  border: 1px solid rgba(157, 107, 45, 0.35);
+  background: linear-gradient(135deg, rgba(157, 107, 45, 0.09), rgba(252, 250, 246, 0.96));
+  border-radius: 11px;
+  padding: 10px 11px;
+  margin-bottom: 10px;
+}

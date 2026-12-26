@@ -270,8 +270,22 @@ function resolveCaughtMole(s, choice) {
     s.trust = clamp(s.trust + 2, 0, 100);
     s.staff[role].level = Math.max(1, s.staff[role].level - 1);
     s.staff[role]._loyalty = 76;
-    msg = `秘密雪藏 ${name} 避免家丑外扬！信任 +2，该岗位暂降 1 星。`;
+    grantLeverage(s, "dirt_mole_tape", {
+      actorId: role,
+      summary: `保留了「${label}」${name} 泄密铁证作为暗棋，随时可在权斗或听证会亮牌。`,
+    });
+    msg = `秘密雪藏 ${name} 并留存泄密铁证！信任 +2，获得【内鬼泄密铁证】筹码。`;
     addNews(s, "board", "谍战收网", `暗中架空 ${label} ${name}`, msg, "warn");
+  } else if (choice === "asset") {
+    s.trust = clamp(s.trust + 2, 0, 100);
+    s.staff[role]._loyalty = 82;
+    grantLeverage(s, "dirt_mole_tape", {
+      actorId: role,
+      strength: 3,
+      summary: `将「${label}」${name} 彻底收编为暗棋，手握核弹级通话与邮件铁证！`,
+    });
+    msg = `成功拿捏 ${name} 留作暗棋！获得核弹级【内鬼泄密铁证】筹码（信任 +2）。`;
+    addNews(s, "board", "谍战暗棋", `收编内鬼 ${label} ${name} 为暗棋`, msg, "good");
   } else if (choice === "double_agent") {
     s.cash = round1(s.cash + 8);
     s.ffpMargin = round1(s.ffpMargin + 5);

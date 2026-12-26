@@ -28,7 +28,11 @@ function directorDesk(s, page: string): DeskItem[] {
     case "league":
       leagueDesk(s, page, add);
       break;
+    case "intrigue":
+      intrigueDesk(s, page, add);
+      break;
     default:
+      add("权力筹码与董事会听证", null, "intrigue");
       add("联赛与世界动态", null, "league");
       add("总监任期与求职", null, "jobs");
       add("俱乐部建设与经营", null, "ops");
@@ -37,6 +41,65 @@ function directorDesk(s, page: string): DeskItem[] {
       add("历史馆与年度荣誉", null, "history");
   }
   return list;
+}
+
+function intrigueDesk(s, _page: string, add: DeskAdd) {
+  add("返回总监办公室", null, "home");
+  const cards = listLeverage(s);
+  const h = activeHearing(s);
+  if (h) {
+    const ch = h.charges[h.roundIndex];
+    add(
+      `进行中听证会（第 ${h.roundIndex + 1}/3 轮 · 天平 ${h.verdict}/${h.threshold}）`,
+    );
+    if (ch) {
+      add(`${ch.speaker}：${ch.statement}`);
+      for (const opt of hearingOptionsForCurrentRound(s)) {
+        add(`${opt.label}（${opt.hint}）`, () => submitHearingChoice(s, opt.id));
+      }
+    }
+  } else {
+    const chk = canStartImpeachHearing(s);
+    add(
+      chk.ok
+        ? "主动申请召开紧急董事会 · 弹劾主帅（1 AP · 失败信任 −20）"
+        : `紧急董事会（暂不可用：${chk.reason}）`,
+      chk.ok ? () => startImpeachHearing(s) : undefined,
+    );
+  }
+  add(`本季筹码手牌（${cards.length}/${LEVERAGE_CAP} · 季末清零）`);
+  if (!cards.length) {
+    add("暂无筹码 · 可通过下方暗查取证或抓内鬼攒把柄");
+  } else {
+    for (const c of cards) {
+      const kindLbl =
+        c.kind === "dirt" ? "把柄" : c.kind === "favor" ? "人情" : "血债";
+      add(
+        `[${kindLbl}] ${c.title} · ${c.summary}`,
+        c.kind !== "debt" ? () => discardLeverage(s, c.id) : undefined,
+      );
+    }
+  }
+  add("暗查取证（1 AP）");
+  for (const [scope, meta] of Object.entries(INVESTIGATE_META)) {
+    add(`${meta.label} · 1 AP`, () =>
+      apInvestigate(s, scope as InvestigateScope),
+    );
+  }
+  const del = ensureDelegation(s);
+  add("常规杂务自动托管设置（默认开启）");
+  add(
+    `大名单注册：${del.roster ? "自动托管（点此切手动）" : "手动管理（点此切自动）"}`,
+    () => setDelegation(s, "roster", !del.roster),
+  );
+  add(
+    `设施与票价运营：${del.operations ? "自动托管（点此切手动）" : "手动管理（点此切自动）"}`,
+    () => setDelegation(s, "operations", !del.operations),
+  );
+  add(
+    `常规伤病疗程：${del.medical ? "自动托管（点此切手动）" : "手动管理（点此切自动）"}`,
+    () => setDelegation(s, "medical", !del.medical),
+  );
 }
 // 同一比赛从任一球队打开都读取原赛果与原首发，避免用现时阵容倒推出场者。
 function fixtureDesk(

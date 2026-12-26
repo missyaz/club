@@ -204,6 +204,20 @@ function renderLobby() {
       </button>`;
   }).join("");
 
+  const scenarioSpotlight = !isScenarioMode
+    ? `<div class="scenario-spotlight">
+        <div class="card-kicker" style="margin-bottom:4px;">
+          <span style="color:#6a450b;font-weight:700;">推荐上手 · 15 分钟高压权谋短剧本</span>
+          <span class="tag amber">把柄博弈 · 董事会听证</span>
+        </div>
+        <p class="card-desc" style="margin:0 0 7px;">想直接体验「暗查攒把柄 → 抓内鬼 → 主动召开董事会弹劾主帅」的足坛纸牌屋核心循环？推荐先开一局《拆弹专家》。</p>
+        <div class="btn-row" style="margin-top:0;">
+          <button class="mini-btn pri" data-act="start-scenario" data-id="defuse">立即挑战《拆弹专家》</button>
+          <button class="mini-btn" data-act="lobby-mode" data-mode="scenario">查看全部 ${Engine.SCENARIOS.length} 个剧本</button>
+        </div>
+      </div>`
+    : "";
+
   return `
     <header class="p-header">
       <div class="p-header-top">
@@ -213,12 +227,13 @@ function renderLobby() {
           <button class="icon-btn" data-act="open-modal" data-modal="settings" aria-label="系统设置">${icon("settings")}</button>
         </div>
       </div>
-      <p class="header-sub">八国双级联赛 · ${CLUBS_DB.clubs.length} 家俱乐部 · ${Engine.EVENTS_DATA.length} 个纯离线足坛事件</p>
+      <p class="header-sub">足坛权力博弈 × 政治化转会 · ${CLUBS_DB.clubs.length} 家俱乐部 · 纯离线可玩</p>
     </header>
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
         ${!hasPersistentStorage() ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
         ${modeStrip}
+        ${scenarioSpotlight}
         ${isScenarioMode ? `<div class="club-grid">${scenarioCards}</div>` : `${giantsHtml}${leagueBrowserHtml}`}
       </main>
     </div>
@@ -236,6 +251,49 @@ function renderLobby() {
  * ============================================================ */
 function renderHeaderAlerts(s) {
   let html = "";
+  const curHearing = Engine.activeHearing(s);
+  if (curHearing) {
+    const hLabel =
+      curHearing.mode === "impeach"
+        ? "紧急董事会 · 弹劾主帅听证进行中"
+        : curHearing.mode === "crisis"
+          ? "董事会危机质询听证进行中"
+          : "年度董事会闭门听证会待答辩";
+    html += `
+      <div class="alert-banner">
+        <div>
+          <strong style="display:inline-flex;align-items:center;gap:4px;">${icon("shield", "ico-sm")} ${esc(hLabel)}</strong>
+          <div style="font-size:10.5px;opacity:0.9;">第 ${curHearing.roundIndex + 1}/3 轮 · 当前天平 ${curHearing.verdict} / 过线 ${curHearing.threshold}</div>
+        </div>
+        <div class="alert-banner-btns">
+          <button class="mini-btn warn" data-act="open-hearing">立即进入听证会</button>
+        </div>
+      </div>`;
+  }
+  const del = Engine.ensureDelegation(s);
+  if (!del.medical && !s.gameOver && Array.isArray(s.squad)) {
+    const untreated = s.squad.filter((p) => p.injuredRounds > 0 && !p.treatment);
+    if (untreated.length) {
+      html += `
+        <div class="alert-banner warn">
+          <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("medical", "ico-sm")} 手动医疗模式：${untreated.length} 名伤员待安排治疗方案</div>
+          <button class="mini-btn warn" data-act="open-desk" data-page="health">去安排</button>
+        </div>`;
+    }
+  }
+  if (
+    !del.roster &&
+    !s.gameOver &&
+    !s.scenario &&
+    [1, 2, 3, 4, 8].includes(s.round) &&
+    s.director?.registration?.season !== s.season
+  ) {
+    html += `
+      <div class="alert-banner warn">
+        <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("users", "ico-sm")} 手动报名模式：本季大名单尚未手工提交</div>
+        <button class="mini-btn warn" data-act="open-desk" data-page="health:roster">去提交</button>
+      </div>`;
+  }
   if (Engine.emergencySackUnlocked(s)) {
     html += `
       <div class="alert-banner">
@@ -620,6 +678,34 @@ function renderApBox(s) {
             .join("")}
         </div>
       </div>`;
+  } else if (App.apSub === "investigate") {
+    const scopes = Object.entries(Engine.INVESTIGATE_META) as [string, any][];
+    drawer = `
+      <div class="ap-drawer">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">消耗 1 AP 派出制服组暗查取证，攒下的把柄牌可在危机事件、截止日或董事会听证会中一击反杀（每季末清零）。</div>
+        <div class="grid-2">
+          ${scopes
+            .map(([sc, meta]) => {
+              const used = !!s.apUsesThisRound?.["inv_" + sc];
+              const noCoach =
+                (sc === "coach_kickback" || sc === "coach_affair") && !s.coach;
+              const dis = noAp || used || noCoach;
+              const why = noAp
+                ? "AP 不足"
+                : used
+                  ? "本回合已暗查"
+                  : noCoach
+                    ? "帅位空缺"
+                    : "";
+              const lv = s.staff?.[meta.staff]?.level || 1;
+              return `<button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-investigate" data-scope="${sc}">
+                <span class="ap-sub-head"><span>${esc(meta.label)}</span><span class="tag amber">Lv.${lv} · -1 AP</span></span>
+                <span class="ap-sub-desc">${esc(why || meta.desc)}</span>
+              </button>`;
+            })
+            .join("")}
+        </div>
+      </div>`;
   } else if (App.apSub === "board") {
     const half = s.round <= 6 ? "H1" : "H2";
     const used = !!s.boardReportHalf[half];
@@ -660,6 +746,9 @@ function renderApBox(s) {
         <div class="ap-dots" aria-hidden="true">${dots}</div>
       </div>
       <div class="grid-2">
+        <button class="ap-btn ${App.apSub === "investigate" ? "active" : ""}" style="grid-column:1 / -1;" data-act="ap-sub" data-sub="investigate">
+          <strong>暗查取证 · 攒把柄 (-1 AP)</strong><span>查回扣 / 盯梢主帅 / 拆穿抬价 / 舆论定调</span>
+        </button>
         <button class="ap-btn ${App.apSub === "scout" ? "active" : ""}" data-act="ap-sub" data-sub="scout">
           <strong>派遣球探</strong><span>一线队 / 青少年探索</span>
         </button>
@@ -675,6 +764,63 @@ function renderApBox(s) {
       </div>
       ${drawer}
     </div>`;
+}
+
+/* ---------- 筹码手牌组件（把柄 × 人情 × 血债 · 季末清零） ---------- */
+function renderLeverageBox(s, compact?: boolean) {
+  const cards = Engine.listLeverage(s);
+  const itemsHtml = cards.length
+    ? `<div class="lev-grid">
+        ${cards
+          .map((c) => {
+            const kindTag =
+              c.kind === "dirt"
+                ? `<span class="tag amber">把柄 ${c.strength}★</span>`
+                : c.kind === "favor"
+                  ? `<span class="tag emerald">人情 ${c.strength}★</span>`
+                  : `<span class="tag rose">未偿血债</span>`;
+            const canHitCoach =
+              !compact &&
+              c.kind !== "debt" &&
+              !!s.coach &&
+              ["coach", "locker", "media"].includes(c.target) &&
+              s.ap >= 1 &&
+              !s.gameOver &&
+              s.round < 12;
+            const meta = Engine.LEVERAGE_CATALOG[c.code];
+            const hasFakeBid =
+              c.kind === "debt" &&
+              c.target === "agent" &&
+              cards.some((x) => x.code === "dirt_fake_bid");
+            return `<div class="lev-card kind-${c.kind}">
+              <div class="lev-head">
+                <strong>${esc(c.title)}</strong>
+                ${kindTag}
+              </div>
+              <p class="lev-summary">${esc(c.summary)}</p>
+              ${meta?.usageHint ? `<small style="font-size:10px;color:var(--muted-light);">${esc(meta.usageHint)}</small>` : ""}
+              ${
+                !compact
+                  ? `<div class="btn-row" style="margin-top:3px;">
+                      ${canHitCoach ? `<button class="mini-btn pri" data-act="leverage-coach" data-id="${esc(c.id)}">拍桌压制主帅 · 1 AP</button>` : ""}
+                      ${hasFakeBid ? `<button class="mini-btn warn" data-act="counter-debt" data-id="${esc(c.id)}">凭假报价档案销债</button>` : ""}
+                      ${c.kind !== "debt" ? `<button class="mini-btn" data-act="leverage-discard" data-id="${esc(c.id)}">销毁</button>` : `<span style="font-size:10px;color:var(--rose);">不可丢弃 · 听证会扣分</span>`}
+                    </div>`
+                  : ""
+              }
+            </div>`;
+          })
+          .join("")}
+      </div>`
+    : `<p class="card-desc" style="margin:0;">暂无筹码手牌。通过「暗查取证」「金丝雀抓内鬼留暗棋」「力保主帅 / 顺从老板」攒下把柄与人情，在事件或董事会听证会中一击破局！</p>`;
+
+  return `<div class="card amber-top">
+    <div class="card-kicker">
+      <span>${icon("shield", "ico-sm")} 本季筹码手牌（季末清零）</span>
+      <span class="tag amber mono">${cards.length} / ${Engine.LEVERAGE_CAP}</span>
+    </div>
+    ${itemsHtml}
+  </div>`;
 }
 
 /* ============================================================
@@ -743,6 +889,28 @@ function renderAuditScreen(s) {
     })
     .join("");
   const sr = s.scenarioResult;
+  const hearing = s.director?.hearing;
+  const hearingCard =
+    hearing && hearing.season === s.season && hearing.mode === "annual"
+      ? hearing.active
+        ? `<div class="card rose-top">
+            <div class="card-kicker"><span>年度权力清算 · 闭门听证会</span><span class="tag rose mono">待完成 3 轮答辩</span></div>
+            <div class="card-title">${icon("shield")} 董事会已就座，等待你的年度质询答辩！</div>
+            <p class="card-desc">你可以亮出本季攒下的把柄与人情牌逆转局势、争取大权独揽（完胜可零违约金免职现帅），答辩结束后本季手牌将统一清零。</p>
+            <button class="cta-btn royal" data-act="open-hearing">进入 3 轮董事会听证会 ${icon("arrowRight", "ico-sm")}</button>
+          </div>`
+        : hearing.outcome
+          ? `<div class="card ${hearing.outcome.tier === "dismissed" ? "rose-top" : hearing.outcome.tier === "probation" ? "amber-top" : "emerald-top"}">
+              <div class="card-kicker"><span>年度听证会裁决</span><span class="tag ${hearing.outcome.tier === "dismissed" ? "rose" : "emerald"} mono">天平 ${hearing.verdict} 分</span></div>
+              <div class="card-title">${esc(hearing.outcome.title)}</div>
+              <p class="card-desc">${esc(hearing.outcome.summary)}</p>
+              <div class="btn-row" style="margin-top:4px;">
+                ${hearing.outcome.canSackCoachFree && s.coach ? `<button class="mini-btn danger" data-act="hearing-sack-coach">零违约金免职现帅 ${esc(s.coach.name)}</button>` : ""}
+                <button class="mini-btn" data-act="open-hearing">查看听证会纪要</button>
+              </div>
+            </div>`
+          : ""
+      : "";
   const scenarioBanner = sr
     ? `<div class="card ${sr.won ? "emerald-top" : "rose-top"}">
         <div class="card-kicker"><span>剧本挑战终局</span><span class="tag ${sr.won ? "emerald" : "rose"}">${sr.won ? "挑战成功" : "挑战失败"}</span></div>
@@ -763,6 +931,7 @@ function renderAuditScreen(s) {
       </button>`;
 
   return `
+    ${hearingCard}
     ${scenarioBanner}
     ${leagueReport}
     ${renderCareerProgress(s)}
@@ -835,9 +1004,9 @@ function renderAuditScreen(s) {
       <div class="card royal-top">
         <div class="card-kicker"><span>生涯下一步选择</span><span class="tag royal">3 种走向</span></div>
         <div class="choice-list">
-          <button class="choice-btn" ${s.gameOver || s.scenarioResult ? "disabled" : ""} data-act="next-season">
+          <button class="choice-btn" ${s.gameOver || s.scenarioResult || (hearing && hearing.mode === "annual" && hearing.active) ? "disabled" : ""} data-act="next-season">
             ① 留任加薪，带原班阵容开启第 ${s.season + 1} 季
-            <small>${s.scenarioResult ? "剧本挑战已结束，请返回大厅" : s.gameOver ? "任期已终止，无法留任" : `下季基础预算 €${a.budgetNext}M + 工资结算 ${wsSign}€${Math.abs(ws.wageNetDelta)}M = 净拨款 €${ws.netInjection}M · 保留全部球员成长、青训与关系`}</small>
+            <small>${hearing && hearing.mode === "annual" && hearing.active ? "请先完成上方「3 轮年度董事会听证会」再进入下季" : s.scenarioResult ? "剧本挑战已结束，请返回大厅" : s.gameOver ? "任期已终止，无法留任" : `下季基础预算 €${a.budgetNext}M + 工资结算 ${wsSign}€${Math.abs(ws.wageNetDelta)}M = 净拨款 €${ws.netInjection}M · 保留全部球员成长、青训与关系`}</small>
           </button>
           ${eliteCardBlock}
           <button class="choice-btn" data-act="export-poster">
@@ -958,6 +1127,13 @@ function renderInboxTab(s) {
         </button>`;
         })
         .join("");
+      const levOpt = !expired ? Engine.leverageOptionForEvent(s, ev) : null;
+      const levBtn = levOpt
+        ? `<button class="choice-btn leverage-choice" data-act="resolve-event-leverage" data-uid="${ev.uid}" data-card="${esc(levOpt.cardId)}">
+            ${icon("bolt", "ico-sm")} ${esc(levOpt.label)}
+            <small>${esc(levOpt.hint)}</small>
+          </button>`
+        : "";
       return `
       <div class="card ${topCls} ${isFocused ? "pulse-focus" : ""}" data-ev-uid="${ev.uid}">
         <div class="card-kicker">
@@ -966,7 +1142,7 @@ function renderInboxTab(s) {
         </div>
         <div class="card-title">${esc(ev.title)}</div>
         <p class="card-desc">${esc(ev.text)}</p>
-        <div class="choice-list">${opts}</div>
+        <div class="choice-list">${opts}${levBtn}</div>
       </div>`;
     })
     .join("");
@@ -1129,11 +1305,17 @@ function renderInboxTab(s) {
                   l.status === "open"
                     ? `${
                         l.target
-                          ? `<div class="dl-tools">
+                          ? (() => {
+                              const dlCard = Engine.listLeverage(s).find((c) =>
+                                Engine.canUseLeverageOnDeadline(c),
+                              );
+                              return `<div class="dl-tools">
                               <button class="mini-btn" ${dl.paused || l.checked || dl.hoursLeft < 1 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="check">${l.checked ? "已体检" : "体检 −1h"}</button>
                               <button class="mini-btn" ${dl.paused || l.priority || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="raise">${l.priority ? "已保送" : "加€2M保送 −30m"}</button>
                               <button class="mini-btn" ${dl.paused || l.buyout || Engine.isReleaseClauseTarget(l.target) || dl.hoursLeft < 0.5 ? "disabled" : ""} data-act="deadline-edit" data-line="${l.id}" data-kind="loan">${l.buyout ? "已改租" : "改租 −30m"}</button>
-                            </div>`
+                              ${dlCard ? `<button class="mini-btn warn" ${dl.paused ? "disabled" : ""} data-act="deadline-leverage" data-line="${l.id}" data-card="${esc(dlCard.id)}">亮牌「${esc(dlCard.title)}」免耗时</button>` : ""}
+                            </div>`;
+                            })()
                           : ""
                       }
                       <div class="dl-decision">
@@ -1345,6 +1527,7 @@ function renderInboxTab(s) {
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${renderLeverageBox(s, true)}
         ${renderCareerProgress(s)}
         ${cupCard}
         ${fanFeedCard}

@@ -113,6 +113,13 @@ function resolveDirectorFlag(s, fl) {
       if (!player) return true;
       s.director.favor = fl.payload.index;
       s.director.favorTarget = player.player_id;
+      grantLeverage(s, "debt_owed", {
+        title: `${agencies[fl.payload.index]} 人情追讨`,
+        summary: `须在本窗签下 ${player.name}，否则关系归零并在听证会遭发难。`,
+        target: "agent",
+        actorId: player.player_id,
+        silent: true,
+      });
       addNews(
         s,
         "board",

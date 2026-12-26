@@ -1168,8 +1168,9 @@ function bootWechat() {
             s.staff[esp.caughtRole].name,
         );
         add("公开解雇", () => resolveCaughtMole(s, "fire"));
-        add("秘密雪藏", () => resolveCaughtMole(s, "sideline"));
+        add("秘密雪藏 · 留证", () => resolveCaughtMole(s, "sideline"));
         add("反间误导", () => resolveCaughtMole(s, "double_agent"));
+        add("收编暗棋 · 获内鬼把柄", () => resolveCaughtMole(s, "asset"));
       } else if (esp.canary) {
         add("已放出诱饵，等待下轮收网");
       } else if (esp.leakActive) {

@@ -922,3 +922,100 @@ function renderLoanOutModal(s) {
       </div>
     </div>`;
 }
+
+// v3 · 3 轮制董事会闭门听证会弹窗（年度终审 / 季中危机 / 主动弹劾主帅）
+function renderHearingModal(s) {
+  const h = s.director?.hearing;
+  if (!h) return "";
+  const modeTitle =
+    h.mode === "impeach"
+      ? "紧急董事会 · 弹劾主帅动议"
+      : h.mode === "crisis"
+        ? "紧急董事会 · 权力危机质询"
+        : `第 ${h.season} 季 · 年度董事会闭门听证会`;
+  const pct = clamp(h.verdict, 0, 100);
+  const thr = h.threshold || 60;
+  const passCls = pct >= thr ? "emerald" : pct >= thr - 12 ? "amber" : "rose";
+
+  let body = "";
+  if (h.active) {
+    const ch = h.charges[h.roundIndex];
+    const opts = Engine.hearingOptionsForCurrentRound(s);
+    body = `
+      <div class="card ${h.mode === "impeach" ? "rose-top" : "navy-top"}">
+        <div class="card-kicker">
+          <span>董事会天平（第 ${h.roundIndex + 1} / ${h.charges.length} 轮）</span>
+          <span class="tag ${passCls} mono">${pct} / 过线 ${thr}</span>
+        </div>
+        <div class="hearing-meter">
+          <div class="hearing-fill ${passCls}" style="width:${pct}%;"></div>
+          <div class="hearing-thr" style="left:${thr}%;" title="过线门槛 ${thr}"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:4px;">
+          <span>${h.debtPenalty > 0 ? `未偿血债拖累 −${h.debtPenalty}` : "无未偿血债拖累"}</span>
+          <span>${h.mode === "impeach" ? "失败反噬：信任 −20 · 话语权 +20" : "≥80 完胜 · 60–79 留任 · <45 罢免"}</span>
+        </div>
+      </div>
+
+      ${
+        ch
+          ? `<div class="card amber-top">
+              <div class="card-kicker"><span>${esc(ch.topic)}</span><span class="tag amber">${esc(ch.speaker)}</span></div>
+              <div class="quote-board bad" style="margin-bottom:8px;">“${esc(ch.statement)}”</div>
+              <div class="choice-list">
+                ${opts
+                  .map(
+                    (o, idx) => `<button class="choice-btn ${o.cardId ? "leverage-choice" : ""}" data-act="hearing-choice" data-id="${esc(o.id)}">
+                      ${o.cardId ? `${icon("bolt", "ico-sm")} ` : `${circledNum(idx)} `}${esc(o.label)}
+                      <small>${esc(o.hint)}</small>
+                    </button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>`
+          : ""
+      }`;
+  } else if (h.outcome) {
+    const good = ["mandate", "retained", "impeach_win", "crisis_win"].includes(h.outcome.tier);
+    const bad = ["dismissed", "impeach_fail", "crisis_fail"].includes(h.outcome.tier);
+    body = `
+      <div class="card ${good ? "emerald-top" : bad ? "rose-top" : "amber-top"}">
+        <div class="card-kicker"><span>听证会最终裁决</span><span class="tag ${good ? "emerald" : bad ? "rose" : "amber"} mono">天平 ${pct} / ${thr}</span></div>
+        <div class="card-title">${esc(h.outcome.title)}</div>
+        <p class="card-desc">${esc(h.outcome.summary)}</p>
+        <div class="btn-row" style="margin-top:8px;">
+          ${h.outcome.canSackCoachFree && s.coach ? `<button class="mini-btn danger" data-act="hearing-sack-coach">行使授权：零违约金免职 ${esc(s.coach.name)}</button>` : ""}
+          <button class="mini-btn pri" data-act="close-modal">确认裁决并返回</button>
+        </div>
+      </div>`;
+  }
+
+  const logHtml = h.log?.length
+    ? `<div class="card navy-top">
+        <div class="card-kicker"><span>听证会纪要</span><span class="tag">${h.log.length} 轮记录</span></div>
+        ${h.log
+          .map(
+            (item, i) => `<div class="row-item sub" style="margin-top:5px;">
+              <div class="row-left">
+                <strong>R${i + 1} · ${esc(item.topic)} <span class="tag emerald mono">+${item.delta}</span>${item.card ? ` <span class="tag amber">亮牌：${esc(item.card)}</span>` : ""}</strong>
+                <small>${esc(item.text)}</small>
+              </div>
+            </div>`,
+          )
+          .join("")}
+      </div>`
+    : "";
+
+  return `
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("shield")} ${esc(modeTitle)}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(s.clubName)} · S${h.season} T${String(h.round).padStart(2, "0")} · 闭门会议</div>
+      </div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      ${body}
+      ${logHtml}
+    </div>`;
+}

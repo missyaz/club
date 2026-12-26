@@ -505,6 +505,9 @@ function nextSeason(s) {
   openWorldYear(s);
   delete s.director.tour;
   delete s.director.intake;
+  s.director.hearing = null;
+  s.director.proposals = null;
+  resetSeasonLeverage(s);
   s.round = 1;
   s.cash = settlement.cashAfter;
   s.ffpMargin = round1(
