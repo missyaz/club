@@ -369,9 +369,11 @@ async function chatWithPersona(
   if (!online && stillCurrent(s, token) && !topic) {
     const inferred = localTopic(role, text);
     const named = [
-      ...conversationRoster(s).map((p) => personIndexRow(s, p)),
+      ...conversationRoster(s)
+        .filter((p) => mentionsPerson(text, p) || text.includes(personKey(p)))
+        .map((p) => personIndexRow(s, p)),
       ...advisorDirectory(s, role, text),
-    ].filter((p) => text.includes(p.id) || text.includes(p.name));
+    ];
     const exact = named.filter(
       (p) => text.includes(p.id) || text.includes(p.position),
     );

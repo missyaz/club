@@ -461,6 +461,7 @@ const setup = testLocal
         value: undefined,
         configurable: true,
       });
+      Object.defineProperty(globalThis, "indexedDB", { value: undefined, configurable: true });
       Object.defineProperty(crypto, "randomUUID", { value: undefined });
     `
   : "<script>";

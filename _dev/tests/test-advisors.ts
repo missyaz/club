@@ -25,7 +25,7 @@ const context = vm.createContext({
 vm.runInContext(
   source.replace(
     "function boot()",
-    "globalThis.office={chatWithPersona,AI_PERSONAS,appendMessage,personKey,snapshot,decodeBundle};function boot()",
+    "globalThis.office={chatWithPersona,AI_PERSONAS,appendMessage,personKey,snapshot,decodeBundle,enNameForUid};function boot()",
   ),
   context,
 );
@@ -64,7 +64,12 @@ async function replay() {
   const tactics = await ask("coach", 0);
   assert.match(tactics.text, /高位逼抢/);
   assert.doesNotMatch(tactics.text, /引进 Enzo/);
-  assert.match((await ask("scout", 1)).text, /Enzo Fernández.*在队/);
+  const enzo = s.squad.find(
+    (p) => context.office.enNameForUid(p.source_uid) === "Enzo Fernández",
+  );
+  assert(enzo);
+  const reviewEnzo = (await ask("scout", 1)).text;
+  assert(reviewEnzo.includes(enzo.name) && reviewEnzo.includes("在队"));
   assert.match((await ask("scout", 2)).text, /无法确认/);
   assert.match((await ask("agent", 0)).text, /暂无/);
   const finance = (await ask("cfo", 0)).text;

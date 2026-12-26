@@ -61,12 +61,19 @@ interface SaleOffer {
   id: string;
   kind: "cash" | "structured" | "sellon";
   buyer: string;
+  clubId?: string;
   total: number;
   immediate: number;
   chance: number;
   label: string;
   futureSellOn?: number;
   resaleShare?: number;
+  buybackPrice?: number;
+  wageSubsidyPct?: number;
+  subsidyCost?: number;
+  withdrawn?: boolean;
+  countered?: boolean;
+  origin?: "listing" | "incoming" | "domino" | "release";
   desc?: string;
 }
 interface ChatRequest {

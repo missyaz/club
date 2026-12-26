@@ -174,6 +174,302 @@ function availableVeteranFreeAgents(s) {
       !contractWages(s, p.offer_wage_k).block,
   );
 }
+
+// 统一自由身球员池：合入 60 名真实自由身老将 + 世界合同到期/解约自由人
+function availableFreeAgents(s) {
+  const seen = new Set<string>();
+  const out: any[] = [];
+  const push = (raw, isWorldFree = false) => {
+    const uid = sourceUidOf(raw);
+    const key = uid ? "real_" + uid : String(raw.player_id || raw.name);
+    if (seen.has(key)) return;
+    if (alreadyRegistered(s, raw)) return;
+    if (isWorldFree) {
+      const owner = footballWorld(s)?.owners?.[key];
+      if (owner && owner !== "external") return;
+    } else if (uid && isSourceUidUsed(s, uid)) {
+      return;
+    }
+    if (bosmanReserved(s, key)) return;
+    seen.add(key);
+    const wage = round1(
+      Math.max(5, Number(raw.offer_wage_k ?? raw.wage_k ?? 15)),
+    );
+    const item = {
+      freeId: "free_" + (uid || raw.player_id || key),
+      source_uid: raw.source_uid ?? null,
+      worldKey: key,
+      name: raw.name,
+      position: raw.position,
+      age: raw.age,
+      nation: raw.nation,
+      renown: raw.renown,
+      ability: raw.ability,
+      true_ability: raw.ability,
+      potential: raw.potential ?? raw.ability,
+      market_value_m: raw.market_value_m ?? calcMarketValue(raw),
+      fair_value_m: raw.market_value_m ?? calcMarketValue(raw),
+      asking_fee_m: 0,
+      wage_k: wage,
+      desired_wage_k: wage,
+      desired_role:
+        raw.role_promise || (raw.age >= 32 ? "轮换奇兵" : "常规主力"),
+      tactic_tags: (raw.tactic_tags || ["高位逼抢"]).slice(),
+      traits: (raw.traits || []).slice(),
+      source_club_name: "自由球员",
+      isFreeAgent: true,
+      marketCategory: "free",
+      marketReason: isWorldFree ? "合同到期自由身" : "经验丰富自由身",
+      freeNote: raw.free_agent_note || "零转会费即插即用，仅谈周薪与签字费",
+      club_patience: 3,
+      agent_patience: 3,
+    };
+    out.push(item);
+  };
+  for (const p of s.director?.worldFreeAgents || []) {
+    if (!p.retired && p.age <= 40) push(p, true);
+  }
+  for (const v of CLUBS_DB.veteran_free_agents || []) {
+    push(v, false);
+  }
+  const clubRep = effectiveClubRep(s);
+  out.sort((a, b) => {
+    const wa = transferWillingness(s, a).allowed ? 1 : 0;
+    const wb = transferWillingness(s, b).allowed ? 1 : 0;
+    if (wb !== wa) return wb - wa;
+    const da = Math.abs(effectivePlayerRenown(a) - clubRep);
+    const db = Math.abs(effectivePlayerRenown(b) - clubRep);
+    return b.ability - a.ability || da - db;
+  });
+  return out;
+}
+
+function ensureFreeAgentTarget(s, freeId: string) {
+  const existing = getTargetDef(s, freeId);
+  if (existing) return existing;
+  const free = availableFreeAgents(s).find((x) => x.freeId === freeId);
+  if (!free) return null;
+  const t = {
+    ...free,
+    player_id: free.freeId,
+    scouted_ability_range: scoutPreview(s, free).ability,
+  };
+  s.dynamicTargets.push(t);
+  s.market[t.player_id] ??= {
+    clubPatience: 3,
+    agentPatience: 3,
+    blacklistWindow: null,
+    signed: false,
+    gone: false,
+  };
+  return t;
+}
+
+// 动态窗口转会市场：每窗从 300 队按声望舒适带动态刷出「挂牌急售」与「可租借」两类货架，不写死 8 人，且不污染 estimates。
+function refreshWindowMarket(s) {
+  if (!s || s.gameOver || ![3, 4, 8].includes(s.round)) return null;
+  const key = currentWindowKey(s);
+  if (s.director.windowMarket?.key === key) return s.director.windowMarket;
+  const r = seasonRandom(s, "win-market-" + key);
+  const existingKeys = new Set(
+    [
+      ...(s.squad || []),
+      ...(s.loanedPlayers || []),
+      ...(s.pendingBosman || []),
+      ...allMarketTargets(s),
+    ]
+      .filter(Boolean)
+      .map((x) => (x.worldKey || (x.source_uid != null ? "real_" + x.source_uid : x.player_id))),
+  );
+  const listedPool: { player: any; clubId: string; reason: string; score: number; winterClearance?: boolean; releaseClauseLocked?: boolean }[] = [];
+  const loanPool: { player: any; clubId: string; reason: string; score: number }[] = [];
+  const clubRep = effectiveClubRep(s);
+  const clubs = worldClubList(s);
+  const stride = Math.max(1, Math.floor(clubs.length / 75));
+  const offset = Math.floor(r() * stride);
+  for (let idx = offset; idx < clubs.length; idx += stride) {
+    const { clubId, league } = clubs[idx];
+    if (clubId === s.clubId) continue;
+    const wc = worldClub(s, clubId);
+    const roster = worldRoster(s, clubId);
+    const distressed = wc.cash < 6;
+    const lastMark = wc.marks?.[wc.marks.length - 1];
+    const relegated =
+      lastMark &&
+      openingDivisions[league] &&
+      lastMark.rank > safeLeagueRank(openingDivisions[league].length);
+    for (const p of roster) {
+      if (p.incoming || p.retired || p.age > 35) continue;
+      const pKey = worldPersonKey(p);
+      if (existingKeys.has(pKey) || targetReserved(s, p)) continue;
+      const depth = roster.filter(
+        (x) => x.position === p.position && !x.injuredRounds,
+      ).length;
+      if (depth < 2) continue;
+      const will = transferWillingness(s, p);
+      const loanWill = transferWillingness(s, p, { pureLoan: true });
+      const fitBonus = s.coach && fitsSystem(p, s.coach.tactic) ? 40 : 0;
+      const repFit = Math.max(
+        0,
+        50 - Math.round(Math.abs(effectivePlayerRenown(p) - clubRep) / 60),
+      );
+      if (will.allowed) {
+        let reason = "";
+        let bonus = 0;
+        let winterClearance = false;
+        let releaseClauseLocked = false;
+        if (p.contract_years === 1) {
+          reason = "合同年急售";
+          bonus = 60;
+          if (s.round === 8) winterClearance = true;
+        } else if (relegated) {
+          reason = "降级队清仓";
+          bonus = 55;
+        } else if (distressed) {
+          reason = "卖方财政套现";
+          bonus = 45;
+        } else if (p.role_promise !== "绝对核心") {
+          reason = "队内冗员挂牌";
+          bonus = 25;
+        }
+        if (reason) {
+          if (p.releaseClause && p.ability >= 78 && p.contract_years >= 3)
+            releaseClauseLocked = true;
+          listedPool.push({
+            player: p,
+            clubId,
+            reason,
+            score: bonus + fitBonus + repFit + p.ability + r() * 25,
+            winterClearance,
+            releaseClauseLocked,
+          });
+        }
+      }
+      if (
+        (loanWill.allowed || will.loanOnly) &&
+        ((p.age <= 23 && (p.potential || p.ability) >= 72) ||
+          (p.role_promise !== "绝对核心" && p.wage_k >= 25))
+      ) {
+        const isYouthLoan = p.age <= 23;
+        loanPool.push({
+          player: p,
+          clubId,
+          reason: isYouthLoan ? "U23 外租练级" : "寻求出场机会",
+          score:
+            (isYouthLoan ? 55 : 25) +
+            fitBonus +
+            repFit +
+            (p.potential || p.ability) +
+            r() * 20,
+        });
+      }
+    }
+  }
+  listedPool.sort((a, b) => b.score - a.score);
+  loanPool.sort((a, b) => b.score - a.score);
+  const pickedKeys = new Set<string>();
+  const register = (item, category: "listed" | "loan") => {
+    const pKey = worldPersonKey(item.player);
+    if (pickedKeys.has(pKey)) return null;
+    pickedKeys.add(pKey);
+    const t = seniorTarget(s, item.player, item.clubId, {
+      marketCategory: category,
+      marketReason: item.reason,
+      marketWindow: key,
+      winterClearance: !!item.winterClearance,
+      releaseClauseLocked: !!item.releaseClauseLocked,
+    });
+    t.scouted_ability_range = scoutPreview(s, t).ability;
+    if (!getTargetDef(s, t.player_id)) {
+      s.dynamicTargets.push(t);
+      s.market[t.player_id] ??= {
+        clubPatience: 3,
+        agentPatience: 3,
+        blacklistWindow: null,
+        signed: false,
+        gone: false,
+      };
+    }
+    return t.player_id;
+  };
+  const listedIds: string[] = [];
+  for (const item of listedPool) {
+    if (listedIds.length >= 7) break;
+    const id = register(item, "listed");
+    if (id) listedIds.push(id);
+  }
+  const loanIds: string[] = [];
+  for (const item of loanPool) {
+    if (loanIds.length >= 5) break;
+    const id = register(item, "loan");
+    if (id) loanIds.push(id);
+  }
+  s.director.windowMarket = { key, listedIds, loanIds };
+  return s.director.windowMarket;
+}
+
+function ensureWindowMarket(s) {
+  if (!s || s.gameOver || ![3, 4, 8].includes(s.round))
+    return s?.director?.windowMarket || { key: "", listedIds: [], loanIds: [] };
+  return refreshWindowMarket(s);
+}
+
+// 球员注册身份标签（本土 / 本队青训 / 外援）
+function registrationOriginTag(s, p) {
+  if (!s || !p) return { label: "常规", cls: "" };
+  const rules = squadRules(s.league);
+  if (locallyTrained(p, s.clubId))
+    return { label: "本队青训", cls: "emerald" };
+  if (localPlayer(p, rules, s.clubId))
+    return { label: "本土", cls: "royal" };
+  return { label: "外援", cls: "amber" };
+}
+
+// 买人决策辅助：对比目标与队内同位置最强主力
+function compareWithSquad(s, target) {
+  if (!s || !target) return null;
+  const samePos = (s.squad || [])
+    .filter((p) => p.position === target.position)
+    .sort((a, b) => b.ability - a.ability);
+  const groupPos = samePos.length
+    ? samePos
+    : (s.squad || [])
+        .filter((p) => {
+          const pos = target.position;
+          return (
+            (["前锋", "边锋"].includes(pos) &&
+              ["前锋", "边锋"].includes(p.position)) ||
+            (["中场", "后腰"].includes(pos) &&
+              ["中场", "后腰"].includes(p.position)) ||
+            (["中卫", "边后卫"].includes(pos) &&
+              ["中卫", "边后卫"].includes(p.position))
+          );
+        })
+        .sort((a, b) => b.ability - a.ability);
+  const best = groupPos[0] || null;
+  const regTag = registrationOriginTag(s, target);
+  const view = scoutPreview(s, target);
+  const targetAbNum = view.known
+    ? Number(target.true_ability ?? target.ability ?? 0)
+    : Number(String(view.ability).split("–")[0]) || 0;
+  return {
+    regTag,
+    samePosCount: samePos.length,
+    incumbent: best
+      ? {
+          name: best.name,
+          position: best.position,
+          age: best.age,
+          ability: best.ability,
+          potential: best.potential,
+          wage_k: best.wage_k,
+          contract_years: best.contract_years,
+          fits: s.coach ? fitsSystem(best, s.coach.tactic) : true,
+          abilityDiff: view.known ? targetAbNum - best.ability : null,
+        }
+      : null,
+  };
+}
 function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
   opt = opt || {};
   const extraTraits = Array.isArray(opt.extraTraits) ? opt.extraTraits : [];
@@ -376,6 +672,15 @@ function removePlayer(s, pid, eventFee?: number) {
       delete s.director.captain;
     }
     p.departureDeal = true;
+    // 同步失效截止日情报板上针对该球员的未处理收购线，避免出现幽灵出售卡。
+    if (s.deadlineBoard?.round === s.round && Array.isArray(s.deadlineBoard.lines)) {
+      for (const line of s.deadlineBoard.lines) {
+        if (line.status === "open" && line.kind === "bid" && line.playerId === pid) {
+          line.status = "expired";
+          line.outcome = "该球员已通过其他途径离队，压哨报价自动撤回。";
+        }
+      }
+    }
     // 事件出售没有买家名，直接保存成交金额，避免在球员履历里误写成合同结束。
     if (eventFee > 0) {
       depart(s, p, `出售 €${eventFee}M`);
@@ -414,6 +719,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
     incoming: undefined as
       | {
           mode: string;
+          tier?: string;
           price: number;
           season: number;
           exercise: boolean;
@@ -421,7 +727,9 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
         }
       | undefined,
     releasePrice: undefined as number | undefined,
+    releaseClauseUclOnly: undefined as boolean | undefined,
     signedSeason: s.season,
+    signedWindow: currentWindowKey(s),
     sellOnPercent: opt.sellOn || 0,
     releaseClause: !!opt.releaseClause,
     bonusClause: !!(opt.bonus || (opt.bonusAmount && opt.bonusAmount > 0)),

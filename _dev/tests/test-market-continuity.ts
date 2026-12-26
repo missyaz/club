@@ -23,7 +23,7 @@ function fresh() {
   s.staff.medical.level = 1;
   return s;
 }
-const maguire = (s) => s.squad.find((p) => p.name.includes("Maguire"));
+const maguire = (s) => s.squad.find((p) => p.name.includes("马圭尔"));
 const key = E.worldPersonKey(maguire(fresh()));
 
 function sold() {

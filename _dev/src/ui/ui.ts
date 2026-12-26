@@ -23,13 +23,15 @@ const GameStorage = {
       const j = journalState(s);
       j.deleted = true;
       await j.work;
-      if (usesLocalSave(s)) localSaves.removeItem(localSavePrefix + s.world.id);
-      else if (saveRoot)
-        await saveRoot.removeEntry(s.world.id, { recursive: true });
+      await deletePersistedCareer(s.world.id);
       careers.delete(s.world.id);
     }
     activeCareer = Array.from(careers.values()).pop();
-    if (localSaves) localSaves.setItem(SAVE_KEY + "_opfs", "1");
+    if (hasPersistentStorage()) {
+      try {
+        localStorage.setItem(SAVE_KEY + "_opfs", "1");
+      } catch {}
+    }
   },
   loadPref() {
     try {
@@ -105,6 +107,20 @@ const SVG_PATHS = {
   sprout:
     '<path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>',
   ball: '<circle cx="12" cy="12" r="10"/><polygon points="12 7 16 10 14.5 15 9.5 15 8 10 12 7"/>',
+  globe:
+    '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  building:
+    '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+  ticket:
+    '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
+  calendar:
+    '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  clipboard:
+    '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>',
+  chevronLeft: '<polyline points="15 18 9 12 15 6"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  award:
+    '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
 };
 
 function icon(name: string, cls?: string) {
@@ -125,7 +141,22 @@ const App = {
     : "leverage_survival",
   tab: "inbox",
   transferSub: "squad", // 'squad' | 'market' | 'listed'
+  marketShelf: "all", // 'all' | 'listed' | 'loan' | 'free' | 'search'
   marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
+  worldSearch: {
+    keyword: "",
+    league: "",
+    position: "",
+    contractYearOnly: false,
+  },
+  sellModalPid: "",
+  sellDraft: {
+    askingTier: "normal" as "normal" | "high" | "clearance",
+    payMode: "any" as "any" | "cash" | "installment" | "sellon",
+    wageSubsidyPct: 0 as 0 | 25 | 50,
+    wantBuyback: false,
+  },
+  loanModalPid: "",
   staffRoleKey: null, // 'chief_scout' | 'cfo' | 'medical' | 'youth' | 'pr'
   financeSub: "table", // 'table' | 'fin' | 'settings'
   apSub: null, // null | 'scout' | 'talk' | 'media' | 'board'
@@ -395,56 +426,8 @@ function runAction(fn: () => any, opts?: { silent?: boolean }) {
  * 主渲染入口
  * ============================================================ */
 // 只保留当前呈现的动作，避免点击时按已变化的排名重新查找目标。
+// 办公室渲染实现已拆至 _dev/src/ui/office.ts。
 let deskItems: DeskItem[] = [];
-function renderDirectorDesk(s) {
-  const unemployed = footballWorld(s).unemployed;
-  const page = App.desk || "jobs";
-  // 任一子页都标亮所属栏目；首页和履历在待业状态有各自的入口。
-  const section=page.split(":")[0];
-  const activePage=section==="trade"?"trade:home":unemployed && page==="jobs:terms" ? page : section;
-  const title = unemployed ? "求职中心" : "总监办公室";
-  deskItems = directorDesk(s, page);
-  const rows = deskItems.map((item, i) => {
-    if (!item.run && !item.page)
-      return '<div class="office-note">' + esc(item.label) + "</div>";
-    return (
-      '<button class="office-action" data-act="office-item" data-index="' +
-      i +
-      '"><span>' +
-      esc(item.label) +
-      "</span><b>" +
-      (item.page ? "›" : "→") +
-      "</b></button>"
-    );
-  });
-  return `<section class="office">
-    <header><div><small>S${worldSeason(s)} · T${s.round}　${esc(unemployed ? "待业" : s.clubName)}</small><h2>${title}</h2></div>
-    <button class="mini-btn" data-act="${unemployed ? "back-lobby" : "office-close"}">${unemployed ? "保存并返回" : "返回球队"}</button></header>
-    <nav>${(unemployed
-      ? [
-          ["jobs", "职位"],
-          ["jobs:terms", "履历"],
-          ["league", "联赛"],
-          ["history", "荣誉"],
-        ]
-      : [
-          ["home", "总览"],
-          ["league", "联赛"],
-          ["jobs", "任期"],
-          ["ops", "经营"],
-          ["trade:home", "转会"],
-          ["health", "医疗"],
-          ["history", "荣誉"],
-        ]
-    )
-      .map(
-        ([id, name]) =>
-          `<button data-act="office-page" data-page="${id}" class="${activePage === id ? "selected" : ""}">${name}</button>`,
-      )
-      .join("")}</nav>
-    <section class="office-content">${rows.join("")}</section>
-  </section>`;
-}
 
 function renderGame() {
   const s = App.state;
@@ -470,9 +453,7 @@ function renderGame() {
   else mainHtml = renderFinanceTab(s);
 
   if (App.tab === "inbox" && !s.scenario) {
-    mainHtml =
-      '<button class="office-launch" data-act="office-page" data-page="home"><span>总监办公室</span><span>经营 · 任期 · 世界 ›</span></button>' +
-      mainHtml;
+    mainHtml = renderOfficeLaunch(s) + mainHtml;
   }
   // 底部主推进按钮语义（对齐原型：阻塞态 warm-sand blocked / T12 royal / 正常 navy）
   let ctaLabel = "",
@@ -485,6 +466,13 @@ function renderGame() {
     ctaClass = "blocked";
     ctaAct = "back-lobby";
     ctaIcon = "alert";
+  } else if (s.scenarioResult) {
+    ctaLabel = s.scenarioResult.won
+      ? "剧本通关 · 返回选队大厅"
+      : "剧本结束 · 返回选队大厅";
+    ctaClass = s.scenarioResult.won ? "royal" : "blocked";
+    ctaAct = "back-lobby";
+    ctaIcon = s.scenarioResult.won ? "check" : "alert";
   } else if (s.round === 12) {
     ctaLabel = `进入第 ${s.season + 1} 赛季 · 新夏窗开启`;
     ctaClass = "royal";
@@ -534,7 +522,7 @@ function renderGame() {
       </button>
       <button class="tab ${App.tab === "transfer" ? "active" : ""}" data-act="goto-tab" data-tab="transfer">
         ${icon("transfer", "ico-lg")}<span>阵容转会</span>
-        ${openWin || s.listing ? `<span class="tab-dot"></span>` : ""}
+        ${openWin || s.listing || (s.director?.incomingOffers?.length || 0) > 0 ? `<span class="tab-dot"></span>` : ""}
       </button>
       <button class="tab ${App.tab === "staff" ? "active" : ""}" data-act="goto-tab" data-tab="staff">
         ${icon("staff", "ico-lg")}<span>制服组</span>
@@ -583,7 +571,23 @@ function getActiveModalDescriptor(): {
     if (!html) return { key: null, subKey: "", html: "" };
     const neg = s.negotiation;
     const target = neg.mode === "buy" ? neg.targetId : neg.playerId;
-    return { key: "neg", subKey: `${neg.mode}:${target}:${neg.field}`, html };
+    return {
+      key: "neg",
+      subKey: `${neg.mode}:${target}:${neg.field}:${neg.dealTab || "buy"}:${neg.loanTier || "standard"}:${(s.negotiations || []).length}`,
+      html,
+    };
+  }
+  if (App.modal === "sell-setup") {
+    const html = renderSellSetupModal(s);
+    return html
+      ? { key: "sell-setup", subKey: `sell:${App.sellModalPid}`, html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "loan-out") {
+    const html = renderLoanOutModal(s);
+    return html
+      ? { key: "loan-out", subKey: `loan:${App.loanModalPid}`, html }
+      : { key: null, subKey: "", html: "" };
   }
   if (App.modal === "hire")
     return { key: "hire", subKey: "hire", html: renderHireModal(s) };
@@ -679,7 +683,8 @@ function enhanceSelects(root: HTMLElement) {
 
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "picker-trigger" + (sel.value === "" ? " is-placeholder" : "");
+      btn.className =
+        "picker-trigger" + (sel.value === "" ? " is-placeholder" : "");
       btn.dataset.act = "picker-open";
       btn.dataset.pickerUid = uid;
       btn.disabled = sel.disabled;
@@ -690,7 +695,10 @@ function enhanceSelects(root: HTMLElement) {
     });
 }
 
-function renderPickerOptionsHtml(sel: HTMLSelectElement, query: string): string {
+function renderPickerOptionsHtml(
+  sel: HTMLSelectElement,
+  query: string,
+): string {
   const q = query.trim().toLowerCase();
   const opts = Array.from(sel.options)
     .map((opt, idx) => ({
@@ -706,7 +714,9 @@ function renderPickerOptionsHtml(sel: HTMLSelectElement, query: string): string 
   }
   return opts
     .map(
-      (o) => `<button type="button" class="picker-opt ${o.selected ? "active" : ""}" ${o.disabled ? "disabled" : ""} data-act="picker-select" data-opt-idx="${o.idx}">
+      (
+        o,
+      ) => `<button type="button" class="picker-opt ${o.selected ? "active" : ""}" ${o.disabled ? "disabled" : ""} data-act="picker-select" data-opt-idx="${o.idx}">
         <span class="picker-opt-text">${esc(o.text)}</span>
         ${o.selected ? `<span class="picker-opt-check" aria-hidden="true">${icon("check", "ico-sm")}</span>` : ""}
       </button>`,
@@ -799,9 +809,49 @@ function editNegotiation(field: string, value: string | number | boolean) {
   runAction(() => Engine.setNegotiationField(App.state, field, value));
 }
 
+function syncSellCounterDOM(
+  root: HTMLElement,
+  activeInput?: HTMLInputElement | null,
+) {
+  const c = App.state?.listing?.counter;
+  if (!c) return;
+  const setTxt = (k: string, txt: string, color?: string) => {
+    const n = root.querySelector<HTMLElement>(`[data-sell-live="${k}"]`);
+    if (n) {
+      n.textContent = txt;
+      n.style.color = color || "";
+    }
+  };
+  const immMax = c.buyerCash != null ? Math.min(c.total, c.buyerCash) : c.total;
+  setTxt("total", `€${c.total}M`);
+  setTxt(
+    "immediate",
+    `€${c.immediate}M`,
+    c.buyerCash != null && c.immediate > c.buyerCash ? "var(--rose)" : "",
+  );
+  setTxt("sellOnPct", `${c.sellOnPct}%`);
+  setTxt("buybackPrice", c.buybackPrice > 0 ? `€${c.buybackPrice}M` : "无");
+  const syncInput = (field: string, val: number, maxOverride?: number) => {
+    const inp = root.querySelector<HTMLInputElement>(
+      `input[data-act="sell-counter-range"][data-field="${field}"]`,
+    );
+    if (!inp) return;
+    if (maxOverride != null) inp.max = String(maxOverride);
+    if (inp !== activeInput) {
+      if (val > Number(inp.max)) inp.max = String(val);
+      inp.value = String(val);
+    }
+  };
+  syncInput("total", c.total);
+  syncInput("immediate", Math.min(c.immediate, immMax), immMax);
+  syncInput("sellOnPct", c.sellOnPct);
+  syncInput("buybackPrice", c.buybackPrice);
+}
+
 function syncNegotiationDOM(
   root: HTMLElement,
   preview = App.state.negotiation,
+  activeInput?: HTMLInputElement | null,
 ) {
   const v = Engine.negotiationView({ ...App.state, negotiation: preview });
   if (!v || v.broken) return;
@@ -818,7 +868,7 @@ function syncNegotiationDOM(
     const inp = root.querySelector<HTMLInputElement>(
       `input[data-act="neg-range"][data-field="${field}"]`,
     );
-    if (inp) {
+    if (inp && inp !== activeInput) {
       if (val > Number(inp.max)) inp.max = String(val);
       inp.value = String(val);
     }
@@ -834,13 +884,44 @@ function syncNegotiationDOM(
   setTxt("fixedFee", `€${neg.fixedFee}M`);
   setTxt("bonusAmount", `€${v.bonusAmount}M`);
   setTxt("sellOn", `${neg.sellOn}%`);
+  setTxt("instBtn0", `€${v.fullCashPrice}M`);
+  setTxt("instBtn2", `€${v.twoYearPrice}M`);
+  setTxt("instBtn3", `€${v.threeYearPrice}M`);
+  setTxt(
+    "installmentTag",
+    v.installmentYears > 0
+      ? `${v.installmentYears}年分期 · 多付 €${v.installmentExtra}M`
+      : "全款最低价",
+    v.installmentYears > 0 ? "var(--amber)" : "var(--emerald)",
+  );
   setTxt(
     "installmentInfo",
-    v.deferredTotal > 0
-      ? `首付 €${v.downPayment}M · 余 €${v.deferredTotal}M 分${v.installmentYears}年`
-      : `全款首付 €${v.downPayment}M`,
+    v.installmentYears > 0
+      ? `首付 €${v.downPayment}M · 余款 €${v.deferredTotal}M 分 ${v.installmentYears} 年付清（比全款 €${v.fullCashPrice}M 多付 €${v.installmentExtra}M）`
+      : `一次付清 €${v.fullCashPrice}M，免分期利息${v.installmentFactor > 1 ? " · 卖方缺钱额外认可 +6%" : ""}`,
   );
-  setTxt("swapVal", v.swapValue > 0 ? `+€${v.swapValue}M` : "无");
+  setTxt(
+    "swapVal",
+    v.swapValue > 0
+      ? `+€${v.swapValue}M${v.swapFit ? `（${v.swapFit.label}）` : ""}`
+      : "无",
+  );
+  if (v.reserveRange) {
+    const lowWarn =
+      v.clubValue < v.reserveRange.lo * 0.82 && !neg.willingness?.loanOnly;
+    setTxt(
+      "lowBidWarn",
+      lowWarn ? "⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。" : "",
+    );
+  }
+  const stage1Need = round1((v.downPayment || 0) + (v.swapClawback || 0));
+  setTxt(
+    "stage1CashWarn",
+    stage1Need > v.usable + 0.001
+      ? `⚠ 当前首付需 €${stage1Need}M，已超可用预算 €${v.usable}M，请降价或改选分期。`
+      : "",
+    "var(--rose)",
+  );
   setTxt(
     "swapClawbackNote",
     v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : "",
@@ -864,8 +945,14 @@ function syncNegotiationDOM(
     );
     setTxt(
       "clubVal",
-      `当前折算 €${v.clubValue}M`,
+      `卖方估值 €${v.clubValue}M`,
       v.clubValue >= rg.lo ? "var(--navy)" : "var(--royal)",
+    );
+    setTxt(
+      "clubValBreakdown",
+      v.extrasValue > 0
+        ? `现款等效 €${v.fixedCashEquiv}M + 附加条款/互换 €${v.extrasValue}M`
+        : "",
     );
     const marker = root.querySelector<HTMLElement>(
       '[data-live-marker="clubVal"]',
@@ -894,9 +981,10 @@ function syncNegotiationDOM(
       `€${wp.total}K`,
       warn ? "var(--rose)" : "var(--navy)",
     );
+    const capPct = wp.cap > 0 ? (wp.total / wp.cap) * 100 : 0;
     setTxt(
       "wageAfterRatio",
-      `${(wp.ratio * 100).toFixed(1)}%`,
+      `${capPct.toFixed(1)}%`,
       warn ? "var(--rose)" : "var(--emerald)",
     );
     setTxt(
@@ -1438,7 +1526,23 @@ function bindEvents() {
       return;
     }
     if (act === "switch-save") {
-      activateCareer(careers.get(el.dataset.id));
+      const target = careers.get(el.dataset.id);
+      if (!target) return;
+      if (App.state && target.world?.id === App.state.world?.id) {
+        App.modal = null;
+        render();
+        showToast("当前已在该存档中", "good");
+        return;
+      }
+      if (
+        App.state &&
+        !window.confirm(
+          `确认从「${App.state.clubName} S${App.state.season} T${App.state.round}」切换至「${target.clubName} S${target.season} T${target.round}」？${hasPersistentStorage() ? "当前进度已自动保留。" : "当前处于仅本次会话模式，切换前请确认已下载备份。"}`,
+        )
+      ) {
+        return;
+      }
+      activateCareer(target);
       return;
     }
     if (act === "download-save") {
@@ -1515,6 +1619,16 @@ function bindEvents() {
     }
     if (act === "market-pos") {
       App.marketPosFilter = el.dataset.pos;
+      render();
+      return;
+    }
+    if (act === "market-shelf") {
+      App.marketShelf = el.dataset.shelf || "all";
+      render();
+      return;
+    }
+    if (act === "world-search-contract") {
+      App.worldSearch.contractYearOnly = !App.worldSearch.contractYearOnly;
       render();
       return;
     }
@@ -1641,6 +1755,7 @@ function bindEvents() {
         "senior-reset",
         "senior-retry",
         "senior-toggle-willing",
+        "senior-toggle-contract",
       ].includes(act)
     ) {
       editSeniorForm(s, el);
@@ -1864,8 +1979,253 @@ function bindEvents() {
       });
       return;
     }
+    if (act === "start-loan-buy") {
+      runAction(
+        () => Engine.startNegotiation(s, el.dataset.id, { initialTab: "loan" }),
+        { silent: true },
+      );
+      return;
+    }
+    if (act === "start-free-buy") {
+      runAction(() => Engine.startFreeAgentNegotiation(s, el.dataset.id), {
+        silent: true,
+      });
+      return;
+    }
+    if (act === "approach-bosman") {
+      const r = runAction(() =>
+        Engine.approachBosmanFromTarget(s, el.dataset.id),
+      );
+      if (r && r.ok) {
+        App.marketShelf = "free";
+        render();
+      }
+      return;
+    }
+    if (act === "quick-approach" || act === "quick-loan") {
+      const wantLoan = act === "quick-loan";
+      const r = runAction(() =>
+        Engine.approachPlayer(s, el.dataset.club, el.dataset.key),
+      );
+      if (r && r.ok && r.page) {
+        const tid = decodeURIComponent(r.page.split(":")[2] || "");
+        if (tid)
+          runAction(
+            () =>
+              Engine.startNegotiation(
+                s,
+                tid,
+                wantLoan ? { initialTab: "loan" } : undefined,
+              ),
+            { silent: true },
+          );
+      }
+      return;
+    }
     if (act === "start-renew") {
       runAction(() => Engine.startRenewal(s, el.dataset.id), { silent: true });
+      return;
+    }
+    if (act === "cycle-status") {
+      const pid = el.dataset.id;
+      const order = ["normal", "listed", "loan", "untouchable"] as const;
+      const cur = Engine.getTransferStatus(s, pid).status;
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      runAction(() => Engine.setTransferStatus(s, pid, next));
+      return;
+    }
+    if (act === "set-transfer-status") {
+      runAction(() =>
+        Engine.setTransferStatus(
+          s,
+          el.dataset.id,
+          el.dataset.status as "normal" | "listed" | "loan" | "untouchable",
+        ),
+      );
+      return;
+    }
+    if (act === "squad-exit-req") {
+      const p = Engine.findPlayer(s, el.dataset.id);
+      if (p)
+        runAction(() => Engine.resolvePlayerRequest(s, p, el.dataset.kind));
+      return;
+    }
+    if (act === "squad-deny-raise") {
+      const p = Engine.findPlayer(s, el.dataset.id);
+      if (p) runAction(() => Engine.denyRaise(s, p));
+      return;
+    }
+    if (act === "squad-keep-retire") {
+      const p = Engine.findPlayer(s, el.dataset.id);
+      if (p) runAction(() => Engine.postponeRetirement(s, p));
+      return;
+    }
+    if (act === "open-sell-modal") {
+      App.sellModalPid = el.dataset.id || "";
+      App.sellDraft = {
+        askingTier: "normal",
+        payMode: "any",
+        wageSubsidyPct: 0,
+        wantBuyback: false,
+      };
+      App.modal = "sell-setup";
+      render();
+      return;
+    }
+    if (act === "sell-draft-pick") {
+      const fld = el.dataset.field;
+      if (fld === "wageSubsidyPct")
+        App.sellDraft.wageSubsidyPct = Number(el.dataset.value) as 0 | 25 | 50;
+      else if (fld === "askingTier")
+        App.sellDraft.askingTier = el.dataset.value as any;
+      else if (fld === "payMode")
+        App.sellDraft.payMode = el.dataset.value as any;
+      render();
+      return;
+    }
+    if (act === "sell-draft-toggle") {
+      if (el.dataset.field === "wantBuyback")
+        App.sellDraft.wantBuyback = !App.sellDraft.wantBuyback;
+      render();
+      return;
+    }
+    if (act === "confirm-sell-push") {
+      const r = runAction(() =>
+        Engine.startListing(s, el.dataset.id, { ...App.sellDraft }),
+      );
+      if (r && r.ok) {
+        App.modal = null;
+        App.tab = "transfer";
+        App.transferSub = "listed";
+        App.resetScroll = true;
+        render();
+      }
+      return;
+    }
+    if (act === "terminate-player") {
+      const r = runAction(() =>
+        Engine.terminatePlayerContract(s, el.dataset.id),
+      );
+      if (r && r.ok) {
+        App.modal = null;
+        render();
+      }
+      return;
+    }
+    if (act === "open-loan-modal") {
+      App.loanModalPid = el.dataset.id || "";
+      App.modal = "loan-out";
+      render();
+      return;
+    }
+    if (act === "confirm-loan-out") {
+      const offers = Engine.getLoanOutOffers(s, el.dataset.id);
+      const chosen = offers[Number(el.dataset.idx)];
+      const r = runAction(() =>
+        Engine.loanOutPlayer(s, el.dataset.id, chosen || null),
+      );
+      if (r && r.ok) {
+        App.modal = null;
+        App.tab = "transfer";
+        App.transferSub = "listed";
+        render();
+      }
+      return;
+    }
+    if (act === "open-incoming") {
+      runAction(() => Engine.openIncomingOffer(s, el.dataset.id));
+      return;
+    }
+    if (act === "decline-incoming") {
+      runAction(() => Engine.declineIncomingOffer(s, el.dataset.id));
+      return;
+    }
+    if (act === "cashout-sellon") {
+      runAction(() => Engine.cashoutSellOnClause(s, el.dataset.id));
+      return;
+    }
+    if (act === "neg-deal-tab") {
+      runAction(
+        () => Engine.setNegotiationField(s, "dealTab", el.dataset.tab),
+        {
+          silent: true,
+        },
+      );
+      return;
+    }
+    if (act === "neg-suspend") {
+      runAction(() => Engine.suspendNegotiation(s));
+      return;
+    }
+    if (act === "neg-resume") {
+      runAction(() => Engine.resumeNegotiation(s, el.dataset.key), {
+        silent: true,
+      });
+      return;
+    }
+    if (act === "neg-abandon") {
+      runAction(() => Engine.abandonParkedNegotiation(s, el.dataset.key));
+      return;
+    }
+    if (act === "listing-resume") {
+      runAction(() => Engine.resumeListing(s, el.dataset.id), { silent: true });
+      return;
+    }
+    if (act === "neg-loan-tier") {
+      editNegotiation("loanTier", el.dataset.tier);
+      return;
+    }
+    if (act === "neg-clause-tier") {
+      editNegotiation("releaseClauseTier", el.dataset.tier);
+      return;
+    }
+    if (act === "neg-accept-counter") {
+      runAction(() => Engine.acceptCounterOffer(s));
+      return;
+    }
+    if (act === "neg-last-call") {
+      runAction(() =>
+        Engine.resolveLastCall(
+          s,
+          el.dataset.choice as "match" | "hold" | "walk",
+        ),
+      );
+      return;
+    }
+    if (act === "sell-counter-open") {
+      runAction(() => Engine.startSellCounter(s, el.dataset.id));
+      return;
+    }
+    if (act === "sell-counter-step") {
+      const fld = el.dataset.field;
+      const cur = s.listing?.counter?.[fld] || 0;
+      const r = Engine.setSellCounterField(
+        s,
+        fld,
+        cur + Number(el.dataset.delta),
+      );
+      if (r && r.ok) {
+        syncSellCounterDOM(root);
+        GameStorage.save(s);
+      } else if (r && r.message) {
+        showToast(r.message, "bad");
+      }
+      return;
+    }
+    if (act === "sell-counter-submit") {
+      runAction(() => Engine.submitSellCounter(s));
+      return;
+    }
+    if (act === "sell-counter-accept") {
+      runAction(() => Engine.acceptSellCounter(s));
+      return;
+    }
+    if (act === "sell-counter-cancel") {
+      runAction(() => Engine.cancelSellCounter(s), { silent: true });
+      return;
+    }
+    if (act === "sell-bidding-war") {
+      runAction(() => Engine.triggerBiddingWar(s));
       return;
     }
     if (act === "neg-step") {
@@ -1890,7 +2250,16 @@ function bindEvents() {
       return;
     }
     if (act === "neg-installment") {
-      editNegotiation("installmentYears", Number(el.dataset.years));
+      runAction(
+        () =>
+          Engine.setNegotiationField(
+            s,
+            "installmentYears",
+            Number(el.dataset.years),
+            true,
+          ),
+        { silent: true },
+      );
       return;
     }
     if (act === "neg-pressure") {
@@ -2032,9 +2401,42 @@ function bindEvents() {
       syncSeniorForm(App.state, el.form);
       return;
     }
+    if (el && el.id === "world-player-search") {
+      App.worldSearch.keyword = el.value;
+      render();
+      const inp = document.getElementById(
+        "world-player-search",
+      ) as HTMLInputElement | null;
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+      return;
+    }
     if (el && el.id === "lobby-search") {
       App.lobbySearch = el.value;
       syncLobbySearchDOM(root);
+      return;
+    }
+    if (el && el.id === "world-search-league") {
+      App.worldSearch.league = el.value;
+      render();
+      return;
+    }
+    if (el && el.id === "world-search-pos") {
+      App.worldSearch.position = el.value;
+      render();
+      return;
+    }
+    if (
+      el &&
+      el.dataset &&
+      el.dataset.act === "sell-counter-range" &&
+      App.state &&
+      App.state.listing?.counter
+    ) {
+      Engine.setSellCounterField(App.state, el.dataset.field, Number(el.value));
+      syncSellCounterDOM(root, el);
       return;
     }
     if (
@@ -2044,10 +2446,13 @@ function bindEvents() {
       App.state &&
       App.state.negotiation
     ) {
-      syncNegotiationDOM(root, {
+      const fld = el.dataset.field;
+      const preview = {
         ...App.state.negotiation,
-        [el.dataset.field]: Number(el.value),
-      });
+        [fld]: Number(el.value),
+      };
+      if (fld === "fixedFee") delete preview.baseCashFee;
+      syncNegotiationDOM(root, preview, el);
     }
   });
 
@@ -2114,6 +2519,28 @@ function bindEvents() {
       editNegotiation("swapPlayerId", el.value);
       return;
     }
+    if (el && el.id === "world-search-league") {
+      App.worldSearch.league = el.value;
+      render();
+      return;
+    }
+    if (el && el.id === "world-search-pos") {
+      App.worldSearch.position = el.value;
+      render();
+      return;
+    }
+    if (
+      el &&
+      el.dataset &&
+      el.dataset.act === "sell-counter-range" &&
+      App.state &&
+      App.state.listing?.counter
+    ) {
+      Engine.setSellCounterField(App.state, el.dataset.field, Number(el.value));
+      syncSellCounterDOM(root);
+      GameStorage.save(App.state);
+      return;
+    }
     if (
       el &&
       el.dataset &&
@@ -2128,6 +2555,17 @@ function bindEvents() {
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && activePickerSelect) {
       closeSelectPicker();
+      return;
+    }
+    if (
+      ev.key === "Escape" &&
+      App.screen === "game" &&
+      !App.desk &&
+      App.state?.negotiation &&
+      !App.state.gameOver &&
+      !footballWorld(App.state).unemployed
+    ) {
+      runAction(() => Engine.suspendNegotiation(App.state));
       return;
     }
     if (

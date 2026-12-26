@@ -29,10 +29,12 @@ function marketBlock(s, t): string {
 }
 
 // 报告只保存候选的当前字段，名单查询本身不会占用名额或产生新球员。
-function seniorTarget(s, p, id: string) {
+function seniorTarget(s, p, id: string, extra?: any) {
   const key = worldPersonKey(p);
   const playerId = "senior_" + encodeURIComponent(key) + "_" + id;
   const premium = p.role_promise === "绝对核心" ? 1.25 : 1;
+  const contractMult = contractAskingFactor(s, p, id);
+  const asking = round1(Math.max(1, p.market_value_m * premium * contractMult));
   return {
     player_id: playerId,
     worldKey: key,
@@ -42,19 +44,22 @@ function seniorTarget(s, p, id: string) {
     name: p.name,
     position: p.position,
     age: p.age,
+    contract_years: p.contract_years ?? 2,
     nation: p.nation,
     renown: p.renown,
     true_ability: p.ability,
     potential: p.potential,
-    traits: p.traits,
-    tactic_tags: p.tactic_tags,
-    hidden_injury_risk: !!p.hiddenInjury || p.traits.includes("伤病隐患"),
+    traits: (p.traits || []).slice(),
+    tactic_tags: (p.tactic_tags || []).slice(),
+    hidden_injury_risk: !!p.hiddenInjury || (p.traits || []).includes("伤病隐患"),
     fair_value_m: p.market_value_m,
-    asking_fee_m: round1(p.market_value_m * premium),
+    market_value_m: p.market_value_m,
+    asking_fee_m: asking,
     desired_wage_k: p.wage_k,
     desired_role: p.role_promise,
     club_patience: 3,
     agent_patience: 3,
+    ...(extra || {}),
   };
 }
 
@@ -187,14 +192,25 @@ function openAuction(s, t) {
     exited: false,
     closed: false,
   });
-  // 按世界身份和本档种子生成跟价者，不依赖是否先在办公室点过询价。
+  // 按世界身份、本档种子和声望/需求分层生成跟价者，避免草根被顶级豪门抢或超巨被弱旅抢。
   const p = worldMember(s, key).player;
   const random = worldRandom(s, "auction-" + key);
   const base = Math.max(t.asking_fee_m, auctionAskingFee(s, t));
-  const clubs = worldClubList(s).filter(
+  const rawClubs = worldClubList(s).filter(
     (c) => c.clubId !== from && c.clubId !== s.clubId,
   );
-  const start = Math.floor(random() * clubs.length);
+  let clubs = rawClubs;
+  for (const tol of [0, 600, 1400]) {
+    const matched = rawClubs.filter((c) => {
+      const def = CLUB_BY_ID[c.clubId];
+      return def && clubMatchesPlayerPrestige(def, p, tol);
+    });
+    if (matched.length >= 2) {
+      clubs = matched;
+      break;
+    }
+  }
+  const start = Math.floor(random() * Math.max(1, clubs.length));
   for (
     let i = 0;
     i < clubs.length && Object.keys(auction.bids).length < 2;
@@ -215,6 +231,32 @@ function openAuction(s, t) {
       t.desired_role,
     );
     holdRivalBid(s, bid);
+  }
+  // 若声望匹配池中无人预算达标，则回退至全库兜底寻找有资金能力的竞争者。
+  if (Object.keys(auction.bids).length < 2 && clubs !== rawClubs) {
+    const fallbackStart = Math.floor(random() * Math.max(1, rawClubs.length));
+    for (
+      let i = 0;
+      i < rawClubs.length && Object.keys(auction.bids).length < 2;
+      i++
+    ) {
+      const c = rawClubs[(fallbackStart + i) % rawClubs.length];
+      if (auction.bids[c.clubId]) continue;
+      const fee = round1(base * (1 + random() * 0.12));
+      const wage = round1(t.desired_wage_k * (1 + random() * 0.15));
+      const bid = marketDeal(
+        s,
+        p,
+        from,
+        c.clubId,
+        fee,
+        fee,
+        wage,
+        3,
+        t.desired_role,
+      );
+      holdRivalBid(s, bid);
+    }
   }
 }
 
@@ -361,21 +403,29 @@ function auctionSummary(s, t, preview = false) {
     .join("，");
 }
 
-// 球员已有去向时，同一人的其他谈判一并结束。续约和另一名球员的谈判仍保留。
+// 球员已有去向时，同一人的其他谈判（含挂起队列）一并结束。续约和另一名球员的谈判仍保留。
 function closeTargetNegotiation(s, target) {
+  const key = marketPerson(target);
   const neg = s.negotiation;
-  if (neg?.mode !== "buy") return;
-  const current = getTargetDef(s, neg.targetId);
-  if (current && marketPerson(current) === marketPerson(target))
-    s.negotiation = null;
+  if (neg?.mode === "buy") {
+    const current = getTargetDef(s, neg.targetId);
+    if (current && marketPerson(current) === key) s.negotiation = null;
+  }
+  if (Array.isArray(s.negotiations)) {
+    s.negotiations = s.negotiations.filter((item) => {
+      if (item?.mode !== "buy") return true;
+      const cur = getTargetDef(s, item.targetId);
+      return !(cur && marketPerson(cur) === key);
+    });
+  }
 }
 
 // 先对比卖方收到的有效金额，再按球员的薪资、定位和个人志向决定最终去向。
-function preparePurchase(s, t, neg, fee, down, swap) {
+function preparePurchase(s, t, neg, fee, down, swap, allowLastCall = false) {
   const from = currentSeller(s, t);
-  if (!from) return { deal: null, block: "" };
+  if (!from) return { deal: null, block: "", lastCall: null };
   const reason = marketBlock(s, t);
-  if (reason) return { deal: null, block: reason };
+  if (reason) return { deal: null, block: reason, lastCall: null };
   const member = worldMember(s, marketPerson(t));
   const p = member.player;
   const deal = marketDeal(
@@ -406,10 +456,10 @@ function preparePurchase(s, t, neg, fee, down, swap) {
     );
     outgoing.swapKey = deal.key;
     const stop = worldDealBlock(s, outgoing);
-    if (stop) return { deal: null, block: "互换无法成交 · " + stop };
+    if (stop) return { deal: null, block: "互换无法成交 · " + stop, lastCall: null };
   }
   const block = worldDealBlock(s, deal);
-  if (block) return { deal: null, block };
+  if (block) return { deal: null, block, lastCall: null };
   const rivals = competingBids(s, t);
   if (rivals.length) {
     const goal = careerGoal(s, p, from);
@@ -425,7 +475,32 @@ function preparePurchase(s, t, neg, fee, down, swap) {
     const best = rivals.sort(
       (a, b) => score(b) - score(a) || a.to.localeCompare(b.to),
     )[0];
-    if (score(best) > score(deal)) {
+    const bestScore = score(best);
+    const dealScore = score(deal);
+    if (bestScore > dealScore) {
+      // 接近的竞价战给玩家一次 FM 式「最后加价反截胡（Last Call）」机会；悬殊差距仍直接被截胡。
+      if (allowLastCall && !neg.lastCallUsed && bestScore <= dealScore * 1.18) {
+        const gapRatio = bestScore / Math.max(0.1, dealScore) - 1;
+        const neededWage = round1(
+          Math.max(
+            neg.wage * (1 + Math.max(0.08, gapRatio * 1.2)),
+            best.wage * 1.04,
+          ),
+        );
+        return {
+          deal: null,
+          block: "",
+          lastCall: {
+            rivalId: best.to,
+            rivalName: CLUB_BY_ID[best.to].display_name,
+            rivalFee: best.fee,
+            rivalWage: best.wage,
+            rivalRole: best.role,
+            neededWage,
+            neededBonus: 2,
+          },
+        };
+      }
       commitWorldDeal(s, { ...best, player: p });
       activeAuction(s, member.key).closed = true;
       s.market[t.player_id].gone = true;
@@ -444,10 +519,87 @@ function preparePurchase(s, t, neg, fee, down, swap) {
         "warn",
       );
       closeDeadlineOffers(s, member.key, message);
-      return { deal: null, block: message };
+      return { deal: null, block: message, lastCall: null };
     }
   }
-  return { deal, block: "" };
+  return { deal, block: "", lastCall: null };
+}
+
+// 300 队全库快速检索（不扣 AP，不写入初评 estimates，可直接一键询价）
+function searchWorldPlayers(
+  s,
+  q: {
+    keyword?: string;
+    position?: string;
+    league?: string;
+    maxAge?: number;
+    contractYearOnly?: boolean;
+    limit?: number;
+  } = {},
+) {
+  const kw = String(q.keyword || "")
+    .trim()
+    .toLowerCase();
+  const pos = String(q.position || "").trim();
+  const lg = String(q.league || "").trim();
+  const maxAge = Number(q.maxAge) || 0;
+  const limit = Math.min(30, Number(q.limit) || 18);
+  const results: {
+    clubId: string;
+    clubName: string;
+    league: string;
+    key: string;
+    player: any;
+    askEst: number;
+    willing: any;
+  }[] = [];
+  if (!kw && !pos && !lg && !q.contractYearOnly) return results;
+  for (const { clubId, name: clubName, league } of worldClubList(s)) {
+    if (clubId === s.clubId) continue;
+    if (lg && league !== lg) continue;
+    const clubHit = kw && clubName.toLowerCase().includes(kw);
+    for (const p of worldRoster(s, clubId)) {
+      if (p.incoming || p.retired) continue;
+      if (pos && pos !== "all") {
+        const hit =
+          p.position === pos ||
+          (pos === "前锋" && (p.position === "前锋" || p.position === "边锋")) ||
+          (pos === "中场" && (p.position === "中场" || p.position === "后腰")) ||
+          (pos === "后卫" && (p.position === "中卫" || p.position === "边后卫"));
+        if (!hit) continue;
+      }
+      if (maxAge > 0 && p.age > maxAge) continue;
+      if (q.contractYearOnly && p.contract_years !== 1) continue;
+      if (
+        kw &&
+        !clubHit &&
+        !matchesPersonKeyword(p, kw) &&
+        !String(p.position || "")
+          .toLowerCase()
+          .includes(kw)
+      )
+        continue;
+      const mult =
+        (p.role_promise === "绝对核心" ? 1.25 : 1) *
+        contractAskingFactor(s, p, clubId);
+      results.push({
+        clubId,
+        clubName,
+        league,
+        key: worldPersonKey(p),
+        player: p,
+        askEst: round1(Math.max(1, (p.market_value_m || 1) * mult)),
+        willing: transferWillingness(s, p),
+      });
+    }
+  }
+  results.sort((a, b) => {
+    const wa = a.willing.allowed ? 2 : a.willing.loanOnly ? 1 : 0;
+    const wb = b.willing.allowed ? 2 : b.willing.loanOnly ? 1 : 0;
+    if (wb !== wa) return wb - wa;
+    return (b.player.ability || 0) - (a.player.ability || 0);
+  });
+  return results.slice(0, limit);
 }
 
 // 外部事件可能只说明一方。仅为有证据的俱乐部记成交，不能给猜测的队伍收付款。
@@ -555,6 +707,10 @@ function completePurchase(s, deal, p, fee: number) {
 function listingDeal(s, p, o) {
   const club = CLUBS_DB.clubs.find((c) => c.display_name === o.buyer);
   if (!club) return null;
+  const effectiveWage =
+    o.wageSubsidyPct > 0
+      ? round1(Math.max(2, p.wage_k * (1 - o.wageSubsidyPct / 100)))
+      : p.wage_k;
   return marketDeal(
     s,
     p,
@@ -562,7 +718,7 @@ function listingDeal(s, p, o) {
     club.club_id,
     o.total,
     o.immediate,
-    p.wage_k,
+    effectiveWage,
     3,
     p.role_promise,
   );
@@ -607,6 +763,20 @@ function refuseBid(s, id) {
   const p = findPlayer(s, listing.playerId);
   if (!p) return { ok: false, message: "球员已不在队" };
   const interest = bidAppeal(s, p, listing, offer);
+  if (Array.isArray(s.director?.incomingOffers)) {
+    const dropUids = new Set<string>();
+    if (listing.fromIncomingUid) dropUids.add(listing.fromIncomingUid);
+    for (const o of listing.offers || []) {
+      if (o.id && String(o.id).startsWith("incoming_")) {
+        dropUids.add(String(o.id).slice("incoming_".length));
+      }
+    }
+    if (dropUids.size) {
+      s.director.incomingOffers = s.director.incomingOffers.filter(
+        (item) => !dropUids.has(item.uid),
+      );
+    }
+  }
   s.listing = null;
   if (!interest)
     return { ok: true, message: "已拒绝报价，" + p.name + " 未要求重谈" };
@@ -630,22 +800,37 @@ function refuseBid(s, id) {
   };
 }
 
-// 先按可用首付和工资匹配买方，再在接受报价时复查，期间买家可能另有支出。
-function listingBuyers(s, p, down) {
+// 先按可用首付和工资（考虑离队薪资补贴）匹配买方，再在接受报价时复查。
+function listingBuyers(s, p, down, wageSubsidyPct = 0) {
   const sim = footballWorld(s);
   const goal = p.profile?.goal;
+  const effWage =
+    wageSubsidyPct > 0
+      ? round1(Math.max(2, p.wage_k * (1 - wageSubsidyPct / 100)))
+      : p.wage_k;
+  const windowKey = worldSeason(s) + (s.round <= 4 ? "-summer" : "-winter");
   const options = [];
   for (const c of worldClubList(s)) {
     const id = c.clubId;
     if (id === s.clubId || c.name === s.director.domino?.buyer) continue;
+    const clubState = sim.clubs[id];
+    const prior = s.career.director.clubs[id];
+    if (clubState?.ban === windowKey || prior?.ban === windowKey) continue;
     const funds =
-      sim.clubs[id]?.cash ?? CLUB_BY_ID[id].finance.transfer_budget_m;
+      clubState?.cash ?? CLUB_BY_ID[id].finance.transfer_budget_m;
     if (funds < down) continue;
-    const cap = sim.clubs[id]?.wageCap ?? CLUB_BY_ID[id].finance.wage_cap_k;
+    const proceeds =
+      clubState?.transferWindow === windowKey ? clubState.transferSurplus : 0;
+    if (
+      (clubState?.cap === windowKey || prior?.cap === windowKey) &&
+      down > proceeds
+    )
+      continue;
+    const cap = clubState?.wageCap ?? CLUB_BY_ID[id].finance.wage_cap_k;
     const squad = worldRoster(s, id);
     if (
       squad.length >= 30 ||
-      squad.reduce((w, q) => w + q.wage_k, p.wage_k) > cap
+      round1(backgroundWage(s, id, squad) + effWage) > cap
     )
       continue;
     if (goal?.kind === "dream" && goal.club === id && !goal.done)

@@ -372,15 +372,22 @@ function scoutAssessment(s, review: boolean, selected: string[]) {
   );
   const current = [...s.squad, ...s.loanedPlayers, ...s.world.youth];
   const names = new Map<string, string>();
-  for (const t of allMarketTargets(s)) names.set(marketPerson(t), t.name);
-  for (const p of [...s.world.former, ...current])
+  const people = new Map<string, any>();
+  for (const t of allMarketTargets(s)) {
+    names.set(marketPerson(t), t.name);
+    people.set(marketPerson(t), t);
+  }
+  for (const p of [...s.world.former, ...current]) {
     names.set(personKey(p), p.name);
+    people.set(personKey(p), p);
+  }
   let keys: string[] = source?.advisor?.recommendations;
   if (!keys && source) {
     keys = [...names]
       .filter(
         ([id, name]) =>
-          source.people.includes(id) || source.text.includes(name),
+          source.people.includes(id) ||
+          mentionsPerson(source.text, people.get(id)),
       )
       .map(([id]) => id);
     if (
@@ -572,11 +579,17 @@ function saleAnalysis(s, ids: string[], question: string) {
         .sort((a, b) => b.ability - a.ability)[0];
       const bids = advisorOffers(s, p);
       // 优先比较扣完二转分成的净回款，防止高额尾款抬高排名。
-      const proceeds = (o) => saleAmounts(p, o.total, o.immediate).net;
+      const proceeds = (o) =>
+        saleAmounts(p, o.total, o.immediate, o.subsidyCost || 0).net;
       const offer = bids.sort((a, b) => proceeds(b) - proceeds(a))[0];
       const total = offer?.total ?? p.market_value_m;
       const immediate = offer?.immediate ?? total;
-      const { share, net, ffp } = saleAmounts(p, total, immediate);
+      const { share, net, ffp } = saleAmounts(
+        p,
+        total,
+        immediate,
+        offer?.subsidyCost || 0,
+      );
       const covers =
         net >= required && ffp + s.ffpMargin >= 0 && room + p.wage_k >= 0;
       // 每缺一个可用替补增加 30 点风险，绝对核心额外计 20 点。
@@ -989,7 +1002,7 @@ function advisorDirectory(s, role, question: string) {
   if (!["scout", "agent", "coach"].includes(role)) return [];
   return allMarketTargets(s)
     .filter(
-      (t) => question.includes(t.name) || question.includes(marketPerson(t)),
+      (t) => mentionsPerson(question, t) || question.includes(marketPerson(t)),
     )
     .map((t) => ({
       id: marketPerson(t),

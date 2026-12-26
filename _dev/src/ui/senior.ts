@@ -211,6 +211,7 @@ function seniorSummary(q: SeniorQuery) {
       q.tactic,
       q.league,
       age,
+      q.contractYearOnly ? "合同剩1年" : "",
       q.fee != null ? `报价 ≤ €${q.fee}M` : "",
       q.wage != null ? `周薪 ≤ €${q.wage}K` : "",
     ]
@@ -220,6 +221,7 @@ function seniorSummary(q: SeniorQuery) {
 }
 
 const seniorWillingMap = new WeakMap<object, boolean>();
+const seniorContractYearMap = new WeakMap<object, boolean>();
 
 function seniorApBlock(s) {
   if (s.gameOver || s.round === 12) return "当前阶段不可行动";
@@ -250,6 +252,9 @@ function syncSeniorForm(s, form: HTMLFormElement) {
   });
   if (s && seniorWillingMap.get(s) === false) {
     (q as any).willingOnly = false;
+  }
+  if (s && seniorContractYearMap.get(s) === true) {
+    (q as any).contractYearOnly = true;
   }
   seniorDrafts.set(s, q);
   const leagueSel = form.elements?.namedItem?.("league") as HTMLSelectElement | null;
@@ -312,11 +317,19 @@ function editSeniorForm(s, el: HTMLElement) {
     seniorWillingMap.set(s, next);
     el.textContent = next ? "✓ 仅看有意加盟" : "含婉拒球星";
     el.classList.toggle("warn", !next);
+  } else if (act === "senior-toggle-contract") {
+    const next = seniorContractYearMap.get(s) !== true;
+    seniorContractYearMap.set(s, next);
+    el.textContent = next ? "✓ 仅合同年" : "仅看合同年";
+    el.classList.toggle("pri", next);
   } else {
     // 重置或从空报告恢复条件只改表单，不触发派遣，也不清空历史。
     const q =
       act === "senior-retry" ? s.director.reports[Number(report)].q : {};
-    if (act === "senior-reset") seniorWillingMap.delete(s);
+    if (act === "senior-reset") {
+      seniorWillingMap.delete(s);
+      seniorContractYearMap.delete(s);
+    }
     for (const input of form.querySelectorAll<HTMLInputElement>("[name]"))
       input.value = q[input.name] ?? "";
     if (act === "senior-retry") {
@@ -332,6 +345,7 @@ function editSeniorForm(s, el: HTMLElement) {
 function seniorFilter(s, entry: "ap" | "market") {
   const q = seniorDrafts.get(s) ?? {};
   const willingOnly = seniorWillingMap.get(s) !== false;
+  const contractYearOnly = seniorContractYearMap.get(s) === true;
   const coach = Engine.tacticalFamily(s.coach?.tactic);
   const leagues = [...new Set(Engine.worldClubList(s).map((c) => c.league))];
   const error = seniorFormError(q);
@@ -417,6 +431,7 @@ function seniorFilter(s, entry: "ap" | "market") {
       <div class="senior-footer">
         <div>
           <button type="button" class="mini-btn${willingOnly ? "" : " warn"}" data-act="senior-toggle-willing">${willingOnly ? "✓ 仅看有意加盟" : "含婉拒球星"}</button>
+          <button type="button" class="mini-btn${contractYearOnly ? " pri" : ""}" data-act="senior-toggle-contract">${contractYearOnly ? "✓ 仅合同年" : "仅看合同年"}</button>
           <span>含未挂牌 · 下回合最多 3 人</span>
           <button type="button" data-act="senior-reset" ${hasFilter ? "" : "hidden"}>重置条件</button>
         </div>
@@ -463,19 +478,25 @@ function seniorPlayer(s, id: string) {
   const rMeta = Engine.playerRenownMeta(t);
   const will = Engine.transferWillingness(s, t);
   const willBlocked = !will.allowed && !will.loanOnly;
+  const regTag = Engine.registrationOriginTag(s, t);
+  const cYears = member?.player?.contract_years ?? t.contract_years;
+  const canBosman = s.round === 8 && cYears === 1 && !willBlocked && active;
   return `<article class="senior-player"${willBlocked ? ' style="opacity:0.78;"' : ""}>
     <div class="senior-name"><strong>${esc(t.name)}</strong>
+      <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
       <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
+      ${cYears === 1 ? `<span class="tag amber">合同年</span>` : ""}
       ${will.tier !== "willing" ? `<span class="tag ${will.tagCls}" title="${esc(will.reason)}">${esc(will.label)}</span>` : ""}
       <span class="tag ${status === "可谈" ? "emerald" : ""}">${status}</span>
     </div>
-    <div>${esc(club)} · ${member?.player.age ?? t.age} 岁 · ${esc(t.position)} · ${fit}</div>
+    <div>${esc(club)} · ${member?.player.age ?? t.age} 岁 · ${esc(t.position)} · ${fit}${cYears ? ` · 剩${cYears}年` : ""}</div>
     <div class="senior-ratings">能力 <b>${view.ability}</b> · 潜力 <b>${view.potential}</b></div>
     <div>报价 €${Engine.effectiveAskingFee(s, t)}M · 期薪 €${marketWage(s, t.desired_wage_k)}K</div>
     <small>${esc(view.note)}</small>
     <div class="btn-row">
       ${watch}
       ${active && !view.known && !willBlocked ? inspectButton(t, seniorApBlock(s)) : ""}
+      ${canBosman ? `<button type="button" class="mini-btn warn" data-act="approach-bosman" data-id="${esc(id)}">免签预签</button>` : ""}
       ${
         status === "可谈"
           ? willBlocked

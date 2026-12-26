@@ -366,8 +366,8 @@ function archiveWorldFacts(s) {
   const before = w.facts.length;
   if (!before) return 0;
   const j = collectMemory(s);
-  // 两种持久化模式都要等写入成功后，才可移除已归档的事实。
-  const dropAllowed = (f) => !canAutoSave() || f.id <= j.committedSeq;
+  // OPFS 以 save.json 提交为准，纯会话模式由整档快照携带记忆。
+  const dropAllowed = (f) => !hasPersistentStorage() || f.id <= j.committedSeq;
   const protectedFacts = new Set<any>();
   const active = activeStoryFactIds(s);
   for (const f of w.facts) {

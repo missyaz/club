@@ -6,9 +6,18 @@ function invalidateAI() {
   modeEpoch++;
   for (const ctrl of requests) ctrl.abort();
 }
+// 中文显示名与英文原名共用人物身份，旧对话无需重写。
+function mentionsPerson(text: string, p): boolean {
+  const input = foldSearchText(text);
+  const english = enNameForUid(p.source_uid);
+  return (
+    input.includes(foldSearchText(p.name)) ||
+    (!!english && input.includes(foldSearchText(english)))
+  );
+}
 function subjects(s, input, role) {
   const names = conversationRoster(s).filter(
-    (p) => input.includes(p.name) || input.includes(personKey(p)),
+    (p) => mentionsPerson(input, p) || input.includes(personKey(p)),
   );
   const exact = names.find((p) => input.includes(personKey(p)));
   if (exact) return [personKey(exact)];
@@ -47,7 +56,7 @@ function personIndexRow(s, p) {
 }
 function routeDirectory(s, roster, role, question) {
   const mentioned = roster.filter(
-    (p) => question.includes(p.name) || question.includes(personKey(p)),
+    (p) => mentionsPerson(question, p) || question.includes(personKey(p)),
   );
   const recent = new Set<string>();
   for (let i = s.chatLog.length - 1; i >= 0 && recent.size < 8; i--) {
@@ -430,7 +439,7 @@ function skillContext(s, skill, input) {
       people
         .filter(
           (p) =>
-            p.name.includes(word) ||
+            matchesPersonKeyword(p, word) ||
             p.position.includes(word) ||
             personKey(p) === word,
         )

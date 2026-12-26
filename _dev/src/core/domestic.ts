@@ -347,13 +347,20 @@ function domesticEnglishPowers(s) {
 function domesticGoals(side, total: number, random) {
   const scorers = [];
   const n = side.lineup.length;
-  const start = side.players[0]?.position === "门将" && n > 1 ? 1 : 0;
-  for (let g = 0; g < total; g++) {
-    const i = start + Math.floor(random() * (n - start));
-    const j = (i + 1 + Math.floor(random() * (n - 1))) % n;
+  const outfield = [];
+  for (let idx = 0; idx < n; idx++) {
+    if (side.players[idx]?.position !== "门将") outfield.push(idx);
+  }
+  const pool = outfield.length ? outfield : side.lineup.map((_, idx) => idx);
+  for (let g = 0; g < total && pool.length; g++) {
+    const i = pool[Math.floor(random() * pool.length)];
+    const assisters = pool.length > 1 ? pool.filter((idx) => idx !== i) : [];
+    const j = assisters.length
+      ? assisters[Math.floor(random() * assisters.length)]
+      : undefined;
     scorers.push({
       goal: side.lineup[i],
-      assist: n > 1 ? side.lineup[j] : undefined,
+      assist: j != null ? side.lineup[j] : undefined,
     });
   }
   return { players: side.players, lineup: side.lineup, scorers };

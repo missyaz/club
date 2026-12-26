@@ -200,9 +200,12 @@ function recordLoanRounds(s) {
   }
 }
 
-/* ---------- 外租练级池（挂牌与租借子页） ---------- */
+/* ---------- 外租练级与清薪池（挂牌与租借子页） ---------- */
 // 预览与签约共用球员资格和确定性目的地。
 function loanCandidate(p) {
+  return !!p && !p.incoming;
+}
+function isYoungLoanCandidate(p) {
   return p.age <= 25 || ["未来之星", "轮换奇兵"].includes(p.role_promise);
 }
 function loanRecipient(s, playerId, ownerId = s.clubId) {
@@ -226,12 +229,106 @@ function loanRecipient(s, playerId, ownerId = s.clubId) {
 function loanDestination(s, playerId): string {
   return loanRecipient(s, playerId).display_name;
 }
+// FM 式外租多方案：返回 2–3 家真实接收队报价（卫星练级 / 高薪分担+选买 / 租借+强买）
+function getLoanOutOffers(s, playerId) {
+  const p = findPlayer(s, playerId);
+  if (!p) return [];
+  const chk = canLoanOut(s, p);
+  if (!chk.ok) return [];
+  const offers: {
+    id: string;
+    clubId: string;
+    club: string;
+    share: number;
+    borrowerShare: number;
+    priority: boolean;
+    buyoutMode?: "option" | "required";
+    buyoutPrice?: number;
+    label: string;
+    desc: string;
+  }[] = [];
+  const used = new Set<string>([s.clubId]);
+  const devClub = loanRecipient(s, playerId, s.clubId);
+  if (devClub) {
+    used.add(devClub.club_id);
+    const isPartner = (s.director.relations[devClub.display_name] || 0) >= 20;
+    offers.push({
+      id: "dev",
+      clubId: devClub.club_id,
+      club: devClub.display_name,
+      share: 0.5,
+      borrowerShare: 0.5,
+      priority: isPartner || p.age <= 23,
+      label: isPartner ? "卫星队优先练级" : "练级纯租借",
+      desc: `对方担 50% 周薪（我方留 €${round1(p.wage_k * 0.5)}K/周）· 保障出场机会`,
+    });
+  }
+  // 匹配声望与预算符合的真实俱乐部提供高薪分担 + 选择/强制买断方案
+  const cands = matchBuyerClubs(s, p, {
+    excludeIds: [...used],
+    minCount: 3,
+  }).filter(
+    (c) =>
+      worldLeague(s, c.club_id) &&
+      worldRoster(s, c.club_id).length < 30 &&
+      (s.director.relations[c.display_name] || 0) > -40,
+  );
+  const optClub = cands.find((c) => !used.has(c.club_id));
+  if (optClub) {
+    used.add(optClub.club_id);
+    const bShare = p.wage_k >= 100 ? 0.75 : 0.8;
+    const myShare = round1(1 - bShare);
+    const buyoutPrice = round1(Math.max(1, p.market_value_m * 0.92));
+    offers.push({
+      id: "option",
+      clubId: optClub.club_id,
+      club: optClub.display_name,
+      share: myShare,
+      borrowerShare: bShare,
+      priority: false,
+      buyoutMode: "option",
+      buyoutPrice,
+      label: `高薪分担 + 选择买断 €${buyoutPrice}M`,
+      desc: `对方担 ${Math.round(bShare * 100)}% 周薪（我方仅留 €${round1(p.wage_k * myShare)}K/周）· 季末可买断`,
+    });
+  }
+  const reqClub = cands.find(
+    (c) =>
+      !used.has(c.club_id) &&
+      (footballWorld(s).clubs[c.club_id]?.cash ?? c.finance.transfer_budget_m) >=
+        p.market_value_m * 0.5,
+  );
+  if (reqClub && (p.age >= 24 || p.wage_k >= 80 || p.market_value_m >= 5)) {
+    used.add(reqClub.club_id);
+    const bShare = 0.85;
+    const myShare = round1(1 - bShare);
+    const buyoutPrice = round1(Math.max(1, p.market_value_m * 0.84));
+    offers.push({
+      id: "required",
+      clubId: reqClub.club_id,
+      club: reqClub.display_name,
+      share: myShare,
+      borrowerShare: bShare,
+      priority: false,
+      buyoutMode: "required",
+      buyoutPrice,
+      label: `清薪 + 强制买断 €${buyoutPrice}M`,
+      desc: `对方担 85% 周薪（我方仅留 €${round1(p.wage_k * myShare)}K/周）· 季末强制买断入账`,
+    });
+  }
+  return offers;
+}
 function canLoanOut(s, p, offer = null) {
   if (!s || !p || s.gameOver || s.audit)
     return { ok: false, reason: "当前阶段不可外租" };
   if (p.incoming) return { ok: false, reason: "租入球员不能再次外租" };
-  if (s.listing || s.negotiation)
-    return { ok: false, retry: true, reason: "请先结束当前谈判或挂牌" };
+  if (s.negotiation)
+    return { ok: false, retry: true, reason: "请先挂起或结束当前前台谈判" };
+  if (
+    s.listing?.playerId === p.player_id ||
+    (Array.isArray(s.listings) && s.listings.some((l) => l.playerId === p.player_id))
+  )
+    return { ok: false, retry: true, reason: "该球员正在出售谈判中" };
   if (!isWindowOpen(s))
     return { ok: false, retry: true, reason: "仅夏/冬窗开放" };
   // 确认外租邀约时仅排除正在处理的卡，其余关联待办仍须先结清。
@@ -240,25 +337,33 @@ function canLoanOut(s, p, offer = null) {
   if (s.squad.length <= 4) return { ok: false, reason: "至少保留 4 名球员" };
   if (powerStage(s) >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT))
     return { ok: false, reason: "阶段2主帅否决" };
-  if (!loanCandidate(p)) return { ok: false, reason: "仅25岁以下或替补可外租" };
   return { ok: true };
 }
-function loanOutPlayer(s, playerId, offer = null) {
+function loanOutPlayer(s, playerId, offerOrSpec = null) {
   ensureStateV11(s);
   const p = findPlayer(s, playerId);
   if (!p) return { ok: false, message: "球员不在一线队中。" };
   if (p.loan) return { ok: false, message: "该球员已在外租名单中。" };
-  const chk = canLoanOut(s, p, offer);
+  const isInboxEvent = !!(offerOrSpec && offerOrSpec.uid);
+  const spec =
+    offerOrSpec && !isInboxEvent && (offerOrSpec.clubId || offerOrSpec.club)
+      ? offerOrSpec
+      : null;
+  const chk = canLoanOut(s, p, isInboxEvent ? offerOrSpec : null);
   if (!chk.ok) return { ok: false, message: `无法外租：${chk.reason}。` };
-  const dest = loanDestination(s, playerId);
-  const share = 0.5;
+  const dest = spec?.club || loanDestination(s, playerId);
+  const share =
+    spec && typeof spec.share === "number" ? clamp(spec.share, 0, 1) : 0.5;
   // 外租不是离队：直接从一线队名单移出并挂统一 loan 字段，不写入 former / departed。
   const idx = s.squad.findIndex((x) => x.player_id === playerId);
   if (idx < 0) return { ok: false, message: "球员不在一线队中。" };
   s.squad.splice(idx, 1);
   p.loan = {
     club: dest,
-    priority: (s.director.relations[dest] || 0) >= 20,
+    priority:
+      spec?.priority != null
+        ? !!spec.priority
+        : (s.director.relations[dest] || 0) >= 20,
     share,
     start: absTurn(s),
     recallFee: p.age < 22 ? 0 : 1,
@@ -267,22 +372,32 @@ function loanOutPlayer(s, playerId, offer = null) {
     results: [],
     valueAtLoan: p.market_value_m,
     abilityAtLoan: p.ability,
+    ...(spec?.buyoutMode && spec?.buyoutPrice > 0
+      ? {
+          buyoutMode: spec.buyoutMode,
+          buyoutPrice: round1(spec.buyoutPrice),
+        }
+      : {}),
   };
   s.loanedPlayers.push(p);
+  pruneNegotiationsForPlayer(s, playerId);
   registerOutgoingLoan(s, p, s.clubId);
   remember(s, "外租至 " + dest, p, "阶段");
   const retainedWage = round1((p.wage_k || 0) * share);
+  const buyoutNote = p.loan.buyoutMode
+    ? `；含${p.loan.buyoutMode === "required" ? "强制" : "选择"}买断 €${p.loan.buyoutPrice}M`
+    : "";
   addNews(
     s,
     "transfer",
     "外租练级",
     `${p.name} 外租至「${dest}」`,
-    `仍承担 ${Math.round(share * 100)}% 周薪 €${retainedWage}K/周；租借期间按统一成长曲线结算并记录出场，可在「挂牌与租借」申请召回。`,
+    `仍承担 ${Math.round(share * 100)}% 周薪 €${retainedWage}K/周${buyoutNote}；租借期间按统一成长曲线结算并记录出场，可在「挂牌与租借」申请召回。`,
     "info",
   );
   return {
     ok: true,
-    message: `${p.name} 已外租至${dest}（仍承担 ${Math.round(share * 100)}% 周薪 €${retainedWage}K/周）。`,
+    message: `${p.name} 已外租至${dest}（仍承担 ${Math.round(share * 100)}% 周薪 €${retainedWage}K/周${buyoutNote}）。`,
   };
 }
 function recallLoanPlayer(s, playerId) {
@@ -356,6 +471,60 @@ function tickLoans(s) {
     lp.age += 1;
     lp.contract_years = Math.max(1, (lp.contract_years || 1) - 1);
     lp.market_value_m = calcMarketValue(lp);
+    // 外租含买断条款结算：强制买断必触发；选择买断按出场与身价判定对方是否激活。
+    const bm = lp.loan.buyoutMode;
+    const bp = Number(lp.loan.buyoutPrice) || 0;
+    const hostId = lp.loan.clubId;
+    const hostClub = hostId ? worldClub(s, hostId) : null;
+    const exerciseOpt =
+      bm === "option" &&
+      (lp.loan.appearances >= 4 || lp.market_value_m >= bp * 0.95) &&
+      hostClub &&
+      hostClub.cash >= bp * 0.6;
+    if (bp > 0 && (bm === "required" || exerciseOpt)) {
+      const idx = s.loanedPlayers.indexOf(lp);
+      if (idx >= 0) s.loanedPlayers.splice(idx, 1);
+      const buyerName = lp.loan.club || "接收俱乐部";
+      endOutgoingLoan(s, lp);
+      lp.destination = buyerName;
+      const sellOnPct = Number(lp.sellOnPercent) || 0;
+      const clawback = sellOnPct > 0 ? round1((bp * sellOnPct) / 100) : 0;
+      const net = round1(bp - clawback);
+      depart(s, lp, "外租买断至 " + buyerName);
+      if (hostId && CLUB_BY_ID[hostId]) {
+        const deal = marketDeal(
+          s,
+          lp,
+          s.clubId,
+          hostId,
+          bp,
+          Math.min(bp, hostClub?.cash ?? bp),
+          lp.wage_k,
+          3,
+          lp.role_promise,
+        );
+        commitWorldDeal(s, deal);
+      } else {
+        outsideTransfer(s, lp, "sale", bp);
+      }
+      s.receivables.push({
+        dueSeason: s.season + 1,
+        amount: net,
+        buyer: buyerName,
+        playerName: lp.name,
+        ffpCounted: false,
+      });
+      recordSigningSale(s, lp, net);
+      addNews(
+        s,
+        "transfer",
+        "外租买断",
+        `${buyerName} 激活 ${lp.name} 买断条款（€${bp}M）`,
+        `买断净收益 €${net}M 将计入新赛季账本${clawback > 0 ? `（已扣原东家二转分成 €${clawback}M）` : ""}。`,
+        "good",
+      );
+      continue;
+    }
     if (s.squad.length < 30) {
       const idx = s.loanedPlayers.indexOf(lp);
       if (idx >= 0) s.loanedPlayers.splice(idx, 1);

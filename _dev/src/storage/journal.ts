@@ -2,18 +2,99 @@
 const journals = new WeakMap<object, any>();
 const careers = new Map<string, any>();
 let saveRoot: any;
+let idbDb: any;
+let lsFallback = false;
 // 每个生涯独立保存完整快照，与旧版单档、偏好和 AI 配置分开。
 const localSavePrefix = "fd_sim_clubsave_";
 let localSaves: Storage;
 function canAutoSave() {
-  return !!(saveRoot || localSaves);
+  return !!(saveRoot || idbDb || lsFallback);
 }
 function usesLocalSave(s) {
-  return !!localSaves && (!saveRoot || journalState(s).local);
+  return !!localSaves && !!journalState(s).local;
 }
 let activeCareer: any;
 let sessionReason = "仅本次会话，请下载整档";
+const IDB_NAME = "fm27_club_saves";
+const IDB_STORE = "saves";
+const LS_SAVES_KEY = "fm27_club_saves_ls_v1";
 const fileNames = ["conversations.md", "memory.md"];
+function hasPersistentStorage() {
+  return canAutoSave();
+}
+function openSaveIdb(): Promise<any> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined" || !indexedDB)
+      return reject(Error("indexedDB 不可用"));
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE))
+        db.createObjectStore(IDB_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || Error("打开 IndexedDB 失败"));
+  });
+}
+function idbPut(db: any, key: string, value: any): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || Error("写入 IndexedDB 失败"));
+  });
+}
+function idbDelete(db: any, key: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || Error("删除 IndexedDB 失败"));
+  });
+}
+function idbGetAll(db: any): Promise<any[]> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, "readonly");
+    const req = tx.objectStore(IDB_STORE).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error || Error("读取 IndexedDB 失败"));
+  });
+}
+function lsReadIndex(): string[] {
+  try {
+    const raw = localStorage.getItem(LS_SAVES_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+function lsWriteBundle(id: string, bundle: any) {
+  const idx = lsReadIndex();
+  // 旧档只写一个整档键，避免正文成功后因重写索引失败而误报未保存。
+  if (!idx.includes(id)) {
+    idx.push(id);
+    localStorage.setItem(LS_SAVES_KEY, JSON.stringify(idx));
+  }
+  localStorage.setItem(LS_SAVES_KEY + ":" + id, JSON.stringify(bundle));
+}
+function lsDeleteBundle(id: string) {
+  try {
+    localStorage.removeItem(LS_SAVES_KEY + ":" + id);
+    const idx = lsReadIndex().filter((x) => x !== id);
+    localStorage.setItem(LS_SAVES_KEY, JSON.stringify(idx));
+  } catch {}
+}
+// 删除时沿用该档的保存位置，不受本次启动的优先后端影响。
+async function deletePersistedCareer(id: string) {
+  const j = journalState(careers.get(id));
+  if (j.local) localSaves.removeItem(localSavePrefix + id);
+  else if (j.indexedLocal) lsDeleteBundle(id);
+  else if (j.idb) await idbDelete(idbDb, id);
+  else if (saveRoot) await saveRoot.removeEntry(id, { recursive: true });
+  else if (idbDb) await idbDelete(idbDb, id);
+  else if (lsFallback) lsDeleteBundle(id);
+}
 const codePoints = (value: string) => Array.from(value).length;
 function journalState(s) {
   if (!journals.has(s)) {
@@ -474,37 +555,48 @@ async function commitFiles(s) {
   if (!canAutoSave() || j.deleted) return;
   const bundle = snapshot(s);
   const { files, id } = bundle;
-  // 只推进本次快照包含的序号，写盘期间产生的新事实仍待提交。
   const committedSeq = j.seq;
-  const { stamp, versions } = JSON.parse(files["save.json"]).commit;
-  if (usesLocalSave(s)) {
-    // 一次写入整档，不先删除旧值。只有提交成功才推进记忆归档序号。
-    try {
+  const { stamp } = JSON.parse(files["save.json"]).commit;
+  const changed = fileNames.filter(
+    (n) =>
+      JSON.parse(files["save.json"]).commit.versions[n] !== j.versions[n]?.rev,
+  );
+  // 已有档沿用原后端，新档按 OPFS、IndexedDB、localStorage 的顺序保存。
+  const useIdb = j.idb || (!j.local && !j.indexedLocal && !saveRoot && idbDb);
+  const useIndexedLocal = j.indexedLocal || (!j.local && !saveRoot && !idbDb);
+  try {
+    if (usesLocalSave(s)) {
       localSaves.setItem(localSavePrefix + id, JSON.stringify(bundle));
-    } catch (e) {
-      if (e.name === "QuotaExceededError")
-        throw Error("本地空间不足，进度未保存，请下载整档");
-      throw e;
+    } else if (useIndexedLocal) {
+      lsWriteBundle(id, bundle);
+      j.indexedLocal = true;
+    } else if (useIdb) {
+      await idbPut(idbDb, id, bundle);
+      j.idb = true;
+    } else {
+      const dir = await saveRoot.getDirectoryHandle(id, { create: true });
+      for (const n of changed)
+        await writeText(dir, n, (j.versions[n]?.part || "") + files[n]);
+      await writeText(dir, "save.json", files["save.json"]);
     }
-    j.local = true;
-    j.committedSeq = committedSeq;
-    j.last = stamp;
-    return;
+  } catch (e) {
+    if (e.name === "QuotaExceededError")
+      throw Error("本地空间不足，进度未保存，请下载整档");
+    throw e;
   }
-  const dir = await saveRoot.getDirectoryHandle(id, { create: true });
-  const changed = fileNames.filter((n) => versions[n] !== j.versions[n]?.rev);
-  for (const n of changed)
-    await writeText(dir, n, (j.versions[n]?.part || "") + files[n]);
-  await writeText(dir, "save.json", files["save.json"]);
+  // 提交成功后才推进归档水位，失败时继续保留运行时事实。
   j.committedSeq = committedSeq;
   j.last = stamp;
   for (const n of changed)
     j.versions[n] = {
-      rev: stamp,
+      rev: JSON.parse(files["save.json"]).commit.versions[n],
       part: files[n],
       body: files[n].slice(files[n].indexOf("\n") + 1),
     };
-  for (const n of changed) await writeText(dir, n, files[n]);
+  if (!j.local && !j.idb && !j.indexedLocal && saveRoot) {
+    const dir = await saveRoot.getDirectoryHandle(id, { create: true });
+    for (const n of changed) await writeText(dir, n, files[n]);
+  }
 }
 function flushJournal(s) {
   const j = journalState(s);
@@ -527,70 +619,120 @@ function flushJournal(s) {
   return job;
 }
 function restoreCareer(s) {
+  const current = careers.get(s.world.id);
+  if (current && journalState(current).last > journalState(s).last) return;
   careers.set(s.world.id, s);
-  if (!activeCareer || journalState(s).last > journalState(activeCareer).last)
+  if (!activeCareer || journalState(s).last >= journalState(activeCareer).last)
     activeCareer = s;
 }
-
-async function openSaveRoot() {
-  if (!navigator.storage?.getDirectory) return;
+async function bootStorage() {
+  saveRoot = null;
+  idbDb = null;
+  lsFallback = false;
+  localSaves = null;
   try {
+    if (!globalThis.navigator?.storage?.getDirectory)
+      throw Error("OPFS 不可用");
     const root = await navigator.storage.getDirectory();
     const probe = "probe-" + newSaveId();
     await writeText(root, probe, "ok");
     const ok = await readText(root, probe);
     await root.removeEntry(probe);
     if (ok !== "ok") throw Error("读取探测失败");
-    return await root.getDirectoryHandle("saves", { create: true });
-  } catch (e) {
-    console.warn("OPFS 不可用，尝试 localStorage", e);
+    saveRoot = await root.getDirectoryHandle("saves", { create: true });
+  } catch (error) {
+    console.warn("OPFS 不可用，尝试其他本地存储", error);
   }
-}
-
-async function bootStorage() {
-  saveRoot = await openSaveRoot();
+  // 即使 OPFS 恢复，也读取其他后端已有的整档，避免切换环境后缺档。
+  try {
+    const db = await openSaveIdb();
+    const probe = "__probe__";
+    await idbPut(db, probe, "ok");
+    await idbDelete(db, probe);
+    idbDb = db;
+  } catch (error) {
+    if (!saveRoot) console.warn("IndexedDB 不可用，尝试 localStorage", error);
+  }
+  try {
+    const storage = globalThis.localStorage;
+    // 配额耗尽仍可读取旧档；是否成功写入由提交操作报告。
+    storage.getItem(LS_SAVES_KEY);
+    localSaves = storage;
+    lsFallback = true;
+    const probe = LS_SAVES_KEY + ":__probe__";
+    storage.setItem(probe, "ok");
+    const ok = storage.getItem(probe);
+    storage.removeItem(probe);
+    if (ok === "ok") {
+      localSaves = storage;
+      lsFallback = true;
+    }
+  } catch (error) {
+    console.warn("localStorage 不可用", error);
+  }
   if (saveRoot) {
     for await (const [id, dir] of saveRoot.entries()) {
       try {
         restoreCareer(await readFolder(dir, id));
-      } catch (e) {
-        console.warn("无法读取存档", id, e);
+      } catch (error) {
+        console.warn("无法读取 OPFS 存档", id, error);
       }
     }
   }
-  // 同一来源恢复 OPFS 后，兼容档仍沿用原位置，新档优先使用 OPFS。
-  try {
-    localSaves = localStorage;
-  } catch (e) {
-    console.warn("浏览器禁止访问本地存储", e);
-    return;
-  }
-  for (let i = 0; i < localSaves.length; i++) {
-    const key = localSaves.key(i);
-    if (!key.startsWith(localSavePrefix)) continue;
-    try {
-      const bundle = JSON.parse(localSaves.getItem(key));
-      if (key !== localSavePrefix + bundle.id) throw Error("存档 ID 不匹配");
-      const state = decodeBundle(bundle, false, true);
-      journalState(state).local = true;
-      restoreCareer(state);
-    } catch (e) {
-      console.warn("无法读取本地整档", key, e);
+  if (idbDb) {
+    for (const bundle of await idbGetAll(idbDb)) {
+      try {
+        const s = decodeBundle(bundle, false, true);
+        journalState(s).idb = true;
+        restoreCareer(s);
+      } catch (error) {
+        console.warn("无法读取 IndexedDB 存档", error);
+      }
     }
   }
-  if (activeCareer || localStorage.getItem(SAVE_KEY + "_opfs")) return;
-  const raw =
-    localStorage.getItem(SAVE_KEY) ||
-    (!localStorage.getItem(SAVE_KEY + "_migrated") &&
-      localStorage.getItem("fd_sim_save_v5"));
-  if (!raw) return;
-  const s = decodeBundle(JSON.parse(raw));
-  // 旧版单档在迁移失败时仍可继续游戏和手动下载。
-  restoreCareer(s);
-  await flushJournal(s);
-  if (saveRoot)
-    await readFolder(await saveRoot.getDirectoryHandle(s.world.id), s.world.id);
-  localStorage.setItem(SAVE_KEY + "_opfs", "1");
+  if (localSaves) {
+    for (const id of lsReadIndex()) {
+      try {
+        const s = decodeBundle(
+          JSON.parse(localSaves.getItem(LS_SAVES_KEY + ":" + id)),
+          false,
+          true,
+        );
+        if (s.world.id !== id) throw Error("存档 ID 不匹配");
+        journalState(s).indexedLocal = true;
+        restoreCareer(s);
+      } catch (error) {
+        console.warn("无法读取 localStorage 存档", id, error);
+      }
+    }
+    for (let i = 0; i < localSaves.length; i++) {
+      const key = localSaves.key(i);
+      if (!key.startsWith(localSavePrefix)) continue;
+      try {
+        const bundle = JSON.parse(localSaves.getItem(key));
+        if (key !== localSavePrefix + bundle.id) throw Error("存档 ID 不匹配");
+        const s = decodeBundle(bundle, false, true);
+        journalState(s).local = true;
+        restoreCareer(s);
+      } catch (error) {
+        console.warn("无法读取旧兼容整档", key, error);
+      }
+    }
+    if (activeCareer || localSaves.getItem(SAVE_KEY + "_opfs")) return;
+    const raw =
+      localSaves.getItem(SAVE_KEY) ||
+      (!localSaves.getItem(SAVE_KEY + "_migrated") &&
+        localSaves.getItem("fd_sim_save_v5"));
+    if (!raw) return;
+    const s = decodeBundle(JSON.parse(raw));
+    restoreCareer(s);
+    try {
+      await flushJournal(s);
+      localSaves.setItem(SAVE_KEY + "_opfs", "1");
+    } catch (error) {
+      console.warn("旧档迁移写入失败，保留本次会话进度", error);
+    }
+  }
 }
 // 摘要只取已核实的记录，模型只能挑选来源 ID，无法改写条款。
 async function compactJournal(s, cfg = App.aiConfig) {

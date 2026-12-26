@@ -201,7 +201,7 @@ function commitWorldDeal(s, deal: WorldDeal) {
   recordClubTransfer(s, player, deal.from, deal.to, deal.fee);
 }
 
-// 每窗轮换观察球队；从该队最薄弱的位置寻找有同位置替补的卖家。
+// 每窗按声望与预算撮合多笔真实转会：优先寻找合同年、位置冗余或降级队的合适战力，让足坛转会生态真正流动。
 function autonomousMarket(s) {
   if (s.scenario) return;
   if ([3, 4, 8].includes(s.round)) registerArchivedBuyouts(s);
@@ -219,26 +219,51 @@ function autonomousMarket(s) {
     (c) =>
       (c.club_id !== s.clubId || sim.unemployed) && worldLeague(s, c.club_id),
   );
-  const offset = Math.floor(worldRandom(s, "market")() * pool.length);
-  for (let i = 0; i < pool.length; i += 9) {
+  const rand = worldRandom(s, "market");
+  const offset = Math.floor(rand() * pool.length);
+  for (let i = 0; i < pool.length; i += 8) {
     const buyer = pool[(offset + i) % pool.length];
-    const seller = pool[(offset + i + 1) % pool.length];
     const b = buyer.club_id;
-    const a = seller.club_id;
     const team = worldClub(s, b);
     const mine = worldRoster(s, b);
+    if (mine.length >= 30 || team.cash < 2) continue;
     const counts = (ps, pos) => ps.filter((p) => p.position === pos).length;
     const position =
       team.need ??
       POSITIONS.reduce((low, p) =>
         counts(mine, p) < counts(mine, low) ? p : low,
       );
-    const available = worldRoster(s, a).filter(
-      (p) => p.position === position && !p.incoming,
-    );
-    if (available.length < 2) continue;
-    const p = available.sort((x, y) => x.market_value_m - y.market_value_m)[0];
-    const fee = round1(Math.max(0.5, p.market_value_m));
+    // 在 6 家候选卖方中寻找声望、预算与位置均匹配的引援（优先合同年与冗余主力，避免永远只买卖家最便宜替补）
+    let picked: { sellerId: string; player: any; fee: number; score: number } | null = null;
+    for (let step = 1; step <= 6; step++) {
+      const seller = pool[(offset + i + step * 5) % pool.length];
+      const a = seller.club_id;
+      if (a === b) continue;
+      const available = worldRoster(s, a).filter(
+        (p) =>
+          p.position === position &&
+          !p.incoming &&
+          !p.retired &&
+          clubMatchesPlayerPrestige(buyer, p, 300),
+      );
+      if (available.length < 2) continue;
+      for (const p of available) {
+        const fee = round1(
+          Math.max(0.5, p.market_value_m * contractAskingFactor(s, p, a)),
+        );
+        if (fee > team.cash * 1.45) continue;
+        const score =
+          p.ability +
+          (p.contract_years === 1 ? 10 : 0) +
+          (p.age <= 24 ? 5 : 0) +
+          rand() * 8;
+        if (!picked || score > picked.score) {
+          picked = { sellerId: a, player: p, fee, score };
+        }
+      }
+    }
+    if (!picked) continue;
+    const { sellerId: a, player: p, fee } = picked;
     const deal: WorldDeal = {
       id: [worldTurn(s), a, b, worldPersonKey(p)].join("/"),
       key: worldPersonKey(p),
@@ -246,9 +271,10 @@ function autonomousMarket(s) {
       to: b,
       fee,
       down: team.cash >= fee ? fee : round1(fee * 0.55),
+      installmentYears: team.cash >= fee ? 0 : 2,
       wage: p.wage_k,
       years: 3,
-      role: "轮换奇兵",
+      role: p.ability >= 78 ? "常规主力" : "轮换奇兵",
       player: p,
     };
     if (worldDealBlock(s, deal) || holdRivalBid(s, deal)) continue;
