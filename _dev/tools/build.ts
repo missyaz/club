@@ -184,6 +184,7 @@ const engineJs = [
   "availability",
   "heritage",
   "leverage",
+  "rival-ai",
   "hearing",
   "proposals",
   "engine",

@@ -508,6 +508,7 @@ function nextSeason(s) {
   s.director.hearing = null;
   s.director.proposals = null;
   resetSeasonLeverage(s);
+  resetRivalForNewSeason(s);
   s.round = 1;
   s.cash = settlement.cashAfter;
   s.ffpMargin = round1(

@@ -143,6 +143,7 @@ function ensureStateV11(s) {
   ensureDirector(s);
   ensureDelegation(s);
   ensureLeverage(s);
+  ensureRival(s);
   s.ownerArchetype = ownerArchetypeId(s);
   if (typeof s.ownerOutOfTargetStreak !== "number")
     s.ownerOutOfTargetStreak = 0;
@@ -331,7 +332,13 @@ function effectiveAskingFee(s, t) {
 
 /* ---------- 阵容评分：严格按策划案公式（排除雪藏与伤缺球员） ---------- */
 function coachRejectsPlayer(s, p) {
-  return !!s.coach && s.coach.relation < 30 && p.origin && p.origin !== "squad";
+  if (!s.coach) return false;
+  if (
+    s.director?.rival?.sabotagedPid === p.player_id &&
+    (s.coach.relation || 0) < 68
+  )
+    return true;
+  return s.coach.relation < 30 && p.origin && p.origin !== "squad";
 }
 function isPlayerOut(s, p) {
   return coachRejectsPlayer(s, p) || !!p.careerStrike || medicallyOut(p);
@@ -1226,6 +1233,7 @@ function beginRound(s) {
   syncDominion(s);
   spawnEvents(s);
   ownerBeginRoundHook(s);
+  tickRivalCoachRound(s);
   checkFailures(s);
   checkCrisisHearing(s);
 }
@@ -1380,11 +1388,17 @@ function advanceRound(s) {
   if (s.round >= 12)
     return { ok: false, message: "T12 赛季审计已完成，请点击进入下赛季。" };
   const midHearing = activeHearing(s);
-  if (midHearing && midHearing.mode !== "annual")
+  if (midHearing && midHearing.mode === "impeach")
     return {
       ok: false,
-      message: "请先完成进行中的董事会闭门听证会，再推进回合。",
+      message: "请先完成进行中的紧急董事会弹劾听证会，再推进回合。",
     };
+  // 若被忽略直接推进被动 crisis 听证会，按“缺席质询”自动判定落败，避免阻塞自动化回放。
+  if (midHearing && midHearing.mode === "crisis") {
+    midHearing.verdict = Math.min(midHearing.verdict, midHearing.threshold - 10);
+    finishHearing(s, midHearing);
+    if (s.gameOver) return { ok: true, message: s.gameOver.title };
+  }
   if (s.inboxEvents.length > 0)
     return {
       ok: false,
@@ -1501,6 +1515,10 @@ function resolveEvent(s, uid, optionIndex) {
       grantLeverage(s, "favor_owner_owe", {
         summary: `你顺从处理了「${inst.title}」，主席欠你一次政治庇护。`,
       });
+    }
+    if (inst.isBlackmail && optionIndex === 0) {
+      const rv = ensureRival(s);
+      rv.dirt.shift();
     }
     recordChoice(s, inst, optionIndex, opt.outcome);
     s.inboxEvents.splice(i, 1);
@@ -1906,6 +1924,21 @@ const Engine = {
   playLeverageOnDeadline,
   leverageOptionForEvent,
   resolveEventWithLeverage,
+  COACH_PERSONAS,
+  COACH_DIRT_CAP,
+  coachPersonaOf,
+  ensureRival,
+  resetRivalForNewSeason,
+  addCoachHeat,
+  grantCoachDirt,
+  investigationOpenings,
+  apScoutCoachDirt,
+  apCleanseOwnDirt,
+  decideCoachMove,
+  executeCoachMove,
+  tickRivalCoachRound,
+  SEAT_META,
+  hearingVotesFor,
   activeHearing,
   canStartImpeachHearing,
   startImpeachHearing,

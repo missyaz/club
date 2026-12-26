@@ -46,12 +46,26 @@ function directorDesk(s, page: string): DeskItem[] {
 function intrigueDesk(s, _page: string, add: DeskAdd) {
   add("返回总监办公室", null, "home");
   const cards = listLeverage(s);
+  const rv = ensureRival(s);
   const h = activeHearing(s);
+  if (s.coach) {
+    const pMeta = coachPersonaOf(s.coach);
+    add(
+      `对手主帅：${s.coach.name}（${pMeta.name}）· 警觉 ${rv.heat}/100 · 手握你 ${rv.dirt.length} 份黑料`,
+    );
+    if (rv.lastMove) add(`最新动向：${rv.lastMove.headline}`);
+    add("侦查主帅底牌 · 1 AP", () => apScoutCoachDirt(s));
+    if (rv.dirt.length)
+      add("公关灭火销毁 1 份黑料 · 1 AP €2M", () => apCleanseOwnDirt(s));
+  }
   if (h) {
     const ch = h.charges[h.roundIndex];
+    const votes = hearingVotesFor(h.seats);
     add(
-      `进行中听证会（第 ${h.roundIndex + 1}/3 轮 · 天平 ${h.verdict}/${h.threshold}）`,
+      `进行中 5 席听证会（第 ${h.roundIndex + 1}/3 轮 · ${votes}/5 票 · 天平 ${h.verdict}/${h.threshold}）`,
     );
+    if (ch?.coachAttack)
+      add(`⚠ 主帅当庭拍出黑料【${ch.coachAttack.title}】砸向${ch.coachAttack.seatName}`);
     if (ch) {
       add(`${ch.speaker}：${ch.statement}`);
       for (const opt of hearingOptionsForCurrentRound(s)) {

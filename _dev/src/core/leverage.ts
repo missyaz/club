@@ -374,29 +374,19 @@ function apInvestigate(s, scope: InvestigateScope) {
   if (!pay.ok) return pay;
   s.apUsesThisRound[useKey] = true;
 
-  const staffLv = clamp(s.staff?.[meta.staff]?.level || 1, 1, 3);
-  const cfoLv = clamp(s.staff?.cfo?.level || 1, 1, 3);
-  let chance = 0.42 + staffLv * 0.16;
-  if (scope === "coach_kickback") {
-    chance += (cfoLv - 1) * 0.08;
-    if ((s.coach?.kickback_risk || 0) >= 0.15) chance += 0.18;
-    if ((s.coach?.power || 0) >= 55) chance += 0.08;
-  } else if (scope === "coach_affair") {
-    if ((s.coach?.power || 0) >= 60) chance += 0.15;
-    if ((s.coach?.ambition || 0) >= 75) chance += 0.12;
-  } else if (scope === "press_wave") {
-    chance = 0.55 + staffLv * 0.15;
-    if (s.fanMood === "fervent") chance += 0.12;
-  } else if (scope === "agent_bluff") {
-    if (isWindowOpen(s)) chance += 0.14;
+  const openings =
+    typeof investigationOpenings === "function"
+      ? investigationOpenings(s)
+      : null;
+  let chance = openings?.[scope]?.chance ?? 0.55;
+  chance = clamp(chance, 0.2, 0.95);
+  const isCoachProbe = scope === "coach_kickback" || scope === "coach_affair";
+  if (isCoachProbe && typeof addCoachHeat === "function") {
+    addCoachHeat(s, 22);
   }
-  chance = clamp(chance, 0.25, 0.95);
 
   if (rng() < chance) {
-    const actorId =
-      scope === "coach_kickback" || scope === "coach_affair"
-        ? s.coach?.coach_id
-        : undefined;
+    const actorId = isCoachProbe ? s.coach?.coach_id : undefined;
     const summaryMap: Record<InvestigateScope, string> = {
       coach_kickback: `核查坐实：${s.coach?.name || "主帅"}力荐目标溢价异常，经纪人存在疑似回扣关联。`,
       coach_affair: `暗访截获：${s.coach?.name || "主帅"}团队近期曾私下接洽外部俱乐部试探下家。`,
@@ -411,16 +401,17 @@ function apInvestigate(s, scope: InvestigateScope) {
       ok: true,
       success: true,
       card: granted.card,
-      message: `${meta.label}得手！${granted.message}`,
+      message: `${meta.label}得手！${granted.message}${isCoachProbe ? "（主帅警觉度上升）" : ""}`,
     };
   }
 
   let backlash = "";
-  if ((scope === "coach_kickback" || scope === "coach_affair") && s.coach) {
+  if (isCoachProbe && s.coach) {
     s.coach.relation = clamp(s.coach.relation - 3, 0, 100);
-    backlash = `打草惊蛇，${s.coach.name} 警觉疏远（关系 −3）。`;
+    if (typeof addCoachHeat === "function") addCoachHeat(s, 15);
+    backlash = `打草惊蛇！${s.coach.name} 警觉度飙升（关系 −3），可能提前洗白证据或反向搜证。`;
   } else {
-    backlash = "暂未挖到实锤，但已摸清部分外围动向。";
+    backlash = "暂无明显破绽，暂未挖到实锤。";
   }
   addNews(
     s,
@@ -544,6 +535,27 @@ const EVENT_LEVERAGE_RULES: {
   hint: (card: LeverageCard) => string;
   apply: (s: any, inst: any, card: LeverageCard) => { text: string; tone: string };
 }[] = [
+  {
+    // 主帅携黑料上门勒索 → 亮牌反勒索！不仅降主帅话语权，还逼其交出并销毁 1 张你的黑料
+    match: (inst) => !!inst.isBlackmail,
+    codes: ["dirt_kickback", "dirt_mole_tape", "dirt_coach_affair", "favor_owner_owe"],
+    label: (c) => `【亮牌反勒索】甩出「${c.title}」反杀主帅！`,
+    hint: () => "消耗把柄 · 逼主帅交出并销毁 1 张你的黑料 · 主帅话语权 −22 · 信任 +5",
+    apply: (s, _inst, card) => {
+      if (s.coach) s.coach.power = clamp(s.coach.power - 22, 0, 100);
+      s.trust = clamp(s.trust + 5, 0, 100);
+      let dropped = "";
+      if (typeof ensureRival === "function") {
+        const rv = ensureRival(s);
+        const removed = rv.dirt.shift();
+        if (removed) dropped = `，当场逼其交出并销毁了【${removed.title}】`;
+      }
+      return {
+        text: `你冷笑着把【${card.title}】拍在主帅面前反将一军！${s.coach?.name || "主帅"} 脸色剧变被迫撤回勒索${dropped}（话语权 −22，老板信任 +5）！`,
+        tone: "good",
+      };
+    },
+  },
   {
     // 主帅权斗/回扣/发布会甩锅/董事会移交警告/备胎泄密
     match: (inst) =>

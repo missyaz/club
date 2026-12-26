@@ -1123,13 +1123,18 @@ function renderStaffTab(s) {
   const activeRole = defaultStaffRole(s);
 
   let coachCard = "";
+  const impeachChk = Engine.canStartImpeachHearing(s);
+  const curHearing = Engine.activeHearing(s);
   if (s.coach) {
     const c = s.coach;
+    const persona = Engine.coachPersonaOf(c);
+    const rv = Engine.ensureRival(s);
+    const heatCls = rv.heat >= 50 ? "rose" : rv.heat >= 25 ? "amber" : "emerald";
     const counters = [
       { kind: "media", label: "媒体放风 (-5M)", cls: "warn" },
       { kind: "report", label: "报告制衡", cls: "pri" },
       { kind: "bet", label: "战绩对赌陷阱", cls: "" },
-      { kind: "fire", label: "紧急换帅", cls: "danger" },
+      { kind: "fire", label: "违约金强炒", cls: "danger" },
     ]
       .map((item) => {
         const av = Engine.counterAvailability(s, item.kind);
@@ -1141,15 +1146,38 @@ function renderStaffTab(s) {
       })
       .join("");
 
+    const rivalDirtHtml = rv.dirt.length
+      ? `<div class="lev-grid" style="margin-bottom:7px;">
+          ${rv.dirt
+            .map(
+              (d) => `<div class="lev-card kind-debt">
+                <div class="lev-head">
+                  <strong>${esc(d.revealed ? d.title : `加密档案 · ${d.clueLabel}`)}</strong>
+                  <span class="tag ${d.revealed ? "rose" : "amber"}">${d.revealed ? `威胁 ${d.strength}★` : "未侦查"}</span>
+                </div>
+                <p class="lev-summary">${esc(d.revealed ? `${d.summary}（听证会猛砸「${Engine.SEAT_META[d.seatTarget]?.name || "董事会"}」）` : `主帅暗中整理了你的「${d.clueLabel}」材料，听证会或将当庭反咬！`)}</p>
+                <div class="btn-row" style="margin-top:2px;">
+                  <button class="mini-btn warn" ${s.ap < 1 || Engine.usableCash(s) < 2 || s.gameOver ? "disabled" : ""} data-act="ap-cleanse-dirt" data-id="${esc(d.id)}">公关灭火销毁 · 1 AP €2M</button>
+                </div>
+              </div>`,
+            )
+            .join("")}
+        </div>`
+      : `<p class="card-desc" style="margin:4px 0 7px;">主帅目前尚未攒下你的实锤黑料（保持低警觉度、控好 FFP 与引援 ROI 可防其搜证）。</p>`;
+
     coachCard = `
       <div class="card rose-top">
         <div class="card-kicker">
-          <span>主帅 4 阶段夺权进度 · ${esc(c.name)}</span>
-          <span class="tag ${stgIdx >= 2 ? "rose" : stgIdx === 1 ? "amber" : "emerald"}">${esc(stageLabelText(stgIdx))}</span>
+          <span>双边权力对峙 · ${esc(c.name)}</span>
+          <span style="display:inline-flex;gap:4px;align-items:center;">
+            <span class="tag ${persona.tagCls}" title="${esc(persona.style)}">${esc(persona.name)}</span>
+            <span class="tag ${stgIdx >= 2 ? "rose" : stgIdx === 1 ? "amber" : "emerald"}">${esc(stageLabelText(stgIdx))}</span>
+          </span>
         </div>
         <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">
-          战术「${esc(c.tactic)}」 · 阵型 <b style="color:var(--royal);" class="mono">${esc(Engine.coachFormationCode(c))}</b> · 执教 <b style="color:var(--navy);" class="mono">${c.ability}</b> · 野心 <b style="color:var(--navy);" class="mono">${c.ambition}</b> · 关系 <b style="color:var(--navy);" class="mono">${Math.round(c.relation)}</b> · 余 <b class="mono">${c.contract_years}年</b>
+          战术「${esc(c.tactic)}」 · 阵型 <b style="color:var(--royal);" class="mono">${esc(Engine.coachFormationCode(c))}</b> · 执教 <b style="color:var(--navy);" class="mono">${c.ability}</b> · 关系 <b style="color:var(--navy);" class="mono">${Math.round(c.relation)}</b> · 余 <b class="mono">${c.contract_years}年</b>
         </div>
+        <p class="card-desc" style="margin:0 0 6px;font-size:11px;"><strong>政治打法</strong>：${esc(persona.style)} · <strong>克制点</strong>：${esc(persona.weakness)}</p>
         <div class="power-segs">
           <div class="power-seg ${pwr > 0 ? "s0" : ""}"></div>
           <div class="power-seg ${pwr >= 50 ? "s1" : ""}"></div>
@@ -1158,19 +1186,44 @@ function renderStaffTab(s) {
           <div class="power-needle" style="left:${clamp(pwr, 2, 98)}%;"></div>
         </div>
         <div class="gauge-labels mono"><span>0 正常</span><span>50 施压</span><span>70 瓜分</span><span>90 夺权</span></div>
-        <p class="card-desc" style="margin-bottom:7px;">${esc(stg.note)}</p>
+
+        <div class="heat-row">
+          <span>主帅警觉度（Heat ≥45 将洗白你手里的把柄或先发制人）</span>
+          <strong class="mono" style="color:var(--${heatCls});">${rv.heat} / 100</strong>
+        </div>
+        <div class="bar-track" style="margin-bottom:8px;"><div class="bar-fill" style="width:${rv.heat}%;background:var(--${heatCls});"></div></div>
+
+        <div class="card-kicker" style="margin-top:2px;">
+          <span>主帅手握的总监黑料（听证会当庭反咬）</span>
+          <span class="tag ${rv.dirt.length ? "rose" : ""} mono">${rv.dirt.length} / ${Engine.COACH_DIRT_CAP}</span>
+        </div>
+        ${rivalDirtHtml}
+
+        <div class="btn-row" style="margin-top:4px;margin-bottom:7px;">
+          <button class="mini-btn" ${s.ap < 1 || s.apUsesThisRound?.scout_coach_dirt || s.gameOver ? "disabled" : ""} data-act="ap-scout-coach-dirt">侦查主帅底牌 · 1 AP</button>
+          ${
+            curHearing
+              ? `<button class="mini-btn warn" style="flex:1;" data-act="open-hearing">回到 5 席董事会听证会</button>`
+              : `<button class="mini-btn danger" style="flex:1;" ${impeachChk.ok ? "" : "disabled"} title="成功（≥4票或天平≥70）零违约金免职+8信任；失败信任−20、话语权+20、关系−35" data-act="start-impeach">${impeachChk.ok ? `主动弹劾主帅（1 AP · 失败信任 −20）` : esc(impeachChk.reason)}</button>`
+          }
+        </div>
+
         ${s.bet && s.bet.active ? `<span class="tag amber" style="margin-bottom:6px;">战绩对赌生效中（下赛段结算）</span>` : ""}
         ${s.backedCoach ? `<span class="tag amber" style="margin-bottom:6px;">死保主帅考察期中</span>` : ""}
         ${c.relation < 30 ? `<span class="tag rose" style="margin-bottom:6px;">关系 &lt; 30：正雪藏新援</span>` : ""}
-        <div class="grid-2">${counters}</div>
-        ${
-          !c.isInterim && !s.coachExtendedThisSeason
-            ? `
-          <button class="mini-btn block" style="margin-top:7px;" ${Engine.usableCash(s) >= 3 ? "" : "disabled"} data-act="extend-coach">
-            提前续约 2 年 (€3M · 关系 +12，话语权 −4)${Engine.usableCash(s) < 3 ? " · 预算不足" : ""}
-          </button>`
-            : ""
-        }
+
+        <details class="ui-fold" data-fold="legacy-counters">
+          <summary><span class="fold-left"><span>常规应急反制与续约</span><span class="tag">放风 / 报告 / 对赌 / 强炒</span></span></summary>
+          <div class="fold-body">
+            <p class="card-desc" style="margin:0 0 6px;">${esc(stg.note)}</p>
+            <div class="grid-2">${counters}</div>
+            ${
+              !c.isInterim && !s.coachExtendedThisSeason
+                ? `<button class="mini-btn block" style="margin-top:7px;" ${Engine.usableCash(s) >= 3 ? "" : "disabled"} data-act="extend-coach">提前续约 2 年 (€3M · 关系 +12，话语权 −4)${Engine.usableCash(s) < 3 ? " · 预算不足" : ""}</button>`
+                : ""
+            }
+          </div>
+        </details>
       </div>`;
   } else {
     coachCard = `
@@ -1277,30 +1330,12 @@ function renderStaffTab(s) {
           </div>`
         : "";
 
-  const impeachChk = Engine.canStartImpeachHearing(s);
-  const curHearing = Engine.activeHearing(s);
-  const impeachCard = s.coach
-    ? `<div class="card rose-top">
-        <div class="card-kicker">
-          <span>${icon("shield", "ico-sm")} 主动政变 · 紧急董事会弹劾主帅</span>
-          <span class="tag ${impeachChk.ok ? "rose" : ""}">${curHearing ? "听证进行中" : "每季限 1 次 · 1 AP"}</span>
-        </div>
-        <p class="card-desc">你可主动向主席申请召开 3 轮闭门董事会，当庭弹劾 <strong>${esc(s.coach.name)}</strong>：<br/>• <strong>成功（天平 ≥70）</strong>：零违约金即刻免职主帅，老板信任 +8；<br/>• <strong>失败（天平 &lt;70 · 惨烈反噬）</strong>：董事会信任 <strong>−20</strong>、主帅话语权 <strong>+20</strong>、关系 <strong>−35</strong>！建议攒够把柄/人情牌再拍桌。</p>
-        ${
-          curHearing
-            ? `<button class="mini-btn warn block" data-act="open-hearing">回到进行中的董事会听证会</button>`
-            : `<button class="mini-btn danger block" ${impeachChk.ok ? "" : "disabled"} data-act="start-impeach">${impeachChk.ok ? `主动申请召开紧急董事会 · 弹劾 ${esc(s.coach.name)}（−1 AP）` : esc(impeachChk.reason)}</button>`
-        }
-      </div>`
-    : "";
-
   return `
     <div class="staff-layout">
       <div class="staff-col">
-        ${renderLeverageBox(s, false)}
-        ${impeachCard}
-        ${espionageCard}
         ${coachCard}
+        ${renderLeverageBox(s, false)}
+        ${espionageCard}
         <div class="card navy-top">
           <div class="card-kicker"><span>当前 5 大核心岗位</span><span class="tag royal">可随时更换</span></div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${staffRows}</div>

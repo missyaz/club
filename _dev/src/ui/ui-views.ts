@@ -680,9 +680,15 @@ function renderApBox(s) {
       </div>`;
   } else if (App.apSub === "investigate") {
     const scopes = Object.entries(Engine.INVESTIGATE_META) as [string, any][];
+    const openings = Engine.investigationOpenings(s);
+    const rv = Engine.ensureRival(s);
+    const canScoutDirt = !noAp && !!s.coach && !s.apUsesThisRound?.scout_coach_dirt;
+    const canCleanse = !noAp && !!s.coach && rv.dirt.length > 0 && Engine.usableCash(s) >= 2;
     drawer = `
       <div class="ap-drawer">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">消耗 1 AP 派出制服组暗查取证，攒下的把柄牌可在危机事件、截止日或董事会听证会中一击反杀（每季末清零）。</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
+          抓<strong>真实破绽窗口</strong>暗查命中更高；频繁查主帅将抬升其<strong>警觉度（当前 ${rv.heat}/100）</strong>，触发洗白毁证或先发制人反扑！
+        </div>
         <div class="grid-2">
           ${scopes
             .map(([sc, meta]) => {
@@ -690,21 +696,35 @@ function renderApBox(s) {
               const noCoach =
                 (sc === "coach_kickback" || sc === "coach_affair") && !s.coach;
               const dis = noAp || used || noCoach;
+              const op = openings[sc];
               const why = noAp
                 ? "AP 不足"
                 : used
                   ? "本回合已暗查"
                   : noCoach
                     ? "帅位空缺"
-                    : "";
-              const lv = s.staff?.[meta.staff]?.level || 1;
+                    : op?.reason || meta.desc;
               return `<button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-investigate" data-scope="${sc}">
-                <span class="ap-sub-head"><span>${esc(meta.label)}</span><span class="tag amber">Lv.${lv} · -1 AP</span></span>
-                <span class="ap-sub-desc">${esc(why || meta.desc)}</span>
+                <span class="ap-sub-head"><span>${esc(meta.label)}</span><span class="tag ${op?.open ? "emerald" : "amber"}">${op?.open ? "有破绽" : "低命中"} · -1 AP</span></span>
+                <span class="ap-sub-desc">${esc(why)}</span>
               </button>`;
             })
             .join("")}
         </div>
+        ${
+          s.coach
+            ? `<div class="grid-2" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);">
+                <button class="ap-sub-item" ${canScoutDirt ? "" : "disabled"} data-act="ap-scout-coach-dirt">
+                  <span class="ap-sub-head"><span>侦查主帅底牌</span><span class="tag royal">对手 ${rv.dirt.length} 牌 · -1 AP</span></span>
+                  <span class="ap-sub-desc">${rv.dirt.length ? "揭露主帅暗中攥着的你的黑料真容" : "摸底主帅是否已收集你的失误"}</span>
+                </button>
+                <button class="ap-sub-item" ${canCleanse ? "" : "disabled"} data-act="ap-cleanse-dirt">
+                  <span class="ap-sub-head"><span>公关灭火毁黑料</span><span class="tag amber">-1 AP · €2M</span></span>
+                  <span class="ap-sub-desc">${rv.dirt.length ? "抢在听证会前销毁对手手里 1 张你的黑料" : "主帅当前未持有你的黑料"}</span>
+                </button>
+              </div>`
+            : ""
+        }
       </div>`;
   } else if (App.apSub === "board") {
     const half = s.round <= 6 ? "H1" : "H2";
@@ -747,7 +767,7 @@ function renderApBox(s) {
       </div>
       <div class="grid-2">
         <button class="ap-btn ${App.apSub === "investigate" ? "active" : ""}" style="grid-column:1 / -1;" data-act="ap-sub" data-sub="investigate">
-          <strong>暗查取证 · 攒把柄 (-1 AP)</strong><span>查回扣 / 盯梢主帅 / 拆穿抬价 / 舆论定调</span>
+          <strong>权谋暗战 · 查破绽 / 侦底牌 / 灭火 (-1 AP)</strong><span>抓破绽攒把柄 · 侦查主帅黑料 · 公关毁证</span>
         </button>
         <button class="ap-btn ${App.apSub === "scout" ? "active" : ""}" data-act="ap-sub" data-sub="scout">
           <strong>派遣球探</strong><span>一线队 / 青少年探索</span>
@@ -1490,6 +1510,32 @@ function renderInboxTab(s) {
   })();
 
   const urgentNetwork = renderNetworkUrgent(s);
+  const rvBrief = s.coach ? Engine.ensureRival(s) : null;
+  const rivalBriefCard =
+    s.coach && rvBrief?.lastMove && rvBrief.lastMove.round === s.round
+      ? (() => {
+          const mv = rvBrief.lastMove;
+          const pMeta = Engine.coachPersonaOf(s.coach);
+          const topCls =
+            mv.tone === "danger"
+              ? "rose-top"
+              : mv.tone === "warn"
+                ? "amber-top"
+                : "navy-top";
+          return `<div class="card ${topCls}">
+            <div class="card-kicker">
+              <span>${icon("alert", "ico-sm")} 对手落子简报 · ${esc(s.coach.name)}（${esc(pMeta.name)}）</span>
+              <span class="tag ${rvBrief.dirt.length ? "rose" : "royal"} mono">对手暗牌 ${rvBrief.dirt.length}/${Engine.COACH_DIRT_CAP} · 警觉 ${rvBrief.heat}</span>
+            </div>
+            <div class="card-title" style="font-size:13px;">${esc(mv.headline)}</div>
+            <p class="card-desc" style="margin-bottom:6px;">${esc(mv.detail)}</p>
+            <div class="btn-row" style="margin-top:0;">
+              <button class="mini-btn pri" data-act="goto-tab" data-tab="staff">前往权力中心拆招</button>
+              ${rvBrief.dirt.length ? `<button class="mini-btn warn" ${s.ap < 1 || s.apUsesThisRound?.scout_coach_dirt ? "disabled" : ""} data-act="ap-scout-coach-dirt">侦查底牌 · 1 AP</button>` : ""}
+            </div>
+          </div>`;
+        })()
+      : "";
   const urgentItemsCount =
     s.inboxEvents.length +
     (deadlineCard ? 1 : 0) +
@@ -1500,6 +1546,7 @@ function renderInboxTab(s) {
   return `
     <div class="inbox-layout">
       <div class="inbox-main">
+        ${rivalBriefCard}
         ${renderApBox(s)}
         ${phaseCard}
 

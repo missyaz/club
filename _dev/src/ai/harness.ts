@@ -370,8 +370,23 @@ function skillContext(s, skill, input) {
                   active: !!s.director.hearing.active,
                   verdict: s.director.hearing.verdict,
                   threshold: s.director.hearing.threshold,
+                  votesFor: hearingVotesFor(s.director.hearing.seats),
                   outcome: s.director.hearing.outcome?.title || "",
                 }
+              : null,
+            rival: s.coach
+              ? (() => {
+                  const rv = ensureRival(s);
+                  return {
+                    persona: coachPersonaOf(s.coach).name,
+                    heat: rv.heat,
+                    dirtCount: rv.dirt.length,
+                    revealedDirt: rv.dirt
+                      .filter((d) => d.revealed)
+                      .map((d) => ({ title: d.title, seatTarget: d.seatTarget })),
+                    lastMove: rv.lastMove?.headline || "",
+                  };
+                })()
               : null,
           }),
     }),

@@ -88,6 +88,7 @@ function archiveClub(s) {
     crisisHearingSeason,
     probationSeason,
     delegation,
+    rival,
   } = s.director;
   const { former, youth, level, hall, contracts } = s.world;
   return copy({
@@ -104,6 +105,7 @@ function archiveClub(s) {
     crisisHearingSeason,
     probationSeason,
     delegation,
+    rival,
     former,
     youth,
     level,
@@ -204,6 +206,7 @@ function restoreClubObligations(s) {
     crisisHearingSeason,
     probationSeason,
     delegation,
+    rival,
     former,
     youth,
     level,
@@ -227,6 +230,7 @@ function restoreClubObligations(s) {
     ...(crisisHearingSeason != null ? { crisisHearingSeason } : {}),
     ...(probationSeason != null ? { probationSeason } : {}),
     ...(delegation ? { delegation } : {}),
+    ...(rival ? { rival } : {}),
   });
   Object.assign(s.world, { former, youth, level, hall, contracts });
   const joiningRound = s.round;

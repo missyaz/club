@@ -511,6 +511,15 @@ function renderGame() {
     ctaClass = s.scenarioResult.won ? "royal" : "blocked";
     ctaAct = "back-lobby";
     ctaIcon = s.scenarioResult.won ? "check" : "alert";
+  } else if (Engine.activeHearing(s)) {
+    const ah = Engine.activeHearing(s);
+    ctaLabel =
+      ah.mode === "annual"
+        ? "进入 T12 董事会 5 席听证会（需先答辩）"
+        : "进入 5 席董事会闭门听证会（待答辩）";
+    ctaClass = "blocked";
+    ctaAct = "open-hearing";
+    ctaIcon = "shield";
   } else if (s.round === 12) {
     ctaLabel = `进入第 ${s.season + 1} 赛季 · 新夏窗开启`;
     ctaClass = "royal";
@@ -2366,6 +2375,14 @@ function bindEvents() {
     }
     if (act === "ap-investigate") {
       runAction(() => Engine.apInvestigate(s, el.dataset.scope as any));
+      return;
+    }
+    if (act === "ap-scout-coach-dirt") {
+      runAction(() => Engine.apScoutCoachDirt(s));
+      return;
+    }
+    if (act === "ap-cleanse-dirt") {
+      runAction(() => Engine.apCleanseOwnDirt(s, el.dataset.id));
       return;
     }
     if (act === "leverage-discard") {

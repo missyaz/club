@@ -923,7 +923,7 @@ function renderLoanOutModal(s) {
     </div>`;
 }
 
-// v3 · 3 轮制董事会闭门听证会弹窗（年度终审 / 季中危机 / 主动弹劾主帅）
+// v3.1 · 5 席票仓 × 双方当庭亮牌互殴听证会弹窗（年度终审 / 季中危机 / 主动弹劾主帅）
 function renderHearingModal(s) {
   const h = s.director?.hearing;
   if (!h) return "";
@@ -936,26 +936,69 @@ function renderHearingModal(s) {
   const pct = clamp(h.verdict, 0, 100);
   const thr = h.threshold || 60;
   const passCls = pct >= thr ? "emerald" : pct >= thr - 12 ? "amber" : "rose";
+  const seats = Array.isArray(h.seats) ? h.seats : [];
+  const votesFor = Engine.hearingVotesFor(seats);
+  const needVotes = h.mode === "impeach" ? 4 : 3;
+
+  const seatGridHtml = seats.length
+    ? `<div class="seat-grid">
+        ${seats
+          .map((st) => {
+            const stCls =
+              st.stance === "for"
+                ? "emerald"
+                : st.stance === "against"
+                  ? "rose"
+                  : "amber";
+            const stTxt =
+              st.stance === "for"
+                ? "支持你"
+                : st.stance === "against"
+                  ? "倒向主帅"
+                  : "摇摆";
+            return `<div class="seat-chip stance-${st.stance}" title="${esc(st.focus)}">
+              <div class="seat-top"><strong>${esc(st.name)}</strong><span class="tag ${stCls}">${stTxt}</span></div>
+              <small>${esc(st.note)}</small>
+            </div>`;
+          })
+          .join("")}
+      </div>`
+    : "";
 
   let body = "";
   if (h.active) {
     const ch = h.charges[h.roundIndex];
     const opts = Engine.hearingOptionsForCurrentRound(s);
+    const atk = ch?.coachAttack;
+    const attackHtml = atk
+      ? `<div class="coach-attack-box">
+          <div class="card-kicker" style="margin-bottom:3px;">
+            <span style="color:var(--rose);font-weight:700;">${icon("alert", "ico-sm")} 对手亮牌反咬！主帅当庭拍出你的黑料</span>
+            <span class="tag rose mono">天平 −${atk.penalty}</span>
+          </div>
+          <strong>【${esc(atk.title)}】→ 猛砸「${esc(atk.seatName)}」</strong>
+          <p class="card-desc" style="margin:3px 0 0;">${esc(atk.summary)}</p>
+        </div>`
+      : "";
+
     body = `
       <div class="card ${h.mode === "impeach" ? "rose-top" : "navy-top"}">
         <div class="card-kicker">
-          <span>董事会天平（第 ${h.roundIndex + 1} / ${h.charges.length} 轮）</span>
-          <span class="tag ${passCls} mono">${pct} / 过线 ${thr}</span>
+          <span>5 席票仓与天平（第 ${h.roundIndex + 1} / ${h.charges.length} 轮）</span>
+          <span class="tag ${passCls} mono">${votesFor}/5 票 · 天平 ${pct}/${thr}</span>
         </div>
+        ${seatGridHtml}
         <div class="hearing-meter">
           <div class="hearing-fill ${passCls}" style="width:${pct}%;"></div>
           <div class="hearing-thr" style="left:${thr}%;" title="过线门槛 ${thr}"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:4px;">
-          <span>${h.debtPenalty > 0 ? `未偿血债拖累 −${h.debtPenalty}` : "无未偿血债拖累"}</span>
-          <span>${h.mode === "impeach" ? "失败反噬：信任 −20 · 话语权 +20" : "≥80 完胜 · 60–79 留任 · <45 罢免"}</span>
+        <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:4px;gap:6px;flex-wrap:wrap;">
+          <span>${h.debtPenalty > 0 ? `未偿血债拖累 −${h.debtPenalty}` : `过线需 ≥${needVotes} 票或天平 ≥${thr}`}</span>
+          <span>${h.mode === "impeach" ? "失败反噬：信任 −20 · 话语权 +20" : "≥80/5票 完胜 · ≥60/3票 留任 · <45 罢免"}</span>
         </div>
       </div>
+
+      ${attackHtml}
 
       ${
         ch
@@ -980,8 +1023,9 @@ function renderHearingModal(s) {
     const bad = ["dismissed", "impeach_fail", "crisis_fail"].includes(h.outcome.tier);
     body = `
       <div class="card ${good ? "emerald-top" : bad ? "rose-top" : "amber-top"}">
-        <div class="card-kicker"><span>听证会最终裁决</span><span class="tag ${good ? "emerald" : bad ? "rose" : "amber"} mono">天平 ${pct} / ${thr}</span></div>
-        <div class="card-title">${esc(h.outcome.title)}</div>
+        <div class="card-kicker"><span>5 席听证最终裁决</span><span class="tag ${good ? "emerald" : bad ? "rose" : "amber"} mono">${votesFor}/5 票 · 天平 ${pct}</span></div>
+        ${seatGridHtml}
+        <div class="card-title" style="margin-top:6px;">${esc(h.outcome.title)}</div>
         <p class="card-desc">${esc(h.outcome.summary)}</p>
         <div class="btn-row" style="margin-top:8px;">
           ${h.outcome.canSackCoachFree && s.coach ? `<button class="mini-btn danger" data-act="hearing-sack-coach">行使授权：零违约金免职 ${esc(s.coach.name)}</button>` : ""}
@@ -992,12 +1036,12 @@ function renderHearingModal(s) {
 
   const logHtml = h.log?.length
     ? `<div class="card navy-top">
-        <div class="card-kicker"><span>听证会纪要</span><span class="tag">${h.log.length} 轮记录</span></div>
+        <div class="card-kicker"><span>双方交锋纪要</span><span class="tag">${h.log.length} 轮记录</span></div>
         ${h.log
           .map(
             (item, i) => `<div class="row-item sub" style="margin-top:5px;">
               <div class="row-left">
-                <strong>R${i + 1} · ${esc(item.topic)} <span class="tag emerald mono">+${item.delta}</span>${item.card ? ` <span class="tag amber">亮牌：${esc(item.card)}</span>` : ""}</strong>
+                <strong>R${i + 1} · ${esc(item.topic)} <span class="tag ${item.delta >= 0 ? "emerald" : "rose"} mono">${item.delta >= 0 ? "+" + item.delta : item.delta}</span>${item.coachAttack ? ` <span class="tag rose">主帅发难：${esc(item.coachAttack)}</span>` : ""}${item.card ? ` <span class="tag amber">我方亮牌：${esc(item.card)}</span>` : ""}</strong>
                 <small>${esc(item.text)}</small>
               </div>
             </div>`,

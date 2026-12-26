@@ -129,16 +129,29 @@ function fresh() {
   assert.equal(s.cash, cashBefore);
 }
 
-// 4. 季中危机被动听证会（话语权 ≥85 自动触发）且期间禁止 advanceRound 跳过
+// 4. 主动弹劾期间严格禁止 advanceRound 跳过；被动 crisis 听证会缺席推进按落败自动结算
 {
   const s = fresh();
-  s.round = 7;
-  s.coach.power = 88;
-  const h = E.checkCrisisHearing(s);
+  s.round = 6;
+  s.ap = 2;
+  assert.ok(E.startImpeachHearing(s).ok);
+  const blockImpeach = E.advanceRound(s);
+  assert.equal(blockImpeach.ok, false);
+  assert.match(blockImpeach.message, /听证会/);
+
+  const s2 = fresh();
+  s2.round = 7;
+  s2.coach.power = 88;
+  s2.coach.relation = 40;
+  const trustBefore = s2.trust;
+  const h = E.checkCrisisHearing(s2);
   assert.ok(h && h.active && h.mode === "crisis");
-  const adv = E.advanceRound(s);
-  assert.equal(adv.ok, false);
-  assert.match(adv.message, /听证会/);
+  // 若自动化/玩家拒不出庭硬推进，按缺席质询判定落败（信任 −12）且不死锁
+  s2.inboxEvents = [];
+  const adv = E.advanceRound(s2);
+  assert.ok(adv.ok);
+  assert.equal(E.activeHearing(s2), null);
+  assert.ok(s2.trust <= trustBefore - 12);
 }
 
 // 5. 同季辞职返聘必须保留 impeachUsedSeason，防刷二次弹劾
