@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # 生产发布共用同一队列，保证构建较慢的旧版本不会晚于新版本上线。
+  # PR 使用独立分组，只做验证，不阻塞生产发布。
+  group: ${{ github.event_name == 'pull_request' && format('club-pr-{0}', github.run_id) || 'club-production' }}
+  cancel-in-progress: false
+
 jobs:
   build-test:
     name: 构建与测试
@@ -23,6 +29,16 @@ jobs:
           # 部分回归测试会通过 git 读取历史版本。
           fetch-depth: 0
           persist-credentials: false
+
+      - name: 检查发布标签包含当前 main
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            echo "标签 ${GITHUB_REF_NAME} 没有包含当前 main，拒绝发布。请发布 main，或 revert 后重新发布。" >&2
+            exit 1
+          fi
 
       - name: 安装 Node.js 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -47,15 +63,15 @@ jobs:
   deploy:
     name: 部署到生产服务器
     needs: build-test
-    if: github.event_name != 'pull_request'
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
       name: production
       url: http://117.72.194.214/club/
-    concurrency:
-      group: club-production
-      cancel-in-progress: false
     env:
       DEPLOY_HOST: 117.72.194.214
       DEPLOY_USER: root
@@ -68,7 +84,7 @@ jobs:
           name: club-site
           path: deploy
 
-      - name: 通过受限 SSH 部署并校验线上版本
+      - name: 通过受限 SSH 部署并回读线上版本
         shell: bash
         env:
           DEPLOY_KEY: ${{ secrets.CLUB_DEPLOY_SSH_KEY }}
@@ -119,7 +135,7 @@ jobs:
             served_hash=$(sha256sum "$served")
             served_hash=${served_hash%% *}
             if [[ "$served_hash" == "$local_hash" ]]; then
-              echo "线上校验通过：${DEPLOY_URL} 返回的 SHA-256 与产物一致"
+              echo "公网回读一致：${DEPLOY_URL} 返回的 SHA-256 与产物相同"
               {
                 echo "### 部署成功"
                 echo "- 版本：\`${GITHUB_REF_NAME}\`（\`${GITHUB_SHA}\`）"
@@ -128,9 +144,9 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            echo "第 ${attempt} 次线上校验的 SHA-256 不一致（${served_hash}），稍后重试"
+            echo "第 ${attempt} 次公网回读的 SHA-256 不一致（${served_hash}），稍后重试"
             sleep 5
           done
 
-          echo "部署后线上校验失败：期望 ${local_hash}，最后得到 ${served_hash}" >&2
+          echo "部署后公网回读不一致：期望 ${local_hash}，最后得到 ${served_hash}" >&2
           exit 1
