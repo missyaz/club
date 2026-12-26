@@ -1,0 +1,136 @@
+name: 构建并部署
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: 构建与测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 部分回归测试会通过 git 读取历史版本。
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 安装 Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 构建并运行测试
+        run: npm test
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: club-site
+          path: index.html
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy:
+    name: 部署到生产服务器
+    needs: build-test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: http://117.72.194.214/club/
+    concurrency:
+      group: club-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: 117.72.194.214
+      DEPLOY_USER: root
+      DEPLOY_PORT: '22'
+      DEPLOY_URL: http://117.72.194.214/club/
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: club-site
+          path: deploy
+
+      - name: 通过受限 SSH 部署并校验线上版本
+        shell: bash
+        env:
+          DEPLOY_KEY: ${{ secrets.CLUB_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.CLUB_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$DEPLOY_KEY" || -z "$DEPLOY_KNOWN_HOSTS" ]]; then
+            echo "缺少 CLUB_DEPLOY_SSH_KEY 或 CLUB_DEPLOY_KNOWN_HOSTS 仓库 Secret" >&2
+            exit 1
+          fi
+          test -s deploy/index.html
+
+          install -d -m 0700 "$RUNNER_TEMP/club-deploy"
+          key="$RUNNER_TEMP/club-deploy/id_ed25519"
+          known_hosts="$RUNNER_TEMP/club-deploy/known_hosts"
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$known_hosts"
+          chmod 0600 "$key" "$known_hosts"
+          cleanup() { rm -rf -- "$RUNNER_TEMP/club-deploy"; }
+          trap cleanup EXIT
+
+          local_hash=$(sha256sum deploy/index.html)
+          local_hash=${local_hash%% *}
+
+          ssh_opts=(
+            -i "$key"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o UserKnownHostsFile="$known_hosts"
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=20
+            -o ServerAliveInterval=15
+            -o ServerAliveCountMax=4
+            -p "$DEPLOY_PORT"
+          )
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "sha256:$local_hash" < deploy/index.html
+
+          served="$RUNNER_TEMP/club-deploy/served.html"
+          served_hash='(no response)'
+          for attempt in 1 2 3 4 5 6; do
+            url="${DEPLOY_URL}?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}"
+            if ! curl -fsS --connect-timeout 10 --max-time 20 -H 'Cache-Control: no-cache' -o "$served" "$url"; then
+              echo "第 ${attempt} 次线上校验请求失败，稍后重试"
+              sleep 5
+              continue
+            fi
+            served_hash=$(sha256sum "$served")
+            served_hash=${served_hash%% *}
+            if [[ "$served_hash" == "$local_hash" ]]; then
+              echo "线上校验通过：${DEPLOY_URL} 返回的 SHA-256 与产物一致"
+              {
+                echo "### 部署成功"
+                echo "- 版本：\`${GITHUB_REF_NAME}\`（\`${GITHUB_SHA}\`）"
+                echo "- 产物 SHA-256：\`${local_hash}\`"
+                echo "- 线上地址：${DEPLOY_URL}"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "第 ${attempt} 次线上校验的 SHA-256 不一致（${served_hash}），稍后重试"
+            sleep 5
+          done
+
+          echo "部署后线上校验失败：期望 ${local_hash}，最后得到 ${served_hash}" >&2
+          exit 1
