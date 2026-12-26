@@ -593,6 +593,9 @@ function nextSeason(s) {
   s.deadlineBoard = null;
   s.bosmanTargets = [];
   s.vipBoxReport = null;
+  // 跨季仅保留最具记忆点的「回旋镖」经典热评，避免上季赛段吐槽继续冒充新季动态。
+  if (Array.isArray(s.fanFeed))
+    s.fanFeed = s.fanFeed.filter((f) => f.kind === "boomerang").slice(0, 2);
   const bosmanArrived = arrivePendingBosman(s);
   NEWGEN.refreshMarkets(s);
   for (const t of allMarketTargets(s)) {
@@ -625,7 +628,7 @@ function nextSeason(s) {
     "finance",
     "年度工资结算",
     `工资净额 ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M · 净拨款 €${settlement.netInjection}M`,
-    `年薪 €${settlement.annualWageM}M − 薪资帽营收额度 €${settlement.wageBudgetM}M = ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M。${settlement.levy > 0 ? `超过 €${settlement.threshold}M 的沉淀现金按 20% 回流 €${settlement.levy}M。` : ""}${settlement.shortfall > 0 ? `现金缺口 €${settlement.shortfall}M 已记入下季 FFP 扣减。` : ""}`,
+    `薪资帽营收额度 €${settlement.wageBudgetM}M − 年薪 €${settlement.annualWageM}M = ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M${settlement.wageBudgetM - settlement.annualWageM > settlement.wageNetDelta + 0.05 ? "（节余返还上限 15%）" : ""}。${settlement.levy > 0 ? `超过 €${settlement.threshold}M 的沉淀现金按 20% 回流 €${settlement.levy}M。` : ""}${settlement.shortfall > 0 ? `现金缺口 €${settlement.shortfall}M 已记入下季 FFP 扣减。` : ""}`,
     settlement.shortfall > 0 || settlement.wageNetDelta < 0 ? "warn" : "good",
   );
   settleClubAccounts(s);

@@ -359,7 +359,7 @@ function archiveWorldFacts(s) {
   if (!before) return 0;
   const j = collectMemory(s);
   // OPFS 以 save.json 提交为准，纯会话模式由整档快照携带记忆。
-  const dropAllowed = (f) => !saveRoot || f.id <= j.committedSeq;
+  const dropAllowed = (f) => !hasPersistentStorage() || f.id <= j.committedSeq;
   const protectedFacts = new Set<any>();
   const active = activeStoryFactIds(s);
   for (const f of w.facts) {

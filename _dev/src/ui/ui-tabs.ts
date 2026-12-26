@@ -98,7 +98,7 @@ function renderSquadRadar(s) {
   }
 
   // 更衣室 3 派系统计与队长规则外显
-  const facCounts = { 主帅嫡系: 0, 本土青训派: 0, 高薪外援派: 0 };
+  const facCounts = { 主帅嫡系: 0, 青训实干派: 0, 高薪大牌派: 0 };
   for (const p of s.squad) {
     const f = Engine.faction(s, p);
     if (facCounts[f] != null) facCounts[f]++;
@@ -160,16 +160,16 @@ function renderSquadRadar(s) {
       </div>
       <div class="faction-bar" aria-label="更衣室派系占比">
         <div class="faction-seg f-trustee" style="width:${(facCounts["主帅嫡系"] / totalSquad) * 100}%;" title="主帅嫡系 ${facCounts["主帅嫡系"]} 人"></div>
-        <div class="faction-seg f-youth" style="width:${(facCounts["本土青训派"] / totalSquad) * 100}%;" title="本土青训派 ${facCounts["本土青训派"]} 人"></div>
-        <div class="faction-seg f-foreign" style="width:${(facCounts["高薪外援派"] / totalSquad) * 100}%;" title="高薪外援派 ${facCounts["高薪外援派"]} 人"></div>
+        <div class="faction-seg f-youth" style="width:${(facCounts["青训实干派"] / totalSquad) * 100}%;" title="青训实干派 ${facCounts["青训实干派"]} 人"></div>
+        <div class="faction-seg f-foreign" style="width:${(facCounts["高薪大牌派"] / totalSquad) * 100}%;" title="高薪大牌派 ${facCounts["高薪大牌派"]} 人"></div>
       </div>
       <div class="faction-legend">
         <div class="faction-pill"><span><i class="faction-dot" style="background:var(--violet);"></i>主帅嫡系</span><strong class="mono">${facCounts["主帅嫡系"]} 人</strong></div>
-        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--emerald);"></i>本土青训</span><strong class="mono">${facCounts["本土青训派"]} 人</strong></div>
-        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--amber);"></i>高薪外援</span><strong class="mono">${facCounts["高薪外援派"]} 人</strong></div>
+        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--emerald);"></i>青训实干</span><strong class="mono">${facCounts["青训实干派"]} 人</strong></div>
+        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--amber);"></i>高薪大牌</span><strong class="mono">${facCounts["高薪大牌派"]} 人</strong></div>
       </div>
       <p class="card-desc" style="margin:7px 0 0;">
-        现任队长所属「<strong>${esc(capFac)}</strong>」：可安抚同派系并将同派系 <code>unhappy_star</code> 风险减半；跨派系撤换队长有 <strong>75%</strong> 概率触发更衣室兵变。
+        现任队长所属「<strong>${esc(capFac)}</strong>」：可安抚同派系并将同派系核心闹离队风险减半；跨派系撤换队长有 <strong>75%</strong> 概率触发更衣室兵变。
       </p>
       <p class="card-desc mono" style="margin:4px 0 0;color:var(--muted-light);">
         健康可用 ${sel.poolSize}/${s.squad.length} 人 · 替补深度 ${pb.benchBonus >= 0 ? "+" : ""}${pb.benchBonus.toFixed(1)} · 位置修正 ${pb.posPenalty >= 0 ? "+" : ""}${pb.posPenalty.toFixed(1)}
@@ -941,7 +941,7 @@ function renderTransferTab(s) {
                         return `<div class="row-item sub">
                           <div class="row-left"><strong>${esc(p.name)} <span class="tag ${Engine.TRANSFER_STATUS_META[st].cls}">${esc(Engine.TRANSFER_STATUS_META[st].label)}</span></strong><small class="mono">身价 €${p.market_value_m}M · 周薪 €${p.wage_k}K · 剩${p.contract_years}年</small></div>
                           <div class="row-actions">
-                            ${st === "loan" ? `<button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-loan-modal" data-id="${p.player_id}">选外租</button>` : `<button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-sell-modal" data-id="${p.player_id}">推销</button>`}
+                            ${st === "loan" ? `<button class="mini-btn pri" ${open ? "" : "disabled"} title="${open ? "为球员安排外租" : "休窗期不可操作，待 T03/T08 转会窗开启"}" data-act="open-loan-modal" data-id="${p.player_id}">选外租</button>` : `<button class="mini-btn pri" ${open ? "" : "disabled"} title="${open ? "配置推销策略并向买家报价" : "休窗期不可操作，待 T03/T08 转会窗开启"}" data-act="open-sell-modal" data-id="${p.player_id}">推销</button>`}
                             <button class="mini-btn" data-act="set-transfer-status" data-id="${p.player_id}" data-status="normal">移出</button>
                           </div>
                         </div>`;
@@ -1249,7 +1249,7 @@ function renderStaffTab(s) {
         <div class="card royal-top" id="staff-candidate-card">
           <div class="card-kicker">
             <strong style="color:var(--navy);font-size:12.5px;">招聘候选 · ${esc(roleMeta.label)}</strong>
-            <span class="tag royal">staff.json · 每季刷新</span>
+            <span class="tag royal">职员人才库 · 每季刷新</span>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${candHtml}</div>
         </div>
@@ -1271,7 +1271,13 @@ function renderFinanceTab(s) {
 
   let body = "";
   if (App.financeSub === "table") {
-    const rows = Engine.standings(s);
+    const rawRows = Engine.standings(s);
+    const preSeason = rawRows.every((r) => r.p === 0);
+    const rows = preSeason
+      ? rawRows
+          .slice()
+          .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+      : rawRows;
     const totalTeams = rows.length;
     const relStart = safeLeagueRank(totalTeams) + 1;
     const secondTier=isSecondTier(s.league);
@@ -1280,8 +1286,9 @@ function renderFinanceTab(s) {
     const sackRank = s.board.sack_trigger_rank;
     const trs = rows
       .map((r) => {
-        const zoneCls =
-          r.rank <= topZoneMax
+        const zoneCls = preSeason
+          ? ""
+          : r.rank <= topZoneMax
             ? "ucl"
             : r.rank <= secondZoneMax
               ? "uel"
@@ -1289,7 +1296,7 @@ function renderFinanceTab(s) {
                 ? "rel"
                 : "";
         const sackDivider =
-          r.rank === sackRank
+          !preSeason && r.rank === sackRank
             ? `
         <tr class="sack-line-row">
           <td colspan="5"><div class="sack-line-label">换帅警戒线（目标 ${esc(shortGoal(s.board.goal_label))} · 第 ${sackRank} 名触发）</div></td>
@@ -1302,7 +1309,7 @@ function renderFinanceTab(s) {
         );
         return `${sackDivider}
         <tr class="${zoneCls} ${r.isPlayer ? "me" : ""}">
-          <td class="mono">${r.rank}</td>
+          <td class="mono">${preSeason ? "—" : r.rank}</td>
           <td><span class="standings-club-cell">${crestHtml}<span>${esc(r.isPlayer ? clubDisplayName(s.clubId, s.clubName) + "（你）" : r.name)}</span></span></td>
           <td class="num mono">${r.p}</td>
           <td class="num mono">${r.gd > 0 ? "+" + r.gd : r.gd}</td>
@@ -1324,6 +1331,7 @@ function renderFinanceTab(s) {
           : `欧联区(${topZoneMax + 1}–${secondZoneMax})`;
     body = `
       <div class="standings-wrap">
+        ${preSeason ? `<div class="card royal-top"><p class="card-desc" style="margin:0;">联赛尚未开赛（当前按中文队名暂列；开赛后按积分排名并显示换帅警戒线与欧战/降级分区）。</p></div>` : ""}
         ${s.pointsDeducted ? `<div class="card rose-top"><p class="card-desc" style="color:var(--rose);">FFP 违规累计扣分：−${s.pointsDeducted} 分</p></div>` : ""}
         <div class="card standings-card">
           <table class="standings-table">
@@ -1464,7 +1472,7 @@ function renderFinanceTab(s) {
                 <div style="font-weight:700;color:var(--navy);">事件烈度</div>
                 <div style="font-size:10.5px;color:var(--muted);">${esc(curInt.desc)}</div>
               </div>
-              <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
+              <button class="mini-btn pri" data-act="cycle-intensity" title="点击循环切换：平稳经营 / 真实足坛 / 抓马宫斗">${esc(curInt.label)} ↻</button>
             </div>
             ${settingsAI(cfg)}
           </div>

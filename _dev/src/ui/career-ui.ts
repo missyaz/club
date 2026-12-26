@@ -45,7 +45,7 @@ function academyPanel(s) {
    <div class="kv-box"><span>青年队名额</span><strong>${w.youth.length}/${cap * 2}</strong></div>
    <div class="kv-box"><span>重点培养</span><strong>${w.youth.filter((p) => p.focus).length}/${Math.ceil(cap / 3)}</strong></div>
  </div>
- <p class="mono">可用 €${usableCash(s)}M · 周薪余量 €${wageRoom(s)}K · 签约免转会费${firstTeamLoans ? ` · 一线队外租 ${firstTeamLoans} 人（转会页可统一查看）` : ""}</p>
+ <p class="mono">可用 €${usableCash(s)}M · 周薪余量 ${wageRoom(s) < 0 ? `−€${Math.abs(wageRoom(s))}` : `€${wageRoom(s)}`}K · 签约免转会费${firstTeamLoans ? ` · 一线队外租 ${firstTeamLoans} 人（转会页可统一查看）` : ""}</p>
  <p>外租至季末，各付一半工资。满一回合且出场不足两个阶段可召回，召回需承诺出场。</p>
  ${w.legacy ? "<p>旧存档兼容：原有青训新星已纳入统一青训流程。</p>" : ""}
  <details class="ui-fold" open><summary><span class="fold-left"><span>本季招新</span><span class="tag emerald">${academyList(s).length} 人</span></span></summary><div class="fold-body">${academyList(s).length ? academyList(s).map((p, i) => row(p, i, true)).join("") : '<p style="margin:0;">本季招新名额已处理完毕。</p>'}</div></details>
@@ -79,6 +79,22 @@ function settingsAI(cfg) {
   </div></details>
   <button class="mini-btn pri block" data-act="ai-cfg-save">保存模式和连接</button></div>`;
 }
+function readableMemorySummary(s) {
+  const j = collectMemory(s);
+  const lines = j.memory
+    .slice(-40)
+    .reverse()
+    .map(
+      (f) =>
+        `S${f.season || s.season} T${String(((f.turn || 1) - 1) % 12 + 1).padStart(2, "0")} · [${f.kind || f.section || "记录"}] ${String(f.text || "").replace(/[\r\n]+/g, " ")}`,
+    );
+  const openPromises = (s.world?.promises || []).filter(
+    (q) => q.status === "进行中",
+  ).length;
+  const openEvents = (s.inboxEvents || []).length;
+  const header = `已归档事实 ${j.memory.length} 条${openPromises ? ` · 进行中承诺 ${openPromises} 项` : ""}${openEvents ? ` · 当前待办 ${openEvents} 项` : ""}`;
+  return lines.length ? header + "\n" + lines.join("\n") : header + "\n暂无历史记录。";
+}
 function memoryPanel(s) {
   const j = journalState(s);
   return `<div class="career-panel sp-card" style="margin-bottom:8px;">
@@ -88,7 +104,7 @@ function memoryPanel(s) {
   <div class="fold-body form-stack">
     <input id="history-word" class="text-input" placeholder="关键词">
     <select id="history-person" class="text-input" data-picker-title="按人物筛选对话原话"><option value="">全部人物</option>
-    ${[...s.squad, ...s.world.youth, ...s.world.former].map((p) => '<option value="' + esc(personKey(p)) + '">' + esc(p.name + " · " + personKey(p)) + "</option>").join("")}
+    ${[...s.squad, ...s.world.youth, ...s.world.former].map((p) => '<option value="' + esc(personKey(p)) + '">' + esc(p.name) + "</option>").join("")}
     ${AI_PERSONAS.map((p) => '<option value="' + p.id + '">' + esc(p.role) + "</option>").join("")}</select>
     <div class="grid-2">
       <input id="history-season" class="text-input" type="number" inputmode="numeric" placeholder="赛季">
@@ -97,7 +113,7 @@ function memoryPanel(s) {
     ${careerButton("search", "查找原话")}
     <div id="history-results"></div>
   </div></details>
-  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆（memory.md）</span><span class="tag">自动压缩</span></span></summary><div class="fold-body"><pre class="career-pre">${esc(memoryBody(s))}</pre></div></details></div>`;
+  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆 · 摘要</span><span class="tag">自动压缩</span></span></summary><div class="fold-body"><pre class="career-pre">${esc(readableMemorySummary(s))}</pre></div></details></div>`;
 }
 // 预览属于当前页面会话，异步序号不随草案存档。
 let talkRequest = 0;

@@ -672,6 +672,15 @@ function removePlayer(s, pid, eventFee?: number) {
       delete s.director.captain;
     }
     p.departureDeal = true;
+    // 同步失效截止日情报板上针对该球员的未处理收购线，避免出现幽灵出售卡。
+    if (s.deadlineBoard?.round === s.round && Array.isArray(s.deadlineBoard.lines)) {
+      for (const line of s.deadlineBoard.lines) {
+        if (line.status === "open" && line.kind === "bid" && line.playerId === pid) {
+          line.status = "expired";
+          line.outcome = "该球员已通过其他途径离队，压哨报价自动撤回。";
+        }
+      }
+    }
     // 事件出售没有买家名，直接保存成交金额，避免在球员履历里误写成合同结束。
     if (eventFee > 0) {
       depart(s, p, `出售 €${eventFee}M`);
@@ -720,6 +729,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
     releasePrice: undefined as number | undefined,
     releaseClauseUclOnly: undefined as boolean | undefined,
     signedSeason: s.season,
+    signedWindow: currentWindowKey(s),
     sellOnPercent: opt.sellOn || 0,
     releaseClause: !!opt.releaseClause,
     bonusClause: !!(opt.bonus || (opt.bonusAmount && opt.bonusAmount > 0)),

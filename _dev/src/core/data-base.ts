@@ -176,15 +176,78 @@ const CLUB_START_POWER: Record<string, number> = {
   fra_par_crown: 163.7,
 };
 
+const CLUB_SHORT_OVERRIDES: Record<string, string> = {
+  曼彻斯特城: "曼城",
+  曼彻斯特联: "曼联",
+  马德里竞技: "马竞",
+  拜仁慕尼黑: "拜仁",
+  巴黎圣日耳曼: "巴黎",
+  托特纳姆热刺: "热刺",
+  阿斯顿维拉: "维拉",
+  纽卡斯尔联: "纽卡",
+  诺丁汉森林: "诺丁汉",
+  布伦特福德: "布伦特",
+  西汉姆联: "西汉姆",
+  狼队流浪者: "狼队",
+  比利亚雷亚尔: "黄潜",
+  皇家贝蒂斯: "贝蒂斯",
+  皇家社会: "皇社",
+  皇家马德里: "皇马",
+  巴塞罗那: "巴萨",
+  维戈塞尔塔: "塞尔塔",
+  毕尔巴鄂竞技: "毕尔巴鄂",
+  葡萄牙体育: "葡体",
+  门兴格拉德巴赫: "门兴",
+  云达不莱梅: "不莱梅",
+  沃尔夫斯堡: "狼堡",
+  勒沃库森: "药厂",
+  国际米兰: "国米",
+  尤文图斯: "尤文",
+  佛罗伦萨: "紫百合",
+  亚特兰大: "亚特兰大",
+  那不勒斯: "那不勒斯",
+  马赛奥林匹克: "马赛",
+  里昂奥林匹克: "里昂",
+};
+
+function clubShortName(displayName: string, existing?: string) {
+  const name = String(displayName || "球队").trim();
+  if (CLUB_SHORT_OVERRIDES[name]) return CLUB_SHORT_OVERRIDES[name];
+  // 清理常见外文前缀与后缀（如 VfB斯图加特、TSG霍芬海姆、桑德兰AFC、莱比锡RB、PSV埃因霍温）
+  const cleaned = name
+    .replace(
+      /^(?:FC|SL|AS|PSV|VfB|VfL|TSG|AZ|SV|SS|SSC|AC|SC|RB|UD|CD|RC|RCD|CA|CF|OGC|LOSC|HSC|AJ|Stade|Olympique)\s*/i,
+      "",
+    )
+    .replace(/\s*(?:AFC|FC|CF|RB|SC|SV|BK|FK|SK)$/i, "")
+    .trim();
+  if (CLUB_SHORT_OVERRIDES[cleaned]) return CLUB_SHORT_OVERRIDES[cleaned];
+  // 仅覆盖缺失或存在残缺外文前后缀截断的简称（保留谢菲尔德联/谢菲尔德周三等原有中文简称约定）
+  const looksBrokenAscii =
+    !existing ||
+    /^[A-Za-z]{2,}[\u4e00-\u9fa5]{1,3}$/.test(existing) ||
+    /[\u4e00-\u9fa5][A-Za-z]+$/.test(existing);
+  if (!looksBrokenAscii) return existing;
+  return (cleaned || name).slice(0, 5);
+}
+
 for (const c of CLUBS_DB.clubs) {
   if (!CLUB_STYLE[c.club_id]) {
-    CLUB_STYLE[c.club_id] = c.style || {
+    const base = c.style || {
       color: "#2d4c41",
       ink: "#ffffff",
       glyph: (c.display_name || "球").slice(0, 1),
-      short: (c.display_name || "球队").slice(0, 4),
+      short: "",
       code: "CLB",
     };
+    const normalizedShort = clubShortName(c.display_name, base.short);
+    if (c.style) c.style.short = normalizedShort;
+    CLUB_STYLE[c.club_id] = {
+      ...base,
+      short: normalizedShort,
+    };
+  } else if (c.style) {
+    c.style.short = CLUB_STYLE[c.club_id].short;
   }
   if (typeof CLUB_START_POWER[c.club_id] !== "number") {
     const top11 = (c.core_squad || [])

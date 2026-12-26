@@ -882,6 +882,12 @@ function syncMarketFromNeg(s) {
   m.clubPatience = clamp(neg.clubPatience, 0, 3);
   m.agentPatience = clamp(neg.agentPatience, 0, 3);
 }
+function swapClawbackOf(s, swapP, t) {
+  if (!swapP || !(Number(swapP.sellOnPercent) > 0)) return 0;
+  const swapFit = swapFitInfo(s, swapP, t);
+  const raw = swapFit ? swapFit.rawValue : 0;
+  return round1((raw * Number(swapP.sellOnPercent)) / 100);
+}
 function submitClubOffer(s) {
   if (deadlineBlocked(s)) return { ok: false, message: "截止日已暂停或结束" };
   const neg = s.negotiation;
@@ -895,6 +901,17 @@ function submitClubOffer(s) {
   const t = getTargetDef(s, neg.targetId);
   if (!isWindowOpen(s) || !isTargetAvailable(s, neg.targetId))
     return { ok: false, message: "该目标当前不可谈" };
+  const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
+  const swapClawback = swapClawbackOf(s, swapP, t);
+  const downNeeded = round1(
+    (t.isFreeAgent ? 0 : buyDownPayment(neg)) + swapClawback,
+  );
+  if (usableCash(s) + 0.001 < downNeeded) {
+    return {
+      ok: false,
+      message: `可用预算不足首付 €${downNeeded}M（当前可用 €${usableCash(s)}M），请降低报价或选择分期付款。`,
+    };
+  }
   const ask = neg.lockedAskFee ?? effectiveAskingFee(s, t);
   const value = clubOfferValue(s, neg);
   // 兼容旧版已进入谈判、尚未触发普通竞价的存档。
@@ -991,10 +1008,7 @@ function finalizeSigning(s, feeOverride?: number, allowLastCall = false) {
     agentFee = agencyFee(s, neg) + (neg.raise ? 2 : 0),
     swapFit = swapP ? swapFitInfo(s, swapP, t) : null,
     swapRawVal = swapFit ? swapFit.rawValue : 0,
-    swapClawback =
-      swapP && Number(swapP.sellOnPercent) > 0
-        ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
-        : 0;
+    swapClawback = swapClawbackOf(s, swapP, t);
   if (usableCash(s) + 0.001 < down + agentFee + swapClawback)
     return {
       ok: false,
@@ -1324,12 +1338,7 @@ function submitContractOffer(s) {
     // 先抵扣换出球员工资，超帽时保留体检时间和当前报价。
     const restriction = contractWages(s, neg.wage, null, swapP).block;
     if (restriction) return { ok: false, message: restriction };
-    const swapFit = swapP ? swapFitInfo(s, swapP, t) : null;
-    const swapRawVal = swapFit ? swapFit.rawValue : 0;
-    const swapClawback =
-      swapP && Number(swapP.sellOnPercent) > 0
-        ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
-        : 0;
+    const swapClawback = swapClawbackOf(s, swapP, t);
     const needed = round1(
       (t.isFreeAgent ? 0 : buyDownPayment(neg)) +
         agencyFee(s, neg) +
@@ -1647,7 +1656,17 @@ function startListing(
   if (hype > 0) s.mediaBuffs.saleBoost = 0;
   const tierMult =
     askingTier === "high" ? 1.14 : askingTier === "clearance" ? 0.82 : 1;
-  const val = Math.min(
+  const sameWindowFlip =
+    p.origin === "transfer" &&
+    p.signedSeason === s.season &&
+    p.signedWindow === currentWindowKey(s);
+  if (sameWindowFlip && !(Number(p.cost) > 0)) {
+    return {
+      ok: false,
+      message: "本窗刚免签加盟的新援暂不可同窗立即转售，请待下个转会窗再挂牌。",
+    };
+  }
+  const rawVal = Math.min(
     p.releasePrice ?? Infinity,
     round1(
       p.market_value_m *
@@ -1658,10 +1677,18 @@ function startListing(
         (s.world.theme === "金元入侵" ? 1.1 : 1),
     ),
   );
+  // 同窗刚签入立即二次挂牌按折价回收，防止“买完秒挂”无限套利。
+  const val = sameWindowFlip
+    ? Math.min(rawVal, round1(Math.max(0.5, Number(p.cost) * 0.78)))
+    : rawVal;
   for (const q of s.world.promises)
     if (q.id === personKey(p) && q.status === "进行中") q.offer = true;
-  const cashFee = round1(val * randf(0.88, 1.02));
-  const structTotal = round1(val * randf(1.12, 1.28)),
+  const cashFee = sameWindowFlip
+    ? Math.min(round1(val * randf(0.88, 1.0)), round1(Number(p.cost) * 0.82))
+    : round1(val * randf(0.88, 1.02));
+  const structTotal = sameWindowFlip
+    ? Math.min(round1(val * randf(1.02, 1.1)), round1(Number(p.cost) * 0.88))
+    : round1(val * randf(1.12, 1.28)),
     structImm = round1(structTotal * 0.55);
   // 报价和询价共用真实俱乐部名称，并按球员名气匹配对应声望层级，支持工资补贴解锁买方薪资空间。
   const rawBuyers = listingBuyers(
@@ -1727,7 +1754,7 @@ function startListing(
       wageSubsidyPct,
       subsidyCost,
       buybackPrice: buybackOf(structTotal),
-      label: "高价分期 / 沙特报价",
+      label: buyerB.includes("沙特") ? "高价分期 / 沙特报价" : "高价分期报价",
     });
   }
   if (
@@ -1780,6 +1807,7 @@ function startListing(
   }
   const need = s.director.domino;
   if (
+    !sameWindowFlip &&
     need?.round === s.round &&
     need.position === p.position &&
     need.fund >= val * 1.25
