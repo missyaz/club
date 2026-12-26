@@ -82,15 +82,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: 部署前再次确认提交仍可发布
-        shell: bash
-        run: bash .github/deploy/check-release.sh
-
       - name: 下载构建产物
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: club-site
           path: deploy
+
+      - name: 部署前再次确认提交仍可发布
+        shell: bash
+        run: bash .github/deploy/check-release.sh
 
       - name: 通过受限 SSH 部署并回读线上版本
         shell: bash
