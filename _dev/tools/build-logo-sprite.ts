@@ -15,23 +15,9 @@ const OUT_DIR = path.join(ROOT, "_dev", "static");
 const SPRITE_PATH = path.join(OUT_DIR, "club-logos-sprite.png");
 const MAP_PATH = path.join(OUT_DIR, "club-logos-map.json");
 
-const CLUBS_SOURCE =
-  process.env.FM_CLUBS_JSON || "C:/Users/admin/Desktop/clubs.json";
 const LOGO_BASE =
   process.env.FM_LOGO_BASE ||
   "D:/Sports Interactive/Football Manager 27/graphics/logos/clubs";
-
-const TARGET_LEAGUES = [
-  "英超",
-  "西甲",
-  "意甲",
-  "德甲",
-  "法甲",
-  "英冠",
-  "中超",
-  "葡超",
-  "荷甲",
-];
 
 // 经人工/视觉核验的 FM27 队徽 UID 映射表（club.uid -> 队徽文件编号）
 const LOGO_UID_OVERRIDES: Record<number, number> = {
@@ -69,6 +55,59 @@ const LOGO_UID_OVERRIDES: Record<number, number> = {
   23486441: 23487243, // 武汉三镇
   410: 412, // 青岛海牛
   23199159: 23199255, // 梅州客家
+  // 西乙（8 支）
+  1711: 1714, // 格拉纳达
+  1770: 1772, // 拉斯帕尔马斯
+  4212293: 4212294, // 韦斯卡
+  1748: 1749, // 萨拉戈萨
+  4200565: 4200566, // 布尔戈斯
+  4212180: 4212197, // 米兰德斯
+  1701: 1704, // 科尔多瓦
+  4212201: 4212207, // 埃尔达人（埃尔登斯）
+  // 意乙（6 支）
+  1148: 1149, // AC蒙扎
+  1109: 1110, // SSC巴里
+  1172: 1173, // 斯佩齐亚
+  1137: 1138, // 尤维斯塔比亚
+  700174: 700198, // 曼托瓦
+  43018340: 43036943, // 恩特拉
+  // 德乙（11 支）
+  2246: 2247, // 柏林赫塔
+  893: 899, // 纽伦堡
+  923: 927, // 汉诺威
+  909: 911, // 德累斯顿迪纳摩
+  108996: 108997, // 达姆施塔特98
+  903: 904, // 比勒费尔德
+  2232: 2233, // 马格德堡
+  2252: 2253, // SpVgg菲尔特
+  121199: 121200, // SV埃弗斯堡
+  2234: 2237, // 布伦瑞克
+  934: 935, // SC普鲁士明斯特
+  // 法乙（3 支）
+  2088: 2090, // 波城FC
+  85052676: 85052735, // FC昂纳西
+  830: 831, // 亚眠SC
+  // 中甲（12 支）
+  2000328116: 2000328121, // 广东广州豹
+  2000337849: 2000337864, // 辽宁铁人
+  2000290077: 2000290298, // 陕西联合
+  23318344: 23318347, // 苏州东吴
+  23340435: 23340823, // 南通支云
+  2000183927: 2000183928, // 石家庄功夫
+  2000208928: 2000208932, // 重庆铜梁龙
+  2000082639: 2000082648, // 无锡吴钩
+  2000208914: 2000208927, // 广西恒宸
+  2000525355: 2000525586, // 宁波职业俱乐部
+  23491850: 23492352, // 延边龙鼎
+  2000260499: 2000260967, // 深圳青年人
+  // 葡甲（2 支）
+  1491: 1493, // 莱里亚
+  735843: 736258, // 马夫拉
+  // 荷乙（4 支）
+  993: 994, // 坎布尔
+  836798: 850022, // 阿尔梅勒城FC
+  997: 1000, // 格拉夫夏普
+  1040: 1042, // TOP奥斯
 };
 
 function resolveLogoFile(uid: number): string | null {
@@ -85,10 +124,24 @@ function resolveLogoFile(uid: number): string | null {
 }
 
 function main() {
-  const clubs: { uid: number; short_name: string; league_name: string }[] =
-    JSON.parse(fs.readFileSync(CLUBS_SOURCE, "utf8"));
-  const selected = clubs
-    .filter((c) => TARGET_LEAGUES.includes(c.league_name))
+  const db = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "clubs_database.json"), "utf8"),
+  );
+  require("./divisions.ts")(
+    db,
+    JSON.parse(
+      fs.readFileSync(path.join(ROOT, "data", "second-tiers.json"), "utf8"),
+    ),
+  );
+  const selected: { uid: number; short_name: string; league_name: string }[] = (
+    db.clubs || []
+  )
+    .filter((c: any) => typeof c.source_uid === "number")
+    .map((c: any) => ({
+      uid: c.source_uid,
+      short_name: c.display_name,
+      league_name: c.league,
+    }))
     .sort((a, b) => a.uid - b.uid);
 
   const entries: { uid: number; file: string }[] = [];
@@ -101,7 +154,7 @@ function main() {
 
   const tileW = 50;
   const tileH = 36;
-  const cols = 14;
+  const cols = 20;
   const rows = Math.ceil(entries.length / cols);
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
