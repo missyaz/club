@@ -243,6 +243,7 @@ function scheduleRelapse(s, p) {
   addDelayedFlag(s, "injury_bomb", 2, treatment.risk, {
     pid: p.player_id,
     playerName: p.name,
+    source: "relapse",
   });
 }
 // 一个比赛阶段只扣一次，不按同一阶段的联赛和杯赛场次数分别扣除。

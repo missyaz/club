@@ -52,7 +52,14 @@ function ensureAtmosphere(s) {
 
 function fanMoodMeta(s) {
   const id = s && FAN_MOOD_ORDER.includes(s.fanMood) ? s.fanMood : "neutral";
-  return FAN_MOOD_META[id];
+  const base = FAN_MOOD_META[id];
+  if (id === "hostile" && s && ownerArchetypeId(s) !== "member_club") {
+    return {
+      ...base,
+      tip: "主场优势减弱 · 看台持续嘘声施压",
+    };
+  }
+  return base;
 }
 
 function shiftFanMood(s, delta, reason) {
@@ -67,7 +74,7 @@ function shiftFanMood(s, delta, reason) {
   s.fanMood = FAN_MOOD_ORDER[nextIdx];
   if (!reason.includes("冠名"))
     s.director.fans = clamp((s.director.fans ?? 60) + 20 * delta, 0, 100);
-  const meta = FAN_MOOD_META[s.fanMood];
+  const meta = fanMoodMeta(s);
   const why = reason ? `${reason}，` : "";
   pushFanComment(
     s,
@@ -161,14 +168,16 @@ function tickBoomerangComments(s, lw) {
     avg >= 2.0
       ? `连战连捷暂列第 ${s.rank}！${star ? star.name + " 状态火热，" : ""}总监这波操作我给满分！`
       : avg <= 0.85
-        ? `才拿 ${lw.pts} 分掉到第 ${s.rank}，再这么踢北看台就要举牌子了！`
-        : `${lw.w}胜${lw.d}平${lw.l}负第 ${s.rank} 名，稳定压住节奏就是胜利。`;
+        ? `才拿 ${lw.pts} 分掉到第 ${s.rank}，再这么踢死忠看台就要举牌子了！`
+        : lw.l > lw.w
+          ? `${lw.w}胜${lw.d}平${lw.l}负起伏太大（暂列第 ${s.rank} 名），防线再不稳住要出大事！`
+          : `${lw.w}胜${lw.d}平${lw.l}负暂列第 ${s.rank} 名，稳定压住节奏就是胜利。`;
   pushFanComment(
     s,
     handle,
     line,
     "normal",
-    avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : "热议",
+    avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : lw.l > lw.w ? "担忧" : "热议",
   );
 }
 

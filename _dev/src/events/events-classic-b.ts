@@ -729,9 +729,20 @@ const classicEventsB: EventDefinition[] = [
       const pname =
         (p && p.name) || (payload && payload.playerName) || "主力核心";
       const cover = !!(payload && payload.coverUp);
+      const source = payload && payload.source;
       const ctx = buildTemplateCtx(s, { playerName: pname });
+      let text = fillTemplate(eventRow(28).texts[cover ? 0 : 1], ctx);
+      if (!cover) {
+        if (source === "tour") {
+          text = `季前商演负荷反噬！${pname} 在高强度热身与长途飞行后旧伤突然复发倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
+        } else if (source === "injection") {
+          text = `伏笔引爆！此前打封闭强撑上阵的 ${pname} 伤处彻底加重倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
+        } else if (source === "relapse" || (p && !p.hiddenInjury)) {
+          text = `伏笔引爆！${pname} 此前带伤硬撑埋下隐患，如今旧伤突然复发倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
+        }
+      }
       return {
-        text: fillTemplate(eventRow(28).texts[cover ? 0 : 1], ctx),
+        text,
         args: { pid: p ? p.player_id : null, playerName: pname, cover },
       };
     },

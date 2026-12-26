@@ -920,6 +920,7 @@ const classicEventsA: EventDefinition[] = [
           addDelayedFlag(s, "injury_bomb", 1, 0.72, {
             pid: p.player_id,
             playerName: p.name,
+            source: "injection",
           });
           if (rng() < 0.5) {
             // 能力扣减最低到 1，避免低能力球员被旧 55 点下限反向抬高。

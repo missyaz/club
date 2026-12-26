@@ -25,11 +25,15 @@ const GameStorage = {
       const j = journalState(s);
       j.deleted = true;
       await j.work;
-      if (saveRoot) await saveRoot.removeEntry(s.world.id, { recursive: true });
+      await deletePersistedCareer(s.world.id);
       careers.delete(s.world.id);
     }
     activeCareer = Array.from(careers.values()).pop();
-    if (saveRoot) localStorage.setItem(SAVE_KEY + "_opfs", "1");
+    if (hasPersistentStorage()) {
+      try {
+        localStorage.setItem(SAVE_KEY + "_opfs", "1");
+      } catch {}
+    }
   },
   loadPref() {
     try {
@@ -464,6 +468,13 @@ function renderGame() {
     ctaClass = "blocked";
     ctaAct = "back-lobby";
     ctaIcon = "alert";
+  } else if (s.scenarioResult) {
+    ctaLabel = s.scenarioResult.won
+      ? "剧本通关 · 返回选队大厅"
+      : "剧本结束 · 返回选队大厅";
+    ctaClass = s.scenarioResult.won ? "royal" : "blocked";
+    ctaAct = "back-lobby";
+    ctaIcon = s.scenarioResult.won ? "check" : "alert";
   } else if (s.round === 12) {
     ctaLabel = `进入第 ${s.season + 1} 赛季 · 新夏窗开启`;
     ctaClass = "royal";
@@ -899,6 +910,14 @@ function syncNegotiationDOM(
       lowWarn ? "⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。" : "",
     );
   }
+  const stage1Need = round1((v.downPayment || 0) + (v.swapClawback || 0));
+  setTxt(
+    "stage1CashWarn",
+    stage1Need > v.usable + 0.001
+      ? `⚠ 当前首付需 €${stage1Need}M，已超可用预算 €${v.usable}M，请降价或改选分期。`
+      : "",
+    "var(--rose)",
+  );
   setTxt(
     "swapClawbackNote",
     v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : "",
@@ -958,9 +977,10 @@ function syncNegotiationDOM(
       `€${wp.total}K`,
       warn ? "var(--rose)" : "var(--navy)",
     );
+    const capPct = wp.cap > 0 ? (wp.total / wp.cap) * 100 : 0;
     setTxt(
       "wageAfterRatio",
-      `${(wp.ratio * 100).toFixed(1)}%`,
+      `${capPct.toFixed(1)}%`,
       warn ? "var(--rose)" : "var(--emerald)",
     );
     setTxt(
@@ -1495,7 +1515,23 @@ function bindEvents() {
       return;
     }
     if (act === "switch-save") {
-      activateCareer(careers.get(el.dataset.id));
+      const target = careers.get(el.dataset.id);
+      if (!target) return;
+      if (App.state && target.world?.id === App.state.world?.id) {
+        App.modal = null;
+        render();
+        showToast("当前已在该存档中", "good");
+        return;
+      }
+      if (
+        App.state &&
+        !window.confirm(
+          `确认从「${App.state.clubName} S${App.state.season} T${App.state.round}」切换至「${target.clubName} S${target.season} T${target.round}」？${hasPersistentStorage() ? "当前进度已自动保留。" : "当前处于仅本次会话模式，切换前请确认已下载备份。"}`,
+        )
+      ) {
+        return;
+      }
+      activateCareer(target);
       return;
     }
     if (act === "download-save") {
@@ -2488,6 +2524,17 @@ function bindEvents() {
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && activePickerSelect) {
       closeSelectPicker();
+      return;
+    }
+    if (
+      ev.key === "Escape" &&
+      App.screen === "game" &&
+      !App.desk &&
+      App.state?.negotiation &&
+      !App.state.gameOver &&
+      !footballWorld(App.state).unemployed
+    ) {
+      runAction(() => Engine.suspendNegotiation(App.state));
       return;
     }
     if (

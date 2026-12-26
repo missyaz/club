@@ -410,6 +410,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .m-box span { display: block; font-size: 10px; color: rgba(255, 255, 255, 0.74); }
 .m-box strong { display: block; font-size: 12.2px; color: #fff; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) {
+  .m-box { padding: 5px 6px; }
+  .m-box strong { font-size: 11px; }
+}
 
 .bars-4 {
   display: grid;
@@ -611,16 +615,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
-  padding: 11px 12px 20px;
+  padding: 11px 12px 28px;
   display: flex;
   flex-direction: column;
   gap: 9px;
 }
 
-/* 全局最高层 Toast（始终位于弹窗与遮罩栏上方，不被模糊遮挡） */
+/* 全局最高层 Toast（固定于顶部安全区，绝不遮挡谈判室价格与弹窗按钮） */
 .toast {
   position: absolute;
-  bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  bottom: auto;
   left: 50%;
   width: max-content;
   max-width: min(460px, calc(100% - 24px));
@@ -636,7 +641,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, 8px);
+  transform: translate(-50%, -8px);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -1150,8 +1155,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* ===== 弹窗（移动端底部抽屉 / PC 端居中对话框，仅首次打开播放进场动画） ===== */
 .modal-backdrop {
   position: absolute; inset: 0;
-  background: rgba(28, 38, 35, 0.56);
-  backdrop-filter: blur(3px);
+  background: rgba(20, 29, 26, 0.72);
+  backdrop-filter: blur(4px);
   display: flex; align-items: flex-end; justify-content: center;
 }
 .modal-backdrop.is-entering {
@@ -1246,7 +1251,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
     padding: 14px 18px 12px;
   }
   .workspace {
-    padding: 14px 18px 22px;
+    padding: 14px 18px 30px;
     gap: 11px;
   }
   .club-grid {
@@ -1303,8 +1308,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
     gap: 11px;
   }
   .toast {
-    top: auto;
-    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
+    top: 14px;
+    bottom: auto;
     max-width: min(520px, calc(100% - 40px));
     padding: 9px 18px;
     font-size: 13px;
@@ -4426,15 +4431,77 @@ const CLUB_START_POWER = {
     ger_dor_yellow: 142.5,
     fra_par_crown: 163.7,
 };
+const CLUB_SHORT_OVERRIDES = {
+    曼彻斯特城: "曼城",
+    曼彻斯特联: "曼联",
+    马德里竞技: "马竞",
+    拜仁慕尼黑: "拜仁",
+    巴黎圣日耳曼: "巴黎",
+    托特纳姆热刺: "热刺",
+    阿斯顿维拉: "维拉",
+    纽卡斯尔联: "纽卡",
+    诺丁汉森林: "诺丁汉",
+    布伦特福德: "布伦特",
+    西汉姆联: "西汉姆",
+    狼队流浪者: "狼队",
+    比利亚雷亚尔: "黄潜",
+    皇家贝蒂斯: "贝蒂斯",
+    皇家社会: "皇社",
+    皇家马德里: "皇马",
+    巴塞罗那: "巴萨",
+    维戈塞尔塔: "塞尔塔",
+    毕尔巴鄂竞技: "毕尔巴鄂",
+    葡萄牙体育: "葡体",
+    门兴格拉德巴赫: "门兴",
+    云达不莱梅: "不莱梅",
+    沃尔夫斯堡: "狼堡",
+    勒沃库森: "药厂",
+    国际米兰: "国米",
+    尤文图斯: "尤文",
+    佛罗伦萨: "紫百合",
+    亚特兰大: "亚特兰大",
+    那不勒斯: "那不勒斯",
+    马赛奥林匹克: "马赛",
+    里昂奥林匹克: "里昂",
+};
+function clubShortName(displayName, existing) {
+    const name = String(displayName || "球队").trim();
+    if (CLUB_SHORT_OVERRIDES[name])
+        return CLUB_SHORT_OVERRIDES[name];
+    // 清理常见外文前缀与后缀（如 VfB斯图加特、TSG霍芬海姆、桑德兰AFC、莱比锡RB、PSV埃因霍温）
+    const cleaned = name
+        .replace(/^(?:FC|SL|AS|PSV|VfB|VfL|TSG|AZ|SV|SS|SSC|AC|SC|RB|UD|CD|RC|RCD|CA|CF|OGC|LOSC|HSC|AJ|Stade|Olympique)\s*/i, "")
+        .replace(/\s*(?:AFC|FC|CF|RB|SC|SV|BK|FK|SK)$/i, "")
+        .trim();
+    if (CLUB_SHORT_OVERRIDES[cleaned])
+        return CLUB_SHORT_OVERRIDES[cleaned];
+    // 仅覆盖缺失或存在残缺外文前后缀截断的简称（保留谢菲尔德联/谢菲尔德周三等原有中文简称约定）
+    const looksBrokenAscii = !existing ||
+        /^[A-Za-z]{2,}[\u4e00-\u9fa5]{1,3}$/.test(existing) ||
+        /[\u4e00-\u9fa5][A-Za-z]+$/.test(existing);
+    if (!looksBrokenAscii)
+        return existing;
+    return (cleaned || name).slice(0, 5);
+}
 for (const c of CLUBS_DB.clubs) {
     if (!CLUB_STYLE[c.club_id]) {
-        CLUB_STYLE[c.club_id] = c.style || {
+        const base = c.style || {
             color: "#2d4c41",
             ink: "#ffffff",
             glyph: (c.display_name || "球").slice(0, 1),
-            short: (c.display_name || "球队").slice(0, 4),
+            short: "",
             code: "CLB",
         };
+        const normalizedShort = clubShortName(c.display_name, base.short);
+        if (c.style)
+            c.style.short = normalizedShort;
+        CLUB_STYLE[c.club_id] = {
+            ...base,
+            short: normalizedShort,
+        };
+    }
+    else if (c.style) {
+        c.style.short = CLUB_STYLE[c.club_id].short;
     }
     if (typeof CLUB_START_POWER[c.club_id] !== "number") {
         const top11 = (c.core_squad || [])
@@ -6639,7 +6706,7 @@ function archiveWorldFacts(s) {
         return 0;
     const j = collectMemory(s);
     // OPFS 以 save.json 提交为准，纯会话模式由整档快照携带记忆。
-    const dropAllowed = (f) => !saveRoot || f.id <= j.committedSeq;
+    const dropAllowed = (f) => !hasPersistentStorage() || f.id <= j.committedSeq;
     const protectedFacts = new Set();
     const active = activeStoryFactIds(s);
     for (const f of w.facts) {
@@ -8698,6 +8765,7 @@ const classicEventsA = [
                     addDelayedFlag(s, "injury_bomb", 1, 0.72, {
                         pid: p.player_id,
                         playerName: p.name,
+                        source: "injection",
                     });
                     if (rng() < 0.5) {
                         // 能力扣减最低到 1，避免低能力球员被旧 55 点下限反向抬高。
@@ -9800,9 +9868,22 @@ const classicEventsB = [
                 pickBestStar(s);
             const pname = (p && p.name) || (payload && payload.playerName) || "主力核心";
             const cover = !!(payload && payload.coverUp);
+            const source = payload && payload.source;
             const ctx = buildTemplateCtx(s, { playerName: pname });
+            let text = fillTemplate(eventRow(28).texts[cover ? 0 : 1], ctx);
+            if (!cover) {
+                if (source === "tour") {
+                    text = `季前商演负荷反噬！${pname} 在高强度热身与长途飞行后旧伤突然复发倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
+                }
+                else if (source === "injection") {
+                    text = `伏笔引爆！此前打封闭强撑上阵的 ${pname} 伤处彻底加重倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
+                }
+                else if (source === "relapse" || (p && !p.hiddenInjury)) {
+                    text = `伏笔引爆！${pname} 此前带伤硬撑埋下隐患，如今旧伤突然复发倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
+                }
+            }
             return {
-                text: fillTemplate(eventRow(28).texts[cover ? 0 : 1], ctx),
+                text,
                 args: { pid: p ? p.player_id : null, playerName: pname, cover },
             };
         },
@@ -11540,7 +11621,7 @@ function buildLeague(s) {
             short: renamed
                 ? renamed.short
                 : (CLUB_STYLE[oc.club_id] && CLUB_STYLE[oc.club_id].short) ||
-                    oc.display_name.slice(0, 4),
+                    clubShortName(oc.display_name),
             power: powerOf(id, CLUB_START_POWER[oc.club_id]),
             isPlayer: false,
         });
@@ -13023,6 +13104,15 @@ function removePlayer(s, pid, eventFee) {
             delete s.director.captain;
         }
         p.departureDeal = true;
+        // 同步失效截止日情报板上针对该球员的未处理收购线，避免出现幽灵出售卡。
+        if (s.deadlineBoard?.round === s.round && Array.isArray(s.deadlineBoard.lines)) {
+            for (const line of s.deadlineBoard.lines) {
+                if (line.status === "open" && line.kind === "bid" && line.playerId === pid) {
+                    line.status = "expired";
+                    line.outcome = "该球员已通过其他途径离队，压哨报价自动撤回。";
+                }
+            }
+        }
         // 事件出售没有买家名，直接保存成交金额，避免在球员履历里误写成合同结束。
         if (eventFee > 0) {
             depart(s, p, `出售 €${eventFee}M`);
@@ -13063,6 +13153,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
         releasePrice: undefined,
         releaseClauseUclOnly: undefined,
         signedSeason: s.season,
+        signedWindow: currentWindowKey(s),
         sellOnPercent: opt.sellOn || 0,
         releaseClause: !!opt.releaseClause,
         bonusClause: !!(opt.bonus || (opt.bonusAmount && opt.bonusAmount > 0)),
@@ -13895,6 +13986,9 @@ function nextSeason(s) {
     s.deadlineBoard = null;
     s.bosmanTargets = [];
     s.vipBoxReport = null;
+    // 跨季仅保留最具记忆点的「回旋镖」经典热评，避免上季赛段吐槽继续冒充新季动态。
+    if (Array.isArray(s.fanFeed))
+        s.fanFeed = s.fanFeed.filter((f) => f.kind === "boomerang").slice(0, 2);
     const bosmanArrived = arrivePendingBosman(s);
     NEWGEN.refreshMarkets(s);
     for (const t of allMarketTargets(s)) {
@@ -13917,7 +14011,7 @@ function nextSeason(s) {
     recordLedger(s, "年度工资净额结算", settlement.wageNetDelta);
     if (settlement.levy > 0)
         recordLedger(s, "超额现金回流", -settlement.levy);
-    addNews(s, "finance", "年度工资结算", `工资净额 ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M · 净拨款 €${settlement.netInjection}M`, `年薪 €${settlement.annualWageM}M − 薪资帽营收额度 €${settlement.wageBudgetM}M = ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M。${settlement.levy > 0 ? `超过 €${settlement.threshold}M 的沉淀现金按 20% 回流 €${settlement.levy}M。` : ""}${settlement.shortfall > 0 ? `现金缺口 €${settlement.shortfall}M 已记入下季 FFP 扣减。` : ""}`, settlement.shortfall > 0 || settlement.wageNetDelta < 0 ? "warn" : "good");
+    addNews(s, "finance", "年度工资结算", `工资净额 ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M · 净拨款 €${settlement.netInjection}M`, `薪资帽营收额度 €${settlement.wageBudgetM}M − 年薪 €${settlement.annualWageM}M = ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M${settlement.wageBudgetM - settlement.annualWageM > settlement.wageNetDelta + 0.05 ? "（节余返还上限 15%）" : ""}。${settlement.levy > 0 ? `超过 €${settlement.threshold}M 的沉淀现金按 20% 回流 €${settlement.levy}M。` : ""}${settlement.shortfall > 0 ? `现金缺口 €${settlement.shortfall}M 已记入下季 FFP 扣减。` : ""}`, settlement.shortfall > 0 || settlement.wageNetDelta < 0 ? "warn" : "good");
     settleClubAccounts(s);
     beginRound(s);
     return {
@@ -14967,6 +15061,13 @@ function syncMarketFromNeg(s) {
     m.clubPatience = clamp(neg.clubPatience, 0, 3);
     m.agentPatience = clamp(neg.agentPatience, 0, 3);
 }
+function swapClawbackOf(s, swapP, t) {
+    if (!swapP || !(Number(swapP.sellOnPercent) > 0))
+        return 0;
+    const swapFit = swapFitInfo(s, swapP, t);
+    const raw = swapFit ? swapFit.rawValue : 0;
+    return round1((raw * Number(swapP.sellOnPercent)) / 100);
+}
 function submitClubOffer(s) {
     if (deadlineBlocked(s))
         return { ok: false, message: "截止日已暂停或结束" };
@@ -14981,6 +15082,15 @@ function submitClubOffer(s) {
     const t = getTargetDef(s, neg.targetId);
     if (!isWindowOpen(s) || !isTargetAvailable(s, neg.targetId))
         return { ok: false, message: "该目标当前不可谈" };
+    const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
+    const swapClawback = swapClawbackOf(s, swapP, t);
+    const downNeeded = round1((t.isFreeAgent ? 0 : buyDownPayment(neg)) + swapClawback);
+    if (usableCash(s) + 0.001 < downNeeded) {
+        return {
+            ok: false,
+            message: `可用预算不足首付 €${downNeeded}M（当前可用 €${usableCash(s)}M），请降低报价或选择分期付款。`,
+        };
+    }
     const ask = neg.lockedAskFee ?? effectiveAskingFee(s, t);
     const value = clubOfferValue(s, neg);
     // 兼容旧版已进入谈判、尚未触发普通竞价的存档。
@@ -15072,9 +15182,7 @@ function finalizeSigning(s, feeOverride, allowLastCall = false) {
         return { ok: false, message: "一线队已满 30 人。" };
     const fee = t.isFreeAgent
         ? 0
-        : round1(feeOverride == null ? neg.fixedFee : feeOverride), down = t.isFreeAgent ? 0 : buyDownPayment(neg, fee), deferred = round1(Math.max(0, fee - down)), agentFee = agencyFee(s, neg) + (neg.raise ? 2 : 0), swapFit = swapP ? swapFitInfo(s, swapP, t) : null, swapRawVal = swapFit ? swapFit.rawValue : 0, swapClawback = swapP && Number(swapP.sellOnPercent) > 0
-        ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
-        : 0;
+        : round1(feeOverride == null ? neg.fixedFee : feeOverride), down = t.isFreeAgent ? 0 : buyDownPayment(neg, fee), deferred = round1(Math.max(0, fee - down)), agentFee = agencyFee(s, neg) + (neg.raise ? 2 : 0), swapFit = swapP ? swapFitInfo(s, swapP, t) : null, swapRawVal = swapFit ? swapFit.rawValue : 0, swapClawback = swapClawbackOf(s, swapP, t);
     if (usableCash(s) + 0.001 < down + agentFee + swapClawback)
         return {
             ok: false,
@@ -15398,11 +15506,7 @@ function submitContractOffer(s) {
         const restriction = contractWages(s, neg.wage, null, swapP).block;
         if (restriction)
             return { ok: false, message: restriction };
-        const swapFit = swapP ? swapFitInfo(s, swapP, t) : null;
-        const swapRawVal = swapFit ? swapFit.rawValue : 0;
-        const swapClawback = swapP && Number(swapP.sellOnPercent) > 0
-            ? round1((swapRawVal * Number(swapP.sellOnPercent)) / 100)
-            : 0;
+        const swapClawback = swapClawbackOf(s, swapP, t);
         const needed = round1((t.isFreeAgent ? 0 : buyDownPayment(neg)) +
             agencyFee(s, neg) +
             (neg.raise ? 2 : 0) +
@@ -15681,17 +15785,34 @@ function startListing(s, playerId, opts) {
     if (hype > 0)
         s.mediaBuffs.saleBoost = 0;
     const tierMult = askingTier === "high" ? 1.14 : askingTier === "clearance" ? 0.82 : 1;
-    const val = Math.min(p.releasePrice ?? Infinity, round1(p.market_value_m *
+    const sameWindowFlip = p.origin === "transfer" &&
+        p.signedSeason === s.season &&
+        p.signedWindow === currentWindowKey(s);
+    if (sameWindowFlip && !(Number(p.cost) > 0)) {
+        return {
+            ok: false,
+            message: "本窗刚免签加盟的新援暂不可同窗立即转售，请待下个转会窗再挂牌。",
+        };
+    }
+    const rawVal = Math.min(p.releasePrice ?? Infinity, round1(p.market_value_m *
         pricing.factor *
         tierMult *
         (s.career.director.skills.trade ? 1.1 : 1) *
         (1 + hype) *
         (s.world.theme === "金元入侵" ? 1.1 : 1)));
+    // 同窗刚签入立即二次挂牌按折价回收，防止“买完秒挂”无限套利。
+    const val = sameWindowFlip
+        ? Math.min(rawVal, round1(Math.max(0.5, Number(p.cost) * 0.78)))
+        : rawVal;
     for (const q of s.world.promises)
         if (q.id === personKey(p) && q.status === "进行中")
             q.offer = true;
-    const cashFee = round1(val * randf(0.88, 1.02));
-    const structTotal = round1(val * randf(1.12, 1.28)), structImm = round1(structTotal * 0.55);
+    const cashFee = sameWindowFlip
+        ? Math.min(round1(val * randf(0.88, 1.0)), round1(Number(p.cost) * 0.82))
+        : round1(val * randf(0.88, 1.02));
+    const structTotal = sameWindowFlip
+        ? Math.min(round1(val * randf(1.02, 1.1)), round1(Number(p.cost) * 0.88))
+        : round1(val * randf(1.12, 1.28)), structImm = round1(structTotal * 0.55);
     // 报价和询价共用真实俱乐部名称，并按球员名气匹配对应声望层级，支持工资补贴解锁买方薪资空间。
     const rawBuyers = listingBuyers(s, p, Math.max(cashFee, structImm), wageSubsidyPct);
     const clubByName = new Map(CLUBS_DB.clubs.map((c) => [c.display_name, c]));
@@ -15749,7 +15870,7 @@ function startListing(s, playerId, opts) {
             wageSubsidyPct,
             subsidyCost,
             buybackPrice: buybackOf(structTotal),
-            label: "高价分期 / 沙特报价",
+            label: buyerB.includes("沙特") ? "高价分期 / 沙特报价" : "高价分期报价",
         });
     }
     if (payMode === "sellon" ||
@@ -15796,7 +15917,8 @@ function startListing(s, playerId, opts) {
         });
     }
     const need = s.director.domino;
-    if (need?.round === s.round &&
+    if (!sameWindowFlip &&
+        need?.round === s.round &&
         need.position === p.position &&
         need.fund >= val * 1.25) {
         const price = round1(val * 1.25);
@@ -18776,7 +18898,14 @@ function ensureAtmosphere(s) {
 }
 function fanMoodMeta(s) {
     const id = s && FAN_MOOD_ORDER.includes(s.fanMood) ? s.fanMood : "neutral";
-    return FAN_MOOD_META[id];
+    const base = FAN_MOOD_META[id];
+    if (id === "hostile" && s && ownerArchetypeId(s) !== "member_club") {
+        return {
+            ...base,
+            tip: "主场优势减弱 · 看台持续嘘声施压",
+        };
+    }
+    return base;
 }
 function shiftFanMood(s, delta, reason) {
     ensureAtmosphere(s);
@@ -18787,7 +18916,7 @@ function shiftFanMood(s, delta, reason) {
     s.fanMood = FAN_MOOD_ORDER[nextIdx];
     if (!reason.includes("冠名"))
         s.director.fans = clamp((s.director.fans ?? 60) + 20 * delta, 0, 100);
-    const meta = FAN_MOOD_META[s.fanMood];
+    const meta = fanMoodMeta(s);
     const why = reason ? `${reason}，` : "";
     pushFanComment(s, "@死忠二十年", `${why}看台风向转为「${meta.label}」！（${meta.tip}）`, delta > 0 ? "boomerang" : "dunk", meta.label);
     return meta;
@@ -18862,9 +18991,11 @@ function tickBoomerangComments(s, lw) {
     const line = avg >= 2.0
         ? `连战连捷暂列第 ${s.rank}！${star ? star.name + " 状态火热，" : ""}总监这波操作我给满分！`
         : avg <= 0.85
-            ? `才拿 ${lw.pts} 分掉到第 ${s.rank}，再这么踢北看台就要举牌子了！`
-            : `${lw.w}胜${lw.d}平${lw.l}负第 ${s.rank} 名，稳定压住节奏就是胜利。`;
-    pushFanComment(s, handle, line, "normal", avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : "热议");
+            ? `才拿 ${lw.pts} 分掉到第 ${s.rank}，再这么踢死忠看台就要举牌子了！`
+            : lw.l > lw.w
+                ? `${lw.w}胜${lw.d}平${lw.l}负起伏太大（暂列第 ${s.rank} 名），防线再不稳住要出大事！`
+                : `${lw.w}胜${lw.d}平${lw.l}负暂列第 ${s.rank} 名，稳定压住节奏就是胜利。`;
+    pushFanComment(s, handle, line, "normal", avg >= 2 ? "狂欢" : avg <= 0.85 ? "不满" : lw.l > lw.w ? "担忧" : "热议");
 }
 // 同城对手用俱乐部 ID 匹配，升降级改名后不会沿用旧队的德比关系。
 const derbyGroups = [
@@ -19513,11 +19644,13 @@ function handlePoach(s, retain) {
 function faction(s, p) {
     if (hasTrait(p, COACH_TRUSTEE_TRAIT))
         return "主帅嫡系";
-    return p.age <= 21 ||
+    const avgWage = s.squad.length ? totalWage(s) / s.squad.length : 0;
+    return hasTrait(p, "自家青训") ||
         p.origin === "youth" ||
-        p.wage_k < totalWage(s) / s.squad.length
-        ? "本土青训派"
-        : "高薪外援派";
+        (p.age <= 21 && p.origin !== "transfer") ||
+        p.wage_k < avgWage
+        ? "青训实干派"
+        : "高薪大牌派";
 }
 // 名单、剧情和开局均以同一名队长为准。离队时保留个人履历供旧将剧情读取。
 function assignCaptain(s, p) {
@@ -20392,7 +20525,7 @@ function settleTour(s, accept) {
         if (tour.story === 0)
             tourRevenue(s, 3, "商业亮相");
         if (core)
-            addDelayedFlag(s, tour.index === 3 ? "tour_burnout" : "injury_bomb", 3, 0.7, { pid: core.player_id, playerName: core.name });
+            addDelayedFlag(s, tour.index === 3 ? "tour_burnout" : "injury_bomb", 3, 0.7, { pid: core.player_id, playerName: core.name, source: "tour" });
     }
     if (tour.story === 1 && accept)
         s.trust = clamp(s.trust - 2, 0, 100);
@@ -22395,13 +22528,21 @@ function domesticEnglishPowers(s) {
 function domesticGoals(side, total, random) {
     const scorers = [];
     const n = side.lineup.length;
-    const start = side.players[0]?.position === "门将" && n > 1 ? 1 : 0;
-    for (let g = 0; g < total; g++) {
-        const i = start + Math.floor(random() * (n - start));
-        const j = (i + 1 + Math.floor(random() * (n - 1))) % n;
+    const outfield = [];
+    for (let idx = 0; idx < n; idx++) {
+        if (side.players[idx]?.position !== "门将")
+            outfield.push(idx);
+    }
+    const pool = outfield.length ? outfield : side.lineup.map((_, idx) => idx);
+    for (let g = 0; g < total && pool.length; g++) {
+        const i = pool[Math.floor(random() * pool.length)];
+        const assisters = pool.length > 1 ? pool.filter((idx) => idx !== i) : [];
+        const j = assisters.length
+            ? assisters[Math.floor(random() * assisters.length)]
+            : undefined;
         scorers.push({
             goal: side.lineup[i],
-            assist: n > 1 ? side.lineup[j] : undefined,
+            assist: j != null ? side.lineup[j] : undefined,
         });
     }
     return { players: side.players, lineup: side.lineup, scorers };
@@ -26131,6 +26272,7 @@ function scheduleRelapse(s, p) {
     addDelayedFlag(s, "injury_bomb", 2, treatment.risk, {
         pid: p.player_id,
         playerName: p.name,
+        source: "relapse",
     });
 }
 // 一个比赛阶段只扣一次，不按同一阶段的联赛和杯赛场次数分别扣除。
@@ -31062,9 +31204,87 @@ if (typeof globalThis !== "undefined") {
 const journals = new WeakMap();
 const careers = new Map();
 let saveRoot;
+let idbDb;
+let lsFallback = false;
 let activeCareer;
 let sessionReason = "仅本次会话，请下载整档";
+const IDB_NAME = "fm27_club_saves";
+const IDB_STORE = "saves";
+const LS_SAVES_KEY = "fm27_club_saves_ls_v1";
 const fileNames = ["conversations.md", "memory.md"];
+function hasPersistentStorage() {
+    return !!(saveRoot || idbDb || lsFallback);
+}
+function openSaveIdb() {
+    return new Promise((resolve, reject) => {
+        if (typeof indexedDB === "undefined" || !indexedDB)
+            return reject(Error("indexedDB 不可用"));
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE))
+                db.createObjectStore(IDB_STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || Error("打开 IndexedDB 失败"));
+    });
+}
+function idbPut(db, key, value) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || Error("写入 IndexedDB 失败"));
+    });
+}
+function idbDelete(db, key) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || Error("删除 IndexedDB 失败"));
+    });
+}
+function idbGetAll(db) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error || Error("读取 IndexedDB 失败"));
+    });
+}
+function lsReadIndex() {
+    try {
+        const raw = localStorage.getItem(LS_SAVES_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list : [];
+    }
+    catch {
+        return [];
+    }
+}
+function lsWriteBundle(id, bundle) {
+    localStorage.setItem(LS_SAVES_KEY + ":" + id, JSON.stringify(bundle));
+    const idx = lsReadIndex().filter((x) => x !== id);
+    idx.push(id);
+    localStorage.setItem(LS_SAVES_KEY, JSON.stringify(idx));
+}
+function lsDeleteBundle(id) {
+    try {
+        localStorage.removeItem(LS_SAVES_KEY + ":" + id);
+        const idx = lsReadIndex().filter((x) => x !== id);
+        localStorage.setItem(LS_SAVES_KEY, JSON.stringify(idx));
+    }
+    catch { }
+}
+async function deletePersistedCareer(id) {
+    if (saveRoot)
+        await saveRoot.removeEntry(id, { recursive: true });
+    else if (idbDb)
+        await idbDelete(idbDb, id);
+    else if (lsFallback)
+        lsDeleteBundle(id);
+}
 const codePoints = (value) => Array.from(value).length;
 function journalState(s) {
     if (!journals.has(s)) {
@@ -31308,7 +31528,7 @@ function memoryBody(s) {
     ]);
 }
 function journalStatus(s) {
-    return saveRoot ? journalState(s).status : sessionReason;
+    return hasPersistentStorage() ? journalState(s).status : sessionReason;
 }
 function notifySave(s, status) {
     journalState(s).status = status;
@@ -31487,17 +31707,26 @@ async function readFolder(dir, id) {
 // 两份正文保留上次提交段，最后原子替换 save.json。断电时依旧能按旧修订读回。
 async function commitFiles(s) {
     const j = journalState(s);
-    if (!saveRoot || j.deleted)
+    if (!hasPersistentStorage() || j.deleted)
         return;
-    const { files, id } = snapshot(s);
+    const bundle = snapshot(s);
+    const { files, id } = bundle;
     // 只推进本次快照包含的序号，写盘期间产生的新事实仍待提交。
     const committedSeq = j.seq;
     const { stamp, versions } = JSON.parse(files["save.json"]).commit;
-    const dir = await saveRoot.getDirectoryHandle(id, { create: true });
     const changed = fileNames.filter((n) => versions[n] !== j.versions[n]?.rev);
-    for (const n of changed)
-        await writeText(dir, n, (j.versions[n]?.part || "") + files[n]);
-    await writeText(dir, "save.json", files["save.json"]);
+    if (saveRoot) {
+        const dir = await saveRoot.getDirectoryHandle(id, { create: true });
+        for (const n of changed)
+            await writeText(dir, n, (j.versions[n]?.part || "") + files[n]);
+        await writeText(dir, "save.json", files["save.json"]);
+    }
+    else if (idbDb) {
+        await idbPut(idbDb, id, bundle);
+    }
+    else if (lsFallback) {
+        lsWriteBundle(id, bundle);
+    }
     j.committedSeq = committedSeq;
     j.last = stamp;
     for (const n of changed)
@@ -31506,8 +31735,11 @@ async function commitFiles(s) {
             part: files[n],
             body: files[n].slice(files[n].indexOf("\n") + 1),
         };
-    for (const n of changed)
-        await writeText(dir, n, files[n]);
+    if (saveRoot) {
+        const dir = await saveRoot.getDirectoryHandle(id, { create: true });
+        for (const n of changed)
+            await writeText(dir, n, files[n]);
+    }
 }
 function flushJournal(s) {
     const j = journalState(s);
@@ -31521,7 +31753,12 @@ function flushJournal(s) {
     return job;
 }
 async function bootStorage() {
+    saveRoot = null;
+    idbDb = null;
+    lsFallback = false;
     try {
+        if (!navigator?.storage?.getDirectory)
+            throw Error("OPFS 不可用");
         const root = await navigator.storage.getDirectory();
         const probe = "probe-" + crypto.randomUUID();
         await writeText(root, probe, "ok");
@@ -31531,35 +31768,111 @@ async function bootStorage() {
             throw Error("读取探测失败");
         saveRoot = await root.getDirectoryHandle("saves", { create: true });
     }
-    catch (e) {
-        sessionReason = "仅本次会话，请下载整档 · " + e.message;
+    catch {
+        try {
+            const db = await openSaveIdb();
+            const probeKey = "__probe__";
+            await idbPut(db, probeKey, "ok");
+            await idbDelete(db, probeKey);
+            idbDb = db;
+        }
+        catch {
+            try {
+                const probeKey = LS_SAVES_KEY + ":__probe__";
+                localStorage.setItem(probeKey, "ok");
+                const ok = localStorage.getItem(probeKey);
+                localStorage.removeItem(probeKey);
+                if (ok === "ok")
+                    lsFallback = true;
+            }
+            catch { }
+        }
+        if (!hasPersistentStorage()) {
+            sessionReason = "仅本次会话，请下载整档";
+        }
     }
+    const registerLoaded = (s, id) => {
+        careers.set(id, s);
+        if (!activeCareer || journalState(s).last > journalState(activeCareer).last)
+            activeCareer = s;
+    };
     if (saveRoot) {
         for await (const [id, dir] of saveRoot.entries()) {
             try {
                 const s = await readFolder(dir, id);
-                careers.set(id, s);
-                if (!activeCareer ||
-                    journalState(s).last > journalState(activeCareer).last)
-                    activeCareer = s;
+                registerLoaded(s, id);
             }
             catch (e) {
                 console.warn("无法读取存档", id, e);
             }
         }
     }
-    if (activeCareer || localStorage.getItem(SAVE_KEY + "_opfs"))
+    else if (idbDb) {
+        try {
+            const bundles = await idbGetAll(idbDb);
+            for (const b of bundles) {
+                if (!b || b.format !== "clubsave" || !b.id)
+                    continue;
+                try {
+                    const s = decodeBundle(b, false, true);
+                    registerLoaded(s, b.id);
+                }
+                catch (e) {
+                    console.warn("无法读取本地存档", b.id, e);
+                }
+            }
+        }
+        catch (e) {
+            console.warn("读取 IndexedDB 存档失败", e);
+        }
+    }
+    else if (lsFallback) {
+        for (const id of lsReadIndex()) {
+            try {
+                const raw = localStorage.getItem(LS_SAVES_KEY + ":" + id);
+                if (!raw)
+                    continue;
+                const s = decodeBundle(JSON.parse(raw), false, true);
+                registerLoaded(s, id);
+            }
+            catch (e) {
+                console.warn("无法读取本地存档", id, e);
+            }
+        }
+    }
+    let raw = null;
+    let fromCurrentKey = false;
+    try {
+        if (activeCareer || localStorage.getItem(SAVE_KEY + "_opfs"))
+            return;
+        const cur = localStorage.getItem(SAVE_KEY);
+        if (cur) {
+            raw = cur;
+            fromCurrentKey = true;
+        }
+        else if (!localStorage.getItem(SAVE_KEY + "_migrated")) {
+            raw = localStorage.getItem("fd_sim_save_v5");
+        }
+    }
+    catch {
         return;
-    const raw = localStorage.getItem(SAVE_KEY) ||
-        (!localStorage.getItem(SAVE_KEY + "_migrated") &&
-            localStorage.getItem("fd_sim_save_v5"));
+    }
     if (!raw)
         return;
     const s = decodeBundle(JSON.parse(raw));
-    if (saveRoot) {
-        await flushJournal(s);
-        await readFolder(await saveRoot.getDirectoryHandle(s.world.id), s.world.id);
-        localStorage.setItem(SAVE_KEY + "_opfs", "1");
+    if (hasPersistentStorage()) {
+        try {
+            await flushJournal(s);
+            if (saveRoot) {
+                await readFolder(await saveRoot.getDirectoryHandle(s.world.id), s.world.id);
+            }
+            if (lsFallback && fromCurrentKey)
+                localStorage.removeItem(SAVE_KEY);
+            localStorage.setItem(SAVE_KEY + "_opfs", "1");
+        }
+        catch (e) {
+            console.warn("旧档迁移写盘失败，已保留本次会话进度", e);
+        }
     }
     activeCareer = s;
     careers.set(s.world.id, s);
@@ -31704,7 +32017,7 @@ function academyPanel(s) {
    <div class="kv-box"><span>青年队名额</span><strong>${w.youth.length}/${cap * 2}</strong></div>
    <div class="kv-box"><span>重点培养</span><strong>${w.youth.filter((p) => p.focus).length}/${Math.ceil(cap / 3)}</strong></div>
  </div>
- <p class="mono">可用 €${usableCash(s)}M · 周薪余量 €${wageRoom(s)}K · 签约免转会费${firstTeamLoans ? ` · 一线队外租 ${firstTeamLoans} 人（转会页可统一查看）` : ""}</p>
+ <p class="mono">可用 €${usableCash(s)}M · 周薪余量 ${wageRoom(s) < 0 ? `−€${Math.abs(wageRoom(s))}` : `€${wageRoom(s)}`}K · 签约免转会费${firstTeamLoans ? ` · 一线队外租 ${firstTeamLoans} 人（转会页可统一查看）` : ""}</p>
  <p>外租至季末，各付一半工资。满一回合且出场不足两个阶段可召回，召回需承诺出场。</p>
  ${w.legacy ? "<p>旧存档兼容：原有青训新星已纳入统一青训流程。</p>" : ""}
  <details class="ui-fold" open><summary><span class="fold-left"><span>本季招新</span><span class="tag emerald">${academyList(s).length} 人</span></span></summary><div class="fold-body">${academyList(s).length ? academyList(s).map((p, i) => row(p, i, true)).join("") : '<p style="margin:0;">本季招新名额已处理完毕。</p>'}</div></details>
@@ -31736,6 +32049,17 @@ function settingsAI(cfg) {
   </div></details>
   <button class="mini-btn pri block" data-act="ai-cfg-save">保存模式和连接</button></div>`;
 }
+function readableMemorySummary(s) {
+    const j = collectMemory(s);
+    const lines = j.memory
+        .slice(-40)
+        .reverse()
+        .map((f) => `S${f.season || s.season} T${String(((f.turn || 1) - 1) % 12 + 1).padStart(2, "0")} · [${f.kind || f.section || "记录"}] ${String(f.text || "").replace(/[\r\n]+/g, " ")}`);
+    const openPromises = (s.world?.promises || []).filter((q) => q.status === "进行中").length;
+    const openEvents = (s.inboxEvents || []).length;
+    const header = `已归档事实 ${j.memory.length} 条${openPromises ? ` · 进行中承诺 ${openPromises} 项` : ""}${openEvents ? ` · 当前待办 ${openEvents} 项` : ""}`;
+    return lines.length ? header + "\n" + lines.join("\n") : header + "\n暂无历史记录。";
+}
 function memoryPanel(s) {
     const j = journalState(s);
     return `<div class="career-panel sp-card" style="margin-bottom:8px;">
@@ -31745,7 +32069,7 @@ function memoryPanel(s) {
   <div class="fold-body form-stack">
     <input id="history-word" class="text-input" placeholder="关键词">
     <select id="history-person" class="text-input" data-picker-title="按人物筛选对话原话"><option value="">全部人物</option>
-    ${[...s.squad, ...s.world.youth, ...s.world.former].map((p) => '<option value="' + esc(personKey(p)) + '">' + esc(p.name + " · " + personKey(p)) + "</option>").join("")}
+    ${[...s.squad, ...s.world.youth, ...s.world.former].map((p) => '<option value="' + esc(personKey(p)) + '">' + esc(p.name) + "</option>").join("")}
     ${AI_PERSONAS.map((p) => '<option value="' + p.id + '">' + esc(p.role) + "</option>").join("")}</select>
     <div class="grid-2">
       <input id="history-season" class="text-input" type="number" inputmode="numeric" placeholder="赛季">
@@ -31754,7 +32078,7 @@ function memoryPanel(s) {
     ${careerButton("search", "查找原话")}
     <div id="history-results"></div>
   </div></details>
-  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆（memory.md）</span><span class="tag">自动压缩</span></span></summary><div class="fold-body"><pre class="career-pre">${esc(memoryBody(s))}</pre></div></details></div>`;
+  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆 · 摘要</span><span class="tag">自动压缩</span></span></summary><div class="fold-body"><pre class="career-pre">${esc(readableMemorySummary(s))}</pre></div></details></div>`;
 }
 // 预览属于当前页面会话，异步序号不随草案存档。
 let talkRequest = 0;
@@ -32080,13 +32404,16 @@ const GameStorage = {
             const j = journalState(s);
             j.deleted = true;
             await j.work;
-            if (saveRoot)
-                await saveRoot.removeEntry(s.world.id, { recursive: true });
+            await deletePersistedCareer(s.world.id);
             careers.delete(s.world.id);
         }
         activeCareer = Array.from(careers.values()).pop();
-        if (saveRoot)
-            localStorage.setItem(SAVE_KEY + "_opfs", "1");
+        if (hasPersistentStorage()) {
+            try {
+                localStorage.setItem(SAVE_KEY + "_opfs", "1");
+            }
+            catch { }
+        }
     },
     loadPref() {
         try {
@@ -32490,6 +32817,14 @@ function renderGame() {
         ctaAct = "back-lobby";
         ctaIcon = "alert";
     }
+    else if (s.scenarioResult) {
+        ctaLabel = s.scenarioResult.won
+            ? "剧本通关 · 返回选队大厅"
+            : "剧本结束 · 返回选队大厅";
+        ctaClass = s.scenarioResult.won ? "royal" : "blocked";
+        ctaAct = "back-lobby";
+        ctaIcon = s.scenarioResult.won ? "check" : "alert";
+    }
     else if (s.round === 12) {
         ctaLabel = `进入第 ${s.season + 1} 赛季 · 新夏窗开启`;
         ctaClass = "royal";
@@ -32886,6 +33221,10 @@ function syncNegotiationDOM(root, preview = App.state.negotiation, activeInput) 
         const lowWarn = v.clubValue < v.reserveRange.lo * 0.82 && !neg.willingness?.loanOnly;
         setTxt("lowBidWarn", lowWarn ? "⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。" : "");
     }
+    const stage1Need = round1((v.downPayment || 0) + (v.swapClawback || 0));
+    setTxt("stage1CashWarn", stage1Need > v.usable + 0.001
+        ? `⚠ 当前首付需 €${stage1Need}M，已超可用预算 €${v.usable}M，请降价或改选分期。`
+        : "", "var(--rose)");
     setTxt("swapClawbackNote", v.swapClawback > 0 ? `含原东家二转分成现付 −€${v.swapClawback}M` : "", "var(--amber)");
     root
         .querySelectorAll('[data-act="neg-installment"]')
@@ -32915,7 +33254,8 @@ function syncNegotiationDOM(root, preview = App.state.negotiation, activeInput) 
         const warn = wp.tier > 0;
         const col = warn ? "var(--rose)" : "var(--muted)";
         setTxt("wageAfterTotal", `€${wp.total}K`, warn ? "var(--rose)" : "var(--navy)");
-        setTxt("wageAfterRatio", `${(wp.ratio * 100).toFixed(1)}%`, warn ? "var(--rose)" : "var(--emerald)");
+        const capPct = wp.cap > 0 ? (wp.total / wp.cap) * 100 : 0;
+        setTxt("wageAfterRatio", `${capPct.toFixed(1)}%`, warn ? "var(--rose)" : "var(--emerald)");
         setTxt("wagePenalty", warn
             ? `${wp.label} · 超帽 €${wp.over}K（年薪约 €${wp.overAnnual}M）`
             : `薪资帽内 · 余量 €${round1(wp.cap - wp.total)}K`, col);
@@ -33382,7 +33722,20 @@ function bindEvents() {
             return;
         }
         if (act === "switch-save") {
-            activateCareer(careers.get(el.dataset.id));
+            const target = careers.get(el.dataset.id);
+            if (!target)
+                return;
+            if (App.state && target.world?.id === App.state.world?.id) {
+                App.modal = null;
+                render();
+                showToast("当前已在该存档中", "good");
+                return;
+            }
+            if (App.state &&
+                !window.confirm(`确认从「${App.state.clubName} S${App.state.season} T${App.state.round}」切换至「${target.clubName} S${target.season} T${target.round}」？${hasPersistentStorage() ? "当前进度已自动保留。" : "当前处于仅本次会话模式，切换前请确认已下载备份。"}`)) {
+                return;
+            }
+            activateCareer(target);
             return;
         }
         if (act === "download-save") {
@@ -34310,6 +34663,15 @@ function bindEvents() {
             return;
         }
         if (ev.key === "Escape" &&
+            App.screen === "game" &&
+            !App.desk &&
+            App.state?.negotiation &&
+            !App.state.gameOver &&
+            !footballWorld(App.state).unemployed) {
+            runAction(() => Engine.suspendNegotiation(App.state));
+            return;
+        }
+        if (ev.key === "Escape" &&
             App.modal &&
             (!App.state || (!App.state.negotiation && !App.state.gameOver))) {
             App.modal = null;
@@ -34600,7 +34962,7 @@ function renderLobby() {
     </header>
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
-        ${!saveRoot ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
+        ${!hasPersistentStorage() ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
         ${modeStrip}
         ${isScenarioMode ? `<div class="club-grid">${scenarioCards}</div>` : `${giantsHtml}${leagueBrowserHtml}`}
       </main>
@@ -34704,13 +35066,13 @@ function renderTopHeader(s) {
           </div>
         </div>
         <div class="header-wage-wrap">
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;">
-            <span style="color:var(--muted);">总周薪 / 薪资帽${s.coach ? ` · ${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}` : ""}</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;gap:6px;flex-wrap:wrap;">
+            <span style="color:var(--muted);">总周薪 / 薪资帽</span>
             <strong class="mono" style="color:${wageColor};">${fmtWage(wageTot)} / ${fmtWage(s.wageCap)}</strong>
           </div>
           <div class="bar-track" style="margin-bottom:4px;"><div class="bar-fill" style="width:${wagePct}%;background:${wageTot > s.wageCap ? "var(--rose)" : wagePct > 90 ? "var(--amber)" : "var(--emerald)"}"></div></div>
-          <div style="display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted-light);">
-            <span>口径：含 FM27 一线队完整名单及梯队薪资</span>
+          <div style="display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted-light);flex-wrap:wrap;">
+            <span>${s.coach ? `主帅战术：${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}（含一线队及梯队薪资）` : "口径：含一线队完整名单及梯队薪资"}</span>
             <span class="mono" style="color:var(--emerald);font-weight:700;flex-shrink:0;">预算 €${Engine.usableCash(s)}M</span>
           </div>
           ${wageInfo.tier > 0 ? `<div class="mono" style="margin-top:4px;font-size:10.5px;color:var(--rose);font-weight:700;">${esc(wageInfo.label)} · 超帽 ${(wageInfo.ratio * 100).toFixed(1)}%</div>` : ""}
@@ -34732,7 +35094,7 @@ function renderTopHeader(s) {
             <span class="tag royal mono">可用 €${Engine.usableCash(s)}M</span>
           </div>
         </div>
-        <p class="header-sub">点击任意岗位「更换」即可切换下方 <code>staff.json</code> 候选池</p>
+        <p class="header-sub">点击任意岗位「更换」即可切换下方对应职员候选池</p>
         ${renderHeaderAlerts(s)}
       </header>`;
     }
@@ -34778,9 +35140,9 @@ function renderTopHeader(s) {
           <span class="tag ${arch.tagCls}" title="${esc(arch.detail)}">${esc(arch.short)}</span>
         </div>
         <div class="header-right">
-          <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff">${esc(stageLabelText(stgIdx))}</button>
-          ${App.pref.aiAdvisorVisible ? `<button class="icon-pill" data-act="open-modal" data-modal="ai">${icon("sparkle", "ico-sm")} 智囊</button>` : ""}
-          <button class="icon-btn" data-act="goto-settings" aria-label="生涯设置">${icon("settings")}</button>
+          <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff" title="点击进入制服组与权力中心">${esc(stageLabelText(stgIdx))}</button>
+          ${App.pref.aiAdvisorVisible ? `<button class="icon-pill" data-act="open-modal" data-modal="ai" title="打开总监办公室智囊面谈">${icon("sparkle", "ico-sm")} 智囊</button>` : ""}
+          <button class="icon-btn" data-act="goto-settings" title="进入生涯设置与存档管理" aria-label="生涯设置">${icon("settings")}</button>
         </div>
       </div>
 
@@ -35171,7 +35533,7 @@ function renderAuditScreen(s) {
         <div style="margin-top:8px;">
           ${a.notes.map((n) => `<div class="kv-row"><span>${esc(n)}</span></div>`).join("")}
           <div class="kv-row"><span>下季基础预算 / 主帅去留</span><strong class="mono">€${a.budgetNext}M · ${esc(a.coachVerdict)}</strong></div>
-          <div class="kv-row"><span>年度工资结算（年薪 − 薪资帽营收额度）</span><strong class="mono">€${ws.annualWageM}M − €${ws.wageBudgetM}M = ${wsSign}€${Math.abs(ws.wageNetDelta)}M</strong></div>
+          <div class="kv-row"><span>年度工资结算（薪资帽营收额度 − 年薪）</span><strong class="mono">€${ws.wageBudgetM}M − €${ws.annualWageM}M = ${wsSign}€${Math.abs(ws.wageNetDelta)}M${ws.wageBudgetM - ws.annualWageM > ws.wageNetDelta + 0.05 ? "（节余上限15%）" : ""}</strong></div>
           <div class="kv-row"><span>净拨款 / 超额现金回流 / 现金缺口</span><strong class="mono">€${ws.netInjection}M${ws.levy > 0 ? ` · −€${ws.levy}M` : ""}${ws.shortfall > 0 ? ` · FFP −€${ws.shortfall}M` : ""}</strong></div>
         </div>
       </div>
@@ -35189,11 +35551,11 @@ function renderAuditScreen(s) {
           </button>
           ${eliteCardBlock}
           <button class="choice-btn" data-act="export-poster">
-            ④ 生成《欧洲足球报》复古年度头版海报
+            ③ 生成《欧洲足球报》复古年度头版海报
             <small>纯本地导出 PNG 纪念海报（含排名、焦点引援、董事会评语与热评 Top1）</small>
           </button>
           <button class="choice-btn" data-act="back-lobby">
-            ③ 返回选队重开新档
+            ④ 返回选队重开新档
             <small>保留生涯历史记录，或前往九大联赛重新选择起点</small>
           </button>
         </div>
@@ -35496,7 +35858,7 @@ function renderInboxTab(s) {
               ${fanFeed
             .slice(0, 4)
             .map((f) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
-                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
+                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>${f.season && f.round ? ` <span class="mono" style="font-size:10px;color:var(--muted-light);">S${f.season}·T${String(f.round).padStart(2, "0")}</span>` : ""}
                     <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
                   </div>`)
             .join("")}
@@ -38877,7 +39239,7 @@ function renderSquadRadar(s) {
         }
     }
     // 更衣室 3 派系统计与队长规则外显
-    const facCounts = { 主帅嫡系: 0, 本土青训派: 0, 高薪外援派: 0 };
+    const facCounts = { 主帅嫡系: 0, 青训实干派: 0, 高薪大牌派: 0 };
     for (const p of s.squad) {
         const f = Engine.faction(s, p);
         if (facCounts[f] != null)
@@ -38931,16 +39293,16 @@ function renderSquadRadar(s) {
       </div>
       <div class="faction-bar" aria-label="更衣室派系占比">
         <div class="faction-seg f-trustee" style="width:${(facCounts["主帅嫡系"] / totalSquad) * 100}%;" title="主帅嫡系 ${facCounts["主帅嫡系"]} 人"></div>
-        <div class="faction-seg f-youth" style="width:${(facCounts["本土青训派"] / totalSquad) * 100}%;" title="本土青训派 ${facCounts["本土青训派"]} 人"></div>
-        <div class="faction-seg f-foreign" style="width:${(facCounts["高薪外援派"] / totalSquad) * 100}%;" title="高薪外援派 ${facCounts["高薪外援派"]} 人"></div>
+        <div class="faction-seg f-youth" style="width:${(facCounts["青训实干派"] / totalSquad) * 100}%;" title="青训实干派 ${facCounts["青训实干派"]} 人"></div>
+        <div class="faction-seg f-foreign" style="width:${(facCounts["高薪大牌派"] / totalSquad) * 100}%;" title="高薪大牌派 ${facCounts["高薪大牌派"]} 人"></div>
       </div>
       <div class="faction-legend">
         <div class="faction-pill"><span><i class="faction-dot" style="background:var(--violet);"></i>主帅嫡系</span><strong class="mono">${facCounts["主帅嫡系"]} 人</strong></div>
-        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--emerald);"></i>本土青训</span><strong class="mono">${facCounts["本土青训派"]} 人</strong></div>
-        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--amber);"></i>高薪外援</span><strong class="mono">${facCounts["高薪外援派"]} 人</strong></div>
+        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--emerald);"></i>青训实干</span><strong class="mono">${facCounts["青训实干派"]} 人</strong></div>
+        <div class="faction-pill"><span><i class="faction-dot" style="background:var(--amber);"></i>高薪大牌</span><strong class="mono">${facCounts["高薪大牌派"]} 人</strong></div>
       </div>
       <p class="card-desc" style="margin:7px 0 0;">
-        现任队长所属「<strong>${esc(capFac)}</strong>」：可安抚同派系并将同派系 <code>unhappy_star</code> 风险减半；跨派系撤换队长有 <strong>75%</strong> 概率触发更衣室兵变。
+        现任队长所属「<strong>${esc(capFac)}</strong>」：可安抚同派系并将同派系核心闹离队风险减半；跨派系撤换队长有 <strong>75%</strong> 概率触发更衣室兵变。
       </p>
       <p class="card-desc mono" style="margin:4px 0 0;color:var(--muted-light);">
         健康可用 ${sel.poolSize}/${s.squad.length} 人 · 替补深度 ${pb.benchBonus >= 0 ? "+" : ""}${pb.benchBonus.toFixed(1)} · 位置修正 ${pb.posPenalty >= 0 ? "+" : ""}${pb.posPenalty.toFixed(1)}
@@ -39635,7 +39997,7 @@ function renderTransferTab(s) {
                     return `<div class="row-item sub">
                           <div class="row-left"><strong>${esc(p.name)} <span class="tag ${Engine.TRANSFER_STATUS_META[st].cls}">${esc(Engine.TRANSFER_STATUS_META[st].label)}</span></strong><small class="mono">身价 €${p.market_value_m}M · 周薪 €${p.wage_k}K · 剩${p.contract_years}年</small></div>
                           <div class="row-actions">
-                            ${st === "loan" ? `<button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-loan-modal" data-id="${p.player_id}">选外租</button>` : `<button class="mini-btn pri" ${open ? "" : "disabled"} data-act="open-sell-modal" data-id="${p.player_id}">推销</button>`}
+                            ${st === "loan" ? `<button class="mini-btn pri" ${open ? "" : "disabled"} title="${open ? "为球员安排外租" : "休窗期不可操作，待 T03/T08 转会窗开启"}" data-act="open-loan-modal" data-id="${p.player_id}">选外租</button>` : `<button class="mini-btn pri" ${open ? "" : "disabled"} title="${open ? "配置推销策略并向买家报价" : "休窗期不可操作，待 T03/T08 转会窗开启"}" data-act="open-sell-modal" data-id="${p.player_id}">推销</button>`}
                             <button class="mini-btn" data-act="set-transfer-status" data-id="${p.player_id}" data-status="normal">移出</button>
                           </div>
                         </div>`;
@@ -39915,7 +40277,7 @@ function renderStaffTab(s) {
         <div class="card royal-top" id="staff-candidate-card">
           <div class="card-kicker">
             <strong style="color:var(--navy);font-size:12.5px;">招聘候选 · ${esc(roleMeta.label)}</strong>
-            <span class="tag royal">staff.json · 每季刷新</span>
+            <span class="tag royal">职员人才库 · 每季刷新</span>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${candHtml}</div>
         </div>
@@ -39935,7 +40297,13 @@ function renderFinanceTab(s) {
     </div>`;
     let body = "";
     if (App.financeSub === "table") {
-        const rows = Engine.standings(s);
+        const rawRows = Engine.standings(s);
+        const preSeason = rawRows.every((r) => r.p === 0);
+        const rows = preSeason
+            ? rawRows
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+            : rawRows;
         const totalTeams = rows.length;
         const relStart = safeLeagueRank(totalTeams) + 1;
         const secondTier = isSecondTier(s.league);
@@ -39944,14 +40312,16 @@ function renderFinanceTab(s) {
         const sackRank = s.board.sack_trigger_rank;
         const trs = rows
             .map((r) => {
-            const zoneCls = r.rank <= topZoneMax
-                ? "ucl"
-                : r.rank <= secondZoneMax
-                    ? "uel"
-                    : r.rank >= relStart
-                        ? "rel"
-                        : "";
-            const sackDivider = r.rank === sackRank
+            const zoneCls = preSeason
+                ? ""
+                : r.rank <= topZoneMax
+                    ? "ucl"
+                    : r.rank <= secondZoneMax
+                        ? "uel"
+                        : r.rank >= relStart
+                            ? "rel"
+                            : "";
+            const sackDivider = !preSeason && r.rank === sackRank
                 ? `
         <tr class="sack-line-row">
           <td colspan="5"><div class="sack-line-label">换帅警戒线（目标 ${esc(shortGoal(s.board.goal_label))} · 第 ${sackRank} 名触发）</div></td>
@@ -39960,7 +40330,7 @@ function renderFinanceTab(s) {
             const crestHtml = renderClubCrest(r.clubId || r.sourceUid, "xs", r.name);
             return `${sackDivider}
         <tr class="${zoneCls} ${r.isPlayer ? "me" : ""}">
-          <td class="mono">${r.rank}</td>
+          <td class="mono">${preSeason ? "—" : r.rank}</td>
           <td><span class="standings-club-cell">${crestHtml}<span>${esc(r.isPlayer ? clubDisplayName(s.clubId, s.clubName) + "（你）" : r.name)}</span></span></td>
           <td class="num mono">${r.p}</td>
           <td class="num mono">${r.gd > 0 ? "+" + r.gd : r.gd}</td>
@@ -39980,6 +40350,7 @@ function renderFinanceTab(s) {
                 : `欧联区(${topZoneMax + 1}–${secondZoneMax})`;
         body = `
       <div class="standings-wrap">
+        ${preSeason ? `<div class="card royal-top"><p class="card-desc" style="margin:0;">联赛尚未开赛（当前按中文队名暂列；开赛后按积分排名并显示换帅警戒线与欧战/降级分区）。</p></div>` : ""}
         ${s.pointsDeducted ? `<div class="card rose-top"><p class="card-desc" style="color:var(--rose);">FFP 违规累计扣分：−${s.pointsDeducted} 分</p></div>` : ""}
         <div class="card standings-card">
           <table class="standings-table">
@@ -40103,7 +40474,7 @@ function renderFinanceTab(s) {
                 <div style="font-weight:700;color:var(--navy);">事件烈度</div>
                 <div style="font-size:10.5px;color:var(--muted);">${esc(curInt.desc)}</div>
               </div>
-              <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
+              <button class="mini-btn pri" data-act="cycle-intensity" title="点击循环切换：平稳经营 / 真实足坛 / 抓马宫斗">${esc(curInt.label)} ↻</button>
             </div>
             ${settingsAI(cfg)}
           </div>
@@ -40390,6 +40761,7 @@ function renderNegotiationModal(s) {
         </div>
 
         ${lowBidRisk && !neg.willingness?.loanOnly ? `<div data-live="lowBidWarn" style="font-size:10.5px;color:var(--amber);margin-top:6px;">⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。</div>` : `<div data-live="lowBidWarn" style="font-size:10.5px;color:var(--amber);margin-top:6px;"></div>`}
+        <div data-live="stage1CashWarn" style="font-size:10.5px;color:var(--rose);font-weight:700;margin-top:4px;">${round1((v.downPayment || 0) + (v.swapClawback || 0)) > v.usable + 0.001 ? `⚠ 当前首付需 €${round1((v.downPayment || 0) + (v.swapClawback || 0))}M，已超可用预算 €${v.usable}M，请降价或改选分期。` : ""}</div>
         <div style="display:flex;gap:7px;margin-top:9px;">
           <button class="mini-btn" style="flex:0.85;" data-act="neg-suspend">挂起稍后谈</button>
           <button class="mini-btn danger" style="flex:0.65;" data-act="neg-cancel">放弃</button>
@@ -40435,7 +40807,7 @@ function renderNegotiationModal(s) {
         </div>
 
         <div data-live="wageWarning" style="border:1px solid ${wpWarn ? "var(--rose)" : "var(--line)"};background:${wpWarn ? "rgba(225,29,72,0.06)" : "transparent"};border-radius:8px;padding:7px 9px;margin:6px 0 9px;font-size:10.5px;line-height:1.5;color:${wpWarn ? "var(--rose)" : "var(--muted)"};">
-          <div><strong>签约后薪资帽检查</strong> · 总周薪 <strong class="mono" data-live="wageAfterTotal">€${wp.total}K</strong> / 薪资帽 €${wp.cap}K（<span data-live="wageAfterRatio">${(wp.ratio * 100).toFixed(1)}%</span>）</div>
+          <div><strong>签约后薪资帽检查</strong> · 总周薪 <strong class="mono" data-live="wageAfterTotal">€${wp.total}K</strong> / 薪资帽 €${wp.cap}K（<span data-live="wageAfterRatio">${(wp.cap > 0 ? (wp.total / wp.cap) * 100 : 0).toFixed(1)}%</span>）</div>
           <div data-live="wageMatch">${esc(v.wageMatch)}</div>
           <div data-live="wagePenalty">${esc(wp.label)}${wp.tier > 0 ? ` · 超帽 €${wp.over}K（年薪约 €${wp.overAnnual}M）` : ` · 余量 €${round1(wp.cap - wp.total)}K`}</div>
         </div>
@@ -40580,7 +40952,7 @@ function renderNegotiationModal(s) {
     <div class="modal-head">
       <div>
         <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span>${activeNegs.length > 1 ? `<span class="tag emerald">${activeNegs.length} 组并行</span>` : ""}</div>
-        <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">€${Engine.wageRoom(s)}K/周</strong></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">${Engine.wageRoom(s) < 0 ? `−€${Math.abs(Engine.wageRoom(s))}` : `€${Engine.wageRoom(s)}`}K/周</strong></div>
       </div>
       <button class="icon-btn" data-act="neg-suspend" title="挂起并保留谈判进度" aria-label="挂起关闭">${icon("close")}</button>
     </div>
@@ -40673,7 +41045,7 @@ function renderHireModal(s) {
     </div>
     <div class="modal-body scroll-thin">
       <div class="card emerald-top">
-        <div class="card-kicker"><span>选帅规则</span><span class="tag emerald">staff.json</span></div>
+        <div class="card-kicker"><span>选帅规则</span><span class="tag emerald">教练人才库</span></div>
         <p class="card-desc">当前阵容最契合「<strong>${esc(fitBest)}</strong>」。可直接聘任名帅/新生代教练，或先免费启用助教团过渡至夏窗。</p>
       </div>
       ${cards}
@@ -40777,13 +41149,19 @@ function renderLobbySettingsModal() {
       <div class="card navy-top">
         <div class="card-kicker"><span>玩法偏好</span><span class="tag">纯离线默认</span></div>
         <div class="switch-row">
-          <span>谈判显示精确底价（新手）</span>
-          <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact"></button>
+          <div>
+            <div style="font-weight:700;color:var(--navy);">谈判显示精确底价（新手）</div>
+            <div style="font-size:10.5px;color:var(--muted);">关闭时仅显示球探估算区间与模糊反馈</div>
+          </div>
+          <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact" aria-label="切换精确底价"></button>
         </div>
         ${settingsAI(App.aiConfig)}
         <div class="switch-row">
-          <span>事件烈度</span>
-          <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
+          <div>
+            <div style="font-weight:700;color:var(--navy);">事件烈度</div>
+            <div style="font-size:10.5px;color:var(--muted);">${esc(curInt.desc)}</div>
+          </div>
+          <button class="mini-btn pri" data-act="cycle-intensity" title="点击循环切换：平稳经营 / 真实足坛 / 抓马宫斗">${esc(curInt.label)} ↻</button>
         </div>
       </div>
       <div class="card emerald-top">
@@ -40837,7 +41215,7 @@ function renderSaveIOModal() {
     const saved = currentSave();
     const statusText = saved
         ? journalStatus(saved)
-        : saveRoot
+        : hasPersistentStorage()
             ? "浏览器本地存档"
             : sessionReason;
     const slots = Array.from(careers.values());

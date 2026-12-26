@@ -260,6 +260,7 @@ function renderNegotiationModal(s) {
         </div>
 
         ${lowBidRisk && !neg.willingness?.loanOnly ? `<div data-live="lowBidWarn" style="font-size:10.5px;color:var(--amber);margin-top:6px;">⚠ 当前报价明显低于预估区间，提交可能扣除 2 点耐心。</div>` : `<div data-live="lowBidWarn" style="font-size:10.5px;color:var(--amber);margin-top:6px;"></div>`}
+        <div data-live="stage1CashWarn" style="font-size:10.5px;color:var(--rose);font-weight:700;margin-top:4px;">${round1((v.downPayment || 0) + (v.swapClawback || 0)) > v.usable + 0.001 ? `⚠ 当前首付需 €${round1((v.downPayment || 0) + (v.swapClawback || 0))}M，已超可用预算 €${v.usable}M，请降价或改选分期。` : ""}</div>
         <div style="display:flex;gap:7px;margin-top:9px;">
           <button class="mini-btn" style="flex:0.85;" data-act="neg-suspend">挂起稍后谈</button>
           <button class="mini-btn danger" style="flex:0.65;" data-act="neg-cancel">放弃</button>
@@ -304,7 +305,7 @@ function renderNegotiationModal(s) {
         </div>
 
         <div data-live="wageWarning" style="border:1px solid ${wpWarn ? "var(--rose)" : "var(--line)"};background:${wpWarn ? "rgba(225,29,72,0.06)" : "transparent"};border-radius:8px;padding:7px 9px;margin:6px 0 9px;font-size:10.5px;line-height:1.5;color:${wpWarn ? "var(--rose)" : "var(--muted)"};">
-          <div><strong>签约后薪资帽检查</strong> · 总周薪 <strong class="mono" data-live="wageAfterTotal">€${wp.total}K</strong> / 薪资帽 €${wp.cap}K（<span data-live="wageAfterRatio">${(wp.ratio * 100).toFixed(1)}%</span>）</div>
+          <div><strong>签约后薪资帽检查</strong> · 总周薪 <strong class="mono" data-live="wageAfterTotal">€${wp.total}K</strong> / 薪资帽 €${wp.cap}K（<span data-live="wageAfterRatio">${(wp.cap > 0 ? (wp.total / wp.cap) * 100 : 0).toFixed(1)}%</span>）</div>
           <div data-live="wageMatch">${esc(v.wageMatch)}</div>
           <div data-live="wagePenalty">${esc(wp.label)}${wp.tier > 0 ? ` · 超帽 €${wp.over}K（年薪约 €${wp.overAnnual}M）` : ` · 余量 €${round1(wp.cap - wp.total)}K`}</div>
         </div>
@@ -450,7 +451,7 @@ function renderNegotiationModal(s) {
     <div class="modal-head">
       <div>
         <div class="modal-title">${icon("handshake")} 谈判室 · ${esc(b.name)} <span class="tag royal">${b.age}岁 · ${esc(b.position)}</span>${activeNegs.length > 1 ? `<span class="tag emerald">${activeNegs.length} 组并行</span>` : ""}</div>
-        <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">€${Engine.wageRoom(s)}K/周</strong></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">可用预算 <strong class="mono" style="color:var(--navy);">€${v.usable}M</strong> · 薪资空间 <strong class="mono" style="color:${Engine.wageRoom(s) >= 0 ? "var(--emerald)" : "var(--rose)"};">${Engine.wageRoom(s) < 0 ? `−€${Math.abs(Engine.wageRoom(s))}` : `€${Engine.wageRoom(s)}`}K/周</strong></div>
       </div>
       <button class="icon-btn" data-act="neg-suspend" title="挂起并保留谈判进度" aria-label="挂起关闭">${icon("close")}</button>
     </div>
@@ -549,7 +550,7 @@ function renderHireModal(s) {
     </div>
     <div class="modal-body scroll-thin">
       <div class="card emerald-top">
-        <div class="card-kicker"><span>选帅规则</span><span class="tag emerald">staff.json</span></div>
+        <div class="card-kicker"><span>选帅规则</span><span class="tag emerald">教练人才库</span></div>
         <p class="card-desc">当前阵容最契合「<strong>${esc(fitBest)}</strong>」。可直接聘任名帅/新生代教练，或先免费启用助教团过渡至夏窗。</p>
       </div>
       ${cards}
@@ -661,13 +662,19 @@ function renderLobbySettingsModal() {
       <div class="card navy-top">
         <div class="card-kicker"><span>玩法偏好</span><span class="tag">纯离线默认</span></div>
         <div class="switch-row">
-          <span>谈判显示精确底价（新手）</span>
-          <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact"></button>
+          <div>
+            <div style="font-weight:700;color:var(--navy);">谈判显示精确底价（新手）</div>
+            <div style="font-size:10.5px;color:var(--muted);">关闭时仅显示球探估算区间与模糊反馈</div>
+          </div>
+          <button class="sw-toggle ${App.pref.showExactPrice ? "on" : ""}" data-act="toggle-exact" aria-label="切换精确底价"></button>
         </div>
         ${settingsAI(App.aiConfig)}
         <div class="switch-row">
-          <span>事件烈度</span>
-          <button class="mini-btn pri" data-act="cycle-intensity">${esc(curInt.label)}</button>
+          <div>
+            <div style="font-weight:700;color:var(--navy);">事件烈度</div>
+            <div style="font-size:10.5px;color:var(--muted);">${esc(curInt.desc)}</div>
+          </div>
+          <button class="mini-btn pri" data-act="cycle-intensity" title="点击循环切换：平稳经营 / 真实足坛 / 抓马宫斗">${esc(curInt.label)} ↻</button>
         </div>
       </div>
       <div class="card emerald-top">
@@ -727,7 +734,7 @@ function renderSaveIOModal() {
   const saved = currentSave();
   const statusText = saved
     ? journalStatus(saved)
-    : saveRoot
+    : hasPersistentStorage()
       ? "浏览器本地存档"
       : sessionReason;
   const slots = Array.from(careers.values());

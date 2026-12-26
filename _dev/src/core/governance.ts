@@ -1,10 +1,12 @@
 function faction(s, p) {
   if (hasTrait(p, COACH_TRUSTEE_TRAIT)) return "主帅嫡系";
-  return p.age <= 21 ||
+  const avgWage = s.squad.length ? totalWage(s) / s.squad.length : 0;
+  return hasTrait(p, "自家青训") ||
     p.origin === "youth" ||
-    p.wage_k < totalWage(s) / s.squad.length
-    ? "本土青训派"
-    : "高薪外援派";
+    (p.age <= 21 && p.origin !== "transfer") ||
+    p.wage_k < avgWage
+    ? "青训实干派"
+    : "高薪大牌派";
 }
 
 // 名单、剧情和开局均以同一名队长为准。离队时保留个人履历供旧将剧情读取。

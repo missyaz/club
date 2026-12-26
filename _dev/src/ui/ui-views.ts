@@ -217,7 +217,7 @@ function renderLobby() {
     </header>
     <div class="workspace-wrap">
       <main class="workspace scroll-thin" id="workspace">
-        ${!saveRoot ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
+        ${!hasPersistentStorage() ? '<p class="card-desc">' + esc(sessionReason) + "</p>" : ""}${savedBtn}
         ${modeStrip}
         ${isScenarioMode ? `<div class="club-grid">${scenarioCards}</div>` : `${giantsHtml}${leagueBrowserHtml}`}
       </main>
@@ -334,13 +334,13 @@ function renderTopHeader(s) {
           </div>
         </div>
         <div class="header-wage-wrap">
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;">
-            <span style="color:var(--muted);">总周薪 / 薪资帽${s.coach ? ` · ${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}` : ""}</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:4px;gap:6px;flex-wrap:wrap;">
+            <span style="color:var(--muted);">总周薪 / 薪资帽</span>
             <strong class="mono" style="color:${wageColor};">${fmtWage(wageTot)} / ${fmtWage(s.wageCap)}</strong>
           </div>
           <div class="bar-track" style="margin-bottom:4px;"><div class="bar-fill" style="width:${wagePct}%;background:${wageTot > s.wageCap ? "var(--rose)" : wagePct > 90 ? "var(--amber)" : "var(--emerald)"}"></div></div>
-          <div style="display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted-light);">
-            <span>口径：含 FM27 一线队完整名单及梯队薪资</span>
+          <div style="display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted-light);flex-wrap:wrap;">
+            <span>${s.coach ? `主帅战术：${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}（含一线队及梯队薪资）` : "口径：含一线队完整名单及梯队薪资"}</span>
             <span class="mono" style="color:var(--emerald);font-weight:700;flex-shrink:0;">预算 €${Engine.usableCash(s)}M</span>
           </div>
           ${wageInfo.tier > 0 ? `<div class="mono" style="margin-top:4px;font-size:10.5px;color:var(--rose);font-weight:700;">${esc(wageInfo.label)} · 超帽 ${(wageInfo.ratio * 100).toFixed(1)}%</div>` : ""}
@@ -363,7 +363,7 @@ function renderTopHeader(s) {
             <span class="tag royal mono">可用 €${Engine.usableCash(s)}M</span>
           </div>
         </div>
-        <p class="header-sub">点击任意岗位「更换」即可切换下方 <code>staff.json</code> 候选池</p>
+        <p class="header-sub">点击任意岗位「更换」即可切换下方对应职员候选池</p>
         ${renderHeaderAlerts(s)}
       </header>`;
   }
@@ -414,9 +414,9 @@ function renderTopHeader(s) {
           <span class="tag ${arch.tagCls}" title="${esc(arch.detail)}">${esc(arch.short)}</span>
         </div>
         <div class="header-right">
-          <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff">${esc(stageLabelText(stgIdx))}</button>
-          ${App.pref.aiAdvisorVisible ? `<button class="icon-pill" data-act="open-modal" data-modal="ai">${icon("sparkle", "ico-sm")} 智囊</button>` : ""}
-          <button class="icon-btn" data-act="goto-settings" aria-label="生涯设置">${icon("settings")}</button>
+          <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff" title="点击进入制服组与权力中心">${esc(stageLabelText(stgIdx))}</button>
+          ${App.pref.aiAdvisorVisible ? `<button class="icon-pill" data-act="open-modal" data-modal="ai" title="打开总监办公室智囊面谈">${icon("sparkle", "ico-sm")} 智囊</button>` : ""}
+          <button class="icon-btn" data-act="goto-settings" title="进入生涯设置与存档管理" aria-label="生涯设置">${icon("settings")}</button>
         </div>
       </div>
 
@@ -823,7 +823,7 @@ function renderAuditScreen(s) {
         <div style="margin-top:8px;">
           ${a.notes.map((n) => `<div class="kv-row"><span>${esc(n)}</span></div>`).join("")}
           <div class="kv-row"><span>下季基础预算 / 主帅去留</span><strong class="mono">€${a.budgetNext}M · ${esc(a.coachVerdict)}</strong></div>
-          <div class="kv-row"><span>年度工资结算（年薪 − 薪资帽营收额度）</span><strong class="mono">€${ws.annualWageM}M − €${ws.wageBudgetM}M = ${wsSign}€${Math.abs(ws.wageNetDelta)}M</strong></div>
+          <div class="kv-row"><span>年度工资结算（薪资帽营收额度 − 年薪）</span><strong class="mono">€${ws.wageBudgetM}M − €${ws.annualWageM}M = ${wsSign}€${Math.abs(ws.wageNetDelta)}M${ws.wageBudgetM - ws.annualWageM > ws.wageNetDelta + 0.05 ? "（节余上限15%）" : ""}</strong></div>
           <div class="kv-row"><span>净拨款 / 超额现金回流 / 现金缺口</span><strong class="mono">€${ws.netInjection}M${ws.levy > 0 ? ` · −€${ws.levy}M` : ""}${ws.shortfall > 0 ? ` · FFP −€${ws.shortfall}M` : ""}</strong></div>
         </div>
       </div>
@@ -841,11 +841,11 @@ function renderAuditScreen(s) {
           </button>
           ${eliteCardBlock}
           <button class="choice-btn" data-act="export-poster">
-            ④ 生成《欧洲足球报》复古年度头版海报
+            ③ 生成《欧洲足球报》复古年度头版海报
             <small>纯本地导出 PNG 纪念海报（含排名、焦点引援、董事会评语与热评 Top1）</small>
           </button>
           <button class="choice-btn" data-act="back-lobby">
-            ③ 返回选队重开新档
+            ④ 返回选队重开新档
             <small>保留生涯历史记录，或前往九大联赛重新选择起点</small>
           </button>
         </div>
@@ -1189,7 +1189,7 @@ function renderInboxTab(s) {
                   (
                     f,
                   ) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
-                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>
+                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>${f.season && f.round ? ` <span class="mono" style="font-size:10px;color:var(--muted-light);">S${f.season}·T${String(f.round).padStart(2, "0")}</span>` : ""}
                     <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
                   </div>`,
                 )

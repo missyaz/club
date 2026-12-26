@@ -58,7 +58,7 @@ function settleTour(s, accept: boolean) {
         tour.index === 3 ? "tour_burnout" : "injury_bomb",
         3,
         0.7,
-        { pid: core.player_id, playerName: core.name },
+        { pid: core.player_id, playerName: core.name, source: "tour" },
       );
   }
   if (tour.story === 1 && accept) s.trust = clamp(s.trust - 2, 0, 100);

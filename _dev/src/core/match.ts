@@ -816,7 +816,7 @@ function buildLeague(s) {
       short: renamed
         ? renamed.short
         : (CLUB_STYLE[oc.club_id] && CLUB_STYLE[oc.club_id].short) ||
-          oc.display_name.slice(0, 4),
+          clubShortName(oc.display_name),
       power: powerOf(id, CLUB_START_POWER[oc.club_id]),
       isPlayer: false,
     });
