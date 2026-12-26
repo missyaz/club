@@ -66,6 +66,10 @@ npm test
 
 `_dev/tools/build.ts` 会把 `clubs_database.json` 和 `_dev/` 中的源码内联到根目录的 `index.html`，所以发布时只需要这个单文件。
 
+### 自动部署
+
+推送到 `main` 或推送以 `v` 开头的标签时，GitHub Actions 会安装依赖、运行 `npm test`（含类型检查与单文件构建），再把刚生成的 `index.html` 发布到 <http://117.72.194.214/club/>，最后回读并校验 SHA-256。Pull Request 只跑测试，不部署；也可以在 Actions 页面手动触发。服务器只接受哈希与上传内容一致的 HTML，替换前会备份旧版本。配置、密钥轮换和回滚见 [自动部署说明](docs/自动部署.md)。
+
 ### 固定剧情与验证
 
 在 `data/events/` 下按顺序维护建表、原有内容和新剧情 SQL。保留现有编号与 ID，修改可配置文案及权重用 event、event_text，选项与数值使用 event_option、event_effect，后续由 event_edge 关联选项与触发窗口。空的旧版选项字段表示使用动态回调。涉及球员、合同或转会的特殊逻辑在 `_dev/src/events/events.ts` 与 `_dev/src/events/director.ts` 中处理。构建时用 Node 内置 SQLite 在内存中装配目录，检查编号、动作、模板参数和后续入口，不写入球员库。浏览器运行时无需 SQLite。
