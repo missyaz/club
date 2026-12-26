@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # 生产发布共用同一队列，保证构建较慢的旧版本不会晚于新版本上线。
+  # PR 使用独立分组，只做验证，不阻塞生产发布。
+  group: ${{ github.event_name == 'pull_request' && format('club-pr-{0}', github.run_id) || 'club-production' }}
+  cancel-in-progress: false
+
 jobs:
   build-test:
     name: 构建与测试
@@ -53,9 +59,6 @@ jobs:
     environment:
       name: production
       url: http://117.72.194.214/club/
-    concurrency:
-      group: club-production
-      cancel-in-progress: false
     env:
       DEPLOY_HOST: 117.72.194.214
       DEPLOY_USER: root
