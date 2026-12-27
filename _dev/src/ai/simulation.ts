@@ -195,7 +195,13 @@ function marketContext(s, p, kind) {
   };
 }
 
-function marketKey(s, p, kind, row = marketContext(s, p, kind)) {
+function marketKey(
+  s,
+  p,
+  kind,
+  row = marketContext(s, p, kind),
+  readOnly = false,
+) {
   const key = [
     s.world.id,
     s.clubId,
@@ -223,6 +229,8 @@ function marketKey(s, p, kind, row = marketContext(s, p, kind)) {
     row.will,
   ]);
   if (s.world.quotes?.[legacy]) {
+    // 顾问预览读取已有报价，真正交易时再迁移键。
+    if (readOnly) return s.world.quotes[current] ? current : legacy;
     s.world.quotes[current] ??= s.world.quotes[legacy];
     delete s.world.quotes[legacy];
   }

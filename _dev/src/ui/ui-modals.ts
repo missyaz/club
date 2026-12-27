@@ -425,12 +425,14 @@ function renderNegotiationModal(s) {
 
   // 竞争与施压展示实时状态，不从上次谈判对白推断，避免展示已无资格的报价。
   if (v.pressure)
-    body = `<button class="choice-btn" data-act="neg-pressure" data-id="${esc(neg.targetId)}">
+    body =
+      `<button class="choice-btn" data-act="neg-pressure" data-id="${esc(neg.targetId)}">
       跟进经纪人施压 · 原报价 €${v.pressure.fee}M
       <small>查看卖方是否同意重谈，不自动提交或扣款</small>
     </button>` + body;
   if (v.competition)
-    body = `<div class="card amber-top">
+    body =
+      `<div class="card amber-top">
       <strong>竞争报价</strong><p class="card-desc">${esc(v.competition)}</p>
     </div>` + body;
   const board =
@@ -630,7 +632,7 @@ function renderAIModal(s) {
                   (m) => `
             <div class="chat-msg ${m.side}">
               ${m.speaker ? `<div class="chat-speaker">${esc(m.speaker)}${m.viaLLM ? " · LLM" : ""}</div>` : ""}
-              <div>${esc(m.text)}</div>
+              <div style="white-space:pre-line">${esc(m.text)}</div>
               ${m.note ? `<div style="font-size:10.5px;color:var(--amber);margin-top:3px;">${esc(m.note)}</div>` : ""}
             </div>`,
                 )
@@ -639,10 +641,10 @@ function renderAIModal(s) {
         }
       </div>
 
-      <div id="chat-stream"></div>
+      <div id="chat-stream" role="status">${App.aiBusy ? "正在核对资料…" : ""}</div>
       ${App.aiBusy ? '<button class="mini-btn" data-act="cancel-ai">取消请求</button>' : ""}
       <div class="prompt-chips">
-        ${pObj.prompts.map((pr) => `<button class="prompt-chip" ${App.aiBusy ? "disabled" : ""} data-act="ai-quick" data-text="${esc(pr)}">${esc(pr)}</button>`).join("")}
+        ${pObj.prompts.map((pr, i) => `<button class="prompt-chip" ${App.aiBusy ? "disabled" : ""} data-act="ai-quick" data-topic="${advisorTopics[pObj.id][i]}" data-text="${esc(pr)}">${esc(pr)}</button>`).join("")}
       </div>
       <div class="chat-input-row">
         <input class="text-input" id="ai-input" placeholder="对${esc(pObj.role)}说点什么…" ${App.aiBusy ? "disabled" : ""} />
@@ -911,7 +913,10 @@ function renderLoanOutModal(s) {
           offers.length
             ? `<div class="choice-list">${offers
                 .map(
-                  (o, idx) => `<button class="choice-btn" data-act="confirm-loan-out" data-id="${esc(p.player_id)}" data-idx="${idx}">
+                  (
+                    o,
+                    idx,
+                  ) => `<button class="choice-btn" data-act="confirm-loan-out" data-id="${esc(p.player_id)}" data-idx="${idx}">
                     ${esc(o.club)} · ${esc(o.label)}
                     <small>${esc(o.desc)}</small>
                   </button>`,

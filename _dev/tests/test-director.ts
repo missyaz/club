@@ -27,7 +27,16 @@ for (const field of [
   "career.clubs",
 ]) {
   const read = (s) => field.split(".").reduce((obj, k) => obj[k], s);
-  verifyDirector.deepEqual(read(migratedDirector), read(oldDirector));
+  if (field === "squad") {
+    // 旧档迁移会将实名球员的英文名按 source_uid 刷新为中文，其余合同与能力字段逐项不变。
+    const expected = read(oldDirector).map((p) => ({
+      ...p,
+      name: gameEngine.zhNameForUid(p.source_uid) || p.name,
+    }));
+    verifyDirector.deepEqual(read(migratedDirector), expected);
+  } else {
+    verifyDirector.deepEqual(read(migratedDirector), read(oldDirector));
+  }
 }
 function replaySearch(query) {
   const s = gameEngine.newGame("eng_man_red");

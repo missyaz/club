@@ -488,14 +488,14 @@ for (let i = 0; i < 70; i++) {
     );
     assert(!s.director.estimates[target.player_id]);
     tab(110);
-    select("市场 · " + target.name);
+    select("市场 · " + target.name + " ");
     const report = readSaved().director.estimates[target.player_id];
     assert(report, "仅浏览市场后，微信生涯文件缺少初评");
     assert(visibleText("能力 " + report.ca.range));
     boot();
     select("继续生涯");
     tab(110);
-    select("市场 · " + target.name);
+    select("市场 · " + target.name + " ");
     assert(visibleText("能力 " + report.ca.range));
     assert.deepEqual(readSaved().director.estimates[target.player_id], report);
     tab(110);

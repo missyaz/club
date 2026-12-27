@@ -573,9 +573,7 @@ function searchWorldPlayers(
       if (
         kw &&
         !clubHit &&
-        !String(p.name || "")
-          .toLowerCase()
-          .includes(kw) &&
+        !matchesPersonKeyword(p, kw) &&
         !String(p.position || "")
           .toLowerCase()
           .includes(kw)

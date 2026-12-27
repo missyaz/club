@@ -77,6 +77,55 @@ function unpackClubsDb(raw: any): GameDatabase {
 
 const CLUBS_DB: GameDatabase = unpackClubsDb(/*__CLUBS_DB__*/ null);
 const LOGO_SPRITE_META: LogoSpriteMeta | null = /*__LOGO_SPRITE__*/ null;
+const EN_NAME_BY_UID: Record<string, string> | null = /*__EN_NAMES__*/ null;
+const ZH_NAME_BY_UID: Record<string, string> = {};
+(() => {
+  const reg = (obj: any) => {
+    if (obj && obj.source_uid != null && obj.name) {
+      const k = String(obj.source_uid);
+      if (!ZH_NAME_BY_UID[k]) ZH_NAME_BY_UID[k] = obj.name;
+    }
+  };
+  for (const c of CLUBS_DB.clubs || []) {
+    (c.core_squad || []).forEach(reg);
+    (c.youth_candidates || []).forEach(reg);
+    reg(c.current_coach);
+    for (const st of Object.values<any>(c.staff || {})) reg(st);
+  }
+  (CLUBS_DB.transfer_market_pool || []).forEach(reg);
+  (CLUBS_DB.free_agent_coaches || []).forEach(reg);
+  for (const arr of Object.values<any[]>(CLUBS_DB.prospect_pool || {})) {
+    (arr || []).forEach(reg);
+  }
+  (CLUBS_DB.veteran_free_agents || []).forEach(reg);
+  for (const arr of Object.values<any[]>(CLUBS_DB.staff_pool || {})) {
+    (arr || []).forEach(reg);
+  }
+})();
+
+function zhNameForUid(uid: number | string | null | undefined): string {
+  if (uid == null) return "";
+  return ZH_NAME_BY_UID[String(uid)] || "";
+}
+function enNameForUid(uid: number | string | null | undefined): string {
+  if (uid == null || !EN_NAME_BY_UID) return "";
+  return EN_NAME_BY_UID[String(uid)] || "";
+}
+function foldSearchText(text: string): string {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+function matchesPersonKeyword(p: any, kw: string): boolean {
+  if (!kw) return true;
+  const q = foldSearchText(kw);
+  if (!q) return true;
+  if (foldSearchText(p?.name || "").includes(q)) return true;
+  const en = enNameForUid(p?.source_uid);
+  if (en && foldSearchText(en).includes(q)) return true;
+  return false;
+}
 
 const CLUB_BY_ID: Record<string, DbClubRecord> = Object.fromEntries(
   CLUBS_DB.clubs.map((c) => [c.club_id, c]),

@@ -23,7 +23,7 @@ function makeContext(extra: Record<string, any> = {}) {
   vm.createContext(ctx);
   const patched = script.replace(
     "function boot() {",
-    "globalThis.__TEST__ = { bootStorage, flushJournal, GameStorage, App, careers, hasPersistentStorage, journalStatus, CLUB_STYLE, domesticGoals, removePlayer, tickAtmosphereAfterMatch, renderNegotiationModal, renderHireModal, renderStaffTab, renderTopHeader, renderTransferTab, renderFinanceTab, renderAuditScreen, renderGame, renderLobbySettingsModal, readableMemorySummary }; function boot() {",
+    "globalThis.__TEST__ = { bootStorage, flushJournal, GameStorage, App, careers, snapshot, journalState, hasPersistentStorage, journalStatus, CLUB_STYLE, domesticGoals, removePlayer, tickAtmosphereAfterMatch, renderNegotiationModal, renderHireModal, renderStaffTab, renderTopHeader, renderTransferTab, renderFinanceTab, renderAuditScreen, renderGame, renderLobbySettingsModal, readableMemorySummary }; function boot() {",
   );
   vm.runInContext(patched, ctx);
   return { ctx, E: ctx.FD_ENGINE, T: ctx.__TEST__, storage };
@@ -88,7 +88,11 @@ async function run() {
     const fakeIdb = makeFakeIndexedDB();
     const { E, T } = makeContext({ navigator: {}, indexedDB: fakeIdb });
     await T.bootStorage();
-    assert.equal(T.hasPersistentStorage(), true, "无 OPFS 时应自动降级至 IndexedDB");
+    assert.equal(
+      T.hasPersistentStorage(),
+      true,
+      "无 OPFS 时应自动降级至 IndexedDB",
+    );
     const s = E.newGame("eng_man_red");
     s.cash = 188.5;
     T.GameStorage.save(s);
@@ -120,7 +124,11 @@ async function run() {
     };
     const { E, T } = makeContext({ navigator: {}, localStorage: lsApi });
     await T.bootStorage();
-    assert.equal(T.hasPersistentStorage(), true, "无 IDB 时应降级至 localStorage");
+    assert.equal(
+      T.hasPersistentStorage(),
+      true,
+      "无 IDB 时应降级至 localStorage",
+    );
     const s = E.newGame("esp_mad_white");
     s.cash = 77.7;
     T.GameStorage.save(s);
@@ -129,6 +137,69 @@ async function run() {
     const { T: T2 } = makeContext({ navigator: {}, localStorage: lsApi });
     await T2.bootStorage();
     assert.equal(T2.GameStorage.load()?.cash, 77.7);
+  }
+
+  // 两个分支的 localStorage 整档与 IndexedDB 同时存在时，逐档沿用原位置。
+  {
+    const values = new Map<string, string>();
+    const ls = {
+      get length() {
+        return values.size;
+      },
+      key: (i: number) => [...values.keys()][i],
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    const idb = makeFakeIndexedDB();
+    const { E, T } = makeContext({
+      navigator: {},
+      localStorage: ls,
+      indexedDB: idb,
+    });
+    const old = E.newGame("eng_man_red");
+    old.cash = 42;
+    const key = "fd_sim_clubsave_" + old.world.id;
+    values.set(key, JSON.stringify(T.snapshot(old)));
+    await T.bootStorage();
+    const restored = T.GameStorage.load();
+    assert.equal(restored.cash, 42);
+    restored.cash = 43;
+    await T.flushJournal(restored);
+    assert.equal(
+      JSON.parse(JSON.parse(values.get(key)).files["save.json"]).cash,
+      43,
+    );
+    const next = E.newGame("esp_mad_white");
+    next.cash = 88;
+    T.GameStorage.save(next);
+    await T.flushJournal(next);
+    const { T: reload } = makeContext({
+      navigator: {},
+      localStorage: ls,
+      indexedDB: idb,
+    });
+    await reload.bootStorage();
+    assert.equal(reload.careers.size, 2);
+    assert.equal(reload.GameStorage.load().cash, 88);
+    await reload.GameStorage.clear();
+    assert(values.has(key), "删除 IDB 档不能影响原 localStorage 档");
+    // 配额已满仍要恢复旧档，写入失败保留上次成功的快照。
+    ls.setItem = () => {
+      throw Object.assign(Error("full"), { name: "QuotaExceededError" });
+    };
+    const { T: full } = makeContext({ navigator: {}, localStorage: ls });
+    await full.bootStorage();
+    assert.equal(full.GameStorage.load().cash, 43);
+    full.GameStorage.load().cash = 44;
+    await assert.rejects(
+      full.flushJournal(full.GameStorage.load()),
+      /空间不足/,
+    );
+    assert.equal(
+      JSON.parse(JSON.parse(values.get(key)).files["save.json"]).cash,
+      43,
+    );
   }
 
   // 3) 全部本地存储不可用时：提示干净，不暴露原始 JS 错误
@@ -194,7 +265,10 @@ async function run() {
     s.cash = 10;
     E.beginRound(s);
     const target = E.availableTargets(s).find(
-      (t) => !t.isFreeAgent && t.asking_fee_m > 25 && E.transferWillingness(s, t).allowed,
+      (t) =>
+        !t.isFreeAgent &&
+        t.asking_fee_m > 25 &&
+        E.transferWillingness(s, t).allowed,
     );
     assert.ok(target);
     assert.ok(E.startNegotiation(s, target.player_id).ok);
@@ -203,7 +277,11 @@ async function run() {
     const res = E.submitClubOffer(s);
     assert.equal(res.ok, false);
     assert.match(res.message, /可用预算不足首付/);
-    assert.equal(s.negotiation.clubPatience, beforePatience, "预算不足拦截不应扣除对方耐心");
+    assert.equal(
+      s.negotiation.clubPatience,
+      beforePatience,
+      "预算不足拦截不应扣除对方耐心",
+    );
   }
 
   // 6) 截止日幽灵出售卡同步失效
@@ -279,7 +357,14 @@ async function run() {
       d: 0,
       l: 4,
       pts: 6,
-      results: [{ result: "L" }, { result: "L" }, { result: "W" }, { result: "L" }, { result: "W" }, { result: "L" }],
+      results: [
+        { result: "L" },
+        { result: "L" },
+        { result: "W" },
+        { result: "L" },
+        { result: "W" },
+        { result: "L" },
+      ],
     });
     assert.ok(
       !ars.fanFeed[0].text.includes("稳定压住节奏就是胜利"),
@@ -298,15 +383,23 @@ async function run() {
     assert.ok(E.startListing(bha, sellP.player_id).ok);
     for (const o of bha.listing.offers) {
       if (!String(o.buyer).includes("沙特")) {
-        assert.ok(!String(o.label).includes("沙特"), `非沙特买家 ${o.buyer} 不应标沙特报价`);
+        assert.ok(
+          !String(o.label).includes("沙特"),
+          `非沙特买家 ${o.buyer} 不应标沙特报价`,
+        );
       }
     }
 
     // 皇马姆巴佩季前巡回伤病不标「压价赌来的」
     const rm = E.newGame("esp_mad_white");
     const ev28 = E.EVENTS_DATA.find((e) => e.no === 28);
-    const mbappe = rm.squad.find((p) => p.name.includes("Mbapp")) || rm.squad[0];
-    const built = ev28.build(rm, { pid: mbappe.player_id, playerName: mbappe.name, source: "tour" });
+    const mbappe =
+      rm.squad.find((p) => p.name.includes("姆巴佩")) || rm.squad[0];
+    const built = ev28.build(rm, {
+      pid: mbappe.player_id,
+      playerName: mbappe.name,
+      source: "tour",
+    });
     assert.ok(!built.text.includes("压价赌来的"), built.text);
   }
 
@@ -362,7 +455,10 @@ async function run() {
     const i1 = auditHtml.indexOf("① 留任加薪");
     const i3 = auditHtml.indexOf("③ 生成《欧洲足球报》");
     const i4 = auditHtml.indexOf("④ 返回选队重开新档");
-    assert.ok(i1 > 0 && i3 > i1 && i4 > i3, "T12 选项编号应按 ① ② ③ ④ 顺序排列");
+    assert.ok(
+      i1 > 0 && i3 > i1 && i4 > i3,
+      "T12 选项编号应按 ① ② ③ ④ 顺序排列",
+    );
   }
 
   console.log("玩家实机体验修复全项回归通过");

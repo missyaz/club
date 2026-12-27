@@ -1685,7 +1685,8 @@ function renderInboxTab(s) {
               privateNews.length
                 ? privateNews
                     .map(
-                      (n) => `<div class="row-item sub"><div class="row-left"><strong>${esc(n.title)}</strong><small>${esc(n.text)}</small></div></div>`,
+                      (n) =>
+                        `<div class="row-item sub"><div class="row-left"><strong>${esc(n.title)}</strong><small>${esc(n.text)}</small></div></div>`,
                     )
                     .join("")
                 : `<p class="card-desc" style="margin:0;">暂无内部密件。经纪人情报、内鬼线索与老板密令将归档于此。</p>`

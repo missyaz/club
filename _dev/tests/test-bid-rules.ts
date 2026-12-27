@@ -189,19 +189,19 @@ function rejected(ratio: number, will = "观望") {
 // 复现皇马：姆巴佩续约 €700K，贝林厄姆按条款同步到 €700K，合计超帽 €99.8K。
 {
   const s = fresh("esp_mad_white");
-  const mbappe = s.squad.find((p) => p.name.includes("Mbapp"));
-  const jude = s.squad.find((p) => p.name.includes("Bellingham"));
+  const mbappe = s.squad.find((p) => p.name.includes("姆巴佩"));
+  const jude = s.squad.find((p) => p.name.includes("贝林厄姆"));
   jude.matchPay = true;
   assert.ok(E.startRenewal(s, mbappe.player_id).ok);
   E.setNegotiationField(s, "wage", 700);
   E.setNegotiationField(s, "commission", 1);
   const preview = E.negotiationView(s);
   assert.equal(preview.wageProjection.over, 99.8);
-  assert.match(E.renderNegotiationModal(s), /最高薪匹配.*Bellingham.*356\.4/);
+  assert.match(E.renderNegotiationModal(s), /最高薪匹配.*贝林厄姆.*356\.4/);
   const before = books(s);
   assert.match(
     E.submitContractOffer(s).message,
-    /西甲工资限制.*99\.8K.*Bellingham/,
+    /西甲工资限制.*99\.8K.*贝林厄姆/,
   );
   assert.equal(books(s), before);
   assert.equal(jude.matchPay, true);
@@ -266,7 +266,7 @@ const huesca = "club_4212293";
   assert.equal(loan.wage, 73.2);
   assert.equal(loan.wages.extra, 65.6);
   assert.equal(loan.wages.change, 138.8);
-  assert.match(loan.wages.block, /西乙工资限制.*64\.6K.*最高薪匹配.*Sielva/);
+  assert.match(loan.wages.block, /西乙工资限制.*64\.6K.*最高薪匹配.*西尔瓦/);
   const modal = E.renderNegotiationModal(s);
   assert.match(modal, /全队周薪增加 €138\.8K.*64\.6K.*65\.6K/);
   assert.match(modal, /data-mode="simple" disabled/);
