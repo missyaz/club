@@ -10,6 +10,7 @@ interface PlayerIdentity extends InternationalProfile {
   source_club_name: string | null;
   name: string;
   position: string;
+  pos_prof?: Record<string, number>;
   age: number;
   ability: number;
   potential: number;
@@ -94,6 +95,7 @@ type PlayerSource = Pick<
   | "renown"
   | "name"
   | "position"
+  | "pos_prof"
   | "age"
   | "ability"
   | "potential"
@@ -121,6 +123,7 @@ interface DbPlayerRecord extends InternationalProfile {
   source_club_name: string | null;
   name: string;
   position: string;
+  pos_prof?: Record<string, number>;
   age: number;
   ability: number;
   potential: number;
@@ -224,6 +227,7 @@ interface GameMarketTarget {
   source_club_name: string | null;
   name: string;
   position: string;
+  pos_prof?: Record<string, number>;
   age: number;
   scouted_ability_range: string;
   true_ability: number;

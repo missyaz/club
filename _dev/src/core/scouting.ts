@@ -629,6 +629,7 @@ function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
     renown: src.renown,
     name: src.name,
     position: src.position,
+    ...(src.pos_prof ? { pos_prof: { ...src.pos_prof } } : {}),
     age: src.age,
     ability: src.ability,
     potential: src.potential,
@@ -675,6 +676,7 @@ function createScoutedWonderkid(s, regionId, forceNewgen = false) {
     source_club_name: src.source_club_name || null,
     name: src.name,
     position: src.position,
+    ...(src.pos_prof ? { pos_prof: { ...src.pos_prof } } : {}),
     age: src.age,
     scouted_ability_range: "",
     true_ability: trueAb,
@@ -776,9 +778,19 @@ function prospectPotentialBasis(p) {
     ? (p.potential_range.lo + p.potential_range.hi) / 2
     : p.potential;
 }
+/* 青训直接出售估值：普通/中等潜力青训价格很低，仅当潜力极高（尤其 ≥88/90 超级天才）或已具备一线即战力时才大幅飙升。 */
 function prospectSaleValue(p) {
   if (!p) return 0;
-  return round1(Math.max(10, prospectPotentialBasis(p) * 0.25));
+  const pot = prospectPotentialBasis(p);
+  const ab = Number(p.ability) || 50;
+  let base: number;
+  if (pot <= 69) base = 0.2 + Math.max(0, pot - 55) * 0.03;
+  else if (pot <= 79) base = 0.7 + (pot - 70) * 0.12;
+  else if (pot <= 84) base = 2.0 + (pot - 80) * 0.55;
+  else if (pot <= 89) base = 4.5 + Math.pow(pot - 84, 1.45) * 0.85;
+  else base = 14.5 + Math.pow(pot - 89, 1.45) * 1.45;
+  const abBonus = ab > 60 ? Math.pow(ab - 60, 1.65) * 0.16 : 0;
+  return round1(Math.max(0.2, base + abBonus));
 }
 function promoteYouthProspect(s, years, doubleWage) {
   if (!s.youthProspect) return null;
@@ -852,6 +864,7 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
     renown: t.renown,
     name: t.name,
     position: t.position,
+    ...(t.pos_prof ? { pos_prof: { ...t.pos_prof } } : {}),
     age: t.age,
     ability: t.true_ability,
     potential: t.potential,

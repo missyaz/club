@@ -177,6 +177,72 @@ function formationSpec(coachOrCode) {
   return FORMATIONS_MAP[coachFormationCode(coachOrCode)] || FORMATIONS_MAP["4-3-3"];
 }
 
+const MIN_GUEST_PROFICIENCY = 10;
+const NATURAL_PROFICIENCY = 18;
+
+// 位置熟练度查询（0–20）：主位置恒为 20；副位置优先取球员自身 pos_prof，旧存档真实球员自动回查 FM 底库。
+// 门将与外场位置不互相客串。
+function positionProficiency(p, pos: string): number {
+  if (!p || !pos) return 0;
+  if (p.position === pos) return 20;
+  if (p.position === "门将" || pos === "门将") return 0;
+  if (p.pos_prof && typeof p.pos_prof[pos] === "number") {
+    return clamp(Math.round(p.pos_prof[pos]), 0, 20);
+  }
+  if (p.source_uid != null && typeof posProfForUid === "function") {
+    const dbProf = posProfForUid(p.source_uid, p.position);
+    if (dbProf && typeof dbProf[pos] === "number") return dbProf[pos];
+  }
+  return 0;
+}
+
+function positionProficiencyTier(prof: number) {
+  if (prof >= NATURAL_PROFICIENCY)
+    return { kind: "exact" as const, label: "自然", mult: 1 };
+  if (prof >= 15)
+    return {
+      kind: "guest" as const,
+      label: "熟练",
+      mult: 0.89 + (prof - 15) * 0.03,
+    };
+  if (prof >= 12)
+    return {
+      kind: "guest" as const,
+      label: "熟悉",
+      mult: 0.8 + (prof - 12) * 0.03,
+    };
+  if (prof >= MIN_GUEST_PROFICIENCY)
+    return {
+      kind: "guest" as const,
+      label: "生疏",
+      mult: 0.72 + (prof - 10) * 0.04,
+    };
+  return { kind: "none" as const, label: "不会", mult: 0 };
+}
+
+function effectiveAbilityAt(p, pos: string): number {
+  if (!p) return 0;
+  const prof = positionProficiency(p, pos);
+  if (prof < MIN_GUEST_PROFICIENCY) return 0;
+  const base = Number(p.ability) || 0;
+  if (prof >= NATURAL_PROFICIENCY) return base;
+  const { mult } = positionProficiencyTier(prof);
+  return Math.max(1, Math.min(base - 1, Math.round(base * mult)));
+}
+
+function secondaryProficiencies(p): { pos: string; prof: number; label: string }[] {
+  if (!p || p.position === "门将") return [];
+  const out: { pos: string; prof: number; label: string }[] = [];
+  for (const pos of POSITIONS) {
+    if (pos === "门将" || pos === p.position) continue;
+    const prof = positionProficiency(p, pos);
+    if (prof >= MIN_GUEST_PROFICIENCY) {
+      out.push({ pos, prof, label: positionProficiencyTier(prof).label });
+    }
+  }
+  return out.sort((a, b) => b.prof - a.prof);
+}
+
 function bestFitFormation(s, tactic?) {
   const pool =
     (tactic && TACTIC_FORMATION_POOL[tactic]) || Object.keys(FORMATIONS_MAP);
@@ -184,11 +250,16 @@ function bestFitFormation(s, tactic?) {
   let bestScore = -1e9;
   for (const code of pool) {
     const sel = selectBestXI(s, code);
-    const avg = sel.xi.length
-      ? sel.xi.reduce((a, p) => a + p.ability, 0) / sel.xi.length
+    const slotCount = sel.slots.length || 11;
+    const avg = sel.slots.length
+      ? sel.slots.reduce((a, sl) => a + (sl.effectiveAbility || 0), 0) /
+        slotCount
       : 0;
     const score =
-      avg - (sel.gkMissing ? 12 : 0) - sel.outOfPositionCount * 6;
+      avg -
+      (sel.gkMissing ? 12 : 0) -
+      (sel.missingCount || 0) * 8 -
+      (sel.guestCount || 0) * 3;
     if (score > bestScore) {
       bestScore = score;
       best = code;
@@ -197,9 +268,10 @@ function bestFitFormation(s, tactic?) {
   return best;
 }
 
-function xiCandidateScore(p) {
+function xiCandidateScore(p, pos?: string) {
   // 绝对核心仅作小幅战术权重；能力差距明显时依然由状态/能力竞争首发。
-  return p.ability + (p.role_promise === "绝对核心" ? 2 : 0);
+  const eff = pos ? effectiveAbilityAt(p, pos) : p.ability;
+  return eff + (p.role_promise === "绝对核心" ? 2 : 0);
 }
 
 function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
@@ -220,6 +292,8 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
       bench: [],
       slots: [],
       outOfPositionCount: 0,
+      guestCount: 0,
+      missingCount: 0,
       gkMissing: true,
       poolSize: 0,
       formation: { code: form.code, name: form.name, rows: form.rows },
@@ -227,52 +301,118 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
   const healthy = all.filter((p) => !isPlayerOut(s, p));
   const pool = healthy.sort(byAbilityDesc);
   const remaining = pool.slice();
-  const xi = [];
-  const slots = [];
+  const assigned: any[] = new Array(form.slots.length).fill(null);
   let foreignStarts = 0;
-  let outOfPositionCount = 0;
-  let gkMissing = false;
-  for (let i = 0; i < form.slots.length; i++) {
-    const spec = form.slots[i];
-    let chosen = null;
-    let kind = "missing";
-    // 达到外援上限后，正选、相邻位置和临时补位都只从本土球员中挑选。
-    const eligible =
-      foreignStarts === limits.starters
-        ? remaining.filter((p) => localPlayer(p, limits, s.clubId))
-        : remaining;
-    if (eligible.length) {
-      kind = "exact";
-      let cands = eligible.filter((p) => spec.accepts.includes(p.position));
-      if (!cands.length) {
-        kind = "adjacent";
-        cands = eligible.filter((p) => spec.adjacent.includes(p.position));
+
+  // 两轮稀缺优先落位：
+  // 第一轮仅选自然熟练（>= 18，无能力折损）；第二轮仅从具备该位置熟练度（10–17）的球员中客串并按熟练度折减能力；
+  // 若阵中无人具备该位置熟练度（如无门将），则该位置直接空缺，不再强行拉无熟练度球员顶班。
+  const runPass = (minProf: number) => {
+    while (true) {
+      // 达到外援上限后，正选与客串补位都只从本土球员中挑选。
+      const eligible =
+        foreignStarts === limits.starters
+          ? remaining.filter((p) => localPlayer(p, limits, s.clubId))
+          : remaining;
+      if (!eligible.length) break;
+
+      let bestSlotIdx = -1;
+      let bestCount = Infinity;
+      for (let i = 0; i < form.slots.length; i++) {
+        if (assigned[i]) continue;
+        const pos = form.slots[i].scoutPos;
+        let cnt = 0;
+        for (const p of eligible) {
+          if (positionProficiency(p, pos) >= minProf) cnt++;
+        }
+        if (cnt === 0) continue;
+        const isGk = form.slots[i].key === "GK";
+        const bestIsGk =
+          bestSlotIdx >= 0 && form.slots[bestSlotIdx].key === "GK";
+        if (
+          bestSlotIdx < 0 ||
+          (isGk && !bestIsGk) ||
+          (isGk === bestIsGk && cnt < bestCount)
+        ) {
+          bestSlotIdx = i;
+          bestCount = cnt;
+        }
       }
-      if (!cands.length) {
-        kind = "fallback";
-        cands = eligible;
-      }
-      chosen = cands
+      if (bestSlotIdx < 0) break;
+
+      const spec = form.slots[bestSlotIdx];
+      const pos = spec.scoutPos;
+      const cands = eligible.filter(
+        (p) => positionProficiency(p, pos) >= minProf,
+      );
+      const chosen = cands
         .slice()
-        .sort(
-          (a, b) =>
-            xiCandidateScore(b) - xiCandidateScore(a) ||
+        .sort((a, b) => {
+          const effA = effectiveAbilityAt(a, pos);
+          const effB = effectiveAbilityAt(b, pos);
+          const scA = xiCandidateScore(a, pos);
+          const scB = xiCandidateScore(b, pos);
+          const prA = positionProficiency(a, pos);
+          const prB = positionProficiency(b, pos);
+          return (
+            scB - scA ||
+            effB - effA ||
+            prB - prA ||
+            (b.position === pos ? 1 : 0) - (a.position === pos ? 1 : 0) ||
             b.ability - a.ability ||
-            (a.player_id < b.player_id ? -1 : 1),
-        )[0];
-    }
-    if (chosen) {
+            (a.player_id < b.player_id ? -1 : 1)
+          );
+        })[0];
+      if (!chosen) break;
+
       remaining.splice(remaining.indexOf(chosen), 1);
       if (!localPlayer(chosen, limits, s.clubId)) foreignStarts++;
-      xi.push(chosen);
+      const prof = positionProficiency(chosen, pos);
+      const tier = positionProficiencyTier(prof);
+      const eff = effectiveAbilityAt(chosen, pos);
+      assigned[bestSlotIdx] = {
+        player: chosen,
+        exact: prof >= NATURAL_PROFICIENCY,
+        kind: prof >= NATURAL_PROFICIENCY ? "exact" : "guest",
+        proficiency: prof,
+        profLabel: tier.label,
+        rawAbility: chosen.ability,
+        effectiveAbility: eff,
+        abilityPenalty: Math.max(0, chosen.ability - eff),
+      };
+    }
+  };
+
+  runPass(NATURAL_PROFICIENCY);
+  runPass(MIN_GUEST_PROFICIENCY);
+
+  const xi = [];
+  const slots = [];
+  let outOfPositionCount = 0;
+  let guestCount = 0;
+  let missingCount = 0;
+  let gkMissing = false;
+
+  for (let i = 0; i < form.slots.length; i++) {
+    const spec = form.slots[i];
+    const hit = assigned[i];
+    if (hit) {
+      xi.push(hit.player);
       slots.push({
         key: spec.key,
         label: spec.label,
         scoutPos: spec.scoutPos,
-        playerId: chosen.player_id,
-        exact: kind === "exact",
+        playerId: hit.player.player_id,
+        exact: hit.exact,
+        kind: hit.kind,
+        proficiency: hit.proficiency,
+        profLabel: hit.profLabel,
+        rawAbility: hit.rawAbility,
+        effectiveAbility: hit.effectiveAbility,
+        abilityPenalty: hit.abilityPenalty,
       });
-      if (kind !== "exact") {
+      if (!hit.exact) {
+        guestCount++;
         if (spec.key === "GK") gkMissing = true;
         else outOfPositionCount++;
       }
@@ -283,7 +423,14 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
         scoutPos: spec.scoutPos,
         playerId: null,
         exact: false,
+        kind: "missing",
+        proficiency: 0,
+        profLabel: "空缺",
+        rawAbility: 0,
+        effectiveAbility: 0,
+        abilityPenalty: 0,
       });
+      missingCount++;
       if (spec.key === "GK") gkMissing = true;
       else outOfPositionCount++;
     }
@@ -306,22 +453,40 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
       const players = cmExactIndices
         .map((i) => byId.get(slots[i].playerId))
         .filter(Boolean);
-      const dms = players
-        .filter((p) => p.position === "后腰")
-        .sort(byAbilityDesc);
-      const cms = players
-        .filter((p) => p.position !== "后腰")
-        .sort(byAbilityDesc);
-      const ordered = [...dms, ...cms];
-      // 先用后腰填满 DM 位，剩余位置优先由中场填满（多出的后腰再补其余中场位）
-      const dmFilled = ordered.slice(0, dmSlots.length);
-      const rest = ordered.slice(dmSlots.length);
-      dmSlots.forEach((slotIdx, k) => {
-        if (dmFilled[k]) slots[slotIdx].playerId = dmFilled[k].player_id;
-      });
-      otherSlots.forEach((slotIdx, k) => {
-        if (rest[k]) slots[slotIdx].playerId = rest[k].player_id;
-      });
+      const canSwap = players.every(
+        (p) =>
+          positionProficiency(p, "后腰") >= NATURAL_PROFICIENCY &&
+          positionProficiency(p, "中场") >= NATURAL_PROFICIENCY,
+      );
+      if (canSwap) {
+        const dms = players
+          .filter((p) => p.position === "后腰")
+          .sort(byAbilityDesc);
+        const cms = players
+          .filter((p) => p.position !== "后腰")
+          .sort(byAbilityDesc);
+        const ordered = [...dms, ...cms];
+        const dmFilled = ordered.slice(0, dmSlots.length);
+        const rest = ordered.slice(dmSlots.length);
+        dmSlots.forEach((slotIdx, k) => {
+          const pl = dmFilled[k];
+          if (pl) {
+            slots[slotIdx].playerId = pl.player_id;
+            slots[slotIdx].proficiency = positionProficiency(pl, "后腰");
+            slots[slotIdx].rawAbility = pl.ability;
+            slots[slotIdx].effectiveAbility = pl.ability;
+          }
+        });
+        otherSlots.forEach((slotIdx, k) => {
+          const pl = rest[k];
+          if (pl) {
+            slots[slotIdx].playerId = pl.player_id;
+            slots[slotIdx].proficiency = positionProficiency(pl, "中场");
+            slots[slotIdx].rawAbility = pl.ability;
+            slots[slotIdx].effectiveAbility = pl.ability;
+          }
+        });
+      }
     }
   }
 
@@ -330,6 +495,8 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
     bench: remaining.slice().sort(byAbilityDesc),
     slots,
     outOfPositionCount,
+    guestCount,
+    missingCount,
     gkMissing,
     poolSize: pool.length,
     formation: { code: form.code, name: form.name, rows: form.rows },
@@ -338,8 +505,11 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
 
 function xiPowerParts(s, sel?) {
   const picked = sel || selectBestXI(s);
+  const slotCount = picked.slots.length || 11;
+  // 首发均值按 11 个阵型坑位计算：客串按熟练度折减后的有效能力计入，空缺坑位按 0 计入。
   const xiBase = picked.xi.length
-    ? picked.xi.reduce((a, p) => a + p.ability, 0) / picked.xi.length
+    ? picked.slots.reduce((a, sl) => a + (sl.effectiveAbility || 0), 0) /
+      slotCount
     : 0;
   const topBench = picked.bench.slice(0, 5);
   const benchAvg = topBench.length
@@ -387,6 +557,8 @@ function powerBreakdown(s) {
       benchBonus,
       posPenalty,
       outOfPositionCount: parts.sel.outOfPositionCount,
+      guestCount: parts.sel.guestCount,
+      missingCount: parts.sel.missingCount,
       gkMissing: parts.sel.gkMissing,
       fit,
       locker,
@@ -408,6 +580,8 @@ function powerBreakdown(s) {
     benchBonus,
     posPenalty,
     outOfPositionCount: parts.sel.outOfPositionCount,
+    guestCount: parts.sel.guestCount,
+    missingCount: parts.sel.missingCount,
     gkMissing: parts.sel.gkMissing,
     fit,
     locker,

@@ -22,28 +22,50 @@ function renderSquadRadar(s) {
       scoutPos: "中场",
       playerId: null,
       exact: false,
+      kind: "missing",
+      proficiency: 0,
+      profLabel: "空缺",
+      rawAbility: 0,
+      effectiveAbility: 0,
+      abilityPenalty: 0,
     };
   const renderSlot = (idx: number) => {
     const sl = slotAt(idx);
     const p = sl.playerId ? byId.get(sl.playerId) : null;
     if (!p) {
-      return `<div class="pitch-slot is-miss">
+      return `<div class="pitch-slot is-miss" title="${esc(sl.label)}位空缺：阵中无具备${esc(sl.scoutPos || sl.label)}熟练度的可用球员">
         <div class="pitch-slot-top"><span class="pitch-slot-role">${esc(sl.label)}</span><span class="pitch-slot-ab">—</span></div>
         <div class="pitch-slot-name">空缺</div>
         <div class="pitch-slot-flags"><span class="pflag bad">缺人</span></div>
       </div>`;
     }
     const fits = s.coach ? Engine.fitsSystem(p, s.coach.tactic) : true;
+    const isGuest = !sl.exact;
+    const effAb =
+      sl.effectiveAbility != null ? sl.effectiveAbility : p.ability;
+    const drop = isGuest ? Math.max(0, p.ability - effAb) : 0;
     const flags = [];
-    if (!sl.exact) flags.push(`<span class="pflag warn">客串</span>`);
+    if (isGuest)
+      flags.push(
+        `<span class="pflag warn">客串·${esc(sl.profLabel || "")}${sl.proficiency || ""}</span>`,
+      );
     else if (fits) flags.push(`<span class="pflag ok">契合</span>`);
     if (s.league === "中超" && !isCslDomestic(p))
       flags.push(`<span class="pflag royal">外援</span>`);
     if (p.age >= 32) flags.push(`<span class="pflag warn">${p.age}岁</span>`);
     else if (p.contract_years <= 1)
       flags.push(`<span class="pflag warn">合同年</span>`);
-    return `<div class="pitch-slot ${!sl.exact ? "is-oop" : ""}" title="${esc(p.name)} · ${esc(p.position)} ${p.age}岁 · 能力 ${p.ability}">
-      <div class="pitch-slot-top"><span class="pitch-slot-role">${esc(sl.label)}</span><span class="pitch-slot-ab">${p.ability}</span></div>
+    const slotTip = isGuest
+      ? `${p.name} · ${p.position} ${p.age}岁 · 客串${sl.label}（熟练度 ${sl.proficiency}/20 · 能力 ${p.ability} → ${effAb}，−${drop}）`
+      : p.position !== sl.scoutPos
+        ? `${p.name} · ${p.position} ${p.age}岁 · 自然兼任${sl.label}（熟练度 ${sl.proficiency}/20 · 能力 ${p.ability}）`
+        : `${p.name} · ${p.position} ${p.age}岁 · 能力 ${p.ability}`;
+    const abHtml =
+      isGuest && drop > 0
+        ? `${effAb}<span class="pitch-slot-drop">−${drop}</span>`
+        : `${effAb}`;
+    return `<div class="pitch-slot ${isGuest ? "is-oop" : ""}" title="${esc(slotTip)}">
+      <div class="pitch-slot-top"><span class="pitch-slot-role">${esc(sl.label)}</span><span class="pitch-slot-ab">${abHtml}</span></div>
       <div class="pitch-slot-name">${esc(p.name)}</div>
       <div class="pitch-slot-flags">${flags.slice(0, 2).join("") || `<span class="pflag">${p.age}岁</span>`}</div>
     </div>`;
@@ -58,7 +80,12 @@ function renderSquadRadar(s) {
     gaps.push({ pos, title, sub, crit });
   };
   if (sel.gkMissing) {
-    addGap("门将", "缺正印门将", "当前门将位空缺或客串，实战直接扣 6 分", true);
+    addGap(
+      "门将",
+      "门将位空缺",
+      "当前无具备门将熟练度的可用球员，门将位空缺（实战扣 6 分且拉低首发均值）",
+      true,
+    );
   }
   for (const sl of sel.slots) {
     if (!sl.exact && sl.key !== "GK") {
@@ -66,10 +93,10 @@ function renderSquadRadar(s) {
       const targetPos = sl.scoutPos || sl.label;
       addGap(
         targetPos,
-        `${form.code}「${sl.label}」位${p ? "被迫客串" : "人员空缺"}`,
+        `${form.code}「${sl.label}」位${p ? "客串上阵" : "人员空缺"}`,
         p
-          ? `${p.name}（${p.position}）客串 ${sl.label}，单人扣 1.5 分`
-          : `当前阵型缺少对位人选，触发位置扣分`,
+          ? `${p.name}（${p.position}）以 ${sl.proficiency}/20 熟练度客串 ${sl.label}，能力 ${p.ability} → ${sl.effectiveAbility}（−${sl.abilityPenalty}），位置扣 1.5 分`
+          : `阵中无具备${targetPos}熟练度的可用球员，该位置空缺并拉低战力`,
         true,
       );
     }
@@ -118,8 +145,9 @@ function renderSquadRadar(s) {
     <section class="card emerald-top">
       <div class="card-kicker">
         <span class="fold-left">
-          <span>主帅现行首发 11 人</span>
+          <span>主帅现行首发 ${sel.xi.length < 11 ? `${sel.xi.length}/11` : "11"} 人</span>
           <span class="tag royal mono">${esc(form.code)}</span>
+          ${sel.missingCount ? `<span class="tag rose">空缺 ${sel.missingCount}</span>` : ""}
         </span>
         <span class="fold-left">
           <span class="tag emerald mono">战力 ${pb.power}</span>
@@ -404,7 +432,15 @@ function renderTransferTab(s) {
               ${p.signedSeason === s.season && p.origin === "transfer" ? `<span class="mono">${p.stats?.games || 0}场 ${p.stats?.goals || 0}球 ${p.stats?.assists || 0}助</span>` : ""}
             </div>
             <small class="mono"><span class="nw">${esc(p.position)} ${p.age}岁</span> · <span class="nw">能力 ${p.ability} / 潜 ${potentialText}</span> · <span class="nw">周薪 €${p.wage_k}K</span> · <span class="nw">剩${p.contract_years}年</span></small>
-            <small>身价 €${p.market_value_m}M · <span style="color:${fits ? "var(--emerald)" : "var(--amber)"};">${fits ? "契合战术" : "战术不合"}</span>${(p.traits || []).length ? " · " + esc(p.traits.slice(0, 2).join(" / ")) : ""}</small>
+            <small>身价 €${p.market_value_m}M · <span style="color:${fits ? "var(--emerald)" : "var(--amber)"};">${fits ? "契合战术" : "战术不合"}</span>${(() => {
+              const sp = Engine.secondaryProficiencies(p);
+              return sp.length
+                ? ` · 兼任 ${sp
+                    .slice(0, 3)
+                    .map((x) => `${esc(x.pos)}${x.prof}`)
+                    .join("/")}`
+                : "";
+            })()}${(p.traits || []).length ? " · " + esc(p.traits.slice(0, 2).join(" / ")) : ""}</small>
             ${alertStrip}
           </div>
           <div class="row-actions">
@@ -771,7 +807,15 @@ function renderTransferTab(s) {
               ${t.is_newgen ? `<span class="tag royal">新生代</span>` : ""}
             </strong>
             <small>${esc(t.source_club_name || "转会市场")}${t.contract_years ? ` · 剩${t.contract_years}年` : ""}${priceNote ? ` · ${esc(priceNote)}` : ""} · ${esc(refused ? will.reason : visible.note)}</small>
-            <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M</small>
+            <small>${esc(t.position)} ${t.age}岁 · 能力 ${visible.ability} / 潜力 ${visible.potential} · €${ask}M${(() => {
+              const sp = Engine.secondaryProficiencies(t);
+              return sp.length
+                ? ` · 兼任 ${sp
+                    .slice(0, 3)
+                    .map((x) => `${esc(x.pos)}${x.prof}`)
+                    .join("/")}`
+                : "";
+            })()}</small>
             ${cmp?.incumbent ? `<small style="color:var(--muted-light);">对比队内主力：${esc(cmp.incumbent.name)}（${cmp.incumbent.age}岁 · 能力 ${cmp.incumbent.ability} · €${cmp.incumbent.wage_k}K）</small>` : ""}
             ${!visible.known && !m.gone && !m.signed && !refused ? inspectButton(t) : ""}
             <small class="mono" style="color:${range.isOverpriced ? "var(--rose)" : isWonderkid ? "var(--royal)" : "var(--muted)"};">
@@ -1622,7 +1666,7 @@ function renderFinanceTab(s) {
               }
             </p>
             <p class="card-desc" style="color:var(--muted-light);">
-              当前按主帅 ${esc(Engine.formationSpec(s.coach).code)}（${esc(Engine.formationSpec(s.coach).name)}）阵型自动选人，缺席或客串按位置扣分；替补席前 5 人均值高于首发 −12 时提供最多 +3.0 深度加成${pb.gkMissing ? "。当前无正印门将可用！" : ""}
+              当前按主帅 ${esc(Engine.formationSpec(s.coach).code)}（${esc(Engine.formationSpec(s.coach).name)}）阵型自动选人：仅具备位置熟练度（≥10）者方可客串并按熟练度折减能力，无人胜任时位置空缺；替补席前 5 人均值高于首发 −12 时提供最多 +3.0 深度加成${pb.gkMissing ? "。当前门将位空缺！" : ""}
             </p>
           </div>
 

@@ -3,15 +3,7 @@
  * ============================================================ */
 /* ---------- 赛季审计与下赛季 ---------- */
 function calcMarketValue(p) {
-  const potentialBasis = prospectPotentialBasis(p);
-  let v =
-    Math.pow(Math.max(0, p.ability - 60), 1.75) * 0.23 +
-    Math.max(0, potentialBasis - p.ability) * 0.45 +
-    4;
-  if (p.age <= 21) v *= 1.25;
-  else if (p.age >= 31) v *= 0.55;
-  else if (p.age >= 29) v *= 0.8;
-  return round1(Math.max(1, v));
+  return NEWGEN.marketValue(p.age, p.ability, prospectPotentialBasis(p));
 }
 
 // S-03：跳槽邀约按声望档位分层——声望越高，可选择的高声望俱乐部越多（动态覆盖全库 172 队）。

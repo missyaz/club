@@ -12,7 +12,7 @@
     "balance:world": "npm run build && node _dev/tests/world-balance.ts 1000",
     "test:edge": "node _dev/tests/edge-career.ts && node _dev/tests/edge-layout.ts",
     "balance": "npm run build && node _dev/tests/balance.ts --baseline && node _dev/tests/balance.ts",
-    "import:data": "node _dev/tools/import-real-data.ts && node _dev/tools/international.ts",
+    "import:data": "node _dev/tools/import-real-data.ts && node _dev/tools/international.ts && node _dev/tools/positions.ts",
     "import:sqlite": "node _dev/tools/import-sqlite.ts",
     "build:logos": "node _dev/tools/build-logo-sprite.ts",
     "build:names": "node _dev/tools/build-names-zh.ts",

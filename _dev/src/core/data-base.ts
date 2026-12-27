@@ -78,7 +78,31 @@ function unpackClubsDb(raw: any): GameDatabase {
 const CLUBS_DB: GameDatabase = unpackClubsDb(/*__CLUBS_DB__*/ null);
 const LOGO_SPRITE_META: LogoSpriteMeta | null = /*__LOGO_SPRITE__*/ null;
 const EN_NAME_BY_UID: Record<string, string> | null = /*__EN_NAMES__*/ null;
+const POS_PROF_BY_UID: Record<string, number[]> | null = /*__POS_PROF__*/ null;
+const POS_NAMES_BY_IDX = ["门将", "中卫", "边后卫", "后腰", "中场", "边锋", "前锋"];
 const ZH_NAME_BY_UID: Record<string, string> = {};
+
+function posProfForUid(
+  uid: number | string | null | undefined,
+  primaryPos?: string,
+): Record<string, number> | undefined {
+  if (uid == null || !POS_PROF_BY_UID) return undefined;
+  const pairs = POS_PROF_BY_UID[String(uid)];
+  if (!Array.isArray(pairs) || pairs.length < 2) return undefined;
+  const map: Record<string, number> = {};
+  let hasAny = false;
+  for (let i = 0; i + 1 < pairs.length; i += 2) {
+    const pos = POS_NAMES_BY_IDX[pairs[i]];
+    const val = Number(pairs[i + 1]);
+    if (!pos || !Number.isFinite(val) || val < 10) continue;
+    if (pos === primaryPos) continue;
+    if (primaryPos === "门将" || pos === "门将") continue;
+    map[pos] = Math.min(20, Math.round(val));
+    hasAny = true;
+  }
+  return hasAny ? map : undefined;
+}
+
 (() => {
   const reg = (obj: any) => {
     if (obj && obj.source_uid != null && obj.name) {
@@ -86,18 +110,25 @@ const ZH_NAME_BY_UID: Record<string, string> = {};
       if (!ZH_NAME_BY_UID[k]) ZH_NAME_BY_UID[k] = obj.name;
     }
   };
+  const regPlayer = (obj: any) => {
+    reg(obj);
+    if (obj && obj.source_uid != null && !obj.pos_prof) {
+      const prof = posProfForUid(obj.source_uid, obj.position);
+      if (prof) obj.pos_prof = prof;
+    }
+  };
   for (const c of CLUBS_DB.clubs || []) {
-    (c.core_squad || []).forEach(reg);
-    (c.youth_candidates || []).forEach(reg);
+    (c.core_squad || []).forEach(regPlayer);
+    (c.youth_candidates || []).forEach(regPlayer);
     reg(c.current_coach);
     for (const st of Object.values<any>(c.staff || {})) reg(st);
   }
-  (CLUBS_DB.transfer_market_pool || []).forEach(reg);
+  (CLUBS_DB.transfer_market_pool || []).forEach(regPlayer);
   (CLUBS_DB.free_agent_coaches || []).forEach(reg);
   for (const arr of Object.values<any[]>(CLUBS_DB.prospect_pool || {})) {
-    (arr || []).forEach(reg);
+    (arr || []).forEach(regPlayer);
   }
-  (CLUBS_DB.veteran_free_agents || []).forEach(reg);
+  (CLUBS_DB.veteran_free_agents || []).forEach(regPlayer);
   for (const arr of Object.values<any[]>(CLUBS_DB.staff_pool || {})) {
     (arr || []).forEach(reg);
   }

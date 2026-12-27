@@ -863,34 +863,47 @@ async function test(name, fn) {
         generatedYouth.traits.length >= 2,
       "newgen carries tactical tags and traits",
     );
-    const expectedValue =
-      Math.round(
-        Math.max(
-          10,
-          ((generatedYouth.potential_range.lo +
-            generatedYouth.potential_range.hi) /
-            2) *
-            0.25,
-        ) * 10,
-      ) / 10;
+    const shiftedPotential = {
+      ...generatedYouth,
+      potential: generatedYouth.ability,
+    };
     assert.strictEqual(
+      Engine.prospectSaleValue(shiftedPotential),
       Engine.prospectSaleValue(generatedYouth),
-      expectedValue,
-      "sale value uses the midpoint of the shown range",
+      "sale value uses the midpoint of the shown range without leaking hidden potential",
     );
     assert.strictEqual(
       generatedYouth.market_value_m,
       Engine.calcMarketValue(generatedYouth),
       "generated market value is derived from the public range midpoint",
     );
-    const shiftedPotential = {
-      ...generatedYouth,
-      potential: generatedYouth.ability,
-    };
     assert.strictEqual(
       Engine.calcMarketValue(shiftedPotential),
       Engine.calcMarketValue(generatedYouth),
       "changing hidden potential does not change generated market value",
+    );
+    // 普通潜力青训卖出价与身价都很低，仅超级高潜天才（≥90）才卖出高价。
+    const lowYouth = { age: 17, ability: 50, potential: 68 };
+    const midYouth = { age: 17, ability: 52, potential: 76 };
+    const goodYouth = { age: 17, ability: 54, potential: 82 };
+    const superYouth = { age: 17, ability: 56, potential: 94 };
+    assert(
+      Engine.prospectSaleValue(lowYouth) <= 1.0 &&
+        Engine.prospectSaleValue(midYouth) <= 2.0 &&
+        Engine.prospectSaleValue(goodYouth) <= 4.0,
+      "ordinary and decent youth prospects sell for low fees",
+    );
+    assert(
+      Engine.prospectSaleValue(superYouth) >= 25 &&
+        Engine.prospectSaleValue(superYouth) >
+          Engine.prospectSaleValue(goodYouth) * 5,
+      "only super-high-potential youth prodigies command steep sale prices",
+    );
+    assert(
+      Engine.calcMarketValue(lowYouth) <= 1.5 &&
+        Engine.calcMarketValue(midYouth) <= 2.5 &&
+        Engine.calcMarketValue(superYouth) >= 25,
+      "calcMarketValue aligns with youth pricing and closes promote-and-sell loopholes",
     );
     const beforeSale = s.cash;
     s.youthProspect = generatedYouth;

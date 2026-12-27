@@ -438,6 +438,11 @@ function develop(s, p, away) {
       eligiblePositions(p).includes(personality.position)
     ) {
       const previous = p.position;
+      p.pos_prof = { ...(p.pos_prof || {}) };
+      if (previous && previous !== "门将") {
+        p.pos_prof[previous] = Math.max(p.pos_prof[previous] || 0, 18);
+      }
+      delete p.pos_prof[personality.position];
       p.position = personality.position;
       remember(s, "位置调整 · " + previous + " → " + p.position, p, "成长");
     }

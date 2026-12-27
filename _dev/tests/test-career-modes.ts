@@ -185,6 +185,15 @@ assert.equal(academy.career.path.sales, 0);
 academy.round = 9;
 E.beginRound(academy);
 const intake = academy.director.intake;
+// 普通潜力青训单笔卖出很低，仅超高潜青训可快速达标 €20M。
+intake[0].potential = 72;
+intake[0].potential_range = { lo: 69, hi: 75 };
+intake[0].ability = 50;
+assert.ok(E.prospectSaleValue(intake[0]) <= 2);
+intake[1].potential = 95;
+intake[1].potential_range = { lo: 93, hi: 97 };
+intake[1].ability = 56;
+assert.ok(E.prospectSaleValue(intake[1]) >= 25);
 for (const p of intake.slice(0, 2)) {
   const sale = E.youthChoice(academy, p.player_id, "sell");
   assert.match(sale.message, /出售.*收入/);

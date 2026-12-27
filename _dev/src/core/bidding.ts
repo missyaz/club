@@ -43,6 +43,7 @@ function seniorTarget(s, p, id: string, extra?: any) {
     sourceClub: id,
     name: p.name,
     position: p.position,
+    ...(p.pos_prof ? { pos_prof: { ...p.pos_prof } } : {}),
     age: p.age,
     contract_years: p.contract_years ?? 2,
     nation: p.nation,
@@ -890,6 +891,7 @@ function inheritPlayerHistory(s, p, member) {
     "treatment",
     "lastRecovery",
     "academyClub",
+    "pos_prof",
   ]) {
     if (original[field] == null) delete p[field];
     else p[field] = copy(original[field]);

@@ -523,8 +523,15 @@ function renderHireModal(s) {
       const highAmb = c.ambition >= 85;
       const formCode = Engine.coachFormationCode(c);
       const previewSel = Engine.selectBestXI(s, c);
-      const missCnt =
-        previewSel.outOfPositionCount + (previewSel.gkMissing ? 1 : 0);
+      const missCnt = previewSel.missingCount || 0;
+      const guestCnt = previewSel.guestCount || 0;
+      const fitTagCls = missCnt > 0 ? "rose" : guestCnt > 0 ? "amber" : "emerald";
+      const fitTagText =
+        missCnt > 0
+          ? `现阵容空缺 ${missCnt} 位${guestCnt > 0 ? ` · 客串 ${guestCnt}` : ""}`
+          : guestCnt > 0
+            ? `需客串 ${guestCnt} 位`
+            : "阵型齐整";
       return `
       <div class="card ${highAmb ? "rose-top" : "royal-top"}">
         <div class="card-kicker">
@@ -534,7 +541,7 @@ function renderHireModal(s) {
         <div class="card-title">
           ${esc(c.name)}
           <span class="tag royal mono">${esc(formCode)}</span>
-          <span class="tag ${missCnt > 0 ? "amber" : "emerald"}">${missCnt > 0 ? `现阵容缺 ${missCnt} 对位` : "阵型齐整"}</span>
+          <span class="tag ${fitTagCls}">${fitTagText}</span>
           ${c.is_newgen ? '<span class="tag emerald">新生代少帅</span>' : ""}
         </div>
         <p class="card-desc">能力 <strong class="mono">${c.ability}</strong> · 野心 <strong class="mono">${c.ambition}</strong> · 初始话语权 <strong class="mono">${c.initial_power}</strong> · 违约金 <strong class="mono">€${c.release_clause_m}M</strong>。${esc(c.archetype_hint)}</p>

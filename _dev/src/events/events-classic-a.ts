@@ -1229,15 +1229,19 @@ const classicEventsA: EventDefinition[] = [
         label: eventRow(14).options[0].label,
         hint: eventRow(14).options[0].hint,
         can: (s) =>
-          !!s.youthProspect ||
+          (!!s.youthProspect && prospectPotentialBasis(s.youthProspect) >= 88) ||
           (getSellablePlayers(s, true).length > 0 && s.squad.length > 4),
         resolve(s) {
-          if (s.youthProspect) {
+          if (
+            s.youthProspect &&
+            prospectPotentialBasis(s.youthProspect) >= 88
+          ) {
             const p = s.youthProspect;
-            sellYouthProspect(s, 25);
+            const fee = round1(Math.max(25, prospectSaleValue(p)));
+            sellYouthProspect(s, fee);
             s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
             return {
-              text: `被迫将青训明珠 ${p.name} 以 €25M 纯利出售，FFP 惊险过关！`,
+              text: `被迫将顶级青训天才 ${p.name} 以 €${fee}M 纯利出售，FFP 惊险过关！`,
               tone: "warn",
             };
           }

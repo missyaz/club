@@ -61,6 +61,10 @@ if (fs.existsSync(namesZhPath)) {
   }
 }
 const enNamesJson = JSON.stringify(enNames);
+const posProfPath = path.join(ROOT, "data/positions.json");
+const posProfJson = fs.existsSync(posProfPath)
+  ? fs.readFileSync(posProfPath, "utf8").trim()
+  : "null";
 
 // 将球员数组压缩为紧凑元组（显著减小单文件 index.html 体积，运行时零损耗还原）。
 function packClubsDb(db: any) {
@@ -165,7 +169,8 @@ const css =
 const dataJs = read("_dev/src/core/data-base.ts")
   .replace("/*__CLUBS_DB__*/ null", () => clubsJson)
   .replace("/*__LOGO_SPRITE__*/ null", () => logoSpriteMapJson)
-  .replace("/*__EN_NAMES__*/ null", () => enNamesJson);
+  .replace("/*__EN_NAMES__*/ null", () => enNamesJson)
+  .replace("/*__POS_PROF__*/ null", () => posProfJson);
 const newgenJs = read("_dev/src/world/newgen.ts");
 const directory = require("./catalog.ts")();
 // 按运行时依赖顺序拼接，避免目录顺序影响全局脚本初始化。

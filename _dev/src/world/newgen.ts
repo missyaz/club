@@ -1236,12 +1236,39 @@ const NEWGEN = (() => {
     return { lo: lo, hi: hi };
   }
   function marketValue(age, ability, potential) {
-    const raw =
-      Math.pow(Math.max(0, ability - 60), 1.75) * 0.23 +
-      Math.max(0, potential - ability) * 0.45 +
-      4;
-    const ageMul = age <= 21 ? 1.25 : age >= 31 ? 0.55 : age >= 29 ? 0.8 : 1;
-    return round1(Math.max(1, raw * ageMul));
+    const ab = Number(ability) || 0;
+    const pot = Math.max(ab, Number(potential) || ab);
+    const abVal =
+      Math.pow(Math.max(0, ab - 60), 1.75) * 0.23 +
+      Math.max(0.2, Math.min(4, (ab - 48) * 0.22));
+    const gap = Math.max(0, pot - ab);
+    const gapFactor = Math.min(1, gap / 18);
+    let potVal = 0;
+    if (pot > 70 && gap > 0) {
+      if (pot <= 80) {
+        potVal = Math.pow(pot - 70, 1.35) * 0.08 * gapFactor;
+      } else if (pot <= 88) {
+        potVal =
+          (Math.pow(10, 1.35) * 0.08 + Math.pow(pot - 80, 1.55) * 0.36) *
+          gapFactor;
+      } else {
+        potVal =
+          (Math.pow(10, 1.35) * 0.08 +
+            Math.pow(8, 1.55) * 0.36 +
+            Math.pow(pot - 88, 1.45) * 1.15) *
+          gapFactor;
+      }
+    }
+    let v = abVal + potVal;
+    if (age <= 21) {
+      const youngBoost = Math.max(
+        Math.max(0, Math.min(1, (pot - 80) / 10)),
+        Math.max(0, Math.min(1, (ab - 66) / 8)),
+      );
+      v *= 1 + 0.25 * youngBoost;
+    } else if (age >= 31) v *= 0.55;
+    else if (age >= 29) v *= 0.8;
+    return round1(Math.max(0.3, v));
   }
   function roleFor(age, ability, potential) {
     if (age <= 21 && potential >= 82) return "未来之星";
@@ -1253,6 +1280,37 @@ const NEWGEN = (() => {
   function rollTier(r, kind, s) {
     const band = talentBand(r, kind === "youth" ? facilityWeight(s) : 1);
     return { pa: band, ca: kind === "youth" ? [46, 63] : [50, 70] };
+  }
+  const SECONDARY_POS_MAP: Record<string, string[]> = {
+    门将: [],
+    中卫: ["边后卫", "后腰"],
+    边后卫: ["中卫", "边锋", "后腰"],
+    后腰: ["中场", "中卫", "边后卫"],
+    中场: ["后腰", "边锋", "前锋"],
+    边锋: ["中场", "前锋", "边后卫"],
+    前锋: ["边锋", "中场"],
+  };
+  function makeSecondaryProf(s, id: string, position: string) {
+    const opts = SECONDARY_POS_MAP[position] || [];
+    if (!opts.length) return undefined;
+    const rp = rngFor(s, "pos|" + id);
+    const roll = rp();
+    const count = roll < 0.32 ? 0 : roll < 0.76 ? 1 : Math.min(2, opts.length);
+    if (!count) return undefined;
+    const picked = shuffle(rp, opts).slice(0, count);
+    const map: Record<string, number> = {};
+    for (const sec of picked) {
+      const t = rp();
+      map[sec] =
+        t < 0.12
+          ? randInt(rp, 18, 19)
+          : t < 0.45
+            ? randInt(rp, 15, 17)
+            : t < 0.82
+              ? randInt(rp, 12, 14)
+              : randInt(rp, 10, 11);
+    }
+    return map;
   }
   function makePlayer(
     s,
@@ -1327,6 +1385,7 @@ const NEWGEN = (() => {
           ),
         ),
       );
+    const posProf = makeSecondaryProf(s, id, position);
     return {
       player_id: id,
       source_uid: id,
@@ -1335,6 +1394,7 @@ const NEWGEN = (() => {
         kind === "youth" ? "本队青训学院" : REGION_CLUB[regionId] || "青训网络",
       name: name,
       position: position,
+      ...(posProf ? { pos_prof: posProf } : {}),
       age: age,
       ability: ability,
       potential: potential,
@@ -1534,5 +1594,6 @@ const NEWGEN = (() => {
     makeScoutProspect,
     makeStaffMarket,
     makeCoachMarket,
+    marketValue,
   };
 })();

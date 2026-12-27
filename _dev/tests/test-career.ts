@@ -1819,11 +1819,15 @@ function leagueAndXI() {
   assert.equal(barePb.benchBonus, 0);
   assert.equal(barePb.benchAvg, barePb.base);
 
-  // 缺席/客串：无门将扣 6 分；只剩 3 人时位置分封顶 −10。
+  // 缺席/客串：无门将时门将位必须空缺（不拉外场球员客串门将）并扣 6 分；只剩 3 人时位置分封顶 −10。
   const noGk = fresh();
   noGk.squad = noGk.squad.filter((p) => p.position !== "门将");
   const noGkSel = E.selectBestXI(noGk);
   assert.equal(noGkSel.gkMissing, true);
+  assert.equal(noGkSel.slots[0].key, "GK");
+  assert.equal(noGkSel.slots[0].playerId, null);
+  assert.equal(noGkSel.slots[0].kind, "missing");
+  assert.equal(noGkSel.xi.length, 10);
   const noGkPb = E.powerBreakdown(noGk);
   assert.equal(noGkPb.gkMissing, true);
   assert(noGkPb.posPenalty <= -6);
@@ -1831,6 +1835,71 @@ function leagueAndXI() {
     noGkPb.posPenalty,
     r1(-Math.min(10, 6 + noGkSel.outOfPositionCount * 1.5)),
   );
+  // 空缺门将位导致首发均值按 11 个阵型坑位计入 0 分，显著低于正常满员首发。
+  assert(noGkPb.base < pb.base - 4);
+
+  // 客串必须有该位置熟练度（>=10），且按熟练度折减有效能力值；熟练度越高折损越小。
+  const profTest = fresh();
+  profTest.coach = {
+    ...profTest.coach,
+    tactic: "三中卫翼卫",
+    formation: "3-4-3",
+  };
+  const mkP = (id, pos, ab, pos_prof?) => ({
+    player_id: id,
+    source_uid: null,
+    name: id,
+    position: pos,
+    pos_prof,
+    age: 24,
+    ability: ab,
+    potential: ab,
+    market_value_m: 20,
+    wage_k: 50,
+    contract_years: 3,
+    role_promise: "常规主力",
+    tactic_tags: ["三中卫翼卫"],
+    traits: [],
+    injuredRounds: 0,
+  });
+  assert.equal(E.effectiveAbilityAt(mkP("t0", "边后卫", 87, { 门将: 1 }), "门将"), 0);
+  assert.equal(E.effectiveAbilityAt(mkP("t1", "边后卫", 87, { 中卫: 18 }), "中卫"), 87);
+  const eff17 = E.effectiveAbilityAt(mkP("t2", "边后卫", 87, { 中卫: 17 }), "中卫");
+  const eff15 = E.effectiveAbilityAt(mkP("t3", "边后卫", 87, { 中卫: 15 }), "中卫");
+  const eff12 = E.effectiveAbilityAt(mkP("t4", "边后卫", 87, { 中卫: 12 }), "中卫");
+  const eff10 = E.effectiveAbilityAt(mkP("t5", "边后卫", 87, { 中卫: 10 }), "中卫");
+  assert(87 > eff17 && eff17 > eff15 && eff15 > eff12 && eff12 > eff10 && eff10 > 0);
+  // 客串中卫（熟练度 16）有效能力被扣减；无门将且无人会前锋时门将与前锋均留空缺。
+  profTest.squad = [
+    mkP("cb1", "中卫", 82),
+    mkP("cb2", "中卫", 80),
+    mkP("fb1", "边后卫", 90),
+    mkP("fb2", "边后卫", 88),
+    mkP("fb3", "边后卫", 87, { 中卫: 16 }),
+    mkP("cm1", "中场", 85),
+    mkP("cm2", "中场", 84),
+    mkP("w1", "边锋", 81),
+    mkP("w2", "边锋", 78),
+  ];
+  const profSel = E.selectBestXI(profTest);
+  const gkSlot = profSel.slots.find((sl) => sl.key === "GK");
+  const stSlot = profSel.slots.find((sl) => sl.key === "ST");
+  const guestCb = profSel.slots.find((sl) => sl.key === "CB" && !sl.exact);
+  assert.equal(gkSlot.playerId, null);
+  assert.equal(gkSlot.kind, "missing");
+  assert.equal(stSlot.playerId, null);
+  assert.equal(stSlot.kind, "missing");
+  assert(guestCb && guestCb.playerId === "fb3" && guestCb.kind === "guest");
+  assert.equal(guestCb.proficiency, 16);
+  assert.equal(guestCb.rawAbility, 87);
+  assert.equal(guestCb.effectiveAbility, 80);
+  assert.equal(guestCb.abilityPenalty, 7);
+  // 首发均值按有效能力计算（fb1 计入折减后能力，空缺坑位计 0）。
+  const profPb = E.powerBreakdown(profTest);
+  const expectedBase = r1(
+    profSel.slots.reduce((a, sl) => a + sl.effectiveAbility, 0) / 11,
+  );
+  assert.equal(profPb.base, expectedBase);
 
   const tiny = fresh();
   const tinyGk = tiny.squad.find((p) => p.position === "门将");
