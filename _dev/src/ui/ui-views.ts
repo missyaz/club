@@ -387,6 +387,7 @@ function renderTopHeader(s) {
             <span class="turn-pill ${open ? "" : "closed"}">${winLabel}</span>
           </div>
           <div class="header-right">
+            <span class="tag ${s.ap > 0 ? "amber" : ""} mono">AP ${s.ap}/${s.maxAp}</span>
             <span class="tag ${fitCls}">契合度 ${fitPct}%</span>
             <span class="tag royal mono">战力 ${Engine.teamPower(s)}</span>
           </div>
@@ -415,13 +416,14 @@ function renderTopHeader(s) {
     return `
       <header class="p-header light">
         <div class="p-header-top">
-          <div class="club-title"><span>制服组与权力中心</span></div>
+          <div class="club-title"><span>权力中心 · 暗查 / 5席游说 / 弹劾</span></div>
           <div class="header-right">
+            <span class="tag ${s.ap > 0 ? "amber" : ""} mono">AP ${s.ap}/${s.maxAp}</span>
             <span class="power-badge ${badgeCls}" style="${stgIdx === 0 ? "background:var(--emerald-dim);color:var(--emerald);" : ""}">话语权 ${pwr}</span>
             <span class="tag royal mono">可用 €${Engine.usableCash(s)}M</span>
           </div>
         </div>
-        <p class="header-sub">点击任意岗位「更换」即可切换下方对应职员候选池</p>
+        <p class="header-sub">一站式权谋战场：抓破绽攒把柄 · 游说 5 席抢票 · 发起弹劾听证会；职员与青训在下方按需展开</p>
         ${renderHeaderAlerts(s)}
       </header>`;
   }
@@ -435,6 +437,7 @@ function renderTopHeader(s) {
         <div class="p-header-top">
           <div class="club-title"><span>积分与财报</span></div>
           <div class="header-right">
+            <span class="tag ${s.ap > 0 ? "amber" : ""} mono">AP ${s.ap}/${s.maxAp}</span>
             <span class="tag royal">${esc(s.league)} ${teamCnt} 队</span>
             <span class="tag emerald mono">声望 ${Math.round((s.career && s.career.reputation) || 60)}</span>
           </div>
@@ -472,7 +475,8 @@ function renderTopHeader(s) {
           <span class="tag ${arch.tagCls}" title="${esc(arch.detail)}">${esc(arch.short)}</span>
         </div>
         <div class="header-right">
-          <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff" title="点击进入制服组与权力中心">${esc(stageLabelText(stgIdx))}</button>
+          <span class="turn-pill mono">AP ${s.ap}/${s.maxAp}</span>
+          <button class="power-badge ${stgCls}" data-act="goto-tab" data-tab="staff" title="点击进入权力中心">${esc(stageLabelText(stgIdx))}</button>
           ${App.pref.aiAdvisorVisible ? `<button class="icon-pill" data-act="open-modal" data-modal="ai" title="打开总监办公室智囊面谈">${icon("sparkle", "ico-sm")} 智囊</button>` : ""}
           <button class="icon-btn" data-act="goto-settings" title="进入生涯设置与存档管理" aria-label="生涯设置">${icon("settings")}</button>
         </div>
@@ -853,6 +857,75 @@ function renderLeverageBox(s, compact?: boolean) {
     </div>
     ${itemsHtml}
   </div>`;
+}
+
+/* ---------- 权力中心专属：5 席实时票仓游说 + 暗查取证破绽战板 ---------- */
+function renderPowerOpsCard(s) {
+  const noAp = s.ap < 1 || s.gameOver || s.round === 12;
+  const scopes = Object.entries(Engine.INVESTIGATE_META) as [string, any][];
+  const openings = Engine.investigationOpenings(s);
+  const rv = Engine.ensureRival(s);
+  const seats = Engine.previewBoardSeats(s);
+  const votesFor = Engine.hearingVotesFor(seats);
+  const lobbyUsed = !!s.apUsesThisRound?.lobby_seat;
+
+  return `
+    <div class="card navy-top">
+      <div class="card-kicker">
+        <span>${icon("users", "ico-sm")} 5 席董事会票仓 · 庭前游说抢票（-1 AP）</span>
+        <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">支持 ${votesFor}/5 票</span>
+      </div>
+      <p class="card-desc" style="margin:0 0 6px;">弹劾主帅需 ≥4 票或天平 ≥70；每轮可花 1 AP 游说 1 个席位（每席每季限 2 次）。</p>
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        ${seats
+          .map((st) => {
+            const cls =
+              st.stance === "for" ? "emerald" : st.stance === "against" ? "rose" : "amber";
+            const txt =
+              st.stance === "for" ? "支持你" : st.stance === "against" ? "倒向主帅" : "摇摆";
+            const cnt = rv.lobbyCounts?.[st.id] || 0;
+            const dis = noAp || lobbyUsed || cnt >= 2;
+            const sm = Engine.SEAT_LOBBY_META[st.id];
+            return `<div class="row-item sub" style="padding:5px 8px;">
+              <div class="row-left">
+                <strong>${esc(st.name)} <span class="tag ${cls}">${txt}</span></strong>
+                <small>${esc(st.note)}</small>
+              </div>
+              <button class="mini-btn ${cnt >= 2 ? "" : "pri"}" ${dis ? "disabled" : ""} title="${esc(sm?.desc || "")}" data-act="ap-lobby-seat" data-seat="${st.id}">${cnt >= 2 ? "已满 2/2" : `游说 (${cnt}/2) · 1 AP`}</button>
+            </div>`;
+          })
+          .join("")}
+      </div>
+    </div>
+    <div class="card amber-top">
+      <div class="card-kicker">
+        <span>${icon("bolt", "ico-sm")} 暗查取证 · 抓破绽攒把柄（-1 AP）</span>
+        <span class="tag ${noAp ? "" : "amber"} mono">AP ${s.ap}/${s.maxAp}</span>
+      </div>
+      <p class="card-desc" style="margin:0 0 6px;">标「有破绽」时命中率大幅提升；暗查主帅会抬升其警觉度（当前 ${rv.heat}/100）。</p>
+      <div class="grid-2">
+        ${scopes
+          .map(([sc, meta]) => {
+            const used = !!s.apUsesThisRound?.["inv_" + sc];
+            const noCoach =
+              (sc === "coach_kickback" || sc === "coach_affair") && !s.coach;
+            const dis = noAp || used || noCoach;
+            const op = openings[sc];
+            const why = noAp
+              ? "AP 不足"
+              : used
+                ? "本回合已暗查"
+                : noCoach
+                  ? "帅位空缺"
+                  : op?.reason || meta.desc;
+            return `<button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-investigate" data-scope="${sc}">
+              <span class="ap-sub-head"><span>${esc(meta.label)}</span><span class="tag ${op?.open ? "emerald" : "amber"}">${op?.open ? "有破绽" : "低命中"} · -1 AP</span></span>
+              <span class="ap-sub-desc">${esc(why)}</span>
+            </button>`;
+          })
+          .join("")}
+      </div>
+    </div>`;
 }
 
 /* ---------- 5 席董事会实时风向雷达（非听证会期也能随时盯盘抢票） ---------- */
@@ -1710,6 +1783,63 @@ function renderInboxTab(s) {
       </div>
     </div>`;
 
+  const turnRecapItems =
+    s.director?.turnRecap?.round === s.round &&
+    Array.isArray(s.director.turnRecap.items) &&
+    s.director.turnRecap.items.length
+      ? s.director.turnRecap.items
+      : [];
+  const turnRecapCard = turnRecapItems.length
+    ? `<div class="recap-banner">
+        <div class="card-kicker" style="margin-bottom:3px;">
+          <span style="color:var(--rose);font-weight:700;">${icon("alert", "ico-sm")} 本回合交接变动说明</span>
+          <span class="tag rose">原因透明</span>
+        </div>
+        ${turnRecapItems.map((it) => `<div style="margin-top:2px;">• ${esc(it)}</div>`).join("")}
+      </div>`
+    : "";
+
+  const onboardingStrip =
+    s.season === 1 && !s.scenario && !App.hideGuide && !s.gameOver
+      ? (() => {
+          const step1Done =
+            Engine.listLeverage(s).some((c) => c.kind === "dirt") ||
+            Engine.hasActiveInformant(s);
+          const step2Done =
+            (s.seasonStats?.bought || 0) > 0 ||
+            (s.director?.proposals?.items || []).some((x) => x.status !== "open");
+          const step3Done =
+            !!s.director?.hearing ||
+            s.director?.impeachUsedSeason === s.season ||
+            Object.values(Engine.ensureRival(s).lobbyCounts || {}).some(
+              (n: any) => Number(n) > 0,
+            );
+          return `<div class="onboarding-strip">
+            <div class="card-kicker" style="margin-bottom:2px;">
+              <span style="color:var(--navy);font-weight:800;">${icon("compass", "ico-sm")} 总监上手 3 步核心循环（第 1 季指引）</span>
+              <button type="button" class="mini-btn" style="padding:2px 8px;font-size:10.5px;" data-act="dismiss-guide">收起引导</button>
+            </div>
+            <div class="onboarding-steps">
+              <div class="onboarding-step ${step1Done ? "is-done" : ""}">
+                <strong>${step1Done ? "✓ " : "① "}攒把柄 & 雇线人</strong>
+                <span style="color:var(--muted);">去「权力中心」暗查抓主帅把柄，或在右侧雇 €2M 线人破译暗牌。</span>
+                ${!step1Done ? `<button class="mini-btn pri" data-act="goto-tab" data-tab="staff">去权力中心暗查 →</button>` : `<span class="tag emerald" style="align-self:flex-start;">已完成</span>`}
+              </div>
+              <div class="onboarding-step ${step2Done ? "is-done" : ""}">
+                <strong>${step2Done ? "✓ " : "② "}批转会提案 & 立军令状</strong>
+                <span style="color:var(--muted);">${Engine.isWindowOpen(s) ? "夏窗已开！审批政治提案、用媒体逼宫压价，签人后立军令状赢光环。" : "T03 夏窗开启后，点击左侧「转会提案」拍板引援并押注军令状。"}</span>
+                ${!step2Done && Engine.isWindowOpen(s) ? `<button class="mini-btn pri" data-act="goto-proposals">去转会提案桌 →</button>` : step2Done ? `<span class="tag emerald" style="align-self:flex-start;">已完成</span>` : `<span class="tag" style="align-self:flex-start;">T03 夏窗解锁</span>`}
+              </div>
+              <div class="onboarding-step ${step3Done ? "is-done" : ""}">
+                <strong>${step3Done ? "✓ " : "③ "}游说 5 席 & 听证翻盘</strong>
+                <span style="color:var(--muted);">提前游说 5 席董事锁定票仓；T05 起可主动弹劾主帅，亮把柄当庭反杀！</span>
+                ${!step3Done ? `<button class="mini-btn pri" data-act="goto-tab" data-tab="staff">去权力中心抢票 →</button>` : `<span class="tag emerald" style="align-self:flex-start;">已上手</span>`}
+              </div>
+            </div>
+          </div>`;
+        })()
+      : "";
+
   const urgentItemsCount =
     s.inboxEvents.length +
     (deadlineCard ? 1 : 0) +
@@ -1723,18 +1853,15 @@ function renderInboxTab(s) {
   return `
     <div class="inbox-layout">
       <div class="inbox-main">
+        ${turnRecapCard}
+        ${onboardingStrip}
         ${envoyCard}
         ${agentUltCard}
-        ${rivalBriefCard}
         ${sabotageCard}
-        ${proposalPromptCard}
-        ${grudgeCard}
-        ${renderApBox(s)}
-        ${phaseCard}
 
         <div class="inbox-tier-hd">
-          <span>${icon("inbox", "ico-sm")} 今日桌案 · 核心待办与赛果</span>
-          <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待处理` : "局势平稳"}</span>
+          <span>${icon("inbox", "ico-sm")} 今日必办 · 危机、事件与提案</span>
+          <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待拍板` : "当前无阻塞"}</span>
         </div>
         ${deadlineCard}
         ${renderTour(s)}
@@ -1742,7 +1869,12 @@ function renderInboxTab(s) {
         ${intakeCard}
         ${conflictCard}
         ${eventCards}
+        ${proposalPromptCard}
+        ${rivalBriefCard}
+        ${grudgeCard}
+        ${phaseCard}
         ${calmCard}
+        ${renderApBox(s)}
         ${matchCard}
         ${vipCard}
 

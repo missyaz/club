@@ -61,9 +61,15 @@ function ensurePoliticalProposals(s): PoliticalProposal[] {
   const usedTargets = new Set<string>();
   const items: PoliticalProposal[] = [];
 
+  const maxAffordable = Math.max(25, round1(usableCash(s) * 1.35));
   const takeFromPool = (pred: (t: any) => boolean, sortFn?: (a: any, b: any) => number) => {
-    let cands = pool.filter((t) => !usedTargets.has(t.player_id) && pred(t));
-    if (!cands.length) cands = pool.filter((t) => !usedTargets.has(t.player_id));
+    const unused = pool.filter((t) => !usedTargets.has(t.player_id));
+    const affordable = unused.filter((t) => effectiveAskingFee(s, t) <= maxAffordable);
+    // 优先在买得起的目标池里匹配政治立场，避免出现预算 €95M 却刷出 €300M 提案的荒唐局面
+    let cands = affordable.filter(pred);
+    if (!cands.length) cands = affordable;
+    if (!cands.length) cands = unused.filter(pred);
+    if (!cands.length) cands = unused;
     if (!cands.length) return null;
     if (sortFn) cands = cands.slice().sort(sortFn);
     const chosen = cands[0];

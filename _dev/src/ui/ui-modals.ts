@@ -977,27 +977,26 @@ function renderHearingModal(s) {
     const atk = ch?.coachAttack;
     const attackHtml = atk
       ? `<div class="coach-attack-box">
-          <div class="card-kicker" style="margin-bottom:3px;">
-            <span style="color:var(--rose);font-weight:700;">${icon("alert", "ico-sm")} 对手亮牌反咬！主帅当庭拍出你的黑料</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong style="color:var(--rose);">${icon("alert", "ico-sm")} 对手亮牌反咬：【${esc(atk.title)}】→ 猛砸「${esc(atk.seatName)}」</strong>
             <span class="tag rose mono">天平 −${atk.penalty}</span>
           </div>
-          <strong>【${esc(atk.title)}】→ 猛砸「${esc(atk.seatName)}」</strong>
-          <p class="card-desc" style="margin:3px 0 0;">${esc(atk.summary)}</p>
+          <p class="card-desc" style="margin:2px 0 0;font-size:11px;">${esc(atk.summary)}</p>
         </div>`
       : "";
 
     body = `
-      <div class="card ${h.mode === "impeach" ? "rose-top" : "navy-top"}">
-        <div class="card-kicker">
+      <div class="card ${h.mode === "impeach" ? "rose-top" : "navy-top"} hearing-compact">
+        <div class="card-kicker" style="margin-bottom:4px;">
           <span>5 席票仓与天平（第 ${h.roundIndex + 1} / ${h.charges.length} 轮）</span>
           <span class="tag ${passCls} mono">${votesFor}/5 票 · 天平 ${pct}/${thr}</span>
         </div>
         ${seatGridHtml}
-        <div class="hearing-meter">
+        <div class="hearing-meter" style="margin:5px 0 3px;">
           <div class="hearing-fill ${passCls}" style="width:${pct}%;"></div>
           <div class="hearing-thr" style="left:${thr}%;" title="过线门槛 ${thr}"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:4px;gap:6px;flex-wrap:wrap;">
+        <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);gap:6px;flex-wrap:wrap;">
           <span>${h.debtPenalty > 0 ? `未偿血债拖累 −${h.debtPenalty}` : `过线需 ≥${needVotes} 票或天平 ≥${thr}`}</span>
           <span>${h.mode === "impeach" ? "失败反噬：信任 −20 · 话语权 +20" : "≥80/5票 完胜 · ≥60/3票 留任 · <45 罢免"}</span>
         </div>
@@ -1007,13 +1006,13 @@ function renderHearingModal(s) {
 
       ${
         ch
-          ? `<div class="card amber-top">
-              <div class="card-kicker"><span>${esc(ch.topic)}</span><span class="tag amber">${esc(ch.speaker)}</span></div>
-              <div class="quote-board bad" style="margin-bottom:8px;">“${esc(ch.statement)}”</div>
-              <div class="choice-list">
+          ? `<div class="card amber-top hearing-compact">
+              <div class="card-kicker" style="margin-bottom:4px;"><span>${esc(ch.topic)}</span><span class="tag amber">${esc(ch.speaker)}</span></div>
+              <div class="quote-board bad" style="margin-bottom:6px;padding:6px 9px;">“${esc(ch.statement)}”</div>
+              <div class="choice-list" style="gap:5px;">
                 ${opts
                   .map(
-                    (o, idx) => `<button class="choice-btn ${o.cardId ? "leverage-choice" : ""}" data-act="hearing-choice" data-id="${esc(o.id)}">
+                    (o, idx) => `<button class="choice-btn ${o.cardId ? "leverage-choice" : ""}" style="padding:7px 10px;" data-act="hearing-choice" data-id="${esc(o.id)}">
                       ${o.cardId ? `${icon("bolt", "ico-sm")} ` : `${circledNum(idx)} `}${esc(o.label)}
                       <small>${esc(o.hint)}</small>
                     </button>`,
@@ -1066,5 +1065,57 @@ function renderHearingModal(s) {
     <div class="modal-body scroll-thin">
       ${body}
       ${logHtml}
+    </div>`;
+}
+
+// v3.5 · 超级经纪人王牌打包交易确认预览弹窗（杜绝一键盲签高薪老将爆工资帽）
+function renderAgentPackageModal(s) {
+  const idx = App.pendingPackageAgency;
+  const offer = Engine.offerAgentPackage(s, idx);
+  if (!offer || !offer.ok) {
+    return `
+      <div class="modal-head">
+        <div class="modal-title">${icon("handshake")} 王牌打包交易预览</div>
+        <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+      </div>
+      <div class="modal-body scroll-thin">
+        <div class="card amber-top">
+          <p class="card-desc">${esc(offer?.message || "当前暂无可执行的打包交易。")}</p>
+          <button class="mini-btn pri block" data-act="close-modal">返回</button>
+        </div>
+      </div>`;
+  }
+  const curWage = Engine.totalWage(s);
+  const afterWage = round1(curWage + offer.deadwood.wage_k);
+  const overCap = round1(afterWage - s.wageCap);
+  const wageWarn =
+    overCap > 0
+      ? `<div class="office-callout rose" style="margin-top:6px;">${icon("alert", "ico-sm")}<span><strong>工资帽预警</strong>：吞下搭售球员后总周薪将升至 <strong class="mono">€${afterWage}K / €${s.wageCap}K</strong>（超帽 <strong class="mono">+€${overCap}K</strong>），可能导致财务席倒戈并给主帅递财务黑料！</span></div>`
+      : `<div style="font-size:11.5px;color:var(--emerald);margin-top:5px;">✓ 签入后总周薪 €${afterWage}K / €${s.wageCap}K（仍在薪资帽安全范围内，余 €${round1(-overCap)}K）</div>`;
+  return `
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("handshake")} 超级经纪人暗门打包 · 确认条款</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(offer.agencyName)} · 掌门 ${esc(offer.boss)}（0 AP · 每窗限 1 次）</div>
+      </div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card emerald-top">
+        <div class="card-kicker"><span>你得到的王牌通道</span><span class="tag emerald">75 折直通 + 斡旋 +500</span></div>
+        <div class="kv-row"><span>目标王牌</span><strong>${esc(offer.starName)}（${esc(offer.starPos)} · ${offer.starAge}岁）</strong></div>
+        <div class="kv-row"><span>本窗专属要价</span><strong class="mono"><s style="color:var(--muted-light);">€${offer.baseAsk}M</s> → <span style="color:var(--emerald);">€${offer.discountAsk}M</span></strong></div>
+        <div class="kv-row"><span>附赠特权</span><span>免费解锁完整球探报告 · ${esc(offer.agencyName)} 好感 +1</span></div>
+      </div>
+      <div class="card rose-top">
+        <div class="card-kicker"><span>必须同时付出的代价（搭售老将）</span><span class="tag rose">高薪包袱 · 2 年约</span></div>
+        <div class="kv-row"><span>搭售球员</span><strong>${esc(offer.deadwood.name)}（${esc(offer.deadwood.position)} · ${offer.deadwood.age}岁 · 能力 ${offer.deadwood.ability}）</strong></div>
+        <div class="kv-row"><span>强制合同</span><strong class="mono" style="color:var(--rose);">免签入队 · 周薪 €${offer.deadwood.wage_k}K × ${offer.deadwood.contract_years} 年</strong></div>
+        ${wageWarn}
+      </div>
+      <div class="grid-2">
+        <button class="mini-btn block" data-act="close-modal">取消，暂不打包</button>
+        <button class="cta-btn ${overCap > 0 ? "blocked" : ""}" style="min-width:0;padding:9px 12px;font-size:12.5px;" data-act="confirm-agent-package" data-id="${offer.agencyIndex}">确认吞老将并开启 75 折谈判</button>
+      </div>
     </div>`;
 }

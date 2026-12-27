@@ -157,6 +157,8 @@ const App = {
     wantBuyback: false,
   },
   loanModalPid: "",
+  pendingPackageAgency: -1,
+  hideGuide: false,
   staffRoleKey: null, // 'chief_scout' | 'cfo' | 'medical' | 'youth' | 'pr'
   financeSub: "table", // 'table' | 'fin' | 'settings'
   apSub: null, // null | 'scout' | 'talk' | 'media' | 'board'
@@ -598,6 +600,12 @@ function getActiveModalDescriptor(): {
       ? { key: "loan-out", subKey: `loan:${App.loanModalPid}`, html }
       : { key: null, subKey: "", html: "" };
   }
+  if (App.modal === "agent-package") {
+    const html = renderAgentPackageModal(s);
+    return html
+      ? { key: "agent-package", subKey: `pkg:${App.pendingPackageAgency}`, html }
+      : { key: null, subKey: "", html: "" };
+  }
   if (App.modal === "hearing") {
     const html = renderHearingModal(s);
     const h = s.director?.hearing;
@@ -813,7 +821,20 @@ function renderModalLayer(root: HTMLElement) {
     existingSheet.classList.remove("is-entering");
     existingSheet.innerHTML = next.html;
     const nextBody = existingSheet.querySelector<HTMLElement>(".modal-body");
-    if (nextBody) nextBody.scrollTop = prevScroll;
+    if (nextBody) {
+      nextBody.scrollTop = prevScroll;
+      // 谈判进入经纪人还价态时，自动把还价确认卡片滚入可视区，避免还价按钮卡在屏外。
+      if (next.key === "neg") {
+        const counterBtn = nextBody.querySelector<HTMLElement>(
+          '[data-act="neg-accept-counter"]',
+        );
+        if (counterBtn) {
+          requestAnimationFrame(() =>
+            counterBtn.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+          );
+        }
+      }
+    }
   } else {
     modalLayer.innerHTML = `
       <div class="modal-backdrop is-entering">
@@ -1612,6 +1633,10 @@ function bindEvents() {
     }
     if (act === "goto-tab") {
       App.tab = el.dataset.tab;
+      // 转会窗开放时点左侧「转会提案」默认直达「政治提案与市场」，不再先撞 26 人大名单。
+      if (App.tab === "transfer" && s && Engine.isWindowOpen(s)) {
+        App.transferSub = "market";
+      }
       App.resetScroll = true;
       render();
       return;
@@ -2489,7 +2514,19 @@ function bindEvents() {
       return;
     }
     if (act === "agent-package") {
+      App.pendingPackageAgency = Number(el.dataset.id);
+      App.modal = "agent-package";
+      render();
+      return;
+    }
+    if (act === "confirm-agent-package") {
+      App.modal = null;
       runAction(() => Engine.acceptAgentPackage(s, Number(el.dataset.id)));
+      return;
+    }
+    if (act === "dismiss-guide") {
+      App.hideGuide = true;
+      render();
       return;
     }
     if (act === "transfer-bet") {

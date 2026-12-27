@@ -798,6 +798,18 @@ function newGame(
   return s;
 }
 
+function pushTurnRecap(s, text: string) {
+  if (!s || !text) return;
+  ensureDirector(s);
+  const rec = s.director.turnRecap;
+  const targetRound = s.round;
+  if (!rec || rec.round !== targetRound) {
+    s.director.turnRecap = { round: targetRound, items: [text] };
+  } else if (!rec.items.includes(text)) {
+    rec.items.push(text);
+  }
+}
+
 /* ---------- 夺权与危机检测 ---------- */
 function syncDominion(s) {
   const stage = powerStage(s);
@@ -1526,8 +1538,15 @@ function advanceRound(s) {
     }
   }
 
+  const prevTrust = Math.round(s.trust || 0);
+  const prevPower = s.coach ? Math.round(s.coach.power || 0) : 0;
+  const recapPending: string[] = [];
+
   if (powerStage(s) === 1 && s.coach) {
     s.trust = clamp(s.trust - 5, 0, 100);
+    recapPending.push(
+      `主帅 ${s.coach.name} 话语权 ${Math.round(s.coach.power)}（1.媒体施压阶段），回合结束暗扣老板信任 −5（前往「权力中心」压制或弹劾）`,
+    );
     addNews(
       s,
       "coach",
@@ -1554,7 +1573,16 @@ function advanceRound(s) {
   }
 
   s.round += 1;
+  s.director.turnRecap = { round: s.round, items: recapPending };
   beginRound(s);
+  const afterTrust = Math.round(s.trust || 0);
+  const afterPower = s.coach ? Math.round(s.coach.power || 0) : 0;
+  if (afterTrust < prevTrust && !s.director.turnRecap.items.length) {
+    pushTurnRecap(s, `本回合交接后老板信任变动 ${afterTrust - prevTrust}（${prevTrust} → ${afterTrust}）`);
+  }
+  if (s.coach && afterPower > prevPower + 2 && !s.director.turnRecap.items.some((x) => x.includes("话语权"))) {
+    pushTurnRecap(s, `${s.coach.name} 话语权上升 +${afterPower - prevPower}（当前 ${afterPower}）`);
+  }
   return {
     ok: true,
     message: s.gameOver

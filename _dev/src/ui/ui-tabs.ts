@@ -238,10 +238,28 @@ function renderTransferTab(s) {
 
   const switcher = `
     <div class="subtabs">
+      <button class="subtab ${App.transferSub === "market" ? "active" : ""}" data-act="transfer-sub" data-sub="market">${open ? "政治提案与市场" : "转会市场"} (${allTargets.length})</button>
       <button class="subtab ${App.transferSub === "squad" ? "active" : ""}" data-act="transfer-sub" data-sub="squad">一线队名单 (${s.squad.length})${squadAlertCount ? ` · ${squadAlertCount}!` : ""}</button>
-      <button class="subtab ${App.transferSub === "market" ? "active" : ""}" data-act="transfer-sub" data-sub="market">转会市场 (${allTargets.length})</button>
       <button class="subtab ${App.transferSub === "listed" ? "active" : ""}" data-act="transfer-sub" data-sub="listed">报价与租借${listedCount ? ` (${listedCount})` : ""}</button>
     </div>${negDock}`;
+
+  const freshBetPlayer =
+    s.lastSigning?.pid && Engine.canPlaceTransferBet(s, s.lastSigning.pid).ok
+      ? Engine.findPlayer(s, s.lastSigning.pid)
+      : null;
+  const freshBetBanner = freshBetPlayer
+    ? `<div class="card emerald-top" style="margin-bottom:8px;">
+        <div class="card-kicker">
+          <span>${icon("bolt", "ico-sm")} 新援刚刚落袋 · 是否趁热押注立军令状？</span>
+          <span class="tag emerald">0 AP · 立约信任 +3</span>
+        </div>
+        <p class="card-desc" style="margin-bottom:6px;">刚签下 <strong>${esc(freshBetPlayer.name)}</strong>（${esc(freshBetPlayer.position)} ${freshBetPlayer.age}岁 · 能力 ${freshBetPlayer.ability}）。立军令状可立刻解锁信任 +3 并防主帅雪藏；赢赌获跨季「点石成金」光环，输赌留 3★ 水货黑料。</p>
+        <div class="btn-row" style="margin-top:0;">
+          <button class="mini-btn pri" data-act="transfer-bet" data-id="${esc(freshBetPlayer.player_id)}" data-mode="impact">立即战力军令状（本季结算）</button>
+          <button class="mini-btn warn" data-act="transfer-bet" data-id="${esc(freshBetPlayer.player_id)}" data-mode="growth">立 2 季增值军令状（跨季 / 高卖赢）</button>
+        </div>
+      </div>`
+    : "";
 
   let body = "";
   const v35Tab = Engine.ensureV35(s);
@@ -745,7 +763,7 @@ function renderTransferTab(s) {
             </div>
           </div>
           <div class="row-actions">
-            ${canTapUp ? `<button class="mini-btn warn" title="1 AP 给记者喂料促成球员逼宫，要价 −${tapPct}% 且放宽加盟意愿；代价是与卖方关系 −22 且存在违规私联黑料风险" data-act="media-tap-up" data-id="${esc(t.player_id)}">逼宫−${tapPct}%</button>` : ""}
+            ${canTapUp ? `<button class="mini-btn warn" title="消耗 1 AP 给记者喂料促成球员逼宫，要价 −${tapPct}% 且放宽加盟意愿；代价是与卖方关系 −22 且存在违规私联黑料风险" data-act="media-tap-up" data-id="${esc(t.player_id)}">逼宫−${tapPct}% · 1 AP</button>` : ""}
             ${canBosman ? `<button class="mini-btn warn" data-act="approach-bosman" data-id="${esc(t.player_id)}">免签预签</button>` : ""}
             ${canLoanBtn ? `<button class="mini-btn ${shelf === "loan" ? "pri" : ""}" data-act="start-loan-buy" data-id="${t.player_id}">纯租借</button>` : ""}
             <button class="mini-btn ${btnCls}" ${disabled ? "disabled" : ""} ${refused ? `title="${esc(will.reason)}"` : ""} data-act="${will.loanOnly && !inNegotiation ? "start-loan-buy" : "start-buy"}" data-id="${t.player_id}">${btnText}</button>
@@ -831,7 +849,39 @@ function renderTransferTab(s) {
         })()
       : "";
 
-    body = `${proposalDeck}${v35Bar}${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
+    const marketAgentsFold = open
+      ? (() => {
+          const infList = Engine.agencySquadInfluence(s);
+          const agBlock =
+            agencyContactBlock(s) ||
+            (s.gameOver || s.round === 12 ? "本轮不能联系" : s.ap < 1 ? "AP 不足" : "");
+          return `<details class="card violet-top ui-fold" data-fold="market-agents" style="margin-bottom:8px;">
+            <summary><span class="fold-left">${icon("handshake", "ico-sm")} <span>超级经纪人寡头 · 王牌打包 75 折与关系</span><span class="tag violet">3 大掌门</span></span></summary>
+            <div class="fold-body">
+              <div class="agency-grid" style="margin-bottom:0;">
+                ${infList
+                  .map((inf) => {
+                    const pkg = Engine.offerAgentPackage(s, inf.index);
+                    return `<article class="agency-card ${inf.favor >= agencyPerkThreshold ? "unlocked" : ""}">
+                      <div class="network-line">
+                        <strong>${esc(inf.agency)} · ${esc(inf.boss)}</strong>
+                        <span class="tag ${inf.favor >= agencyPerkThreshold ? "emerald" : "royal"}">好感 ${inf.favor} · 控队 ${inf.squadCount}人</span>
+                      </div>
+                      <small style="color:var(--muted);">${esc(inf.style)}${inf.highRisk ? " · ⚠ 逼宫隐患" : ""}</small>
+                      <div class="btn-row" style="margin-top:4px;">
+                        ${pkg && pkg.ok ? `<button type="button" class="mini-btn warn" data-act="agent-package" data-id="${inf.index}">预览打包 75折·${esc(pkg.starName)}</button>` : ""}
+                        <button type="button" class="mini-btn pri" data-act="agency" data-id="${inf.index}" ${agBlock ? "disabled" : ""}>联系 · 1 AP</button>
+                      </div>
+                    </article>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          </details>`;
+        })()
+      : "";
+
+    body = `${proposalDeck}${v35Bar}${marketAgentsFold}${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
   } else {
     // SubTab 3: 报价与租借中心（经纪人施压 + AI 主动求购 + 卖人定向还价/竞价战 + 清洗清单 + 外租池 + 二转条款套现）
     const pressureList = open
@@ -1180,7 +1230,7 @@ function renderTransferTab(s) {
     </div>`,
     )
     .join("");
-  return switcher + incomingCards + body;
+  return switcher + freshBetBanner + incomingCards + body;
 }
 
 /* ============================================================
@@ -1400,25 +1450,29 @@ function renderStaffTab(s) {
           </div>`
         : "";
 
+  const hrOpen = !!App.staffRoleKey;
   return `
     <div class="staff-layout">
       <div class="staff-col">
         ${coachCard}
         ${renderLeverageBox(s, false)}
         ${espionageCard}
-        <div class="card navy-top">
-          <div class="card-kicker"><span>当前 5 大核心岗位</span><span class="tag royal">可随时更换</span></div>
-          <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${staffRows}</div>
-        </div>
       </div>
       <div class="staff-col">
-        <div class="card royal-top" id="staff-candidate-card">
-          <div class="card-kicker">
-            <strong style="color:var(--navy);font-size:12.5px;">招聘候选 · ${esc(roleMeta.label)}</strong>
-            <span class="tag royal">职员人才库 · 每季刷新</span>
+        ${renderPowerOpsCard(s)}
+        <details class="card navy-top ui-fold" data-fold="staff-hr" ${hrOpen ? "open" : ""}>
+          <summary><span class="fold-left">${icon("staff", "ico-sm")} <span>制服组 5 大岗位与招聘人才库</span><span class="tag royal">按需展开</span></span></summary>
+          <div class="fold-body" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;flex-direction:column;gap:6px;">${staffRows}</div>
+            <div id="staff-candidate-card" style="border-top:1px dashed var(--line);padding-top:8px;">
+              <div class="card-kicker" style="margin-bottom:5px;">
+                <strong style="color:var(--navy);font-size:12.5px;">招聘候选 · ${esc(roleMeta.label)}</strong>
+                <span class="tag royal">职员人才库 · 每季刷新</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;">${candHtml}</div>
+            </div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">${candHtml}</div>
-        </div>
+        </details>
         ${academyPanel(s)}
       </div>
     </div>`;

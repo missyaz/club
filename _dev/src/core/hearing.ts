@@ -279,9 +279,12 @@ function buildHearingCharges(s, mode: HearingMode): HearingCharge[] {
         id: "imp_2",
         speaker: coachName,
         topic: "第二轮攻防 · 引援账本与财务票仓",
-        statement: worstSign
-          ? `${coachName} 拍案反击：“总监花钱签的 ${worstSign.name} 表现糟糕，如今 FFP €${ffp}M，真正拖累球队的是管理层！”`
-          : `${coachName} 当庭反咬：“我在场上拼命，总监却在办公室里克扣预算（FFP €${ffp}M），现在还想拿我当替罪羊！”`,
+        statement:
+          worstSign && worstSign.profit < -1
+            ? `${coachName} 拍案反击：总监花钱签的 ${worstSign.name} 账面亏损（ROI €${worstSign.profit}M），如今 FFP €${ffp}M，真正拖累球队的是管理层！`
+            : !met || ffp < 0 || wg.tier > 0
+              ? `${coachName} 当庭反咬：我在场上拼命，总监却在办公室里管不好预算与薪资（FFP €${ffp}M），现在还想拿我当替罪羊！`
+              : `${coachName} 当庭反击：虽然眼下排在第 ${rank} 名且账面过得去（FFP €${ffp}M），但总监屡屡在转会和用人上越权抢功，根本不尊重教练组权威！`,
         options: [
           {
             id: "imp_2_staff",

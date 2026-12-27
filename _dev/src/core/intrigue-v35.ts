@@ -640,6 +640,10 @@ function tickBoardEnvoy(s) {
       v.envoy.clout = clamp(v.envoy.clout + 6, 0, 100);
       // 顾问在任期间每回合温和侵蚀董事会支持（−2 信任），直到被逼退或掀翻。
       s.trust = clamp((s.trust || 50) - 2, 0, 100);
+      pushTurnRecap(
+        s,
+        `董事会空降顾问 ${v.envoy.name} 持续架空：老板信任 −2（影响力 ${v.envoy.clout}/100）`,
+      );
       if (v.envoy.clout >= 60 && !v.envoy.biasedSeat) {
         const rv = ensureRival(s);
         const seat: HearingSeatId = s.ffpMargin < 10 ? "finance" : "owner";
@@ -803,12 +807,12 @@ function placeTransferBet(
   const costBasis = Math.max(2, round1(p.cost || p.market_value_m || 5));
   const isWinter = s.round >= 8;
   const isDef = p.position === "门将" || p.position === "后卫";
+  const isMid = p.position === "中场";
 
   let bet: TransferBet;
   if (mode === "impact") {
     const targetGames = isWinter ? 4 : 8;
-    const targetContrib =
-      p.position === "前锋" ? (isWinter ? 5 : 10) : isWinter ? 4 : 8;
+    const targetContrib = isMid ? (isWinter ? 3 : 5) : isWinter ? 4 : 8;
     bet = {
       id: `tbet_s${s.season}_${v.seq}`,
       playerId: p.player_id,
@@ -820,11 +824,13 @@ function placeTransferBet(
       createdRound: s.round,
       deadlineSeason: s.season,
       costBasis,
-      targetGames: isDef ? targetGames : undefined,
+      targetGames: isDef || isMid ? targetGames : undefined,
       targetContrib: isDef ? undefined : targetContrib,
       goalLabel: isDef
         ? `本季出场 ≥ ${targetGames} 场且球队达标/前 6`
-        : `本季进球 + 助攻 ≥ ${targetContrib}`,
+        : isMid
+          ? `本季进球+助攻 ≥ ${targetContrib}（或出场 ≥ ${targetGames} 场且球队达标/前 6）`
+          : `本季进球 + 助攻 ≥ ${targetContrib}`,
       status: "active",
     };
   } else {
@@ -1026,24 +1032,24 @@ function settleSeasonTransferBets(s) {
           : { games: 0, goals: 0, assists: 0 };
       const games = st.games || 0;
       const contrib = (st.goals || 0) + (st.assists || 0);
-      const ok = bet.targetGames
-        ? games >= bet.targetGames && (metGoal || finalRank <= 6)
-        : contrib >= (bet.targetContrib || 8);
+      const okGames = !!bet.targetGames && games >= bet.targetGames && (metGoal || finalRank <= 6);
+      const okContrib = !!bet.targetContrib && contrib >= bet.targetContrib;
+      const ok = okGames || okContrib;
       if (ok) {
         applyTransferBetWin(
           s,
           bet,
-          bet.targetGames
-            ? `出场 ${games} 场助力球队位列第 ${finalRank} 名`
-            : `交出 ${st.goals || 0} 球 ${st.assists || 0} 助（合计 ${contrib}）`,
+          okContrib
+            ? `交出 ${st.goals || 0} 球 ${st.assists || 0} 助（合计 ${contrib}）`
+            : `出场 ${games} 场助力球队位列第 ${finalRank} 名`,
         );
       } else {
         applyTransferBetLoss(
           s,
           bet,
-          bet.targetGames
-            ? `仅出场 ${games} 场 / 联赛第 ${finalRank} 名未达标`
-            : `仅贡献 ${contrib} 球助（目标 ≥ ${bet.targetContrib}）`,
+          bet.targetContrib && !bet.targetGames
+            ? `仅贡献 ${contrib} 球助（目标 ≥ ${bet.targetContrib}）`
+            : `仅出场 ${games} 场 · ${contrib} 球助（联赛第 ${finalRank} 名未达标）`,
         );
       }
       settled.push(bet);
