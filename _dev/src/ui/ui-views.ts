@@ -1631,17 +1631,100 @@ function renderInboxTab(s) {
         </div>`
       : "";
 
+  const v35 = Engine.ensureV35(s);
+  const hasDirtCard = Engine.listLeverage(s).some((c) => c.kind === "dirt");
+  const envoyCard = v35.envoy?.active
+    ? `<div class="card rose-top">
+        <div class="card-kicker">
+          <span>${icon("alert", "ico-sm")} 第三幕危机 · 董事会空降顾问</span>
+          <span class="tag rose mono">影响力 ${v35.envoy.clout}/100</span>
+        </div>
+        <div class="card-title" style="font-size:13px;">${esc(v35.envoy.name)}（${esc(v35.envoy.roleTitle)}）试图架空你</div>
+        <p class="card-desc" style="margin-bottom:6px;">每回合影响力持续上涨，听证会前若达到 ≥ 55 将拉偏「俱乐部主席」票仓！</p>
+        <div class="btn-row" style="margin-top:0;">
+          <button class="mini-btn pri" ${s.ap < 1 || !s.coach || (s.coach.relation || 0) < 60 ? "disabled" : ""} data-act="envoy-rally">联帅抗顾问 · 1 AP</button>
+          <button class="mini-btn warn" ${hasDirtCard ? "" : "disabled"} data-act="envoy-expose" data-mode="dirt">亮把柄掀翻 · 0 AP</button>
+          <button class="mini-btn" ${s.ap < 1 || ((s.staff?.cfo?.level || 1) < 2 && (s.staff?.chief_scout?.level || 1) < 2) ? "disabled" : ""} data-act="envoy-expose" data-mode="audit">高星数据驱逐 · 1 AP</button>
+        </div>
+      </div>`
+    : "";
+
+  const agentUltCard = v35.agentUltimatum?.active
+    ? `<div class="card rose-top">
+        <div class="card-kicker">
+          <span>${icon("alert", "ico-sm")} 第二幕危机 · 超级经纪人联手施压</span>
+          <span class="tag rose">${esc(v35.agentUltimatum.agencyName)}</span>
+        </div>
+        <div class="card-title" style="font-size:13px;">${esc(v35.agentUltimatum.boss)} 挟旗下球员逼宫！</div>
+        <p class="card-desc" style="margin-bottom:6px;">${esc(v35.agentUltimatum.summary)}（拖到下回合将触发更衣室动荡 −4）</p>
+        <div class="btn-row" style="margin-top:0;">
+          <button class="mini-btn pri" ${Engine.usableCash(s) < Engine.AGENT_ULTIMATUM_PAY_FEE ? "disabled" : ""} data-act="agent-ultimatum" data-mode="pay">支付安抚佣金 €${Engine.AGENT_ULTIMATUM_PAY_FEE}M</button>
+          <button class="mini-btn warn" ${hasDirtCard ? "" : "disabled"} data-act="agent-ultimatum" data-mode="dirt">亮把柄反杀 · 0 成本</button>
+          <button class="mini-btn" data-act="agent-ultimatum" data-mode="defy">强硬回绝（更衣室 −5）</button>
+        </div>
+      </div>`
+    : "";
+
+  const adv = Engine.activeAdversary(s);
+  const activeBets = Engine.activeTransferBets(s);
+  const seasonBetsCount = v35.bets.filter((b) => b.createdSeason === s.season).length;
+  const informantOn = Engine.hasActiveInformant(s);
+  const latestIntel = v35.informantReports?.[0];
+  const wk = Engine.currentWindowKey(s);
+  const fakeUsed = v35.fakeBidWindowKey === wk ? v35.fakeBidCount : 0;
+  const v35SideCard = `<div class="card ${adv.badgeCls === "rose" ? "rose-top" : adv.badgeCls === "amber" ? "amber-top" : "royal-top"}">
+      <div class="card-kicker">
+        <span>${icon("shield", "ico-sm")} ${esc(adv.stageLabel)}</span>
+        <span class="tag ${adv.badgeCls}">${Engine.hasGoldenEye(s) ? "点石成金光环" : esc(adv.kind === "board_envoy" ? "顾问压境" : adv.kind === "super_agent" ? "经纪寡头" : "将帅对峙")}</span>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:2px;">${esc(adv.title)}</div>
+      <p class="card-desc" style="margin-bottom:6px;">${esc(adv.subtitle)}</p>
+      ${
+        activeBets.length
+          ? `<div style="border-top:1px dashed var(--line);padding-top:6px;margin-top:4px;margin-bottom:6px;">
+              <div style="font-size:11px;font-weight:700;color:var(--navy);margin-bottom:3px;">进行中转会军令状（${activeBets.length} 份 · 本季立约 ${seasonBetsCount}/${Engine.TRANSFER_BET_SEASON_CAP}）</div>
+              ${activeBets
+                .map(
+                  (b) =>
+                    `<div style="font-size:11px;color:var(--muted);margin-bottom:2px;">• <strong>${esc(b.playerName)}</strong>（${b.mode === "impact" ? "即战力" : "2季增值"}）：${esc(b.goalLabel)}</div>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+      ${
+        v35.persistentFlops?.length
+          ? `<div style="font-size:11px;color:var(--rose);margin-bottom:6px;">⚠ 跨季遗留水货核弹：${v35.persistentFlops.map((f) => esc(f.playerName)).join("、")}（下季听证会仍会被反咬）</div>`
+          : ""
+      }
+      <div style="border-top:1px dashed var(--line);padding-top:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+          <span style="font-size:11px;font-weight:700;color:var(--navy);">${icon("sparkle", "ico-sm")} 御用线人 & 媒体烟雾弹</span>
+          <span class="tag ${informantOn ? "emerald" : ""}">${informantOn ? esc(v35.informantName) : "未聘请"}</span>
+        </div>
+        ${latestIntel ? `<p class="card-desc" style="margin:0 0 6px;font-size:11px;"><strong>最新密报 · ${esc(latestIntel.title)}</strong>：${esc(latestIntel.text)}</p>` : `<p class="card-desc" style="margin:0 0 6px;font-size:11px;">€${Engine.INFORMANT_SEASON_FEE}M 买通名记线人：每轮自动破译主帅暗牌、提前验货高潜目标并降低烟雾弹被抓风险。</p>`}
+        <div class="btn-row" style="margin-top:0;">
+          ${!informantOn ? `<button class="mini-btn pri" ${Engine.usableCash(s) < Engine.INFORMANT_SEASON_FEE || s.gameOver ? "disabled" : ""} data-act="hire-informant">聘请线人 · €${Engine.INFORMANT_SEASON_FEE}M</button>` : ""}
+          ${Engine.isWindowOpen(s) ? `<button class="mini-btn warn" ${s.ap < 1 || fakeUsed >= 2 || s.gameOver ? "disabled" : ""} data-act="fake-bid-rival">放风抬价坑死敌 · 1 AP (${fakeUsed}/2)</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+
   const urgentItemsCount =
     s.inboxEvents.length +
     (deadlineCard ? 1 : 0) +
     (urgentNetwork ? 1 : 0) +
     (intakeCard ? 1 : 0) +
     (conflictCard ? 1 : 0) +
-    (sabotageCard ? 1 : 0);
+    (sabotageCard ? 1 : 0) +
+    (envoyCard ? 1 : 0) +
+    (agentUltCard ? 1 : 0);
 
   return `
     <div class="inbox-layout">
       <div class="inbox-main">
+        ${envoyCard}
+        ${agentUltCard}
         ${rivalBriefCard}
         ${sabotageCard}
         ${proposalPromptCard}
@@ -1677,6 +1760,7 @@ function renderInboxTab(s) {
       </div>
       <div class="inbox-side">
         ${summaryCard}
+        ${v35SideCard}
         ${renderBoardSeatsRadar(s)}
         ${renderLeverageBox(s, true)}
         <details class="card ui-fold"><summary><span class="fold-left">${icon("lock", "ico-sm")} <span>俱乐部内部密件</span><span class="tag ${privateNews.length ? "amber" : ""}">${privateNews.length} 条</span></span></summary>

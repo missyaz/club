@@ -220,6 +220,7 @@ function ensureStateV11(s) {
   ensureDelegation(s);
   ensureLeverage(s);
   ensureRival(s);
+  ensureV35(s);
   s.ownerArchetype = ownerArchetypeId(s);
   if (typeof s.ownerOutOfTargetStreak !== "number")
     s.ownerOutOfTargetStreak = 0;
@@ -398,10 +399,15 @@ function effectiveAskingFee(s, t) {
   if (!t) return 0;
   if (t.isFreeAgent) return 0;
   let fee = t.asking_fee_m;
+  const tapEntry =
+    typeof tappedDiscountEntry === "function" ? tappedDiscountEntry(s, t) : null;
+  const tapDisc = tapEntry ? clamp(Number(tapEntry.rate) || 0, 0, 0.3) : 0;
   const relation = s?.director?.relations[t.source_club_name] || 0;
-  if (relation <= -20) fee = round1(fee * 1.3);
+  if (relation <= -20 && (!tapEntry || tapEntry.preHostile))
+    fee = round1(fee * 1.3);
   if (relation >= 20 && t.age <= 21) fee = round1(fee * 0.9);
   if (s && s.round === 8 && isWinterClearanceTarget(t)) fee = round1(fee * 0.65);
+  if (tapDisc > 0) fee = round1(fee * (1 - tapDisc));
   if (s && s.mediaBuffs && s.mediaBuffs.buyDiscount > 0)
     fee = round1(fee * (1 - s.mediaBuffs.buyDiscount));
   return Math.max(1, fee);
@@ -1172,6 +1178,7 @@ function beginRound(s) {
       "董事会正在比对联赛最终排名、薪资帽与 FFP 财报。",
       "info",
     );
+    if (!s.gameOver) settleSeasonTransferBets(s);
     runAudit(s);
     initAnnualHearing(s);
     return;
@@ -1204,6 +1211,7 @@ function beginRound(s) {
   if (!s.gameOver && s.round === 8) generateBosmanTargets(s);
   if (!s.gameOver) tickEspionageRound(s);
   if (!s.gameOver) networkRound(s);
+  if (!s.gameOver) tickV35Round(s);
 
   if (s.round === 1) {
     addNews(
@@ -2050,6 +2058,37 @@ const Engine = {
   ensurePoliticalProposals,
   actOnProposal,
   settleIgnoredProposals,
+  TRANSFER_BET_SEASON_CAP,
+  INFORMANT_SEASON_FEE,
+  AGENT_ULTIMATUM_PAY_FEE,
+  SUPER_AGENT_META,
+  ensureV35,
+  hasGoldenEye,
+  hasActiveInformant,
+  tappedDiscountFor,
+  tappedWillingnessBonus,
+  agencySquadInfluence,
+  activeAdversary,
+  offerAgentPackage,
+  acceptAgentPackage,
+  tickSuperAgentPressure,
+  resolveAgentUltimatum,
+  spawnBoardEnvoy,
+  tickBoardEnvoy,
+  apRallyCoachVsEnvoy,
+  apExposeBoardEnvoy,
+  activeTransferBets,
+  canPlaceTransferBet,
+  placeTransferBet,
+  settleTransferBetOnSale,
+  settleSeasonTransferBets,
+  injectPersistentFlops,
+  apFakeBidRival,
+  apMediaTapUp,
+  hireInformant,
+  tickInformantIntel,
+  tickV35Round,
+  rolloverV35ForNewSeason,
 };
 if (typeof globalThis !== "undefined") {
   globalThis.FD_ENGINE = Engine;

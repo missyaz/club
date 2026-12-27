@@ -48,6 +48,76 @@ function intrigueDesk(s, _page: string, add: DeskAdd) {
   const cards = listLeverage(s);
   const rv = ensureRival(s);
   const h = activeHearing(s);
+  const v35 = ensureV35(s);
+  const adv = activeAdversary(s);
+  add(`当前权力主轴：${adv.stageLabel} · ${adv.title}`);
+  if (hasGoldenEye(s)) add("跨季光环生效中：【点石成金】（听证会主席/财务席大幅倾斜）");
+  if (v35.envoy?.active) {
+    add(`⚠ 董事会空降顾问：${v35.envoy.name}（影响力 ${v35.envoy.clout}/100）`);
+    add("联帅抗顾问 · 1 AP（需主帅关系 ≥ 60）", () => apRallyCoachVsEnvoy(s));
+    if (cards.some((c) => c.kind === "dirt"))
+      add("亮把柄掀翻空降顾问 · 0 AP", () => apExposeBoardEnvoy(s, "dirt"));
+    add("高星数据报告驱逐顾问 · 1 AP", () => apExposeBoardEnvoy(s, "audit"));
+  }
+  if (v35.agentUltimatum?.active) {
+    add(`⚠ 超级经纪人施压：${v35.agentUltimatum.boss}（${v35.agentUltimatum.playerNames.join("、")}）`);
+    add(`支付安抚佣金 €${AGENT_ULTIMATUM_PAY_FEE}M`, () => resolveAgentUltimatum(s, "pay"));
+    if (cards.some((c) => c.kind === "dirt"))
+      add("亮把柄反杀逼退经纪人 · 0 成本", () => resolveAgentUltimatum(s, "dirt"));
+    add("强硬回绝施压（更衣室 −5）", () => resolveAgentUltimatum(s, "defy"));
+  }
+  if (hasActiveInformant(s)) {
+    const latest = v35.informantReports[0];
+    add(`御用线人记者：${v35.informantName}（已签约${latest ? ` · 最新：${latest.title}` : ""}）`);
+  } else {
+    add(`聘请御用线人记者 · €${INFORMANT_SEASON_FEE}M（0 AP · 每轮自动送密报与破译暗牌）`, () => hireInformant(s));
+  }
+  if (isWindowOpen(s)) {
+    const wk = currentWindowKey(s);
+    const usedFake = v35.fakeBidWindowKey === wk ? v35.fakeBidCount : 0;
+    add(`放风抬价坑死敌 · 1 AP（本窗 ${usedFake}/2）`, () => apFakeBidRival(s));
+    for (let i = 0; i < agencies.length; i++) {
+      const pkg = offerAgentPackage(s, i);
+      if (pkg.ok) {
+        add(
+          `经纪人打包：${pkg.boss} 75折 ${pkg.starName}（搭售 ${pkg.deadwood.name}）`,
+          () => acceptAgentPackage(s, i),
+        );
+      }
+    }
+    const usedTap = v35.tapUpWindowKey === wk ? v35.tapUpCount : 0;
+    if (usedTap < 2) {
+      const tapTarget = availableTargets(s).find(
+        (t) =>
+          !t.isFreeAgent &&
+          !tappedDiscountFor(s, t) &&
+          !allActiveNegotiations(s).some((x) => x.key === "buy:" + t.player_id),
+      );
+      if (tapTarget) {
+        const pct = hasActiveInformant(s) ? 20 : 15;
+        add(
+          `媒体逼宫压价：${tapTarget.name}（−${pct}% · 1 AP · 卖方关系 −22）`,
+          () => apMediaTapUp(s, tapTarget.player_id),
+        );
+      }
+    }
+  }
+  const activeBets = activeTransferBets(s);
+  if (activeBets.length) {
+    for (const b of activeBets) {
+      add(`进行中军令状：${b.playerName}（${b.mode === "impact" ? "即战力" : "2季增值"} · ${b.goalLabel}）`);
+    }
+  }
+  for (const p of s.squad || []) {
+    if (canPlaceTransferBet(s, p.player_id).ok) {
+      add(`为新援 ${p.name} 立即战力军令状（0 AP · 本季结算）`, () =>
+        placeTransferBet(s, p.player_id, "impact"),
+      );
+      add(`为新援 ${p.name} 立2季增值军令状（0 AP · 跨季结算）`, () =>
+        placeTransferBet(s, p.player_id, "growth"),
+      );
+    }
+  }
   if (s.coach) {
     const pMeta = coachPersonaOf(s.coach);
     add(

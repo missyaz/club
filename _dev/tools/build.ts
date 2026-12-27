@@ -221,6 +221,7 @@ const engineJs = [
   "rival-ai",
   "hearing",
   "proposals",
+  "intrigue-v35",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))

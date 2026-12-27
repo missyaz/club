@@ -244,6 +244,7 @@ function renderTransferTab(s) {
     </div>${negDock}`;
 
   let body = "";
+  const v35Tab = Engine.ensureV35(s);
   if (App.transferSub === "squad") {
     const squadItems = s.squad
       .slice()
@@ -319,6 +320,38 @@ function renderTransferTab(s) {
           alertStrip += `<div class="fm-squad-alert">
             <span><strong>退役预告</strong>：预计第 ${p.retirement.year} 季末挂靴</span>
             ${!p.retirement.asked ? `<div class="btn-row" style="margin-top:4px;"><button class="mini-btn pri" data-act="squad-keep-retire" data-id="${esc(p.player_id)}">挽留多踢一季</button></div>` : ""}
+          </div>`;
+        }
+        const pk = worldPersonKey(p);
+        const playerBet = v35Tab.bets.find(
+          (b) => b.playerId === p.player_id || (pk && b.personKey === pk),
+        );
+        const canBet = !playerBet && Engine.canPlaceTransferBet(s, p.player_id).ok;
+        if (playerBet) {
+          const bCls =
+            playerBet.status === "won"
+              ? "emerald"
+              : playerBet.status === "lost"
+                ? "rose"
+                : "amber";
+          const bLbl =
+            playerBet.status === "won"
+              ? "军令状大胜·点石成金"
+              : playerBet.status === "lost"
+                ? "军令状翻车·水货核弹"
+                : playerBet.status === "void"
+                  ? "赌约已结清"
+                  : playerBet.mode === "impact"
+                    ? "即战力军令状进行中"
+                    : "2季增值军令状进行中";
+          alertStrip += `<div class="fm-squad-alert"><span><span class="tag ${bCls}">${bLbl}</span> ${esc(playerBet.outcome || playerBet.goalLabel)}</span></div>`;
+        } else if (canBet) {
+          alertStrip += `<div class="fm-squad-alert">
+            <span><strong>押上政治信用立军令状</strong>（0 AP · 立约信任 +3 并解除雪藏 · 赢获跨季点石成金，输留跨季水货核弹）</span>
+            <div class="btn-row" style="margin-top:4px;">
+              <button class="mini-btn pri" data-act="transfer-bet" data-id="${esc(p.player_id)}" data-mode="impact">立即战力军令状（本季）</button>
+              <button class="mini-btn warn" data-act="transfer-bet" data-id="${esc(p.player_id)}" data-mode="growth">立增值军令状（2 季）</button>
+            </div>
           </div>`;
         }
 
@@ -602,6 +635,22 @@ function renderTransferTab(s) {
           const regTag = Engine.registrationOriginTag(s, t);
           const cmp = Engine.compareWithSquad(s, t);
           const priceNote = Engine.contractPricingLabel(s, t);
+          const tapDisc = Engine.tappedDiscountFor(s, t);
+          const curWk = Engine.currentWindowKey(s);
+          const tapUsed = v35Tab.tapUpWindowKey === curWk ? v35Tab.tapUpCount : 0;
+          const inNegotiation = activeNegKeys.has("buy:" + t.player_id);
+          const canTapUp =
+            open &&
+            !t.isFreeAgent &&
+            !m.signed &&
+            !m.gone &&
+            !blacklisted &&
+            available &&
+            !inNegotiation &&
+            !tapDisc &&
+            tapUsed < 2 &&
+            s.ap >= 1;
+          const tapPct = Engine.hasActiveInformant(s) ? 20 : 15;
           const canBosman =
             s.round === 8 &&
             t.contract_years === 1 &&
@@ -632,7 +681,6 @@ function renderTransferTab(s) {
               : isPinned
                 ? "pinned-row"
                 : "";
-          const inNegotiation = activeNegKeys.has("buy:" + t.player_id);
           const canLoanBtn =
             !disabled &&
             !Engine.isReleaseClauseTarget(t) &&
@@ -681,6 +729,7 @@ function renderTransferTab(s) {
               <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
               <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
               ${!m.signed && !m.gone && will.tier !== "willing" ? `<span class="tag ${will.tagCls}" title="${esc(will.reason)}">${esc(will.label)}</span>` : ""}
+              ${tapDisc > 0 ? `<span class="tag emerald">造势/打包 −${Math.round(tapDisc * 100)}%</span>` : ""}
               ${showInjury ? `<span class="tag rose">旧伤隐患</span>` : ""}
               ${t.is_newgen ? `<span class="tag royal">新生代</span>` : ""}
             </strong>
@@ -696,6 +745,7 @@ function renderTransferTab(s) {
             </div>
           </div>
           <div class="row-actions">
+            ${canTapUp ? `<button class="mini-btn warn" title="1 AP 给记者喂料促成球员逼宫，要价 −${tapPct}% 且放宽加盟意愿；代价是与卖方关系 −22 且存在违规私联黑料风险" data-act="media-tap-up" data-id="${esc(t.player_id)}">逼宫−${tapPct}%</button>` : ""}
             ${canBosman ? `<button class="mini-btn warn" data-act="approach-bosman" data-id="${esc(t.player_id)}">免签预签</button>` : ""}
             ${canLoanBtn ? `<button class="mini-btn ${shelf === "loan" ? "pri" : ""}" data-act="start-loan-buy" data-id="${t.player_id}">纯租借</button>` : ""}
             <button class="mini-btn ${btnCls}" ${disabled ? "disabled" : ""} ${refused ? `title="${esc(will.reason)}"` : ""} data-act="${will.loanOnly && !inNegotiation ? "start-loan-buy" : "start-buy"}" data-id="${t.player_id}">${btnText}</button>
@@ -761,7 +811,27 @@ function renderTransferTab(s) {
           </section>`
         : "";
 
-    body = `${proposalDeck}${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
+    const v35Bar = open
+      ? (() => {
+          const wk = Engine.currentWindowKey(s);
+          const fUsed = v35Tab.fakeBidWindowKey === wk ? v35Tab.fakeBidCount : 0;
+          const tUsed = v35Tab.tapUpWindowKey === wk ? v35Tab.tapUpCount : 0;
+          const infOn = Engine.hasActiveInformant(s);
+          return `<div class="card royal-top" style="margin-bottom:8px;">
+            <div class="card-kicker">
+              <span>${icon("sparkle", "ico-sm")} 媒体情报战与烟雾弹</span>
+              <span class="tag ${infOn ? "emerald" : "royal"}">${infOn ? `线人 ${esc(v35Tab.informantName)} 生效` : "未聘线人"} · 抬价 ${fUsed}/2 · 逼宫 ${tUsed}/2</span>
+            </div>
+            <p class="card-desc" style="margin-bottom:6px;">可对竞争对手放风抬价消耗其真实转会资金，或在下方目标卡片点「逼宫」喂料压价（卖方关系 −22）。</p>
+            <div class="btn-row" style="margin-top:0;">
+              ${!infOn ? `<button class="mini-btn pri" ${Engine.usableCash(s) < Engine.INFORMANT_SEASON_FEE || s.gameOver ? "disabled" : ""} data-act="hire-informant">聘请线人记者 · €${Engine.INFORMANT_SEASON_FEE}M</button>` : ""}
+              <button class="mini-btn warn" ${s.ap < 1 || fUsed >= 2 || s.gameOver ? "disabled" : ""} data-act="fake-bid-rival">放风抬价坑死敌 · 1 AP (${fUsed}/2)</button>
+            </div>
+          </div>`;
+        })()
+      : "";
+
+    body = `${proposalDeck}${v35Bar}${seniorPanel(s, "market")}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}`;
   } else {
     // SubTab 3: 报价与租借中心（经纪人施压 + AI 主动求购 + 卖人定向还价/竞价战 + 清洗清单 + 外租池 + 二转条款套现）
     const pressureList = open

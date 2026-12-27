@@ -53,6 +53,9 @@ function recordSigningSale(
       progress.highWageSale = p.player_id;
     recordLeagueSale(s, p, netFee);
   }
+  if (typeof settleTransferBetOnSale === "function") {
+    settleTransferBetOnSale(s, p, netFee);
+  }
   if (p.signedSeason !== s.season || p.origin !== "transfer") return;
   (s.director.exits ??= []).push(signingReview(s, p, netFee));
 }

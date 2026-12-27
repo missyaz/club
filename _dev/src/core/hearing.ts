@@ -167,15 +167,40 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
     };
   };
 
-  const ownerScore = (s.trust || 50) + (met ? 15 : -12) - debts.filter((d) => d.target === "owner").length * 16;
-  const finScore = 55 + (ffp >= 0 ? 18 : -20) - wg.tier * 14 - (s.leversUsed?.length || 0) * 8;
+  const goldenEye = typeof hasGoldenEye === "function" && hasGoldenEye(s);
+  const envoyPenalty = !!(
+    s.director?.v35?.envoy?.active && (s.director.v35.envoy.clout || 0) >= 55
+  );
+  const ownerScore =
+    (s.trust || 50) +
+    (met ? 15 : -12) +
+    (goldenEye ? 18 : 0) -
+    (envoyPenalty ? 20 : 0) -
+    debts.filter((d) => d.target === "owner").length * 16;
+  const finScore =
+    55 +
+    (ffp >= 0 ? 18 : -20) +
+    (goldenEye ? 12 : 0) -
+    wg.tier * 14 -
+    (s.leversUsed?.length || 0) * 8;
   const fanScore = s.fanMood === "fervent" ? 78 : s.fanMood === "hostile" ? 20 : 48;
   const lockScore = (s.lockerRoom || 65) - debts.filter((d) => d.target === "locker").length * 18;
   const elderScore = 52 + (met ? 12 : -8) - ((s.coach?.power || 0) >= 70 ? 15 : 0);
 
   return [
-    calc("owner", ownerScore, met ? "肯定赛季达标" : "不满排位落差"),
-    calc("finance", finScore, ffp >= 0 && wg.tier === 0 ? "认可账本稳健" : "紧盯 FFP/工资帽"),
+    calc(
+      "owner",
+      ownerScore,
+      (met ? "肯定赛季达标" : "不满排位落差") +
+        (goldenEye ? " · 点石成金光环" : "") +
+        (envoyPenalty ? " · 空降顾问施压" : ""),
+    ),
+    calc(
+      "finance",
+      finScore,
+      (ffp >= 0 && wg.tier === 0 ? "认可账本稳健" : "紧盯 FFP/工资帽") +
+        (goldenEye ? " · 点石成金光环" : ""),
+    ),
     calc("fans", fanScore, `看台「${fanMoodMeta(s).label}」`),
     calc("locker", lockScore, `更衣室稳定 ${s.lockerRoom}`),
     calc("elder", elderScore, (s.coach?.power || 0) >= 70 ? "忌惮将帅失衡" : "审视管理秩序"),

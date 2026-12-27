@@ -2469,6 +2469,51 @@ function bindEvents() {
       runAction(() => Engine.setDelegation(s, k, !cur));
       return;
     }
+    if (act === "envoy-rally") {
+      runAction(() => Engine.apRallyCoachVsEnvoy(s));
+      return;
+    }
+    if (act === "envoy-expose") {
+      runAction(() =>
+        Engine.apExposeBoardEnvoy(s, el.dataset.mode as "dirt" | "audit"),
+      );
+      return;
+    }
+    if (act === "agent-ultimatum") {
+      runAction(() =>
+        Engine.resolveAgentUltimatum(
+          s,
+          el.dataset.mode as "pay" | "dirt" | "defy",
+        ),
+      );
+      return;
+    }
+    if (act === "agent-package") {
+      runAction(() => Engine.acceptAgentPackage(s, Number(el.dataset.id)));
+      return;
+    }
+    if (act === "transfer-bet") {
+      runAction(() =>
+        Engine.placeTransferBet(
+          s,
+          el.dataset.id,
+          el.dataset.mode as "impact" | "growth",
+        ),
+      );
+      return;
+    }
+    if (act === "fake-bid-rival") {
+      runAction(() => Engine.apFakeBidRival(s, el.dataset.id));
+      return;
+    }
+    if (act === "media-tap-up") {
+      runAction(() => Engine.apMediaTapUp(s, el.dataset.id));
+      return;
+    }
+    if (act === "hire-informant") {
+      runAction(() => Engine.hireInformant(s));
+      return;
+    }
   });
 
   root.addEventListener("mousedown", (ev) => {

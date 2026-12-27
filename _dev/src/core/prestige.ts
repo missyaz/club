@@ -100,12 +100,16 @@ function transferWillingness(
       ? Number(s.career.director.agents[agencyOf(p)] || 0)
       : 0;
   const agentBonus = agentFavor >= 2 ? 350 : 0;
+  const tapBonus =
+    typeof tappedWillingnessBonus === "function"
+      ? tappedWillingnessBonus(s, p)
+      : 0;
   const loanBonus = opts?.pureLoan && age <= 23 ? 600 : 0;
   const rawGap = renown - clubRep;
-  const effGap = rawGap - veteranBonus - agentBonus - loanBonus;
+  const effGap = rawGap - veteranBonus - agentBonus - tapBonus - loanBonus;
   const pureLoanGap =
     age <= 23 && !isReleaseClauseTarget(p)
-      ? rawGap - veteranBonus - agentBonus - 600
+      ? rawGap - veteranBonus - agentBonus - tapBonus - 600
       : effGap;
 
   if (effGap > 900) {
@@ -161,6 +165,8 @@ function transferWillingness(
   if (loanBonus > 0 && rawGap > 350) reason = "U23 纯租借练级豁免，愿意接受租借";
   else if (veteranBonus > 0 && rawGap > 350)
     reason = `高龄老将豁免（+${veteranBonus}），愿意接受高薪合同加盟`;
+  else if (tapBonus > 0 && rawGap > 350)
+    reason = `媒体逼宫/经纪打包斡旋生效（+${tapBonus}），愿意听取报价`;
   else if (agentBonus > 0 && rawGap > 350)
     reason = "超级经纪人强力斡旋生效（+350），愿意听取报价";
   return {

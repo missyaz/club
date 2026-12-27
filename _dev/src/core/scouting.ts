@@ -58,6 +58,11 @@ function targetReserved(s, target) {
 }
 
 function rivalRefuses(s, target) {
+  if (
+    typeof tappedDiscountFor === "function" &&
+    tappedDiscountFor(s, target) > 0
+  )
+    return false;
   return s.director.relations[target.source_club_name] <= -40;
 }
 

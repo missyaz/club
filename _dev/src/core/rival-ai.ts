@@ -195,14 +195,21 @@ function grantCoachDirt(
     seatTarget: HearingSeatId;
     strength?: 1 | 2 | 3;
     revealed?: boolean;
+    unique?: boolean;
   },
 ): CoachDirtCard | null {
   if (!s.coach) return null;
   const r = ensureRival(s);
-  const dup = r.dirt.find((d) => d.code === code);
+  const dup = opts.unique
+    ? r.dirt.find((d) => d.title === opts.title)
+    : r.dirt.find((d) => d.code === code);
   if (dup) {
-    dup.strength = Math.min(3, dup.strength + 1) as 1 | 2 | 3;
+    dup.strength = Math.min(
+      3,
+      Math.max(dup.strength + 1, opts.strength || 2),
+    ) as 1 | 2 | 3;
     dup.summary = opts.summary;
+    if (opts.revealed) dup.revealed = true;
     return dup;
   }
   if (r.dirt.length >= COACH_DIRT_CAP) {
@@ -362,6 +369,13 @@ function apCleanseOwnDirt(s, dirtId?: string) {
 
   const idx = r.dirt.indexOf(target);
   if (idx >= 0) r.dirt.splice(idx, 1);
+  // 若销毁的是跨季水货核弹黑料，同步从 persistentFlops 中移除，避免下回合复活。
+  const pf = s.director?.v35?.persistentFlops;
+  if (Array.isArray(pf) && pf.length) {
+    s.director.v35.persistentFlops = pf.filter(
+      (f) => `世纪水货·${f.playerName}` !== target.title,
+    );
+  }
   r.heat = clamp(r.heat - 10, 0, 100);
   const titleShown = target.revealed ? `【${target.title}】` : `一份「${target.clueLabel}」黑料`;
   const msg = `公关团队连夜补账辟谣，抢在摊牌前彻底销毁了 ${s.coach.name} 手里的 ${titleShown}（−1 AP，−€2M）！`;

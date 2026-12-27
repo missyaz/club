@@ -7,8 +7,12 @@ function renderNetworkPanel(s) {
   const clients = Engine.agencies.map(() => []);
   for (const p of Engine.allMarketTargets(s)) clients[Engine.agencyOf(p)].push(p.name);
 
+  const influence = Engine.agencySquadInfluence(s);
+  const winOpen = Engine.isWindowOpen(s);
+
   function agencyCard(name: string, index: number) {
     const favor = s.career.director.agents[index];
+    const inf = influence[index];
     const unlocked = favor >= agencyPerkThreshold;
     const dots = Array.from({ length: agencyPerkThreshold }, (_, i) =>
       `<i class="${i < favor ? "on" : ""}"></i>`,
@@ -16,6 +20,7 @@ function renderNetworkPanel(s) {
     const labels = clients[index]
       .map((client) => `<span class="agency-client">${esc(client)}</span>`)
       .join("");
+    const pkg = winOpen ? Engine.offerAgentPackage(s, index) : null;
     const hint = unlocked
       ? "旗下佣金 75 折 · 推荐报告 · 截止日 1 小时加急 · 声望斡旋 +350"
       : `再联系 ${agencyPerkThreshold - favor} 次解锁特权`;
@@ -24,9 +29,13 @@ function renderNetworkPanel(s) {
         <strong>${esc(name)} <span class="agency-dots" aria-hidden="true">${dots}</span></strong>
         <span class="tag ${unlocked ? "emerald" : "royal"}">好感 ${favor}${unlocked ? " · 特权已解锁" : ""}</span>
       </div>
+      <div style="font-size:11px;color:var(--muted);margin:2px 0 4px;">
+        掌门 <strong style="color:var(--navy);">${esc(inf.boss)}</strong> · 队内掌控 <strong class="mono">${inf.squadCount}</strong> 人${inf.highRisk ? ` <span class="tag rose">逼宫隐患</span>` : ""}${inf.starNames.length ? `（${esc(inf.starNames.join("、"))}）` : ""}
+      </div>
       <div class="agency-clients" aria-label="旗下球员">${labels || "暂无旗下球员"}</div>
       <div class="agency-action">
         <span>${hint}</span>
+        ${pkg && pkg.ok ? `<button type="button" class="mini-btn warn" data-act="agent-package" data-id="${index}" title="免签吞下高薪搭售老将 ${esc(pkg.deadwood.name)}（€${pkg.deadwood.wage_k}K），换取 ${esc(pkg.starName)} 本窗 75 折（€${pkg.discountAsk}M）直通谈判">打包 75折·${esc(pkg.starName)}</button>` : ""}
         <button type="button" class="mini-btn pri" data-act="agency" data-id="${index}"
           aria-label="联系${esc(name)} · 1 AP" ${block ? "disabled" : ""}>联系 · 1 AP</button>
       </div>
