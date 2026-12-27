@@ -224,7 +224,7 @@ async function run() {
 
   const { E, T } = makeContext();
 
-  // 4) 同窗买完立即挂牌不可套利
+  // 4) 同窗刚转会加盟的新援禁止二次永久出售/互换，但可外租；下个转会窗恢复正常出售
   {
     E.setRng(() => 0.5);
     const s = E.newGame("club_602");
@@ -233,7 +233,10 @@ async function run() {
     s.wageCap = 10000;
     E.beginRound(s);
     const target = E.availableTargets(s).find(
-      (t) => !t.isFreeAgent && E.transferWillingness(s, t).allowed,
+      (t) =>
+        !t.isFreeAgent &&
+        !t.hidden_injury_risk &&
+        E.transferWillingness(s, t).allowed,
     );
     assert.ok(target, "应存在可签目标");
     assert.ok(E.startNegotiation(s, target.player_id).ok);
@@ -243,18 +246,31 @@ async function run() {
     assert.ok(
       E.setNegotiationField(s, "wage", E.demandedWage(s, neg) * 1.2).ok,
     );
-    const signed = E.submitContractOffer(s);
+    let signed = E.submitContractOffer(s);
     assert.ok(signed.ok, signed.message);
+    if (s.negotiation?.field === "last_call") {
+      signed = E.resolveLastCall(s, "match");
+      assert.ok(signed.ok, signed.message);
+    }
+    if (s.negotiation?.field === "medical") {
+      signed = E.acceptMedicalDiscount(s);
+      assert.ok(signed.ok, signed.message);
+    }
     const p = s.squad.find((x) => x.player_id === target.player_id);
     assert.ok(p && p.cost > 0);
-    assert.ok(E.startListing(s, p.player_id).ok);
-    for (const o of s.listing.offers) {
-      if (o.origin === "release") continue;
-      assert.ok(
-        o.total < p.cost,
-        `同窗秒挂报价 €${o.total}M 不得高于购入成本 €${p.cost}M`,
-      );
-    }
+    assert.equal(E.isSameWindowTransferred(s, p), true);
+    assert.equal(E.startListing(s, p.player_id).ok, false, "同窗刚转会球员禁止二次永久出售");
+    assert.equal(E.setTransferStatus(s, p.player_id, "listed").ok, false, "同窗刚转会球员禁止挂牌出售");
+    assert.equal(E.setTransferStatus(s, p.player_id, "loan").ok, true, "同窗刚转会球员可标记挂牌外租");
+    assert.ok(!E.swapCandidates(s).some((x) => x.player_id === p.player_id), "同窗刚转会球员禁止互换");
+    assert.ok(!E.getSellablePlayers(s, false).some((x) => x.player_id === p.player_id));
+    assert.equal(E.canLoanOut(s, p).ok, true, "同窗刚转会球员允许外租");
+    const loanCopy = JSON.parse(JSON.stringify(s));
+    assert.equal(E.loanOutPlayer(loanCopy, p.player_id).ok, true, "同窗刚转会球员可直接外租离队");
+    // 推进至冬窗（新转会窗）后恢复可正常出售
+    s.round = 8;
+    assert.equal(E.isSameWindowTransferred(s, p), false);
+    assert.equal(E.startListing(s, p.player_id).ok, true, "下一转会窗允许正常挂牌出售");
     E.setRng(Math.random);
   }
 

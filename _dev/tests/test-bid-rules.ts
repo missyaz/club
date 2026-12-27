@@ -64,25 +64,67 @@ function books(s) {
 const snapshot = fresh();
 const ids = Object.keys(snapshot.market);
 assert.equal(ids.length, 8);
+let contestedId = "";
+let cleanId = "";
 for (const id of ids) {
   const normal = structuredClone(snapshot);
   const office = structuredClone(snapshot);
   assert.ok(E.startNegotiation(normal, id).ok);
   assert.ok(desk(office, "trade:target:" + id, "加入竞价").run().ok);
   const offers = terms(normal, id);
-  assert.equal(offers.length, 2);
+  assert.ok(offers.length === 0 || offers.length === 2);
   assert.deepEqual(offers, terms(office, id));
-  assert.match(E.renderNegotiationModal(normal), /竞争报价/);
+  if (offers.length === 2) {
+    contestedId = contestedId || id;
+    assert.match(E.renderNegotiationModal(normal), /竞争报价/);
+  } else {
+    cleanId = cleanId || id;
+    assert.doesNotMatch(E.renderNegotiationModal(normal), /竞争报价/);
+  }
   assert.ok(E.cancelNegotiation(normal).ok);
   assert.equal(terms(normal, id).length, 0);
   assert.ok(E.startNegotiation(normal, id).ok);
   assert.deepEqual(offers, terms(normal, id));
 }
+assert.ok(cleanId, "并非每个目标都会遭他队抢购，应存在无竞争报价的纯单挑谈判");
+
+// 30% 抢购概率分布验证：大样本下被他队竞价比例应稳定落在 30% 附近（绝非 100% 必抢）
+{
+  let hit = 0;
+  let total = 0;
+  for (let seed = 1; seed <= 50; seed++) {
+    const sample = fresh();
+    sample.career.sim.seed = seed;
+    for (const tid of ids) {
+      assert.ok(E.startNegotiation(sample, tid).ok);
+      total++;
+      if (terms(sample, tid).length > 0) hit++;
+      E.cancelNegotiation(sample);
+    }
+  }
+  const ratio = hit / total;
+  assert.ok(
+    ratio >= 0.22 && ratio <= 0.38,
+    `他队抢购触发率应接近 30%，实测 ${(ratio * 100).toFixed(1)}% (${hit}/${total})`,
+  );
+}
 
 // 旧档普通入口已经进入个人条款，读档补齐竞争。对手成交不扣玩家任何钱。
 {
   const s = fresh();
-  const id = "mkt_02";
+  let id = contestedId;
+  if (!id) {
+    for (let seed = 1; seed <= 50 && !id; seed++) {
+      const probe = fresh();
+      probe.career.sim.seed = seed;
+      E.startNegotiation(probe, "mkt_02");
+      if (terms(probe, "mkt_02").length === 2) {
+        s.career.sim.seed = seed;
+        id = "mkt_02";
+      }
+    }
+  }
+  assert.ok(id, "应能构造命中 30% 竞价的目标");
   const key = E.marketPerson(E.getTargetDef(s, id));
   E.startNegotiation(s, id);
   E.setNegotiationField(s, "fixedFee", s.negotiation.lockedAskFee);
@@ -257,6 +299,8 @@ const huesca = "club_4212293";
   assert.ok(E.startNegotiation(s, "mkt_01").ok);
   assert.ok(E.setNegotiationField(s, "swapPlayerId", veteran.player_id).ok);
   const target = E.getTargetDef(s, "mkt_01");
+  const origMkt01Renown = target.renown;
+  target.renown = 5500; // 仅隔离测试西乙工资帽与最高薪匹配，规避 B 级欧战主力禁租拦截
   const key = E.marketPerson(target);
   const owner = E.worldClub(s, E.worldMember(s, key).ownerId);
   const ownerCash = owner.cash;
@@ -309,6 +353,7 @@ const huesca = "club_4212293";
   assert.equal(loaded.cash, s.cash);
   assert.equal(loaded.payables.length, 1);
   assert.equal(loaded.payables[0].amount, loan.price);
+  target.renown = origMkt01Renown;
 }
 
 // 体检发现旧伤后改租，重新核对原定互换队员的匹配条款。失败不能扣掉半小时。
@@ -321,6 +366,9 @@ const huesca = "club_4212293";
   E.beginRound(s);
   const retained = s.squad[0];
   retained.matchPay = true;
+  const t07 = E.getTargetDef(s, "mkt_07");
+  const origMkt07Renown = t07.renown;
+  t07.renown = 5500;
   assert.ok(E.startNegotiation(s, "mkt_07").ok);
   const neg = s.negotiation;
   assert.ok(E.setNegotiationField(s, "swapPlayerId", retained.player_id).ok);
@@ -335,6 +383,7 @@ const huesca = "club_4212293";
   const before = JSON.stringify(s);
   assert.match(E.signIncoming(s, "option").message, /西乙工资限制.*最高薪匹配/);
   assert.equal(JSON.stringify(s), before);
+  t07.renown = origMkt07Renown;
 }
 
 // 截止日盲盒改租不走永久购买竞价，仍须预留两份匹配差额。差 €0.1K 不应消耗时间。

@@ -116,7 +116,12 @@ for (const games of [14, 15]) {
   s.round = 3;
   s.cash = 500;
   s.wageCap = 10000;
-  verifyDirector.ok(gameEngine.startNegotiation(s, "mkt_02").ok);
+  const wm = gameEngine.refreshWindowMarket(s);
+  const loanId = wm.loanIds.find((id) =>
+    gameEngine.transferWillingness(s, gameEngine.getTargetDef(s, id)).allowed,
+  );
+  verifyDirector.ok(loanId);
+  verifyDirector.ok(gameEngine.startNegotiation(s, loanId).ok);
   const terms = gameEngine.loanTerms(s);
   verifyDirector.ok(gameEngine.signIncoming(s, "games").ok);
   const p = s.squad.find((p) => p.incoming);

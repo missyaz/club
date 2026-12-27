@@ -1482,8 +1482,9 @@ function accountingAndSafety() {
     s77.seasonStats.sold,
     Math.round((sold77 + out77.args.cost) * 10) / 10,
   );
-  // story_81 回购该旧将
+  // story_81 回购该旧将（同窗刚被买断的旧将禁止连线回购，进入下一转会窗后允许回购）
   s77.cash = 500;
+  s77.round = 8;
   const ffp81 = s77.ffpMargin,
     bought81 = s77.seasonStats.bought;
   const ev81 = E.EVENTS_DATA[80];

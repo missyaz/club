@@ -111,6 +111,7 @@ function swapCandidates(s) {
     (p) =>
       !p.incoming &&
       !s.saleBlocked[p.player_id] &&
+      !isSameWindowTransferred(s, p) &&
       !(stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT)) &&
       !(
         s.world &&
@@ -527,10 +528,12 @@ function negotiationView(s) {
     neg.mode === "buy" && instYears > 0
       ? round1(Math.max(0, (neg.fixedFee || 0) - cashBaseFee))
       : 0;
-  const canLoan =
-    neg.mode === "buy" && !!t && !isReleaseClauseTarget(t) && !t.isFreeAgent;
+  const canLoan = neg.mode === "buy" && canLoanInTarget(t);
   const dealTab =
-    canLoan && (neg.dealTab === "loan" || neg.willingness?.loanOnly)
+    canLoan &&
+    (neg.dealTab === "loan" ||
+      neg.willingness?.loanOnly ||
+      neg.sameWindowLoanOnly)
       ? "loan"
       : "buy";
   return {
@@ -601,7 +604,7 @@ function startNegotiation(s, targetId, opts?: { initialTab?: "buy" | "loan" }) {
     m = s.market[targetId];
   if (!t || !m || m.signed || m.gone)
     return { ok: false, message: "该目标已不可签。" };
-  const canLoanTarget = !t.isFreeAgent && !isReleaseClauseTarget(t);
+  const canLoanTarget = canLoanInTarget(t);
   const wantTab = canLoanTarget && opts?.initialTab === "loan" ? "loan" : "buy";
   const existingKey = "buy:" + targetId;
   if (s.negotiation && negKey(s.negotiation) === existingKey) {
@@ -634,6 +637,13 @@ function startNegotiation(s, targetId, opts?: { initialTab?: "buy" | "loan" }) {
   if (!will.allowed && !will.loanOnly) {
     return { ok: false, message: will.reason };
   }
+  const sameWindowLoanOnly = isWindowTransferred(s, marketPerson(t));
+  if (sameWindowLoanOnly && !canLoanTarget) {
+    return {
+      ok: false,
+      message: `${t.name} 本转会窗已完成永久转会，同窗禁止连线转会。`,
+    };
+  }
   if (s.negotiation) parkActiveNegotiation(s);
   const usedMediaDisc = !!(s.mediaBuffs && s.mediaBuffs.buyDiscount > 0);
   const pricing = lockPrice(s, t, "buy");
@@ -646,17 +656,23 @@ function startNegotiation(s, targetId, opts?: { initialTab?: "buy" | "loan" }) {
   const initFixed = t.isFreeAgent ? 0 : round1(ask * 0.72);
   const baseQuote = t.isFreeAgent
     ? `${t.name} 为自由身球员（€0 转会费），经纪人直接落座洽谈个人合同与签字费。`
-    : will.loanOnly
-      ? `${t.name} 经纪人表态：“目前暂不考虑永久转会，但若贵方愿提供出场锻炼，可在上方「租借引进」中选择纯租借。”`
-      : isReleaseClauseTarget(t)
-        ? `对方总监表态：“€${ask}M 违约金一口价，别拿分期和二转来试探。”`
-        : `对方俱乐部全款开价 €${ask}M${usedMediaDisc ? "（舆论施压已压低 10%！）" : ""}。全款总价最低，2年/3年分期需额外多付 8%/16% 分期溢价；也可切换顶部「租借引进」直接发起纯租借。${will.tier === "caution" ? "（提示：球员认为本队平台略低，个人索薪偏高且看重核心地位/解约金条款）" : ""}`;
+    : sameWindowLoanOnly
+      ? `${t.name} 本转会窗刚完成永久转会，按规则同窗禁止再次永久转会（连线转会），仅可商谈「纯租借」。`
+      : will.loanOnly
+        ? `${t.name} 经纪人表态：“目前暂不考虑永久转会，但若贵方愿提供出场锻炼，可在上方「租借引进」中选择纯租借。”`
+        : isReleaseClauseTarget(t)
+          ? `对方总监表态：“€${ask}M 违约金一口价，别拿分期和二转来试探。”`
+          : `对方俱乐部全款开价 €${ask}M${usedMediaDisc ? "（舆论施压已压低 10%！）" : ""}。全款总价最低，2年/3年分期需额外多付 8%/16% 分期溢价${canLoanTarget ? "；也可切换顶部「租借引进」直接发起纯租借" : "（该级别球星仅接受永久转会）"}。${will.tier === "caution" ? "（提示：球员认为本队平台略低，个人索薪偏高且看重核心地位/解约金条款）" : ""}`;
   s.negotiation = {
     mode: "buy",
     targetId,
     field: t.isFreeAgent ? "contract" : "club",
     dealTab:
-      canLoanTarget && (wantTab === "loan" || will.loanOnly) ? "loan" : "buy",
+      canLoanTarget &&
+      (wantTab === "loan" || will.loanOnly || sameWindowLoanOnly)
+        ? "loan"
+        : "buy",
+    sameWindowLoanOnly,
     lockedAskFee: t.isFreeAgent ? 0 : ask,
     pricing,
     willingness: {
@@ -720,6 +736,11 @@ function startFreeAgentNegotiation(s, freeId: string) {
     return { ok: false, message: "该自由球员已签约。" };
   if (m.blacklistWindow === currentWindowKey(s))
     return { ok: false, message: "对方本窗口已拒绝继续谈判。" };
+  if (isWindowTransferred(s, worldPersonKey(t)))
+    return {
+      ok: false,
+      message: "该球员本转会窗已完成转会，同窗禁止连线转会。",
+    };
   const will = transferWillingness(s, t);
   if (!will.allowed) return { ok: false, message: will.reason };
   if (s.negotiation) parkActiveNegotiation(s);
@@ -918,6 +939,12 @@ function submitClubOffer(s) {
   const neg = s.negotiation;
   if (!neg || neg.mode !== "buy" || neg.field !== "club")
     return { ok: false, message: "不在转会费阶段。" };
+  if (neg.sameWindowLoanOnly)
+    return {
+      ok: false,
+      message:
+        "该球员本转会窗已完成永久转会，同窗禁止连线转会，仅可商谈纯租借。",
+    };
   if (neg.willingness?.loanOnly)
     return {
       ok: false,
@@ -1537,6 +1564,12 @@ function setTransferStatus(
     return { ok: false, message: "租入球员不能设置挂牌或非卖状态。" };
   if (!Object.hasOwn(TRANSFER_STATUS_META, status))
     return { ok: false, message: "无效转会状态。" };
+  if (status === "listed" && isSameWindowTransferred(s, p))
+    return {
+      ok: false,
+      message:
+        "本转会窗刚加盟的新援不可同窗挂牌出售，可设为「挂牌外租」安排租借。",
+    };
   const stage = powerStage(s);
   if (
     stage >= 2 &&
@@ -1701,17 +1734,14 @@ function startListing(
   if (hype > 0) s.mediaBuffs.saleBoost = 0;
   const tierMult =
     askingTier === "high" ? 1.14 : askingTier === "clearance" ? 0.82 : 1;
-  const sameWindowFlip =
-    p.origin === "transfer" &&
-    p.signedSeason === s.season &&
-    p.signedWindow === currentWindowKey(s);
-  if (sameWindowFlip && !(Number(p.cost) > 0)) {
+  if (isSameWindowTransferred(s, p)) {
     return {
       ok: false,
-      message: "本窗刚免签加盟的新援暂不可同窗立即转售，请待下个转会窗再挂牌。",
+      message:
+        "本转会窗刚完成转会的新援不可同窗二次出售（禁止连线转会），但可安排外租。",
     };
   }
-  const rawVal = Math.min(
+  const val = Math.min(
     p.releasePrice ?? Infinity,
     round1(
       p.market_value_m *
@@ -1722,18 +1752,10 @@ function startListing(
         (s.world.theme === "金元入侵" ? 1.1 : 1),
     ),
   );
-  // 同窗刚签入立即二次挂牌按折价回收，防止“买完秒挂”无限套利。
-  const val = sameWindowFlip
-    ? Math.min(rawVal, round1(Math.max(0.5, Number(p.cost) * 0.78)))
-    : rawVal;
   for (const q of s.world.promises)
     if (q.id === personKey(p) && q.status === "进行中") q.offer = true;
-  const cashFee = sameWindowFlip
-    ? Math.min(round1(val * randf(0.88, 1.0)), round1(Number(p.cost) * 0.82))
-    : round1(val * randf(0.88, 1.02));
-  const structTotal = sameWindowFlip
-      ? Math.min(round1(val * randf(1.02, 1.1)), round1(Number(p.cost) * 0.88))
-      : round1(val * randf(1.12, 1.28)),
+  const cashFee = round1(val * randf(0.88, 1.02));
+  const structTotal = round1(val * randf(1.12, 1.28)),
     structImm = round1(structTotal * 0.55);
   // 报价和询价共用真实俱乐部名称，并按球员名气匹配对应声望层级，支持工资补贴解锁买方薪资空间。
   const rawBuyers = listingBuyers(
@@ -1855,7 +1877,6 @@ function startListing(
   }
   const need = s.director.domino;
   if (
-    !sameWindowFlip &&
     need?.round === s.round &&
     need.position === p.position &&
     need.fund >= val * 1.25
@@ -2574,20 +2595,21 @@ function generateIncomingOffers(s) {
     kind: "listed" | "loan" | "unsolicited";
     tag: string;
   }[] = [];
-  // 1) 优先响应玩家标记的「挂牌出售」和「挂牌外租」球员
+  // 1) 优先响应玩家标记的「挂牌出售」和「挂牌外租」球员（本窗新援仅响应外租，不触发二次永久求购）
   for (const p of s.squad) {
     if (!eligible(p)) continue;
     const st = getTransferStatus(s, p.player_id);
-    if (st.status === "listed")
+    if (st.status === "listed" && !isSameWindowTransferred(s, p))
       targets.push({ player: p, kind: "listed", tag: "响应挂牌求购" });
     else if (st.status === "loan")
       targets.push({ player: p, kind: "loan", tag: "响应外租意向" });
   }
-  // 2) 非挂牌主动砸人：挑 1 名高潜 U23 妖人、合同年主力或高身价当打核心（跳过「非卖品」）
+  // 2) 非挂牌主动砸人：挑 1 名高潜 U23 妖人、合同年主力或高身价当打核心（跳过「非卖品」与本窗刚加盟新援）
   const unsolicitedPool = s.squad
     .filter(
       (p) =>
         eligible(p) &&
+        !isSameWindowTransferred(s, p) &&
         getTransferStatus(s, p.player_id).status === "normal" &&
         ((p.age <= 23 && (p.potential || p.ability) >= 78) ||
           p.contract_years === 1 ||
@@ -2715,6 +2737,13 @@ function openIncomingOffer(s, uid: string) {
     const res = loanOutPlayer(s, p.player_id, item.loanOffer);
     if (res.ok) list.splice(idx, 1);
     return res;
+  }
+  if (isSameWindowTransferred(s, p)) {
+    list.splice(idx, 1);
+    return {
+      ok: false,
+      message: "本转会窗刚加盟的新援不可同窗二次永久出售，该报价已失效。",
+    };
   }
   if (
     s.listing &&

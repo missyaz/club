@@ -43,9 +43,205 @@ function pickProposalMarketPool(s) {
   const base = availableTargets(s).filter((t) => {
     const m = s.market?.[t.player_id];
     if (m && (m.signed || m.gone)) return false;
+    if (isWindowTransferred(s, marketPerson(t))) return false;
     return transferWillingness(s, t).allowed;
   });
   return base;
+}
+
+function samePosGroup(posA: string, posB: string): boolean {
+  if (!posA || !posB) return false;
+  if (posA === posB) return true;
+  const groups = [
+    ["前锋", "边锋"],
+    ["中场", "后腰"],
+    ["中卫", "边后卫"],
+  ];
+  return groups.some((g) => g.includes(posA) && g.includes(posB));
+}
+
+function pickCoachProposalTarget(
+  s,
+  pool: any[],
+  usedTargets: Set<string>,
+  maxAffordable: number,
+  wk: string,
+  prevCoachPickId: string,
+) {
+  if (!s.coach) return null;
+  const tactic = s.coach.tactic;
+  const weakPos =
+    typeof coachWishes === "function" ? coachWishes(s)?.weakPos || "" : "";
+  const clubRep = effectiveClubRep(s);
+  const r = seasonRandom(
+    s,
+    "coach-pick-" + wk + "-" + (s.coach.coach_id || s.coach.name || "coach"),
+  );
+
+  // 统计本队各位置最强主力能力，让主帅优先力荐能切实补强阵型短板的契合即战力
+  const incumbentByPos = new Map<string, number>();
+  for (const p of s.squad || []) {
+    const ab = Number(p.ability || 0);
+    if (ab > (incumbentByPos.get(p.position) || 0)) {
+      incumbentByPos.set(p.position, ab);
+    }
+  }
+
+  const scoreCandidate = (
+    p: any,
+    idForRepeat: string,
+    isWorldCand: boolean,
+  ) => {
+    const ab = Number(p.true_ability ?? p.ability ?? 65);
+    const age = Number(p.age || 25);
+    const renown = effectivePlayerRenown(p);
+    const posBonus =
+      weakPos && p.position === weakPos
+        ? 34
+        : weakPos && samePosGroup(p.position, weakPos)
+          ? 14
+          : 0;
+    const incAb = incumbentByPos.get(p.position) || 0;
+    const upgradeBonus =
+      incAb > 0 ? (ab > incAb ? 16 : ab >= incAb - 2 ? 8 : 0) : 12;
+    const ageBonus =
+      age >= 24 && age <= 30 ? 12 : age >= 22 && age <= 32 ? 5 : -8;
+    const repFit = Math.max(
+      0,
+      35 - Math.round(Math.abs(renown - clubRep) / 55),
+    );
+    const repeatPenalty =
+      prevCoachPickId && idForRepeat === prevCoachPickId ? -65 : 0;
+    const worldVarietyBonus = isWorldCand ? 6 : 0;
+    return (
+      ab * 1.15 +
+      posBonus +
+      upgradeBonus +
+      ageBonus +
+      repFit +
+      worldVarietyBonus +
+      repeatPenalty +
+      r() * 30
+    );
+  };
+
+  type CoachCand = {
+    source: "pool" | "world";
+    target?: any;
+    player?: any;
+    clubId?: string;
+    score: number;
+  };
+  const candidates: CoachCand[] = [];
+  const seenKeys = new Set<string>(
+    [
+      ...(s.squad || []),
+      ...(s.loanedPlayers || []),
+      ...(s.pendingBosman || []),
+    ]
+      .filter(Boolean)
+      .map((x) =>
+        x.worldKey ||
+        (x.source_uid != null ? "real_" + x.source_uid : x.player_id),
+      ),
+  );
+
+  // 1) 现有市场池中符合主帅战术且买得起的即战力（不再对安东尼/高溢价目标做特殊加权）
+  for (const x of pool) {
+    if (usedTargets.has(x.player_id) || x.isFreeAgent) continue;
+    if (!fitsSystem(x, tactic)) continue;
+    if (effectiveAskingFee(s, x) > maxAffordable) continue;
+    if (x.loanKind === "youth" || Number(x.age || 25) < 21) continue;
+    const pKey =
+      x.worldKey ||
+      (x.source_uid != null ? "real_" + x.source_uid : x.player_id);
+    seenKeys.add(pKey);
+    candidates.push({
+      source: "pool",
+      target: x,
+      score: scoreCandidate(x, x.player_id, false),
+    });
+  }
+
+  // 2) 从全球 300 队实时抽样符合主帅战术体系、买得起且愿意加盟的真实球员，打破总是推荐同一批固定池球员的局限
+  if (typeof worldClubList === "function") {
+    const clubs = worldClubList(s);
+    const stride = Math.max(1, Math.floor(clubs.length / 80));
+    const offset = Math.floor(r() * stride);
+    for (let idx = offset; idx < clubs.length; idx += stride) {
+      const { clubId } = clubs[idx];
+      if (clubId === s.clubId) continue;
+      const clubName = CLUB_BY_ID[clubId]?.display_name || "";
+      if (rivalRefuses(s, { source_club_name: clubName })) continue;
+      const roster = worldRoster(s, clubId);
+      const posDepth = new Map<string, number>();
+      for (const x of roster) {
+        if (!x.incoming && !x.retired && !x.injuredRounds) {
+          posDepth.set(x.position, (posDepth.get(x.position) || 0) + 1);
+        }
+      }
+      for (const p of roster) {
+        if (p.incoming || p.retired || p.age < 22 || p.age > 32) continue;
+        if (!fitsSystem(p, tactic)) continue;
+        if ((posDepth.get(p.position) || 0) < 2) continue;
+        const pKey = worldPersonKey(p);
+        if (
+          seenKeys.has(pKey) ||
+          alreadyRegistered(s, p) ||
+          bosmanReserved(s, pKey) ||
+          isWindowTransferred(s, pKey)
+        )
+          continue;
+        const member = worldMember(s, pKey);
+        if (!member || member.ownerId !== clubId || member.block) continue;
+        const pRenown = effectivePlayerRenown(p);
+        if (pRenown < Math.max(2000, clubRep - 2400)) continue;
+        if (!transferWillingness(s, p).allowed) continue;
+        const premium = p.role_promise === "绝对核心" ? 1.25 : 1;
+        const estAsk = round1(
+          Math.max(
+            1,
+            (p.market_value_m || 1) * premium * contractAskingFactor(s, p, clubId),
+          ),
+        );
+        if (estAsk > maxAffordable) continue;
+        const candidateId = "senior_" + encodeURIComponent(pKey) + "_" + clubId;
+        if (usedTargets.has(candidateId)) continue;
+        seenKeys.add(pKey);
+        candidates.push({
+          source: "world",
+          player: p,
+          clubId,
+          score: scoreCandidate(p, candidateId, true),
+        });
+      }
+    }
+  }
+
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  if (best.source === "pool" && best.target) {
+    usedTargets.add(best.target.player_id);
+    return best.target;
+  }
+  const t = seniorTarget(s, best.player, best.clubId, {
+    marketReason: `${s.coach.tactic}战术引荐`,
+  });
+  t.scouted_ability_range = scoutPreview(s, t).ability;
+  if (!getTargetDef(s, t.player_id)) {
+    s.dynamicTargets.push(t);
+    s.market[t.player_id] ??= {
+      clubPatience: 3,
+      agentPatience: 3,
+      blacklistWindow: null,
+      signed: false,
+      gone: false,
+    };
+  }
+  const registered = getTargetDef(s, t.player_id) || t;
+  usedTargets.add(registered.player_id);
+  return registered;
 }
 
 function ensurePoliticalProposals(s): PoliticalProposal[] {
@@ -56,6 +252,10 @@ function ensurePoliticalProposals(s): PoliticalProposal[] {
   if (cached && cached.windowKey === wk && Array.isArray(cached.items) && cached.items.length) {
     return cached.items;
   }
+  const prevCoachPickId =
+    cached?.items?.find((x) => x.slot === "coach_pick")?.targetId ||
+    s.director.lastCoachPickId ||
+    "";
 
   const pool = pickProposalMarketPool(s);
   const usedTargets = new Set<string>();
@@ -82,15 +282,23 @@ function ensurePoliticalProposals(s): PoliticalProposal[] {
     return view?.ability || t.scouted_ability_range || String(t.true_ability || t.ability || "?");
   };
 
-  // 1) 主帅钦点（严格去明牌：不提前暴露 is_kickback_trap 或 kickback_risk）
+  // 1) 主帅钦点（严格去明牌，不再固定推安东尼，优先围绕主帅战术体系动态推荐合适即战力）
   if (s.coach) {
-    const t = takeFromPool(
-      (x) =>
-        (x.age >= 26 || x.is_kickback_trap) &&
-        fitsSystem(x, s.coach.tactic),
-      (a, b) => b.asking_fee_m - a.asking_fee_m,
-    );
+    const t =
+      pickCoachProposalTarget(
+        s,
+        pool,
+        usedTargets,
+        maxAffordable,
+        wk,
+        prevCoachPickId,
+      ) ||
+      takeFromPool(
+        (x) => fitsSystem(x, s.coach.tactic),
+        (a, b) => (b.true_ability || 0) - (a.true_ability || 0),
+      );
     if (t) {
+      s.director.lastCoachPickId = t.player_id;
       items.push({
         id: `prop_coach_${wk}`,
         slot: "coach_pick",

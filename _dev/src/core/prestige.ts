@@ -76,6 +76,20 @@ function playerRenownMeta(p) {
   return { tier: "D", label: "新星/轮换", tagCls: "", value };
 }
 
+// 世界超巨（S，声望 ≥ 8200）、洲际球星（A，声望 ≥ 7000）与欧战主力（B，声望 ≥ 6000）不开放外租引进
+function isLoanBlockedStar(p) {
+  return !!p && effectivePlayerRenown(p) >= 6000;
+}
+
+function canLoanInTarget(t) {
+  return (
+    !!t &&
+    !t.isFreeAgent &&
+    !isReleaseClauseTarget(t) &&
+    !isLoanBlockedStar(t)
+  );
+}
+
 function agentComfortBand(s) {
   const clubRep = effectiveClubRep(s);
   return {
@@ -104,20 +118,18 @@ function transferWillingness(
     typeof tappedWillingnessBonus === "function"
       ? tappedWillingnessBonus(s, p)
       : 0;
-  const loanBonus = opts?.pureLoan && age <= 23 ? 600 : 0;
+  const loanEligibleYouth =
+    age <= 23 && !isReleaseClauseTarget(p) && !isLoanBlockedStar(p);
+  const loanBonus = opts?.pureLoan && loanEligibleYouth ? 600 : 0;
   const rawGap = renown - clubRep;
   const effGap = rawGap - veteranBonus - agentBonus - tapBonus - loanBonus;
-  const pureLoanGap =
-    age <= 23 && !isReleaseClauseTarget(p)
-      ? rawGap - veteranBonus - agentBonus - tapBonus - 600
-      : effGap;
+  const pureLoanGap = loanEligibleYouth
+    ? rawGap - veteranBonus - agentBonus - tapBonus - 600
+    : effGap;
 
   if (effGap > 900) {
     const loanOnly =
-      !opts?.pureLoan &&
-      age <= 23 &&
-      !isReleaseClauseTarget(p) &&
-      pureLoanGap <= 900;
+      !opts?.pureLoan && loanEligibleYouth && pureLoanGap <= 900;
     return {
       tier: loanOnly ? "loan_only" : "refuse",
       allowed: false,

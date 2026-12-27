@@ -13,7 +13,10 @@ const internals = [
   "worldClub",
   "marketPerson",
   "competingBids",
+  "openAuction",
   "activeAuction",
+  "worldDealBlock",
+  "marketDeal",
   "tickLoans",
   "closeIncoming",
 ];
@@ -210,8 +213,15 @@ function fresh(club = "eng_man_red", round = 3) {
   assert.ok(s.negotiation.contractCounter && s.negotiation.contractCounter.wage > 0, "经纪人应给出还价草案");
 
   // 竞价 Last Call 反截胡（差距在 18% 内触发反截胡窗口，提薪后成功抢下）
-  const key = E.marketPerson(E.getTargetDef(s, "mkt_02"));
-  const rivals = E.competingBids(s, E.getTargetDef(s, "mkt_02"));
+  const t02 = E.getTargetDef(s, "mkt_02");
+  const key = E.marketPerson(t02);
+  let rivals = E.competingBids(s, t02);
+  if (!rivals.length) {
+    // 若本次未命中 30% 他队抢购概率，显式拉起对手竞价以验证 Last Call 反截胡机制
+    delete s.career.sim.auctions[key];
+    E.openAuction(s, t02, { forceRivals: true });
+    rivals = E.competingBids(s, t02);
+  }
   assert.ok(rivals.length > 0);
   const myWage = E.demandedWage(s, s.negotiation);
   const myOfferVal = E.clubOfferValue(s, s.negotiation);
@@ -230,7 +240,13 @@ function fresh(club = "eng_man_red", round = 3) {
 
   // 3 档灵活租入：省薪资帽档（60% 周薪）与 U23 零租费练级档（€0 租费，出场不足扣 -15 外交）
   const ls = fresh();
-  assert.ok(E.startNegotiation(ls, "mkt_02").ok);
+  const lwm = E.refreshWindowMarket(ls);
+  const youthLoanId = lwm.loanIds.find((id) => {
+    const t = E.getTargetDef(ls, id);
+    return t && t.age <= 23 && E.transferWillingness(ls, t).allowed;
+  });
+  assert.ok(youthLoanId, "应存在可租借的 U23 高潜目标");
+  assert.ok(E.startNegotiation(ls, youthLoanId).ok);
   const stdTerms = E.loanTerms(ls, "standard");
   const capTerms = E.loanTerms(ls, "cap_relief");
   const devTerms = E.loanTerms(ls, "develop");
@@ -473,7 +489,8 @@ function fresh(club = "eng_man_red", round = 3) {
   App.transferSub = "market";
   App.marketShelf = "all";
   assert.match(E.renderTransferTab(s), /data-act="start-loan-buy"/, "市场列表应直接显示纯租借按钮");
-  assert.ok(E.startNegotiation(s, "mkt_02", { initialTab: "loan" }).ok);
+  const sampleLoanId = s.director.windowMarket.loanIds[0];
+  assert.ok(E.startNegotiation(s, sampleLoanId, { initialTab: "loan" }).ok);
   assert.equal(s.negotiation.dealTab, "loan");
   const loanModalHtml = E.renderNegotiationModal(s);
   assert.match(loanModalHtml, /确认纯租借/, "租借切页应首屏直接展示确认纯租借按钮");
@@ -500,11 +517,179 @@ function fresh(club = "eng_man_red", round = 3) {
   assert.match(E.renderTransferTab(s), /正在并行谈判（3 \/ 6 组）/);
 
   // 切回目标1，阶段二合同状态完好保留，模态框顶部显示多组切换条
-  assert.ok(E.resumeNegotiation(s, "buy:mkt_02").ok);
+  assert.ok(E.resumeNegotiation(s, "buy:" + sampleLoanId).ok);
   assert.equal(s.negotiation.field, "contract", "切回挂起的谈判应完整保留阶段二进度");
   assert.match(E.renderNegotiationModal(s), /3 组并行/);
   assert.ok(E.resumeListing(s, s.squad[1].player_id).ok);
   assert.equal(s.listing.playerId, s.squad[1].player_id);
+}
+
+// 10. 可租借名单与租借引进规则：严禁世界超巨(S)/洲际球星(A)/欧战主力(B)，以年轻高潜力小孩为主 + 母队闲置即战力
+{
+  const cslClub = E.CLUBS_DB.clubs
+    .filter((c) => c.league === "中超")
+    .sort((a, b) => a.reputation - b.reputation)[0];
+  for (const clubId of ["esp_mad_white", "eng_man_red", "eng_south_gulls", cslClub.club_id]) {
+    const s = fresh(clubId, 3);
+    const wm = E.refreshWindowMarket(s);
+    assert.ok(wm.loanIds.length >= 5, `${s.clubName} 可租名单应刷出足够人选`);
+    let youthCount = 0;
+    let surplusCount = 0;
+    for (const id of wm.loanIds) {
+      const t = E.getTargetDef(s, id);
+      const rm = E.playerRenownMeta(t);
+      assert.ok(
+        rm.tier !== "S" && rm.tier !== "A" && rm.tier !== "B",
+        `${s.clubName} 可租借名单不得包含世界超巨/洲际球星/欧战主力: ${t.name}(${rm.tier}:${rm.label})`,
+      );
+      assert.notEqual(t.desired_role, "绝对核心", `${t.name} 不应为母队绝对核心`);
+      assert.equal(E.canLoanInTarget(t), true);
+      if (t.loanKind === "youth") {
+        youthCount++;
+        assert.ok(t.age <= 22 && t.potential > t.true_ability, `练级小将 ${t.name} 应为年轻高潜`);
+      } else if (t.loanKind === "surplus") {
+        surplusCount++;
+        assert.ok(t.age >= 23, `闲置即战力 ${t.name} 应为成熟即战力`);
+      }
+    }
+    assert.ok(youthCount > surplusCount, `${s.clubName} 可租名单应以年轻高潜力小孩为主 (${youthCount} vs ${surplusCount})`);
+    assert.ok(surplusCount >= 1, `${s.clubName} 可租名单应包含母队用不上的即战力`);
+  }
+
+  // 世界超巨（S）、洲际球星（A）与欧战主力（B）全面禁止租借引进（含 U23 豁免、谈判改租与界面按钮）
+  const rm = fresh("esp_mad_white", 3);
+  for (const [tid, expectedTier] of [
+    ["mkt_03", "A"],
+    ["mkt_01", "B"],
+    ["mkt_02", "B"],
+  ] as const) {
+    const star = E.getTargetDef(rm, tid);
+    assert.equal(E.playerRenownMeta(star).tier, expectedTier);
+    assert.equal(E.isLoanBlockedStar(star), true);
+    assert.equal(E.canLoanInTarget(star), false);
+    assert.ok(E.startNegotiation(rm, tid, { initialTab: "loan" }).ok);
+    assert.equal(rm.negotiation.dealTab, "buy", `${star.name}(${expectedTier}) 不得进入租借引进页签`);
+    assert.equal(E.negotiationView(rm).canLoan, false);
+    const blockRes = E.signIncoming(rm, "simple");
+    assert.equal(blockRes.ok, false);
+    assert.match(blockRes.message, /世界超巨、洲际球星与欧战主力不开放外租/);
+    E.cancelNegotiation(rm);
+  }
+
+  // U23 洲际球星/欧战主力不得获得 loanOnly 纯租借豁免
+  const mid = fresh("eng_south_gulls", 3);
+  for (const rVal of [7600, 6500]) {
+    const youngStar = {
+      player_id: "test_u22_blocked_" + rVal,
+      name: "U22高声望球星",
+      age: 21,
+      ability: 78,
+      potential: 90,
+      renown: rVal,
+      tactic_tags: ["传控渗透"],
+    };
+    assert.equal(E.transferWillingness(mid, youngStar).loanOnly, false);
+  }
+
+  // H5 可租名单页签展示分类标签，且不含任何世界超巨/洲际球星/欧战主力徽章
+  E.refreshWindowMarket(rm);
+  const App = E.getApp();
+  App.state = rm;
+  App.transferSub = "market";
+  App.marketShelf = "loan";
+  const loanShelfHtml = E.renderTransferTab(rm);
+  assert.match(loanShelfHtml, /可租 · 高潜练级/);
+  assert.match(loanShelfHtml, /可租 · 闲置即战力/);
+  assert.ok(!loanShelfHtml.includes("世界超巨"), "可租名单页面不得出现世界超巨");
+  assert.ok(!loanShelfHtml.includes("洲际球星"), "可租名单页面不得出现洲际球星");
+  assert.ok(!loanShelfHtml.includes("欧战主力"), "可租名单页面不得出现欧战主力");
+}
+
+// 11. 现实转会锁：刚转会球员同窗禁二次转会（可外租），同窗禁连线转会（含 AI 间/回购/300队直查/界面状态）
+{
+  const s = fresh("eng_man_red", 3);
+  E.refreshWindowMarket(s);
+  // 11a. 玩家刚永久签入的新援：同窗不可出售/挂牌出售/互换/截止日出售，但可直接外租或标记挂牌外租
+  assert.ok(E.startNegotiation(s, "mkt_02").ok);
+  E.setNegotiationField(s, "fixedFee", s.negotiation.lockedAskFee + 5);
+  assert.ok(E.submitClubOffer(s).ok);
+  E.setNegotiationField(s, "wage", E.demandedWage(s, s.negotiation) + 10);
+  assert.ok(E.submitContractOffer(s).ok);
+  const newPlayer = s.squad.find((p) => p.player_id === "mkt_02");
+  assert.ok(newPlayer);
+  assert.equal(E.isSameWindowTransferred(s, newPlayer), true);
+  assert.equal(E.startListing(s, newPlayer.player_id).ok, false);
+  assert.equal(E.setTransferStatus(s, newPlayer.player_id, "listed").ok, false);
+  assert.equal(E.setTransferStatus(s, newPlayer.player_id, "loan").ok, true);
+  assert.ok(!E.swapCandidates(s).some((p) => p.player_id === newPlayer.player_id));
+  assert.equal(E.canLoanOut(s, newPlayer).ok, true);
+  // H5 一线队界面展示「本窗新援」「同窗禁售」并保留「外租」按钮
+  const App = E.getApp();
+  App.state = s;
+  App.transferSub = "squad";
+  const squadHtml = E.renderTransferTab(s);
+  assert.match(squadHtml, /本窗新援/);
+  assert.match(squadHtml, /同窗禁售/);
+  assert.match(squadHtml, new RegExp(`data-act="open-loan-modal" data-id="${newPlayer.player_id}"`));
+  // 同窗可直接执行外租
+  assert.ok(E.loanOutPlayer(s, newPlayer.player_id).ok, "刚转会加盟的新援允许同窗直接外租");
+
+  // 11b. 刚卖出的球员禁止在同窗发生连线转会（既不能被 AI 二次转卖，也不能被玩家永久买回；仅 C/D 级允许同窗纯租借）
+  const s2 = fresh("eng_man_red", 3);
+  const sellerP = s2.squad.find((p) => !p.incoming && E.canLoanInTarget(p));
+  assert.ok(sellerP);
+  const pKey = E.worldPersonKey(sellerP);
+  assert.ok(E.startListing(s2, sellerP.player_id).ok);
+  assert.ok(E.acceptListing(s2, "cash").ok);
+  assert.equal(E.isWindowTransferred(s2, pKey), true);
+  const newOwnerId = E.worldMember(s2, pKey).ownerId;
+  // AI-to-AI 同窗连线转会同样被 worldDealBlock 拦截
+  const thirdClub = E.CLUBS_DB.clubs.find(
+    (c) => c.club_id !== s2.clubId && c.club_id !== newOwnerId,
+  );
+  E.worldClub(s2, thirdClub.club_id).cash = 500;
+  E.worldClub(s2, thirdClub.club_id).wageCap = 20000;
+  const chainDeal = E.marketDeal(
+    s2,
+    E.worldMember(s2, pKey).player,
+    newOwnerId,
+    thirdClub.club_id,
+    10,
+    10,
+    sellerP.wage_k,
+    3,
+    sellerP.role_promise,
+  );
+  assert.match(
+    E.worldDealBlock(s2, chainDeal),
+    /同窗禁止连线转会/,
+    "同一转会窗内 AI 俱乐部之间亦不可对同一球员连线转会",
+  );
+  // 300 队直查应标记「本窗已转会」
+  const hits = E.searchWorldPlayers(s2, { keyword: sellerP.name, limit: 10 });
+  const hit = hits.find((h) => h.key === pKey);
+  assert.ok(hit && hit.windowTransferred === true, "300队直查应标记本窗已转会");
+  // 同窗再次从新东家询价：永久报价与带买断租借均禁止，仅可纯租借
+  const appRes = E.approachPlayer(s2, newOwnerId, pKey);
+  if (appRes.ok) {
+    const tid = decodeURIComponent(appRes.page.split(":")[2]);
+    assert.ok(E.startNegotiation(s2, tid).ok);
+    assert.equal(s2.negotiation.sameWindowLoanOnly, true);
+    assert.equal(s2.negotiation.dealTab, "loan");
+    assert.equal(E.submitClubOffer(s2).ok, false, "同窗已转会球员严禁再次永久报价（禁连线转会）");
+    assert.equal(E.signIncoming(s2, "option").ok, false, "同窗已转会球员禁止带买断租借");
+    assert.equal(E.signIncoming(s2, "simple").ok, true, "同窗已转会且非超巨/洲际球星允许纯租借");
+  }
+
+  // 11c. 跨入冬窗（T08，新转会窗）后，永久转会锁自动解除
+  const s3 = fresh("eng_man_red", 3);
+  const sell2 = s3.squad.find((p) => !p.incoming && p.age <= 30);
+  const pKey2 = E.worldPersonKey(sell2);
+  assert.ok(E.startListing(s3, sell2.player_id).ok);
+  assert.ok(E.acceptListing(s3, "cash").ok);
+  assert.equal(E.isWindowTransferred(s3, pKey2), true);
+  s3.round = 8; // 冬窗
+  assert.equal(E.isWindowTransferred(s3, pKey2), false, "进入新转会窗后同窗锁应自动解除");
 }
 
 console.log("FM 式转会模块全量升级（动态货架/自由身/双向还价/反截胡/定向卖人/竞价战/清人三件套）回归通过");

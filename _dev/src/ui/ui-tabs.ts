@@ -273,8 +273,13 @@ function renderTransferTab(s) {
         const injured = (p.injuredRounds || 0) > 0;
         const lockedTrustee = stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT);
         const saleBlocked = !!s.saleBlocked[p.player_id];
+        const sameWindowNew = Engine.isSameWindowTransferred(s, p);
         const canSell =
-          !p.incoming && s.squad.length > 4 && !lockedTrustee && !saleBlocked;
+          !p.incoming &&
+          s.squad.length > 4 &&
+          !lockedTrustee &&
+          !saleBlocked &&
+          !sameWindowNew;
         const loanChk = Engine.canLoanOut(s, p);
         const potentialText = Engine.prospectPotentialText(p);
         const probed = !!(
@@ -302,14 +307,17 @@ function renderTransferTab(s) {
 
         const sellLabel = lockedTrustee
           ? "禁售"
-          : p.age >= 32 || p.contract_years <= 1 || hasTrait(p, "高薪包袱")
-            ? "推销/清洗"
-            : "推销";
-        const sellBtnCls = lockedTrustee
-          ? ""
-          : p.contract_years <= 1 || hasTrait(p, "高薪包袱")
-            ? "danger"
-            : "";
+          : sameWindowNew
+            ? "同窗禁售"
+            : p.age >= 32 || p.contract_years <= 1 || hasTrait(p, "高薪包袱")
+              ? "推销/清洗"
+              : "推销";
+        const sellBtnCls =
+          lockedTrustee || sameWindowNew
+            ? ""
+            : p.contract_years <= 1 || hasTrait(p, "高薪包袱")
+              ? "danger"
+              : "";
 
         // 直显原本藏在「总监办公室」的加薪诉求、离队申请与退役预告
         let alertStrip = "";
@@ -380,6 +388,7 @@ function renderTransferTab(s) {
               ${esc(p.name)}
               <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
               ${badgeHtml}
+              ${sameWindowNew ? `<span class="tag royal">本窗新援</span>` : ""}
               ${tStatus.status !== "normal" ? `<span class="tag ${stMeta.cls}">${esc(stMeta.label)}</span>` : ""}
               ${p.signedSeason === s.season && p.origin === "transfer" ? `<span class="tag ${Engine.signingReview(s, p).profit >= 0 ? "emerald" : "rose"}">${esc(Engine.signingReview(s, p).label)} · ROI €${Engine.signingReview(s, p).profit}M</span>` : ""}
               ${injured ? `<span class="tag rose">伤缺${p.injuredRounds}段</span>` : ""}
@@ -401,7 +410,7 @@ function renderTransferTab(s) {
           <div class="row-actions">
             <button class="mini-btn ${p.contract_years <= 2 ? "pri" : ""}" data-act="start-renew" data-id="${p.player_id}">续约</button>
             ${loanChk.ok ? `<button class="mini-btn" data-act="open-loan-modal" data-id="${p.player_id}">外租</button>` : ""}
-            <button class="mini-btn ${sellBtnCls}" ${canSell ? "" : "disabled"} title="${canSell ? "配置推销策略、挂牌状态或协商解约" : lockedTrustee ? "阶段2主帅否决" : saleBlocked ? "本窗抬价谈崩" : "不可出售"}" data-act="open-sell-modal" data-id="${p.player_id}">${sellLabel}</button>
+            <button class="mini-btn ${sellBtnCls}" ${canSell ? "" : "disabled"} title="${canSell ? "配置推销策略、挂牌状态或协商解约" : lockedTrustee ? "阶段2主帅否决" : sameWindowNew ? "本转会窗刚加盟的新援不可二次出售，可点左侧「外租」" : saleBlocked ? "本窗抬价谈崩" : "不可出售"}" data-act="open-sell-modal" data-id="${p.player_id}">${sellLabel}</button>
           </div>
         </div>`;
       })
@@ -411,10 +420,17 @@ function renderTransferTab(s) {
     const winMkt = s.director?.windowMarket || { listedIds: [], loanIds: [] };
     const freeList = Engine.availableFreeAgents(s);
     const shelf = App.marketShelf || "all";
+    const loanShelfCount = allTargets.filter(
+      (t) =>
+        Engine.canLoanInTarget(t) &&
+        (t.marketCategory === "loan" ||
+          (winMkt.loanIds || []).includes(t.player_id) ||
+          Engine.transferWillingness(s, t).loanOnly),
+    ).length;
     const shelfPills = [
       { id: "all", label: `综合市场 (${allTargets.length})` },
       { id: "listed", label: `挂牌急售 (${(winMkt.listedIds || []).length})` },
-      { id: "loan", label: `可租名单 (${(winMkt.loanIds || []).length})` },
+      { id: "loan", label: `可租名单 (${loanShelfCount})` },
       { id: "free", label: `自由身与免签 (${freeList.length})` },
       { id: "search", label: "300队直查" },
     ]
@@ -577,6 +593,8 @@ function renderTransferTab(s) {
                   const regTag = Engine.registrationOriginTag(s, p);
                   const blocked =
                     !open || (!h.willing.allowed && !h.willing.loanOnly);
+                  const winMoved = !!h.windowTransferred;
+                  const buyBlocked = blocked || winMoved;
                   return `<div class="row-item" style="${blocked ? "opacity:0.75;" : ""}">
                     <div class="row-left">
                       <strong>
@@ -584,14 +602,15 @@ function renderTransferTab(s) {
                         <span class="tag">${esc(h.clubName)}</span>
                         <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
                         <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
+                        ${winMoved ? `<span class="tag amber">本窗已转会</span>` : ""}
                         ${p.contract_years === 1 ? `<span class="tag amber">合同年</span>` : ""}
                       </strong>
                       <small class="mono">${esc(p.position)} ${p.age}岁 · 能力 ${s.director.fog ? Engine.scoutPreview(s, p).ability : p.ability} · 剩${p.contract_years}年 · 估价 €${h.askEst}M · 周薪 €${p.wage_k}K</small>
-                      <small>${esc(h.willing.label)} · ${esc(h.league)}</small>
+                      <small>${winMoved ? "本转会窗已完成永久转会（禁连线转会，符合条件仅可纯租借）" : esc(h.willing.label)} · ${esc(h.league)}</small>
                     </div>
                     <div class="row-actions">
-                      ${!blocked ? `<button class="mini-btn" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
-                      <button class="mini-btn ${blocked ? "" : "pri"}" ${blocked ? "disabled" : ""} data-act="quick-approach" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">${!open ? "休窗" : !h.willing.allowed && !h.willing.loanOnly ? "婉拒" : "立即询价"}</button>
+                      ${!blocked && Engine.canLoanInTarget(p) ? `<button class="mini-btn ${winMoved ? "pri" : ""}" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
+                      <button class="mini-btn ${buyBlocked ? "" : "pri"}" ${buyBlocked ? "disabled" : ""} data-act="quick-approach" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">${!open ? "休窗" : winMoved ? "本窗已转会" : !h.willing.allowed && !h.willing.loanOnly ? "婉拒" : "立即询价"}</button>
                     </div>
                   </div>`;
                 })
@@ -609,9 +628,10 @@ function renderTransferTab(s) {
             );
           if (shelf === "loan")
             return (
-              t.marketCategory === "loan" ||
-              (winMkt.loanIds || []).includes(t.player_id) ||
-              Engine.transferWillingness(s, t).loanOnly
+              Engine.canLoanInTarget(t) &&
+              (t.marketCategory === "loan" ||
+                (winMkt.loanIds || []).includes(t.player_id) ||
+                Engine.transferWillingness(s, t).loanOnly)
             );
           return true;
         })
@@ -686,7 +706,7 @@ function renderTransferTab(s) {
           else if (isBargain) tagHtml = `<span class="tag amber">冬窗65折</span>`;
           else if (isPinned) tagHtml = `<span class="tag amber">主帅钦点</span>`;
           else if (t.marketCategory === "loan")
-            tagHtml = `<span class="tag violet">可租借</span>`;
+            tagHtml = `<span class="tag violet">${t.loanKind === "youth" ? "可租 · 高潜练级" : t.loanKind === "surplus" ? "可租 · 闲置即战力" : esc(t.marketReason || "可租借")}</span>`;
           else if (t.marketCategory === "listed")
             tagHtml = `<span class="tag amber">挂牌急售</span>`;
           else if (t.scoutRegion)
@@ -701,8 +721,7 @@ function renderTransferTab(s) {
                 : "";
           const canLoanBtn =
             !disabled &&
-            !Engine.isReleaseClauseTarget(t) &&
-            !t.isFreeAgent &&
+            Engine.canLoanInTarget(t) &&
             !will.loanOnly;
           const btnText = m.signed
             ? "已签入"

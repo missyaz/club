@@ -22,6 +22,41 @@ function futureTransferFees(deferred: number, years: number) {
   return [first, round1(deferred - first)];
 }
 
+function worldWindowKey(s): string {
+  return `${worldSeason(s)}-${s.round <= 4 ? "summer" : "winter"}`;
+}
+
+// 世界级同窗永久转会锁：同一转会窗内已完成永久转会的球员不得再次永久转会（禁止连线转会），但本队新援允许外租。
+function markWindowTransferred(s, key: string) {
+  if (!s || !key) return;
+  const sim = footballWorld(s);
+  if (!sim) return;
+  (sim.windowTransfers ??= {})[key] = worldWindowKey(s);
+}
+
+function isWindowTransferred(s, key: string): boolean {
+  if (!s || !key) return false;
+  const sim = footballWorld(s);
+  return sim?.windowTransfers?.[key] === worldWindowKey(s);
+}
+
+function isSameWindowTransferred(s, p): boolean {
+  if (!s || !p) return false;
+  if (
+    !p.incoming &&
+    p.origin !== "squad" &&
+    p.origin !== "youth" &&
+    p.signedSeason === s.season &&
+    p.signedWindow === currentWindowKey(s)
+  ) {
+    return true;
+  }
+  const key =
+    p.worldKey ||
+    (p.source_uid != null ? "real_" + p.source_uid : p.player_id);
+  return !!key && isWindowTransferred(s, key);
+}
+
 function worldDealBlock(s, deal: WorldDeal) {
   const sim = footballWorld(s);
   const member = worldMember(s, deal.key);
@@ -31,6 +66,8 @@ function worldDealBlock(s, deal: WorldDeal) {
   if (bosmanReserved(s, deal.key)) return "该球员已预签";
   if (![3, 4, 8].includes(s.round)) return "转会窗已关闭";
   if (sim.deals?.[deal.id]) return "该交易已经完成";
+  if (isWindowTransferred(s, deal.key))
+    return "该球员本转会窗已完成永久转会，同窗禁止连线转会";
   const playerClub = deal.to === s.clubId && !sim.unemployed;
   const club = playerClub ? s : worldClub(s, deal.to);
   const squad = worldRoster(s, deal.to);
@@ -154,9 +191,11 @@ function commitWorldDeal(s, deal: WorldDeal) {
         source_club_name: CLUB_BY_ID[deal.from].display_name,
         origin: "transfer",
         signedSeason: worldSeason(s),
+        signedWindow: worldWindowKey(s),
         sellOnPercent: 0,
       };
   if (!player) throw Error("买方尚未登记球员");
+  if (owned) player.signedWindow = currentWindowKey(s);
   for (const key of [
     "exitRequest",
     "careerStrike",
@@ -188,6 +227,7 @@ function commitWorldDeal(s, deal: WorldDeal) {
   }
   sim.owners[deal.key] = deal.to;
   sim.deals[deal.id] = worldSeason(s);
+  markWindowTransferred(s, deal.key);
   const log = (sim.moves ??= []);
   log.unshift({
     turn: worldTurn(s),
@@ -244,6 +284,7 @@ function autonomousMarket(s) {
           p.position === position &&
           !p.incoming &&
           !p.retired &&
+          !isWindowTransferred(s, worldPersonKey(p)) &&
           clubMatchesPlayerPrestige(buyer, p, 300),
       );
       if (available.length < 2) continue;
@@ -573,6 +614,13 @@ function settleWorldOffseason(s) {
   }
   for (const [key, last] of Object.entries<number>(sim.deals ?? {})) {
     if (last < year) delete sim.deals[key];
+  }
+  if (sim.windowTransfers) {
+    for (const [key, wk] of Object.entries<string>(sim.windowTransfers)) {
+      if (Number(String(wk).split("-")[0]) < year) {
+        delete sim.windowTransfers[key];
+      }
+    }
   }
 }
 // 只带回后台期间新增的联赛统计。离任前的杯赛和已计入的场次保留在球员档案里。

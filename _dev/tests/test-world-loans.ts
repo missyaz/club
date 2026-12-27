@@ -71,7 +71,12 @@ function checkClub(s, id, key, expected) {
 // 清点旧档里持续到第五年的过期租借，反复进档不再结算。
 {
   const s = opening();
-  assert.ok(E.startNegotiation(s, "mkt_01").ok);
+  const wm = E.refreshWindowMarket(s);
+  const lid = wm.loanIds.find((id) =>
+    E.transferWillingness(s, E.getTargetDef(s, id)).allowed,
+  );
+  assert.ok(lid);
+  assert.ok(E.startNegotiation(s, lid).ok);
   assert.ok(E.signIncoming(s, "simple").ok);
   const p = s.squad.find((q) => q.incoming);
   const key = E.worldPersonKey(p);
@@ -117,10 +122,15 @@ function checkClub(s, id, key, expected) {
   checkClub(s, id, key, 0);
 }
 
-// 租入 Antony 后辞职，按租入队出场、买断意向和实际限制决定次季归属。
+// 租入非超巨/欧战主力目标后辞职，按租入队出场、买断意向和实际限制决定次季归属。
 for (const mode of ["simple", "required", "games", "option"]) {
   let s = opening();
-  assert.ok(E.startNegotiation(s, "mkt_01").ok);
+  const wm = E.refreshWindowMarket(s);
+  const lid = wm.loanIds.find((id) =>
+    E.transferWillingness(s, E.getTargetDef(s, id)).allowed,
+  );
+  assert.ok(lid);
+  assert.ok(E.startNegotiation(s, lid).ok);
   assert.ok(E.signIncoming(s, mode).ok);
   const p = s.squad.find((q) => q.incoming);
   const key = E.worldPersonKey(p);

@@ -121,4 +121,67 @@ function fresh() {
   );
 }
 
+// 5. 主帅推荐去固定安东尼：跨俱乐部与跨窗口均按主帅战术动态推荐，且与 coachPinnedTargetId 一致、不污染球探初评
+{
+  const pickedIds = new Set<string>();
+  const pickedNames = new Set<string>();
+  const csl = E.CLUBS_DB.clubs.find((c) => c.league === "中超");
+  for (const clubId of [
+    "esp_mad_white",
+    "eng_man_red",
+    "ger_dor_yellow",
+    "eng_south_gulls",
+    csl.club_id,
+  ]) {
+    E.setRng(() => 0.35);
+    const s = E.newGame(clubId);
+    s.round = 3;
+    s.coach.power = 55;
+    s.coach.kickback_risk = 0.45;
+    E.refreshWindowMarket(s);
+    const items = E.ensurePoliticalProposals(s);
+    const cp = items.find((x) => x.slot === "coach_pick");
+    assert.ok(cp && cp.targetId, `${s.clubName} 应生成主帅战术推荐`);
+    const target = E.getTargetDef(s, cp.targetId);
+    assert.ok(target, "主帅推荐目标必须已注册可谈判");
+    assert.equal(
+      E.fitsSystem(target, s.coach.tactic),
+      true,
+      `${s.clubName} 主帅推荐 ${target.name} 必须契合战术 ${s.coach.tactic}`,
+    );
+    assert.equal(
+      E.coachPinnedTargetId(s),
+      cp.targetId,
+      "主帅钦点标记应与当窗战术提案一致，不再硬编码 mkt_01",
+    );
+    assert.equal(
+      Object.keys(s.director.estimates || {}).length,
+      0,
+      "生成提案不得污染球探初评缓存",
+    );
+    const app = E.actOnProposal(s, cp.id, "approve");
+    assert.ok(app.ok, `${s.clubName} 批准主帅推荐 ${cp.playerName} 应成功开启谈判: ${app.message}`);
+    pickedIds.add(cp.targetId);
+    pickedNames.add(cp.playerName);
+  }
+  assert.ok(pickedIds.size >= 3, "不同俱乐部与战术下的主帅推荐应具备多样性");
+  assert.ok(!pickedIds.has("mkt_01") || pickedIds.size >= 3, "不应千篇一律固定推荐安东尼");
+
+  // 同一俱乐部跨窗（夏窗→冬窗）应轮换推荐，不再连窗重复同一人
+  E.setRng(() => 0.35);
+  const rot = E.newGame("eng_man_red");
+  rot.round = 3;
+  E.refreshWindowMarket(rot);
+  const summerPick = E.ensurePoliticalProposals(rot).find((x) => x.slot === "coach_pick");
+  rot.round = 8;
+  E.refreshWindowMarket(rot);
+  const winterPick = E.ensurePoliticalProposals(rot).find((x) => x.slot === "coach_pick");
+  assert.ok(summerPick && winterPick);
+  assert.notEqual(
+    winterPick.targetId,
+    summerPick.targetId,
+    "冬窗主帅推荐应自动避开上一窗刚推荐过的同一目标",
+  );
+}
+
 console.log("[test-proposals] ALL PASSED");

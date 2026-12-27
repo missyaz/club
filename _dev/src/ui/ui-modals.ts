@@ -67,9 +67,9 @@ function renderNegotiationModal(s) {
         </div>`
       : "";
   const renderLoanPanel = (embedded = false) => {
-    if (!isBuy || isRelClause || isFree) return "";
+    if (!isBuy || !v.canLoan) return "";
     const terms = Engine.loanTerms(s);
-    const loanOnly = !!neg.willingness?.loanOnly;
+    const loanOnly = !!(neg.willingness?.loanOnly || neg.sameWindowLoanOnly);
     const { block, detail, change } = terms.wages;
     const tierBtns = Object.entries(Engine.incomingTiers)
       .map(([key, meta]: [string, any]) => {
@@ -104,7 +104,7 @@ function renderNegotiationModal(s) {
         <label><span>第一步：选择租借薪资与租费档位</span><span class="tag royal mono">租费 €${terms.fee}M · 周薪 €${terms.wage}K</span></label>
         <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">${tierBtns}</div>
       </div>
-      <p class="card-desc" style="margin:0 0 6px;"><strong>${esc(terms.tierLabel)}</strong>：${esc(terms.tierDesc)} · 买断基准价 €${terms.price}M。${loanOnly ? "（声望落差较大，该新星目前仅接受纯租借练级）" : ""}</p>
+      <p class="card-desc" style="margin:0 0 6px;"><strong>${esc(terms.tierLabel)}</strong>：${esc(terms.tierDesc)} · 买断基准价 €${terms.price}M。${neg.sameWindowLoanOnly ? "（该球员本转会窗已完成转会，同窗仅允许纯租借，禁止买断）" : loanOnly ? "（声望落差较大，该新星目前仅接受纯租借练级）" : ""}</p>
       <p class="card-desc" style="margin:0 0 8px;color:${block ? "var(--rose)" : "var(--muted)"};">全队周薪增加 €${change}K${block || detail ? " · " + esc(block || detail) : ""}</p>
       <div class="choice-list" style="margin-top:0;">${modeBtns}</div>`;
     if (embedded) {
@@ -137,7 +137,7 @@ function renderNegotiationModal(s) {
     const regPreview = registrationPreview(s, neg);
     const dealModeTabs = v.canLoan
       ? `<div class="fm-deal-tabs">
-          <button class="fm-deal-tab ${v.dealTab === "buy" ? "active" : ""}" data-act="neg-deal-tab" data-tab="buy">永久转会${neg.willingness?.loanOnly ? "（暂不接受）" : ""}</button>
+          <button class="fm-deal-tab ${v.dealTab === "buy" ? "active" : ""}" data-act="neg-deal-tab" data-tab="buy">永久转会${neg.sameWindowLoanOnly ? "（本窗禁连线）" : neg.willingness?.loanOnly ? "（暂不接受）" : ""}</button>
           <button class="fm-deal-tab ${v.dealTab === "loan" ? "active" : ""}" data-act="neg-deal-tab" data-tab="loan">租借引进 · 纯租借 €${loanPreviewTerms.fee}M</button>
         </div>`
       : "";
@@ -264,7 +264,7 @@ function renderNegotiationModal(s) {
         <div style="display:flex;gap:7px;margin-top:9px;">
           <button class="mini-btn" style="flex:0.85;" data-act="neg-suspend">挂起稍后谈</button>
           <button class="mini-btn danger" style="flex:0.65;" data-act="neg-cancel">放弃</button>
-          <button class="mini-btn pri" style="flex:1.5;" ${neg.willingness?.loanOnly ? "disabled" : ""} data-act="neg-submit-club">${neg.willingness?.loanOnly ? "仅接受纯租借" : "提交转会报价"}</button>
+          <button class="mini-btn pri" style="flex:1.5;" ${neg.willingness?.loanOnly || neg.sameWindowLoanOnly ? "disabled" : ""} data-act="neg-submit-club">${neg.sameWindowLoanOnly ? "本窗禁二次转会（仅纯租借）" : neg.willingness?.loanOnly ? "仅接受纯租借" : "提交转会报价"}</button>
         </div>
       </div>
       ${renderMedicalPreviewCard(medLv)}
@@ -810,6 +810,7 @@ function renderSellSetupModal(s) {
   if (!p) return "";
   const d = App.sellDraft;
   const open = Engine.isWindowOpen(s);
+  const sameWindowNew = Engine.isSameWindowTransferred(s, p);
   const st = Engine.getTransferStatus(s, p.player_id);
   const subCost =
     d.wageSubsidyPct > 0
@@ -841,7 +842,7 @@ function renderSellSetupModal(s) {
           ${Object.entries(Engine.TRANSFER_STATUS_META)
             .map(
               ([k, m]: [string, any]) =>
-                `<button type="button" class="choice-chip ${st.status === k ? "active" : ""}" data-act="set-transfer-status" data-id="${esc(p.player_id)}" data-status="${k}">${esc(m.label)}</button>`,
+                `<button type="button" class="choice-chip ${st.status === k ? "active" : ""}" ${sameWindowNew && k === "listed" ? "disabled" : ""} data-act="set-transfer-status" data-id="${esc(p.player_id)}" data-status="${k}">${esc(m.label)}</button>`,
             )
             .join("")}
         </div>
@@ -882,7 +883,7 @@ function renderSellSetupModal(s) {
           </div>
           <button class="sw-toggle ${d.wantBuyback ? "on" : ""}" data-act="sell-draft-toggle" data-field="wantBuyback"></button>
         </div>
-        <button class="cta-btn royal" style="margin-top:8px;" ${open ? "" : "disabled"} data-act="confirm-sell-push" data-id="${esc(p.player_id)}">${open ? "立即向俱乐部推销 · 收集报价" : "仅夏窗（T03/T04）与冬窗（T08）可推销"}</button>
+        <button class="cta-btn royal" style="margin-top:8px;" ${open && !sameWindowNew ? "" : "disabled"} data-act="confirm-sell-push" data-id="${esc(p.player_id)}">${sameWindowNew ? "本窗刚转会加盟 · 禁止同窗二次出售（可外租）" : open ? "立即向俱乐部推销 · 收集报价" : "仅夏窗（T03/T04）与冬窗（T08）可推销"}</button>
       </div>
 
       <div class="card rose-top">

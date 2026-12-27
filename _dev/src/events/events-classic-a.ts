@@ -1,6 +1,48 @@
 /* ============================================================
  * 足球总监模拟器 · 15 个经典足坛事件处理器 #1–#15（自 events.ts 拆出）
  * ============================================================ */
+function pickCoachDisputeTarget(s) {
+  if (!s || !s.coach) return null;
+  const wk = currentWindowKey(s);
+  const prop =
+    s.director?.proposals?.windowKey === wk
+      ? s.director.proposals.items?.find((x) => x.slot === "coach_pick")
+      : null;
+  if (prop?.targetId) {
+    const pt = getTargetDef(s, prop.targetId);
+    if (
+      pt &&
+      !pt.isFreeAgent &&
+      isTargetAvailable(s, pt.player_id) &&
+      transferWillingness(s, pt).allowed
+    )
+      return pt;
+  }
+  const cands = availableTargets(s).filter(
+    (t) =>
+      !t.isFreeAgent &&
+      fitsSystem(t, s.coach.tactic) &&
+      transferWillingness(s, t).allowed,
+  );
+  if (cands.length) {
+    const budgetCap = Math.max(25, round1(usableCash(s) * 1.4));
+    const affordable = cands.filter((t) => effectiveAskingFee(s, t) <= budgetCap);
+    const pool = affordable.length ? affordable : cands;
+    const seed = `${s.clubId}|${wk}|${s.coach.coach_id || s.coach.name}|kickback`;
+    return pool
+      .slice()
+      .sort(
+        (a, b) =>
+          Number(b.true_ability ?? b.ability ?? 65) +
+          stableUnitHash(`${seed}|${b.player_id}`) * 15 -
+          (Number(a.true_ability ?? a.ability ?? 65) +
+            stableUnitHash(`${seed}|${a.player_id}`) * 15),
+      )[0];
+  }
+  const fallback = TARGET_BY_ID.mkt_01;
+  return fallback && isTargetAvailable(s, fallback.player_id) ? fallback : null;
+}
+
 const classicEventsA: EventDefinition[] = [
   /* ==================== A. 15 个经典事件 ==================== */
   {
@@ -9,45 +51,72 @@ const classicEventsA: EventDefinition[] = [
     when(s) {
       return (
         isWindowOpen(s) &&
-        s.market.mkt_01 &&
-        !s.market.mkt_01.signed &&
-        !s.market.mkt_01.gone &&
-        s.market.mkt_01.blacklistWindow !== currentWindowKey(s) &&
         !!s.coach &&
         s.coach.kickback_risk >= 0.09 &&
-        usableCash(s) >= 18
+        usableCash(s) >= 18 &&
+        !!pickCoachDisputeTarget(s)
       );
     },
     build(s) {
-      const t = TARGET_BY_ID.mkt_01;
+      const t = pickCoachDisputeTarget(s) || TARGET_BY_ID.mkt_01;
+      const fairFee = round1(
+        Math.max(1, Number(t.fair_value_m || t.market_value_m || t.asking_fee_m)),
+      );
+      const askFee = round1(
+        Math.max(effectiveAskingFee(s, t), fairFee * 1.32),
+      );
       const ctx = buildTemplateCtx(s, {
         targetName: t.name,
-        askFee: t.asking_fee_m,
-        fairFee: t.fair_value_m,
+        askFee,
+        fairFee,
       });
       return {
         text: fillTemplate(eventRow(1).texts[0], ctx),
-        args: { targetName: t.name },
+        args: {
+          targetId: t.player_id,
+          targetName: t.name,
+          askFee,
+          fairFee,
+          wage: t.desired_wage_k,
+          role: t.desired_role,
+        },
       };
     },
     options: [
       {
-        label: (s, a) =>
-          `咬牙批钱买下（€${TARGET_BY_ID.mkt_01.asking_fee_m}M）`,
-        hint: (s, a) =>
-          `现金 −${TARGET_BY_ID.mkt_01.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_01.desired_wage_k}K；关系 +8、话语权 +10`,
-        can: (s) =>
-          usableCash(s) >= TARGET_BY_ID.mkt_01.asking_fee_m &&
-          !s.market.mkt_01.signed &&
-          !s.market.mkt_01.gone,
+        label: (s, a) => {
+          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          return `咬牙批钱买下（€${askFee}M）`;
+        },
+        hint: (s, a) => {
+          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          const wage = a?.wage ?? TARGET_BY_ID.mkt_01.desired_wage_k;
+          return `现金 −${askFee}M、周薪 +${wage}K；关系 +8、话语权 +10`;
+        },
+        can: (s, a) => {
+          const tid = a?.targetId || "mkt_01";
+          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          const m = s.market[tid];
+          return (
+            usableCash(s) >= askFee &&
+            !!m &&
+            !m.signed &&
+            !m.gone &&
+            isTargetAvailable(s, tid)
+          );
+        },
         resolve(s, a) {
-          const t = TARGET_BY_ID.mkt_01;
+          const tid = a?.targetId || "mkt_01";
+          const t = getTargetDef(s, tid) || TARGET_BY_ID.mkt_01;
+          const askFee = a?.askFee ?? t.asking_fee_m;
+          const wage = a?.wage ?? t.desired_wage_k;
+          const role = a?.role ?? t.desired_role;
           if (
-            !signTargetDirect(s, "mkt_01", {
-              fee: t.asking_fee_m,
-              wage: t.desired_wage_k,
+            !signTargetDirect(s, tid, {
+              fee: askFee,
+              wage,
               years: 4,
-              role: t.desired_role,
+              role,
               skipRelation: true,
             })
           ) {
@@ -61,19 +130,21 @@ const classicEventsA: EventDefinition[] = [
             s.coach.power = clamp(s.coach.power + 10, 0, 100);
           }
           addDelayedFlag(s, "kickback_audit", 2, 0.78, {
-            signingName: a.targetName,
-            fee: t.asking_fee_m,
+            signingName: a.targetName || t.name,
+            fee: askFee,
           });
           return {
-            text: `你顶着争议以 €${t.asking_fee_m}M 签下 ${a.targetName}。主帅表示满意，但财务部门已对这笔明显高于模型估值的交易启动复核。`,
+            text: `你顶着争议以 €${askFee}M 签下 ${a.targetName || t.name}。主帅表示满意，但财务部门已对这笔明显高于模型估值的交易启动复核。`,
             tone: "warn",
           };
         },
       },
       {
         label: eventRow(1).options[1].label,
-        hint: (s, a) =>
-          `省下 €${TARGET_BY_ID.mkt_01.asking_fee_m}M，老板信任 +4；主帅关系 −12`,
+        hint: (s, a) => {
+          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          return `省下 €${askFee}M，老板信任 +4；主帅关系 −12`;
+        },
         resolve(s) {
           s.trust = clamp(s.trust + 4, 0, 100);
           if (s.coach) s.coach.relation = clamp(s.coach.relation - 12, 0, 100);

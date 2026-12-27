@@ -182,7 +182,7 @@ function openDeadlineAuctions(s) {
     if (line.status !== "open" || line.buyout || !line.target) continue;
     const t = getTargetDef(s, line.target.player_id);
     if (t && !activeAuction(s, marketPerson(t)) && isTargetAvailable(s, t.player_id))
-      openAuction(s, t);
+      openAuction(s, t, { forceRivals: line.kind === "hijack" });
   }
 }
 
@@ -243,7 +243,15 @@ function generateDeadlineBoard(s) {
     isTargetAvailable(s, t.player_id),
   );
   const availWilling = availAll.filter((t) => transferWillingness(s, t).allowed);
-  const avail = availWilling.length ? availWilling : availAll;
+  const availBuy = availWilling.filter(
+    (t) =>
+      t.marketCategory !== "loan" && !isWindowTransferred(s, marketPerson(t)),
+  );
+  const avail = availBuy.length
+    ? availBuy
+    : availWilling.length
+      ? availWilling
+      : availAll;
   const focus = avail.length
     ? avail[Math.floor(r() * avail.length)]
     : NEWGEN.makeScoutProspect(s, "eredivisie");
@@ -282,7 +290,12 @@ function generateDeadlineBoard(s) {
   );
 
   const saleCands = s.squad
-    .filter((p) => !p.incoming && !s.saleBlocked[p.player_id])
+    .filter(
+      (p) =>
+        !p.incoming &&
+        !s.saleBlocked[p.player_id] &&
+        !isSameWindowTransferred(s, p),
+    )
     .sort((a, b) => b.market_value_m - a.market_value_m);
   const sellTarget =
     saleCands[Math.min(1, saleCands.length - 1)] || saleCands[0];
@@ -471,6 +484,12 @@ function resolveDeadlineLine(s, lineId, accept) {
     const pid = t.player_id;
     const listed = getTargetDef(s, pid);
     const marketSource = listed ?? t;
+    if (!line.buyout && isWindowTransferred(s, marketPerson(marketSource))) {
+      return {
+        ok: false,
+        message: "该球员本转会窗已完成永久转会，同窗禁止连线转会。",
+      };
+    }
     const terms = deadlineTerms(line, marketSource);
     // 盲盒没有挂牌卖方，租借也不按永久转会竞价。挂牌引援和替代人选必须先取得双方同意。
     let deal: WorldDeal | null = null;
@@ -478,7 +497,7 @@ function resolveDeadlineLine(s, lineId, accept) {
       const ask = auctionAskingFee(s, listed);
       if (line.fee < ask)
         return { ok: false, message: "低于卖方要价 €" + ask + "M，请重新报价" };
-      openAuction(s, listed);
+      openAuction(s, listed, { forceRivals: line.kind === "hijack" });
       const purchase = preparePurchase(s, listed, terms, line.fee, line.fee, null);
       if (purchase.block) return { ok: false, message: purchase.block };
       deal = purchase.deal;
@@ -506,6 +525,7 @@ function resolveDeadlineLine(s, lineId, accept) {
       traits: t.traits.slice(),
       origin: "transfer",
       signedSeason: s.season,
+      signedWindow: currentWindowKey(s),
       sellOnPercent: 0,
       releaseClause: false,
       bonusClause: false,
@@ -562,6 +582,11 @@ function resolveDeadlineLine(s, lineId, accept) {
   const p = findPlayer(s, line.playerId);
   if (!p || s.squad.length <= 4)
     return { ok: false, message: "该球员已不在阵中或人数不足。" };
+  if (isSameWindowTransferred(s, p))
+    return {
+      ok: false,
+      message: "本转会窗刚加盟的新援不可同窗二次永久转出，可先安排外租。",
+    };
   if (powerStage(s) >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT))
     return { ok: false, message: "权力瓜分阶段：禁止出售主帅嫡系。" };
   p.destination = line.buyerName || "压哨豪门";
@@ -881,6 +906,7 @@ function arrivePendingBosman(s) {
       traits: (b.traits || []).slice(),
       origin: "transfer",
       signedSeason: s.season,
+      signedWindow: currentWindowKey(s),
       sellOnPercent: 0,
       releaseClause: false,
       bonusClause: false,
@@ -895,6 +921,7 @@ function arrivePendingBosman(s) {
     attachMember(s, p, b);
     joinClub(s, p, "免签报到");
     completeMarketArrival(s, p, b, 0);
+    markWindowTransferred(s, worldPersonKey(p));
     arrived.push(p.name);
   }
   s.pendingBosman = remain;

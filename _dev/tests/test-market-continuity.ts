@@ -47,6 +47,13 @@ function sold() {
   });
   live.profile.played = 10;
   assert.equal(p.profile.played, 0);
+  // 同窗（第1季夏窗）内严禁连线回购或二次永久买回；推进至次季（已踢完10场并涨龄）后恢复可回购。
+  const sameWinOld = s.world.former.find((q) => E.worldPersonKey(q) === key);
+  sameWinOld.resale = { price: 14, offer: 18, share: 0.3 };
+  assert.equal(E.settleFormer(s, sameWinOld.player_id, true).ok, false, "同窗刚售出的旧将禁止连线回购");
+  delete sameWinOld.resale;
+  s.season = 2;
+  s.career.sim.year = 2;
   return JSON.parse(JSON.stringify(s));
 }
 function verifyReturn(s, seller) {

@@ -62,7 +62,7 @@ function deadlineAction(s, id: string, action: string) {
     // 加价始终作用于完整买断价，租借费按最终价格重新取一成。
     const current = line.buyout ?? line.fee;
     if (action === "loan") {
-      if (line.buyout || isReleaseClauseTarget(line.target))
+      if (line.buyout || !canLoanInTarget(line.target))
         return { ok: false, message: "不可改租" };
       line.buyout = current;
     } else if (action === "raise" && !line.priority) {

@@ -339,20 +339,33 @@ function addDelayedFlag(s, flagId, delayTurns, probability, payload) {
 /* ---------- 主帅钦点目标 & 有效要价（含冬窗抄底与媒体施压折让） ---------- */
 function coachPinnedTargetId(s) {
   if (!s || !s.coach || powerStage(s) < 1) return null;
-  if (
-    s.market.mkt_01 &&
-    isTargetAvailable(s, "mkt_01") &&
-    s.coach.kickback_risk >= 0.15
-  )
-    return "mkt_01";
-  const cands = allMarketTargets(s)
-    .filter(
-      (t) =>
-        isTargetAvailable(s, t.player_id) &&
-        t.tactic_tags.includes(s.coach.tactic),
-    )
-    .sort((a, b) => b.asking_fee_m - a.asking_fee_m);
-  return cands[0] ? cands[0].player_id : null;
+  const wk = currentWindowKey(s);
+  const cached = s.director?.proposals;
+  if (cached && cached.windowKey === wk && Array.isArray(cached.items)) {
+    const prop = cached.items.find((x) => x.slot === "coach_pick");
+    if (prop?.targetId) {
+      if (s.market[prop.targetId]?.signed) return prop.targetId;
+      if (prop.status === "rejected") return null;
+      if (isTargetAvailable(s, prop.targetId)) return prop.targetId;
+    }
+  }
+  const weakPos =
+    typeof coachWishes === "function" ? coachWishes(s)?.weakPos || "" : "";
+  const allFit = allMarketTargets(s).filter(
+    (t) =>
+      isTargetAvailable(s, t.player_id) &&
+      fitsSystem(t, s.coach.tactic),
+  );
+  const willingFit = allFit.filter((t) => transferWillingness(s, t).allowed);
+  const pool = willingFit.length ? willingFit : allFit;
+  if (!pool.length) return null;
+  const seed = `${s.clubId}|${wk}|${s.coach.coach_id || s.coach.name}`;
+  const score = (t) =>
+    Number(t.true_ability ?? t.ability ?? 65) +
+    (weakPos && t.position === weakPos ? 16 : 0) +
+    stableUnitHash(`${seed}|${t.player_id}`) * 14;
+  const sorted = pool.slice().sort((a, b) => score(b) - score(a));
+  return sorted[0] ? sorted[0].player_id : null;
 }
 
 function isReleaseClauseTarget(t) {
@@ -1992,6 +2005,8 @@ const Engine = {
   clubRepTier,
   effectivePlayerRenown,
   playerRenownMeta,
+  isLoanBlockedStar,
+  canLoanInTarget,
   agentComfortBand,
   transferWillingness,
   pickAgentRecommendation,
@@ -2117,6 +2132,9 @@ const Engine = {
   tickInformantIntel,
   tickV35Round,
   rolloverV35ForNewSeason,
+  worldWindowKey,
+  isWindowTransferred,
+  isSameWindowTransferred,
 };
 if (typeof globalThis !== "undefined") {
   globalThis.FD_ENGINE = Engine;

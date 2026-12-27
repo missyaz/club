@@ -7,6 +7,7 @@ const context = vm.createContext({ console });
 const internal = [
   "approachPlayer",
   "competingBids",
+  "openAuction",
   "marketPerson",
   "worldClub",
   "worldDealBlock",
@@ -138,6 +139,7 @@ function target(s) {
   const t = target(s);
   const id = t.player_id;
   const key = E.marketPerson(t);
+  E.openAuction(s, t, { forceRivals: true });
   assert.ok(E.startNegotiation(s, id).ok);
   const bids = E.competingBids(s, t);
   assert.equal(bids.length, 2);
@@ -173,6 +175,7 @@ function target(s) {
   const t = target(s);
   const key = E.marketPerson(t);
   const start = s.cash;
+  E.openAuction(s, t, { forceRivals: true });
   assert.ok(E.startNegotiation(s, t.player_id).ok);
   const bids = E.competingBids(s, t);
   const best = bids[0];

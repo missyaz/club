@@ -74,7 +74,12 @@ for (const injured of [false, true]) {
   s.round = 3;
   s.cash = 500;
   s.wageCap = 10000;
-  assert.ok(E.startNegotiation(s, "mkt_02").ok);
+  const wm = E.refreshWindowMarket(s);
+  const loanId = wm.loanIds.find((id) =>
+    E.transferWillingness(s, E.getTargetDef(s, id)).allowed,
+  );
+  assert.ok(loanId);
+  assert.ok(E.startNegotiation(s, loanId).ok);
   assert.ok(E.signIncoming(s, "games").ok);
   const loan = s.squad.find((p) => p.incoming);
   loan.ability = 99;
@@ -118,15 +123,23 @@ function auditAtRank(league, rank, deduct = false) {
   const club = E.CLUBS_DB.clubs.find((c) => c.league === league);
   const s = E.newGame(club.club_id);
   s.round = 3;
-  let targetId = "mkt_02";
-  if (!E.transferWillingness(s, E.getTargetDef(s, targetId)).allowed) {
-    // v2.4 声望规则下中甲无法直接吸引 mkt_02，改派球探检索本级有意加盟目标完成保级买断回放。
+  const wm = E.refreshWindowMarket(s);
+  let targetId = wm.loanIds.find(
+    (id) =>
+      E.canLoanInTarget(E.getTargetDef(s, id)) &&
+      E.transferWillingness(s, E.getTargetDef(s, id)).allowed,
+  );
+  if (!targetId) {
     s.round = 2;
     assert.ok(E.seniorSearch(s, { league }).ok);
     s.round = 3;
     E.beginRound(s);
-    targetId = s.director.reports[0]?.ids[0];
-    assert.ok(targetId, league + " 应检索到有意加盟租借目标");
+    targetId = s.director.reports[0]?.ids.find(
+      (id) =>
+        E.canLoanInTarget(E.getTargetDef(s, id)) &&
+        E.transferWillingness(s, E.getTargetDef(s, id)).allowed,
+    );
+    assert.ok(targetId, league + " 应检索到有意加盟且可租借的目标");
   }
   s.cash = 500;
   s.wageCap = 10000;

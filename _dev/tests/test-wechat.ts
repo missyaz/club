@@ -481,7 +481,11 @@ for (let i = 0; i < 70; i++) {
     assert(!readSaved().director.intake?.length);
     legacyIntake = true;
   } else if (s.round === 3 && !signed) {
-    const id = s.director.reports[0].ids[0];
+    const id =
+      s.director.reports[0].ids.find((cid) =>
+        seasonEngine.canLoanInTarget(seasonEngine.getTargetDef(s, cid)),
+      ) || s.director.reports[0].ids[0];
+    const reportTarget = seasonEngine.getTargetDef(s, id);
     // 首次查看普通目标后立即重启，不经过 onHide 或下一次操作的保存。
     const target = seasonEngine.availableTargets(s).find((p) =>
       p.player_id.startsWith("mkt_"),
@@ -499,7 +503,7 @@ for (let i = 0; i < 70; i++) {
     assert(visibleText("能力 " + report.ca.range));
     assert.deepEqual(readSaved().director.estimates[target.player_id], report);
     tab(110);
-    select("报告 · ");
+    select("报告 · " + reportTarget.name);
     // 目标详情中的基础期薪应在委托上限内，并与打开谈判时的首份报价一致。
     const quote = [...labels.keys()].find((line) => line.startsWith("报价 €"));
     select("实地考察");
@@ -511,11 +515,24 @@ for (let i = 0; i < 70; i++) {
     assert.equal(readSaved().negotiation.installmentYears, 2);
     select("加入出场 25 场");
     assert.equal(readSaved().negotiation.games, true);
+    let loanId = id;
+    if (!seasonEngine.canLoanInTarget(reportTarget)) {
+      assert(![...labels.keys()].some((k) => k.startsWith("租入 · ")));
+      select("结束谈判");
+      tab(110);
+      const loanCand = seasonEngine
+        .availableTargets(readSaved())
+        .find((p) => seasonEngine.canLoanInTarget(p) && p.asking_fee_m > 0);
+      assert(loanCand, "市场应存在可租借的 C/D 级目标");
+      loanId = loanCand.player_id;
+      select("市场 · " + loanCand.name + " ");
+      select("发起谈判");
+    }
     select("租入 · 纯租借");
     const after = readSaved();
     assert(
       after.squad.some(
-        (p) => p.player_id === id && p.incoming.mode === "simple",
+        (p) => p.player_id === loanId && p.incoming.mode === "simple",
       ),
     );
     assert(after.cash < s.cash);

@@ -425,6 +425,7 @@ function acceptAgentPackage(s, agencyIndex: number) {
     traits: ["高薪包袱"],
     origin: "agent_bundle",
     signedSeason: s.season,
+    signedWindow: currentWindowKey(s),
     cost: 0,
     sellOnPercent: 0,
     releaseClause: false,
@@ -435,6 +436,7 @@ function acceptAgentPackage(s, agencyIndex: number) {
     injuredRounds: 0,
   };
   s.squad.push(dwPlayer);
+  markWindowTransferred(s, worldPersonKey(dwPlayer));
 
   freezeEstimate(s, star).revealed = true;
   if (!s.director.inspected.includes(star.player_id))

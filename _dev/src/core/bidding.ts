@@ -94,6 +94,13 @@ function approachPlayer(s, id: string, key: string) {
     return { ok: false, message: member.block || "转会窗开放后可以询价" };
   if (targetReserved(s, t) || rivalRefuses(s, t))
     return { ok: false, message: "已锁定加盟或对方拒绝交易" };
+  const transferredThisWindow = isWindowTransferred(s, key);
+  if (transferredThisWindow && !canLoanInTarget(t)) {
+    return {
+      ok: false,
+      message: "该球员本转会窗已完成永久转会，同窗禁止连线转会。",
+    };
+  }
   // 非卖品按球队实际可用替补判断，拒谈结果记到合同归属方和当期窗口。
   const block = marketBlock(s, t);
   (s.director.inquiries ??= {})[key] = {
@@ -108,7 +115,9 @@ function approachPlayer(s, id: string, key: string) {
   const ask = effectiveAskingFee(s, t);
   return {
     ok: true,
-    message: "对方愿意洽谈，参考要价 €" + ask + "M",
+    message: transferredThisWindow
+      ? "该球员本转会窗刚完成转会，同窗禁止二次永久转会，仅可商谈纯租借"
+      : "对方愿意洽谈，参考要价 €" + ask + "M",
     page: "trade:target:" + encodeURIComponent(targetId),
   };
 }
@@ -164,7 +173,9 @@ function auctionAskingFee(s, t) {
   return effectiveAskingFee(s, t);
 }
 
-function openAuction(s, t) {
+const RIVAL_BID_CHANCE = 0.3;
+
+function openAuction(s, t, opts?: { forceRivals?: boolean }) {
   const from = currentSeller(s, t);
   if (!from) return;
   const key = marketPerson(t);
@@ -192,6 +203,13 @@ function openAuction(s, t) {
     exited: false,
     closed: false,
   });
+  // 普通买人谈判仅 30% 概率触发其他俱乐部抢购竞价（截止日截胡预警线除外）。
+  if (
+    !opts?.forceRivals &&
+    worldRandom(s, "auction-gate-" + key)() >= RIVAL_BID_CHANCE
+  ) {
+    return;
+  }
   // 按世界身份、本档种子和声望/需求分层生成跟价者，避免草根被顶级豪门抢或超巨被弱旅抢。
   const p = worldMember(s, key).player;
   const random = worldRandom(s, "auction-" + key);
@@ -552,6 +570,7 @@ function searchWorldPlayers(
     player: any;
     askEst: number;
     willing: any;
+    windowTransferred: boolean;
   }[] = [];
   if (!kw && !pos && !lg && !q.contractYearOnly) return results;
   for (const { clubId, name: clubName, league } of worldClubList(s)) {
@@ -582,14 +601,16 @@ function searchWorldPlayers(
       const mult =
         (p.role_promise === "绝对核心" ? 1.25 : 1) *
         contractAskingFactor(s, p, clubId);
+      const pKey = worldPersonKey(p);
       results.push({
         clubId,
         clubName,
         league,
-        key: worldPersonKey(p),
+        key: pKey,
         player: p,
         askEst: round1(Math.max(1, (p.market_value_m || 1) * mult)),
         willing: transferWillingness(s, p),
+        windowTransferred: isWindowTransferred(s, pKey),
       });
     }
   }
@@ -605,9 +626,10 @@ function searchWorldPlayers(
 // 外部事件可能只说明一方。仅为有证据的俱乐部记成交，不能给猜测的队伍收付款。
 function outsideTransfer(s, p, side: "sale" | "buy", fee: number) {
   const buying = side === "buy";
-  if (!buying)
-    settleWorldShare(s, worldPersonKey(p), s.clubId, "external", fee);
-  footballWorld(s).owners[worldPersonKey(p)] = buying ? s.clubId : "external";
+  const key = worldPersonKey(p);
+  if (!buying) settleWorldShare(s, key, s.clubId, "external", fee);
+  footballWorld(s).owners[key] = buying ? s.clubId : "external";
+  markWindowTransferred(s, key);
   recordClubTransfer(s, p, buying ? "" : s.clubId, buying ? s.clubId : "", fee);
 }
 
@@ -625,6 +647,8 @@ function formerBuyBlock(s, p, fee: number) {
     (!member && (p.retired || (owner !== s.clubId && CLUB_BY_ID[owner])))
   )
     return "球员当前不能回购";
+  if (isWindowTransferred(s, key))
+    return "该球员本转会窗已完成转会，不可同窗连线回购";
   const wage = member?.player.wage_k ?? p.wage_k;
   const block = dealRestriction(s, fee) || contractWages(s, wage).block;
   if (block) return block;
@@ -664,6 +688,7 @@ function repurchaseFormer(s, p, fee: number, reason: string) {
     delete p[field];
   Object.assign(p, {
     signedSeason: s.season,
+    signedWindow: currentWindowKey(s),
     origin: "transfer",
     cost: fee,
     contract_years: 3,

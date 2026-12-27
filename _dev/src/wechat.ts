@@ -1001,8 +1001,7 @@ function bootWechat() {
       if (
         n.mode === "buy" &&
         ["club", "medical"].includes(n.field) &&
-        !isReleaseClauseTarget(getTargetDef(s, n.targetId)) &&
-        !getTargetDef(s, n.targetId)?.isFreeAgent
+        canLoanInTarget(getTargetDef(s, n.targetId))
       ) {
         const terms = loanTerms(s);
         const nextTier =
@@ -1028,7 +1027,13 @@ function bootWechat() {
         if (block || detail) add(block || detail);
         if (!block) {
           for (const [key, label] of Object.entries(incomingModes)) {
-            if (terms.tier === "develop" && key !== "simple") continue;
+            if (
+              (terms.tier === "develop" ||
+                n.willingness?.loanOnly ||
+                n.sameWindowLoanOnly) &&
+              key !== "simple"
+            )
+              continue;
             add("租入 · " + label, () => signIncoming(s, key));
           }
         }
@@ -1389,7 +1394,7 @@ function bootWechat() {
                 add("加价 €2M · 半小时", () =>
                   deadlineAction(s, line.id, "raise"),
                 );
-              if (!line.buyout && !isReleaseClauseTarget(line.target))
+              if (!line.buyout && canLoanInTarget(line.target))
                 add("改租 · 半小时", () => deadlineAction(s, line.id, "loan"));
             }
           }
@@ -1584,21 +1589,29 @@ function bootWechat() {
           );
         }
         if (!p.incoming) {
-          const order = ["normal", "listed", "loan", "untouchable"] as const;
-          const nextSt = order[(order.indexOf(st.status) + 1) % order.length];
+          const sameWindowNew = isSameWindowTransferred(s, p);
+          const order = sameWindowNew
+            ? (["normal", "loan", "untouchable"] as const)
+            : (["normal", "listed", "loan", "untouchable"] as const);
+          const idx = (order as readonly string[]).indexOf(st.status);
+          const nextSt = order[(idx + 1) % order.length];
           add("转会状态 · " + TRANSFER_STATUS_META[st.status].label, () =>
             setTransferStatus(s, selectedId, nextSt),
           );
           add("发起续约", () => startRenewal(s, selectedId));
-          add("挂牌 €" + p.market_value_m + "M", () =>
-            startListing(s, selectedId),
-          );
-          add("补贴 25% 周薪速清", () =>
-            startListing(s, selectedId, {
-              askingTier: "clearance",
-              wageSubsidyPct: 25,
-            }),
-          );
+          if (sameWindowNew) {
+            add("本窗新援不可二次出售，可先安排外租");
+          } else {
+            add("挂牌 €" + p.market_value_m + "M", () =>
+              startListing(s, selectedId),
+            );
+            add("补贴 25% 周薪速清", () =>
+              startListing(s, selectedId, {
+                askingTier: "clearance",
+                wageSubsidyPct: 25,
+              }),
+            );
+          }
           if (canLoanOut(s, p).ok) {
             go("选择外租方案（含买断）", "外租方案", selectedId);
           }

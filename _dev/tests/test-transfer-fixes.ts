@@ -255,6 +255,7 @@ console.log("普通谈判、体检超时、重复操作与先加价或先改租�
 
 // 同一个红灯分支分别压价、强签、改租后放弃及改租后买断。
 const medical = setup(4);
+E.getTargetDef(medical, "mkt_07").renown = 5500;
 contract(medical, "mkt_07");
 assert(E.submitContractOffer(medical).ok);
 assert.equal(medical.negotiation.field, "medical");

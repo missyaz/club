@@ -366,6 +366,35 @@ rnd(5);
   assert(!former.resale);
   const underCap = E.worldClub(inactive, a);
   underCap.cap = "1-summer";
+  // 同窗刚卖给 b 的同一球员禁止同窗连线买回；但 club a 本窗卖人盈余 €20M 可用于同窗签下 b 队另一名球员。
+  assert.match(
+    E.worldDealBlock(inactive, {
+      ...deal,
+      from: b,
+      to: a,
+      id: "rejoin-same-window",
+      fee: 10,
+      down: 10,
+    }),
+    /同窗禁止连线转会/,
+  );
+  const other = E.worldRoster(inactive, b).find(
+    (p) => E.worldPersonKey(p) !== key && !p.incoming && !p.retired,
+  );
+  assert.equal(
+    E.worldDealBlock(inactive, {
+      ...deal,
+      key: E.worldPersonKey(other),
+      from: b,
+      to: a,
+      id: "cap-spend-other",
+      fee: 10,
+      down: 10,
+    }),
+    "",
+  );
+  // 推进至冬窗（新转会窗）后，原球员方允许再次转会回 a 队且不产生重复档案。
+  inactive.round = 8;
   assert.equal(
     E.worldDealBlock(inactive, {
       ...deal,

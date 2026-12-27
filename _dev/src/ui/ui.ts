@@ -2073,9 +2073,14 @@ function bindEvents() {
     }
     if (act === "cycle-status") {
       const pid = el.dataset.id;
-      const order = ["normal", "listed", "loan", "untouchable"] as const;
+      const p = Engine.findPlayer(s, pid);
+      const order =
+        p && Engine.isSameWindowTransferred(s, p)
+          ? (["normal", "loan", "untouchable"] as const)
+          : (["normal", "listed", "loan", "untouchable"] as const);
       const cur = Engine.getTransferStatus(s, pid).status;
-      const next = order[(order.indexOf(cur) + 1) % order.length];
+      const idx = (order as readonly string[]).indexOf(cur);
+      const next = order[(idx + 1) % order.length];
       runAction(() => Engine.setTransferStatus(s, pid, next));
       return;
     }

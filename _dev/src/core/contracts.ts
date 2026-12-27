@@ -63,6 +63,12 @@ function loanTerms(s, tierOverride?: string) {
 function signIncoming(s, mode: string, tierOverride?: string) {
   const neg = s.negotiation;
   const target = neg ? getTargetDef(s, neg.targetId) : null;
+  if (target && isLoanBlockedStar(target)) {
+    return {
+      ok: false,
+      message: "世界超巨、洲际球星与欧战主力不开放外租引进，仅支持永久转会报价。",
+    };
+  }
   if (
     !neg ||
     neg.mode !== "buy" ||
@@ -71,14 +77,15 @@ function signIncoming(s, mode: string, tierOverride?: string) {
     !isWindowOpen(s) ||
     powerStage(s) >= 3 ||
     !isTargetAvailable(s, neg.targetId) ||
-    isReleaseClauseTarget(target) ||
-    target?.isFreeAgent
+    !canLoanInTarget(target)
   )
     return { ok: false, message: "该目标不能租入" };
-  if (neg.willingness?.loanOnly && mode !== "simple") {
+  if ((neg.willingness?.loanOnly || neg.sameWindowLoanOnly) && mode !== "simple") {
     return {
       ok: false,
-      message: "声望落差较大，该新星目前仅接受「纯租借」练级，暂不接受买断条款。",
+      message: neg.sameWindowLoanOnly
+        ? "该球员本转会窗已完成永久转会，同窗仅允许纯租借，禁止附加买断条款。"
+        : "声望落差较大，该新星目前仅接受「纯租借」练级，暂不接受买断条款。",
     };
   }
   const reqTier = tierOverride || neg.loanTier || "standard";
@@ -415,9 +422,11 @@ function registerPendingBuyouts(s) {
       )
         return true;
       player.signedSeason = s.season;
+      player.signedWindow = currentWindowKey(s);
       player.age += s.season - arrivalSeason + 1;
       s.squad.push(player);
       completeBuyout(s, player, price);
+      markWindowTransferred(s, worldPersonKey(player));
       s.seasonStats.bought = round1(s.seasonStats.bought + price);
       tourRevenue(s, -price, "租借买断·" + player.name);
       addNews(

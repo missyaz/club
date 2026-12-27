@@ -97,6 +97,7 @@ function getSellablePlayers(s, ignoreWindow) {
     (p) =>
       !p.incoming &&
       !s.saleBlocked[p.player_id] &&
+      !isSameWindowTransferred(s, p) &&
       !(stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT)),
   );
 }
@@ -196,6 +197,7 @@ function availableFreeAgents(s) {
       return;
     }
     if (bosmanReserved(s, key)) return;
+    if (isWindowTransferred(s, key)) return;
     seen.add(key);
     const wage = round1(
       Math.max(5, Number(raw.offer_wage_k ?? raw.wage_k ?? 15)),
@@ -287,14 +289,31 @@ function refreshWindowMarket(s) {
       .map((x) => (x.worldKey || (x.source_uid != null ? "real_" + x.source_uid : x.player_id))),
   );
   const listedPool: { player: any; clubId: string; reason: string; score: number; winterClearance?: boolean; releaseClauseLocked?: boolean }[] = [];
-  const loanPool: { player: any; clubId: string; reason: string; score: number }[] = [];
+  const youthLoanPool: { player: any; clubId: string; reason: string; loanKind: "youth"; score: number }[] = [];
+  const surplusLoanPool: { player: any; clubId: string; reason: string; loanKind: "surplus"; score: number }[] = [];
   const clubRep = effectiveClubRep(s);
+  const loanRepTarget = Math.min(clubRep, 5750);
+  const topSquad = (s.squad || [])
+    .slice()
+    .sort((a, b) => (b.ability || 0) - (a.ability || 0))
+    .slice(0, 14);
+  const squadRefAb = topSquad.length
+    ? Math.round(
+        topSquad.reduce((sum, x) => sum + Number(x.ability || 65), 0) /
+          topSquad.length,
+      )
+    : 68;
+  const minSurplusAb = Math.max(55, Math.min(69, squadRefAb - 10));
   const clubs = worldClubList(s);
-  const stride = Math.max(1, Math.floor(clubs.length / 75));
+  const stride = Math.max(1, Math.floor(clubs.length / 100));
   const offset = Math.floor(r() * stride);
-  for (let idx = offset; idx < clubs.length; idx += stride) {
-    const { clubId, league } = clubs[idx];
-    if (clubId === s.clubId) continue;
+  const visitedClubs = new Set<string>();
+
+  const scanClub = (clubId: string, league: string, loanOnlyScan = false) => {
+    if (clubId === s.clubId || visitedClubs.has(clubId)) return;
+    visitedClubs.add(clubId);
+    const clubName = CLUB_BY_ID[clubId]?.display_name || "";
+    if (rivalRefuses(s, { source_club_name: clubName })) return;
     const wc = worldClub(s, clubId);
     const roster = worldRoster(s, clubId);
     const distressed = wc.cash < 6;
@@ -303,22 +322,49 @@ function refreshWindowMarket(s) {
       lastMark &&
       openingDivisions[league] &&
       lastMark.rank > safeLeagueRank(openingDivisions[league].length);
-    for (const p of roster) {
-      if (p.incoming || p.retired || p.age > 35) continue;
+
+    // 预计算各球员在母队的全队能力顺位与同位置顺位，精准识别「队里用不上的即战力」与「练级小将」
+    const activeRoster = roster.filter((x) => !x.incoming && !x.retired);
+    const overallSorted = activeRoster
+      .slice()
+      .sort((a, b) => (b.ability || 0) - (a.ability || 0));
+    const overallRankMap = new Map<any, number>();
+    overallSorted.forEach((x, i) => overallRankMap.set(x, i));
+    const byPos = new Map<string, any[]>();
+    for (const x of activeRoster) {
+      if (x.injuredRounds) continue;
+      let list = byPos.get(x.position);
+      if (!list) {
+        list = [];
+        byPos.set(x.position, list);
+      }
+      list.push(x);
+    }
+    for (const list of byPos.values()) {
+      list.sort((a, b) => (b.ability || 0) - (a.ability || 0));
+    }
+
+    for (const p of activeRoster) {
+      if (p.age > 35) continue;
       const pKey = worldPersonKey(p);
       if (existingKeys.has(pKey) || targetReserved(s, p)) continue;
-      const depth = roster.filter(
-        (x) => x.position === p.position && !x.injuredRounds,
-      ).length;
+      const member = worldMember(s, pKey);
+      if (!member || member.ownerId !== clubId || member.block) continue;
+      const posList = byPos.get(p.position) || [];
+      const depth = posList.length;
       if (depth < 2) continue;
+      const posRank = posList.indexOf(p);
+      const overallRank = overallRankMap.get(p) ?? 99;
       const will = transferWillingness(s, p);
       const loanWill = transferWillingness(s, p, { pureLoan: true });
       const fitBonus = s.coach && fitsSystem(p, s.coach.tactic) ? 40 : 0;
+      const pRenown = effectivePlayerRenown(p);
       const repFit = Math.max(
         0,
-        50 - Math.round(Math.abs(effectivePlayerRenown(p) - clubRep) / 60),
+        50 - Math.round(Math.abs(pRenown - clubRep) / 60),
       );
-      if (will.allowed) {
+
+      if (!loanOnlyScan && will.allowed && !isWindowTransferred(s, pKey)) {
         let reason = "";
         let bonus = 0;
         let winterClearance = false;
@@ -350,28 +396,102 @@ function refreshWindowMarket(s) {
           });
         }
       }
+
+      // 可租借名单严格排除世界超巨（S）、洲际球星（A）、欧战主力（B）、违约金锁定球员及母队绝对核心
       if (
-        (loanWill.allowed || will.loanOnly) &&
-        ((p.age <= 23 && (p.potential || p.ability) >= 72) ||
-          (p.role_promise !== "绝对核心" && p.wage_k >= 25))
+        isLoanBlockedStar(p) ||
+        isReleaseClauseTarget(p) ||
+        p.role_promise === "绝对核心" ||
+        !(loanWill.allowed || will.loanOnly)
       ) {
-        const isYouthLoan = p.age <= 23;
-        loanPool.push({
+        continue;
+      }
+
+      const pot = Number(p.potential || p.ability);
+      const ab = Number(p.ability || 0);
+      const upside = pot - ab;
+      const loanRepFit = Math.max(
+        0,
+        40 - Math.round(Math.abs(pRenown - loanRepTarget) / 65),
+      );
+      const notUndisputedStarter =
+        p.role_promise === "未来之星" ||
+        p.role_promise === "轮换奇兵" ||
+        posRank >= 1 ||
+        overallRank >= 11;
+
+      // 分类 A：年轻高潜力小孩（≤22岁，非绝对核心，具明显成长潜力）
+      const minPot = clubRep < 5500 ? 66 : 75;
+      if (
+        p.age <= 22 &&
+        upside >= 5 &&
+        pot >= minPot &&
+        (notUndisputedStarter || p.age <= 20)
+      ) {
+        youthLoanPool.push({
           player: p,
           clubId,
-          reason: isYouthLoan ? "U23 外租练级" : "寻求出场机会",
+          reason: "高潜新星练级",
+          loanKind: "youth",
           score:
-            (isYouthLoan ? 55 : 25) +
-            fitBonus +
-            repFit +
-            (p.potential || p.ability) +
-            r() * 20,
+            pot * 1.45 +
+            Math.min(22, upside) * 1.6 +
+            (23 - p.age) * 4.5 +
+            (p.role_promise === "未来之星"
+              ? 20
+              : p.role_promise === "轮换奇兵"
+                ? 12
+                : posRank >= 1
+                  ? 8
+                  : 0) +
+            fitBonus * 0.6 +
+            loanRepFit +
+            r() * 22,
+        });
+      } else if (
+        // 分类 B：队里用不上的即战力（23–32岁，在母队属轮换/替补冗余，但具备直接上场战力）
+        loanWill.allowed &&
+        p.age >= 23 &&
+        p.age <= 32 &&
+        ab >= minSurplusAb &&
+        (p.role_promise === "轮换奇兵" ||
+          posRank >= 2 ||
+          (posRank >= 1 && overallRank >= 11))
+      ) {
+        surplusLoanPool.push({
+          player: p,
+          clubId,
+          reason: "母队闲置即战力",
+          loanKind: "surplus",
+          score:
+            ab * 1.65 +
+            (p.role_promise === "轮换奇兵" ? 22 : 0) +
+            (posRank >= 2 ? 16 : posRank >= 1 ? 10 : 0) +
+            (overallRank >= 11 ? 12 : 0) +
+            (p.age >= 24 && p.age <= 30 ? 10 : 0) +
+            fitBonus * 0.8 +
+            loanRepFit +
+            r() * 22,
         });
       }
     }
+  };
+
+  for (let idx = offset; idx < clubs.length; idx += stride) {
+    const { clubId, league } = clubs[idx];
+    scanClub(clubId, league, false);
   }
+  // 极端低声望队若任一可租池偏薄，补扫剩余俱乐部保证货架结构完整
+  if (youthLoanPool.length < 4 || surplusLoanPool.length < 2) {
+    for (const { clubId, league } of clubs) {
+      scanClub(clubId, league, true);
+      if (youthLoanPool.length >= 6 && surplusLoanPool.length >= 4) break;
+    }
+  }
+
   listedPool.sort((a, b) => b.score - a.score);
-  loanPool.sort((a, b) => b.score - a.score);
+  youthLoanPool.sort((a, b) => b.score - a.score);
+  surplusLoanPool.sort((a, b) => b.score - a.score);
   const pickedKeys = new Set<string>();
   const register = (item, category: "listed" | "loan") => {
     const pKey = worldPersonKey(item.player);
@@ -380,6 +500,7 @@ function refreshWindowMarket(s) {
     const t = seniorTarget(s, item.player, item.clubId, {
       marketCategory: category,
       marketReason: item.reason,
+      loanKind: item.loanKind || null,
       marketWindow: key,
       winterClearance: !!item.winterClearance,
       releaseClauseLocked: !!item.releaseClauseLocked,
@@ -403,11 +524,32 @@ function refreshWindowMarket(s) {
     const id = register(item, "listed");
     if (id) listedIds.push(id);
   }
+  // 可租名单固定构成：4 名年轻高潜力小孩 + 2 名母队闲置即战力（分散不同母队，避免扎堆同一豪门）
   const loanIds: string[] = [];
-  for (const item of loanPool) {
-    if (loanIds.length >= 5) break;
-    const id = register(item, "loan");
-    if (id) loanIds.push(id);
+  const loanClubCount = new Map<string, number>();
+  const takeLoans = (
+    pool: { player: any; clubId: string; reason: string; loanKind: string; score: number }[],
+    quota: number,
+    maxPerClub: number,
+  ) => {
+    let added = 0;
+    for (const item of pool) {
+      if (added >= quota || loanIds.length >= 6) break;
+      if ((loanClubCount.get(item.clubId) || 0) >= maxPerClub) continue;
+      const id = register(item, "loan");
+      if (id) {
+        loanIds.push(id);
+        loanClubCount.set(item.clubId, (loanClubCount.get(item.clubId) || 0) + 1);
+        added++;
+      }
+    }
+    return added;
+  };
+  takeLoans(youthLoanPool, 4, 1);
+  takeLoans(surplusLoanPool, 2, 1);
+  if (loanIds.length < 6) {
+    takeLoans(youthLoanPool, 6 - loanIds.length, 2);
+    takeLoans(surplusLoanPool, 6 - loanIds.length, 2);
   }
   s.director.windowMarket = { key, listedIds, loanIds };
   return s.director.windowMarket;
