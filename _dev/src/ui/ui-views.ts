@@ -204,6 +204,19 @@ function renderLobby() {
       </button>`;
   }).join("");
 
+  const careerQuickCards = !isScenarioMode
+    ? `<div class="lobby-modes-row">
+        ${CAREER_MODES.filter((m) => m.id !== "free")
+          .map(
+            (m) => `<button type="button" class="lobby-mode-chip" data-act="lobby-career-mode" data-mode="${m.id}" title="${esc(m.description)}">
+              <strong>${esc(m.name)}</strong>
+              <span>${esc(m.description.slice(0, 14))}…</span>
+            </button>`,
+          )
+          .join("")}
+      </div>`
+    : "";
+
   const scenarioSpotlight = !isScenarioMode
     ? `<div class="scenario-spotlight">
         <div class="card-kicker" style="margin-bottom:4px;">
@@ -215,7 +228,7 @@ function renderLobby() {
           <button class="mini-btn pri" data-act="start-scenario" data-id="defuse">立即挑战《拆弹专家》</button>
           <button class="mini-btn" data-act="lobby-mode" data-mode="scenario">查看全部 ${Engine.SCENARIOS.length} 个剧本</button>
         </div>
-      </div>`
+      </div>${careerQuickCards}`
     : "";
 
   return `
@@ -250,35 +263,62 @@ function renderLobby() {
  * 各主标签页 Header（严格区分深森绿 Header 与浅色暖白 Header）
  * ============================================================ */
 function renderHeaderAlerts(s) {
-  let html = "";
+  const alerts: { tone: "" | "warn"; html: string }[] = [];
   const curHearing = Engine.activeHearing(s);
   if (curHearing) {
     const hLabel =
       curHearing.mode === "impeach"
-        ? "紧急董事会 · 弹劾主帅听证进行中"
+        ? "紧急弹劾听证"
         : curHearing.mode === "crisis"
-          ? "董事会危机质询听证进行中"
-          : "年度董事会闭门听证会待答辩";
-    html += `
-      <div class="alert-banner">
-        <div>
-          <strong style="display:inline-flex;align-items:center;gap:4px;">${icon("shield", "ico-sm")} ${esc(hLabel)}</strong>
-          <div style="font-size:10.5px;opacity:0.9;">第 ${curHearing.roundIndex + 1}/3 轮 · 当前天平 ${curHearing.verdict} / 过线 ${curHearing.threshold}</div>
-        </div>
-        <div class="alert-banner-btns">
-          <button class="mini-btn warn" data-act="open-hearing">立即进入听证会</button>
-        </div>
-      </div>`;
+          ? "董事会危机质询"
+          : "年度闭门听证";
+    alerts.push({
+      tone: "",
+      html: `<div class="alert-main">${icon("shield", "ico-sm")}<strong>${esc(hLabel)}</strong><span class="mono">R${curHearing.roundIndex + 1}/3 · ${curHearing.verdict}/${curHearing.threshold}</span></div><button class="mini-btn warn" data-act="open-hearing">进入听证</button>`,
+    });
+  }
+  if (Engine.emergencySackUnlocked(s)) {
+    alerts.push({
+      tone: "",
+      html: `<div class="alert-main">${icon("alert", "ico-sm")}<strong>触换帅线</strong><span class="mono">第${s.rank}名 / 线${s.board.sack_trigger_rank}</span></div><button class="mini-btn danger" data-act="open-modal" data-modal="sack">换帅决策</button>`,
+    });
+  }
+  if (
+    Engine.powerStage(s) === 3 &&
+    s.domino &&
+    s.domino.active &&
+    !s.gameOver
+  ) {
+    const left = Math.max(1, 3 - (s.domino.ticks || 0));
+    alerts.push({
+      tone: "",
+      html: `<div class="alert-main">${icon("alert", "ico-sm")}<strong>主帅全面夺权</strong><span class="mono">剩 ${left} 轮反扑</span></div><button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去反制</button>`,
+    });
+  }
+  if (!s.coach && !s.gameOver) {
+    alerts.push({
+      tone: "warn",
+      html: `<div class="alert-main">${icon("users", "ico-sm")}<strong>主帅空缺</strong><span>待任命新帅或过渡</span></div><button class="mini-btn warn" data-act="open-modal" data-modal="hire">选帅</button>`,
+    });
+  }
+  if (
+    s.espionage &&
+    !s.gameOver &&
+    (s.espionage.caughtRole || s.espionage.leakActive)
+  ) {
+    alerts.push({
+      tone: "warn",
+      html: `<div class="alert-main">${icon("alert", "ico-sm")}<strong>${s.espionage.caughtRole ? "已锁定内鬼待处置" : "疑似内部泄密"}</strong></div><button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去处理</button>`,
+    });
   }
   const del = Engine.ensureDelegation(s);
   if (!del.medical && !s.gameOver && Array.isArray(s.squad)) {
     const untreated = s.squad.filter((p) => p.injuredRounds > 0 && !p.treatment);
     if (untreated.length) {
-      html += `
-        <div class="alert-banner warn">
-          <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("medical", "ico-sm")} 手动医疗模式：${untreated.length} 名伤员待安排治疗方案</div>
-          <button class="mini-btn warn" data-act="open-desk" data-page="health">去安排</button>
-        </div>`;
+      alerts.push({
+        tone: "warn",
+        html: `<div class="alert-main">${icon("medical", "ico-sm")}<strong>${untreated.length} 伤员待治</strong></div><button class="mini-btn warn" data-act="open-desk" data-page="health">去安排</button>`,
+      });
     }
   }
   if (
@@ -288,56 +328,22 @@ function renderHeaderAlerts(s) {
     [1, 2, 3, 4, 8].includes(s.round) &&
     s.director?.registration?.season !== s.season
   ) {
-    html += `
-      <div class="alert-banner warn">
-        <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("users", "ico-sm")} 手动报名模式：本季大名单尚未手工提交</div>
-        <button class="mini-btn warn" data-act="open-desk" data-page="health:roster">去提交</button>
-      </div>`;
+    alerts.push({
+      tone: "warn",
+      html: `<div class="alert-main">${icon("users", "ico-sm")}<strong>大名单未手工提交</strong></div><button class="mini-btn warn" data-act="open-desk" data-page="health:roster">去提交</button>`,
+    });
   }
-  if (Engine.emergencySackUnlocked(s)) {
-    html += `
-      <div class="alert-banner">
-        <div>
-          <strong style="display:inline-flex;align-items:center;gap:4px;">${icon("alert", "ico-sm")} 战绩触发警戒线（第 ${s.rank} 名 / 线 ${s.board.sack_trigger_rank}）</strong>
-          <div style="font-size:10.5px;opacity:0.88;">${s.backedCoach ? "已公开死保主帅，下赛段考核" : "可启动中途换帅决策或死保主帅"}</div>
-        </div>
-        <div class="alert-banner-btns">
-          <button class="mini-btn danger" data-act="open-modal" data-modal="sack">中途换帅决策</button>
-        </div>
-      </div>`;
-  }
-  if (
-    Engine.powerStage(s) === 3 &&
-    s.domino &&
-    s.domino.active &&
-    !s.gameOver
-  ) {
-    const left = Math.max(1, 3 - (s.domino.ticks || 0));
-    html += `
-      <div class="alert-banner">
-        <div style="display:flex;align-items:center;gap:5px;">${icon("alert", "ico-sm")}<strong>主帅全面夺权</strong> · 剩 <span class="mono">${left}</span> 回合反扑</div>
-        <button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去反制</button>
-      </div>`;
-  }
-  if (!s.coach && !s.gameOver) {
-    html += `
-      <div class="alert-banner warn">
-        <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("users", "ico-sm")} 主帅空缺 · 请任命新帅或助教过渡</div>
-        <button class="mini-btn warn" data-act="open-modal" data-modal="hire">选帅</button>
-      </div>`;
-  }
-  if (
-    s.espionage &&
-    !s.gameOver &&
-    (s.espionage.caughtRole || s.espionage.leakActive)
-  ) {
-    html += `
-      <div class="alert-banner warn">
-        <div style="font-weight:700;display:flex;align-items:center;gap:5px;">${icon("alert", "ico-sm")} ${s.espionage.caughtRole ? "钓鱼收网：已锁定内鬼，待拍板处置" : "疑似内部泄密 · 可用 1 AP 金丝雀钓鱼"}</div>
-        <button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去处理</button>
-      </div>`;
-  }
-  return html;
+  if (!alerts.length) return "";
+  const extraCount = alerts.length - 1;
+  const shown = App.alertsOpen ? alerts : [alerts[0]];
+  return shown
+    .map(
+      (a, idx) => `<div class="alert-banner ${a.tone}">
+        ${a.html}
+        ${idx === 0 && extraCount > 0 ? `<button class="mini-btn" style="padding:2px 6px;font-size:10px;" data-act="toggle-alerts">${App.alertsOpen ? "收起" : `+${extraCount}`}</button>` : ""}
+      </div>`,
+    )
+    .join("");
 }
 
 function renderTopHeader(s) {
@@ -408,22 +414,39 @@ function renderTopHeader(s) {
       </header>`;
   }
 
-  // Screen 05: 制服组与权力中心浅色 Header
+  // Screen 05: 权力内斗浅色 Header（极简无废话）
   if (App.tab === "staff") {
     const pwr = s.coach ? Math.round(s.coach.power) : 0;
     const stgIdx = Engine.powerStage(s);
     const badgeCls = stgIdx >= 2 ? "danger" : stgIdx === 1 ? "warn" : "";
+    const votesFor = Engine.hearingVotesFor(Engine.previewBoardSeats(s));
     return `
       <header class="p-header light">
         <div class="p-header-top">
-          <div class="club-title"><span>权力中心 · 暗查 / 5席游说 / 弹劾</span></div>
+          <div class="club-title"><span>权力内斗</span></div>
           <div class="header-right">
             <span class="tag ${s.ap > 0 ? "amber" : ""} mono">AP ${s.ap}/${s.maxAp}</span>
+            <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">${votesFor}/5 票</span>
             <span class="power-badge ${badgeCls}" style="${stgIdx === 0 ? "background:var(--emerald-dim);color:var(--emerald);" : ""}">话语权 ${pwr}</span>
-            <span class="tag royal mono">可用 €${Engine.usableCash(s)}M</span>
           </div>
         </div>
-        <p class="header-sub">一站式权谋战场：抓破绽攒把柄 · 游说 5 席抢票 · 发起弹劾听证会；职员与青训在下方按需展开</p>
+        ${renderHeaderAlerts(s)}
+      </header>`;
+  }
+
+  // Screen 04 (新增): 外联与俱乐部浅色 Header
+  if (App.tab === "club") {
+    const fm = Engine.fanMoodMeta(s);
+    return `
+      <header class="p-header light">
+        <div class="p-header-top">
+          <div class="club-title"><span>外联俱乐部</span></div>
+          <div class="header-right">
+            <span class="tag ${s.ap > 0 ? "amber" : ""} mono">AP ${s.ap}/${s.maxAp}</span>
+            <span class="tag ${fm.tagCls}">${esc(fm.label)}</span>
+            <span class="tag royal mono">€${Engine.usableCash(s)}M</span>
+          </div>
+        </div>
         ${renderHeaderAlerts(s)}
       </header>`;
   }
@@ -802,45 +825,150 @@ function renderApBox(s) {
     </div>`;
 }
 
-/* ---------- 筹码手牌组件（把柄 × 人情 × 血债 · 季末清零） ---------- */
+/* ---------- 去文字化工具：将长句代价自动拆为彩色数值药丸 ---------- */
+function renderHintPills(hint: string): string {
+  const raw = String(hint || "").trim();
+  if (!raw) return "";
+  const parts = raw
+    .split(/[·｜|；;，,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!parts.length) return "";
+  return `<span class="ef-pills">${parts
+    .slice(0, 5)
+    .map((part) => {
+      const isPowerDown = /话语权\s*[-−]/.test(part);
+      const isPowerUp = /话语权\s*\+/.test(part);
+      const isPos =
+        isPowerDown ||
+        (!isPowerUp &&
+          /(\+|获|免|解禁|通过|升档|加分|反杀|无损|零代价|拉拢|稳住|销毁对手)/.test(
+            part,
+          ));
+      const isNeg =
+        isPowerUp ||
+        (!isPowerDown &&
+          /([-−]\s*\d|[-−]\s*€|降档|扣|违约|血债|雪藏|反噬|激怒|辞职|风险|禁)/.test(
+            part,
+          ));
+      const cls = isPos && !isNeg ? "good" : isNeg ? "bad" : "royal";
+      return `<span class="ef-pill ${cls}">${esc(part)}</span>`;
+    })
+    .join("")}</span>`;
+}
+
+/* ---------- 赛段备战指令条（0 AP · 推进前 4 选 1） ---------- */
+function renderDirectiveBar(s): string {
+  const forRound = Engine.nextMatchDirectiveRound(s);
+  if (!forRound) return "";
+  const cur = Engine.activeDirectiveForNext(s);
+  const cash = Engine.usableCash(s);
+  return `<section class="card royal-top directive-card">
+    <div class="card-kicker" style="margin-bottom:5px;">
+      <span>${icon("bolt", "ico-sm")} T${String(forRound).padStart(2, "0")} 赛段备战指令</span>
+      <span class="tag ${cur ? "emerald" : "royal"}">${cur ? `已选：${esc(cur.short)}` : "0 AP · 4 选 1"}</span>
+    </div>
+    <div class="directive-grid">
+      ${Engine.DIRECTIVES_CATALOG.map((d) => {
+        const active = cur?.id === d.id;
+        const poor = d.costM > 0 && cash + 0.001 < d.costM;
+        return `<button type="button" class="directive-btn ${active ? "active" : ""}" ${poor ? "disabled" : ""} title="${esc(d.tip)}" data-act="select-directive" data-id="${d.id}">
+          <span class="directive-top"><strong>${esc(d.name)}</strong>${d.costM > 0 ? `<span class="tag amber mono">€${d.costM}M</span>` : `<span class="tag emerald">免费</span>`}</span>
+          <span class="ef-pill good">${esc(d.proTag)}</span>
+          <span class="ef-pill ${d.id === "rotate_safe" ? "royal" : "bad"}">${esc(d.conTag)}</span>
+        </button>`;
+      }).join("")}
+    </div>
+  </section>`;
+}
+
+/* ---------- 关键节点 2 问新闻发布会卡片（0 AP） ---------- */
+function renderPressCard(s): string {
+  const pc = Engine.ensureV40(s).press;
+  if (!pc || !pc.active) return "";
+  const q = pc.questions[pc.step];
+  if (!q) return "";
+  return `<section class="card violet-top press-card">
+    <div class="card-kicker">
+      <span>${icon("megaphone", "ico-sm")} ${esc(pc.title)} · 问 ${pc.step + 1}/${pc.questions.length}</span>
+      <span style="display:inline-flex;gap:4px;align-items:center;">
+        <span class="tag violet">${esc(pc.reasonTag)}</span>
+        <button type="button" class="mini-btn" style="padding:2px 7px;font-size:10.5px;" data-act="press-dismiss">公关代答</button>
+      </span>
+    </div>
+    <div class="press-quote"><strong>${esc(q.reporter)}：</strong>“${esc(q.prompt)}”</div>
+    <div class="choice-list" style="margin-top:6px;">
+      ${q.options
+        .map(
+          (o, idx) => `<button type="button" class="choice-btn ${o.style === "card" ? "leverage-choice" : ""}" data-act="press-answer" data-id="${esc(o.id)}">
+            <span>${o.style === "card" ? icon("bolt", "ico-sm") + " " : circledNum(idx) + " "}${esc(o.label)}</span>
+            <span class="ef-pills">${o.pills.map((pl) => `<span class="ef-pill ${pl.tone}">${esc(pl.text)}</span>`).join("")}</span>
+          </button>`,
+        )
+        .join("")}
+    </div>
+  </section>`;
+}
+
+/* ---------- 筹码手牌组件 v4.0（紧凑卡牌 + 主动直出 + 悬浮详情） ---------- */
+const LEVERAGE_SHORT_PILLS: Record<string, string[]> = {
+  dirt_kickback: ["主帅权−30", "听证+25", "免违约金"],
+  dirt_mole_tape: ["主帅权−26", "听证+25", "防泄密"],
+  dirt_coach_affair: ["主帅权−20", "听证+22", "冻2轮"],
+  dirt_fake_bid: ["砍价20%", "销经纪债"],
+  dirt_medical_file: ["压价28%", "破体检雷"],
+  dirt_press_wave: ["稳看台", "听证+18"],
+  favor_coach_owe: ["元老票+1", "解雪藏"],
+  favor_owner_owe: ["主席票+1", "听证+20"],
+  favor_locker_owe: ["队长票+1", "平兵变"],
+  favor_agent_owe: ["财务票+1", "截止保送"],
+  debt_owed: ["听证−10", "不可弃"],
+};
+
 function renderLeverageBox(s, compact?: boolean) {
   const cards = Engine.listLeverage(s);
   const itemsHtml = cards.length
     ? `<div class="lev-grid">
         ${cards
           .map((c) => {
+            const stars = "★".repeat(c.strength);
             const kindTag =
               c.kind === "dirt"
-                ? `<span class="tag amber">把柄 ${c.strength}★</span>`
+                ? `<span class="tag amber">${stars}</span>`
                 : c.kind === "favor"
-                  ? `<span class="tag emerald">人情 ${c.strength}★</span>`
-                  : `<span class="tag rose">未偿血债</span>`;
+                  ? `<span class="tag emerald">${stars}</span>`
+                  : `<span class="tag rose">血债</span>`;
             const canHitCoach =
               !compact &&
-              c.kind !== "debt" &&
+              c.kind === "dirt" &&
               !!s.coach &&
               ["coach", "locker", "media"].includes(c.target) &&
               s.ap >= 1 &&
               !s.gameOver &&
               s.round < 12;
-            const meta = Engine.LEVERAGE_CATALOG[c.code];
+            const canFavorSeat =
+              !compact &&
+              c.kind === "favor" &&
+              !s.gameOver &&
+              s.round < 12;
             const hasFakeBid =
               c.kind === "debt" &&
               c.target === "agent" &&
               cards.some((x) => x.code === "dirt_fake_bid");
-            return `<div class="lev-card kind-${c.kind}">
+            const pills = LEVERAGE_SHORT_PILLS[c.code] || [];
+            return `<div class="lev-card kind-${c.kind}" title="${esc(c.summary)}">
               <div class="lev-head">
                 <strong>${esc(c.title)}</strong>
                 ${kindTag}
               </div>
-              <p class="lev-summary">${esc(c.summary)}</p>
-              ${meta?.usageHint ? `<small style="font-size:10px;color:var(--muted-light);">${esc(meta.usageHint)}</small>` : ""}
+              <div class="ef-pills">${pills.map((t) => `<span class="ef-pill ${c.kind === "debt" ? "bad" : c.kind === "favor" ? "good" : "amber"}">${esc(t)}</span>`).join("")}</div>
               ${
                 !compact
-                  ? `<div class="btn-row" style="margin-top:3px;">
-                      ${canHitCoach ? `<button class="mini-btn pri" data-act="leverage-coach" data-id="${esc(c.id)}">拍桌压制主帅 · 1 AP</button>` : ""}
-                      ${hasFakeBid ? `<button class="mini-btn warn" data-act="counter-debt" data-id="${esc(c.id)}">凭假报价档案销债</button>` : ""}
-                      ${c.kind !== "debt" ? `<button class="mini-btn" data-act="leverage-discard" data-id="${esc(c.id)}">销毁</button>` : `<span style="font-size:10px;color:var(--rose);">不可丢弃 · 听证会扣分</span>`}
+                  ? `<div class="btn-row" style="margin-top:2px;">
+                      ${canHitCoach ? `<button class="mini-btn pri" data-act="leverage-coach" data-id="${esc(c.id)}">拍桌禁言 · 1AP</button>` : ""}
+                      ${canFavorSeat ? `<button class="mini-btn pri" data-act="leverage-favor-seat" data-id="${esc(c.id)}">兑现拉票 · 0AP</button>` : ""}
+                      ${hasFakeBid ? `<button class="mini-btn warn" data-act="counter-debt" data-id="${esc(c.id)}">假报价销债</button>` : ""}
+                      ${c.kind !== "debt" ? `<button class="mini-btn" data-act="leverage-discard" data-id="${esc(c.id)}">弃置</button>` : ""}
                     </div>`
                   : ""
               }
@@ -848,61 +976,104 @@ function renderLeverageBox(s, compact?: boolean) {
           })
           .join("")}
       </div>`
-    : `<p class="card-desc" style="margin:0;">暂无筹码手牌。通过「暗查取证」「金丝雀抓内鬼留暗棋」「力保主帅 / 顺从老板」攒下把柄与人情，在事件或董事会听证会中一击破局！</p>`;
+    : `<p class="card-desc" style="margin:0;">暂无手牌 · 通过设伏截杀、暗查破绽或抓内鬼攒牌。</p>`;
 
   return `<div class="card amber-top">
     <div class="card-kicker">
-      <span>${icon("shield", "ico-sm")} 本季筹码手牌（季末清零）</span>
-      <span class="tag amber mono">${cards.length} / ${Engine.LEVERAGE_CAP}</span>
+      <span>${icon("shield", "ico-sm")} 筹码手牌（季末清零）</span>
+      <span class="tag amber mono">${cards.length}/${Engine.LEVERAGE_CAP}</span>
     </div>
     ${itemsHtml}
   </div>`;
 }
 
-/* ---------- 权力中心专属：5 席实时票仓游说 + 暗查取证破绽战板 ---------- */
-function renderPowerOpsCard(s) {
+/* ---------- 横向 5 席圆桌票仓（高度压缩 65%，直观红黄绿抢票） ---------- */
+const SEAT_SHORT_NAME: Record<string, string> = {
+  owner: "主席",
+  finance: "财务",
+  fans: "看台",
+  locker: "队长",
+  elder: "元老",
+};
+
+function renderBoardCouncilStrip(s) {
   const noAp = s.ap < 1 || s.gameOver || s.round === 12;
-  const scopes = Object.entries(Engine.INVESTIGATE_META) as [string, any][];
-  const openings = Engine.investigationOpenings(s);
   const rv = Engine.ensureRival(s);
   const seats = Engine.previewBoardSeats(s);
   const votesFor = Engine.hearingVotesFor(seats);
   const lobbyUsed = !!s.apUsesThisRound?.lobby_seat;
 
-  return `
-    <div class="card navy-top">
-      <div class="card-kicker">
-        <span>${icon("users", "ico-sm")} 5 席董事会票仓 · 庭前游说抢票（-1 AP）</span>
-        <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">支持 ${votesFor}/5 票</span>
-      </div>
-      <p class="card-desc" style="margin:0 0 6px;">弹劾主帅需 ≥4 票或天平 ≥70；每轮可花 1 AP 游说 1 个席位（每席每季限 2 次）。</p>
-      <div style="display:flex;flex-direction:column;gap:5px;">
-        ${seats
-          .map((st) => {
-            const cls =
-              st.stance === "for" ? "emerald" : st.stance === "against" ? "rose" : "amber";
-            const txt =
-              st.stance === "for" ? "支持你" : st.stance === "against" ? "倒向主帅" : "摇摆";
-            const cnt = rv.lobbyCounts?.[st.id] || 0;
-            const dis = noAp || lobbyUsed || cnt >= 2;
-            const sm = Engine.SEAT_LOBBY_META[st.id];
-            return `<div class="row-item sub" style="padding:5px 8px;">
-              <div class="row-left">
-                <strong>${esc(st.name)} <span class="tag ${cls}">${txt}</span></strong>
-                <small>${esc(st.note)}</small>
-              </div>
-              <button class="mini-btn ${cnt >= 2 ? "" : "pri"}" ${dis ? "disabled" : ""} title="${esc(sm?.desc || "")}" data-act="ap-lobby-seat" data-seat="${st.id}">${cnt >= 2 ? "已满 2/2" : `游说 (${cnt}/2) · 1 AP`}</button>
-            </div>`;
-          })
-          .join("")}
-      </div>
+  return `<div class="card navy-top">
+    <div class="card-kicker" style="margin-bottom:5px;">
+      <span>${icon("users", "ico-sm")} 5 席圆桌票仓</span>
+      <span style="display:inline-flex;gap:4px;align-items:center;">
+        <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">支持 ${votesFor}/5</span>
+        <span class="tag mono" title="年度稳过需 ≥3 票；主动弹劾主帅需 ≥4 票">过线≥3 · 弹劾≥4</span>
+      </span>
     </div>
+    <div class="council-strip">
+      ${seats
+        .map((st) => {
+          const cnt = rv.lobbyCounts?.[st.id] || 0;
+          const dis = noAp || lobbyUsed || cnt >= 2;
+          const sm = Engine.SEAT_LOBBY_META[st.id];
+          const stTxt =
+            st.stance === "for" ? "挺你" : st.stance === "against" ? "倒帅" : "摇摆";
+          return `<div class="council-seat stance-${st.stance}" title="${esc(st.name)}：${esc(st.note)} · ${esc(sm?.desc || "")}">
+            <div class="council-seat-name">${esc(SEAT_SHORT_NAME[st.id] || st.name)}</div>
+            <div class="council-seat-state">${stTxt}</div>
+            <button type="button" class="council-lobby-btn" ${dis ? "disabled" : ""} data-act="ap-lobby-seat" data-seat="${st.id}">${cnt >= 2 ? "满2/2" : `游说 ${cnt}/2`}</button>
+          </div>`;
+        })
+        .join("")}
+    </div>
+  </div>`;
+}
+
+/* ---------- 权力中心专属：读心设伏反制 + 4 格破绽暗查 ---------- */
+function renderPowerOpsCard(s) {
+  const noAp = s.ap < 1 || s.gameOver || s.round === 12;
+  const scopes = Object.entries(Engine.INVESTIGATE_META) as [string, any][];
+  const openings = Engine.investigationOpenings(s);
+  const rv = Engine.ensureRival(s);
+  const intent = rv.nextIntent?.forRound === s.round + 1 ? rv.nextIntent : null;
+  const armed = rv.armedTrap?.setRound === s.round ? rv.armedTrap : null;
+  const truceOn = (rv.truceUntilTurn || 0) >= Engine.absTurn(s);
+  const frozenOn = (rv.frozenUntilTurn || 0) >= Engine.absTurn(s);
+
+  const trapBlock = s.coach
+    ? `<div class="card violet-top">
+        <div class="card-kicker" style="margin-bottom:5px;">
+          <span>${icon("compass", "ico-sm")} 读心设伏 · 预判截杀（1 AP）</span>
+          <span class="tag ${armed ? "emerald" : truceOn || frozenOn ? "royal" : "violet"}">${armed ? `已布：${esc(armed.label)}` : truceOn ? "密约休战中" : frozenOn ? "把柄禁言中" : "命中100%缴3★牌"}</span>
+        </div>
+        <div class="intent-clue-bar">
+          <strong>下轮征兆：</strong>
+          <span>${truceOn ? "双方休战中，主帅暂不发动反制" : frozenOn ? "主帅遭把柄震慑，暂不敢轻举妄动" : intent ? esc(intent.clue) : "暂无明显异动（按人格规律预判）"}</span>
+        </div>
+        <div class="trap-grid">
+          ${(Object.entries(Engine.TRAP_DOMAINS) as [string, any][])
+            .map(([dom, tm]) => {
+              const isArmed = armed?.domain === dom;
+              const dis = noAp || !!armed || s.round >= 11 || truceOn || frozenOn;
+              return `<button type="button" class="trap-btn ${isArmed ? "active" : ""}" ${dis && !isArmed ? "disabled" : ""} title="${esc(tm.counterLabel)}：预判命中截断主帅行动、主帅权−10并缴获3★筹码" data-act="ap-set-trap" data-domain="${dom}">
+                <strong>${esc(tm.name)}</strong>
+                <span>${esc(tm.short)}</span>
+              </button>`;
+            })
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  return `
+    ${renderBoardCouncilStrip(s)}
+    ${trapBlock}
     <div class="card amber-top">
-      <div class="card-kicker">
-        <span>${icon("bolt", "ico-sm")} 暗查取证 · 抓破绽攒把柄（-1 AP）</span>
-        <span class="tag ${noAp ? "" : "amber"} mono">AP ${s.ap}/${s.maxAp}</span>
+      <div class="card-kicker" style="margin-bottom:5px;">
+        <span>${icon("bolt", "ico-sm")} 破绽暗查（1 AP）</span>
+        <span class="tag mono">警觉 ${rv.heat}/100</span>
       </div>
-      <p class="card-desc" style="margin:0 0 6px;">标「有破绽」时命中率大幅提升；暗查主帅会抬升其警觉度（当前 ${rv.heat}/100）。</p>
       <div class="grid-2">
         ${scopes
           .map(([sc, meta]) => {
@@ -911,16 +1082,12 @@ function renderPowerOpsCard(s) {
               (sc === "coach_kickback" || sc === "coach_affair") && !s.coach;
             const dis = noAp || used || noCoach;
             const op = openings[sc];
-            const why = noAp
-              ? "AP 不足"
-              : used
-                ? "本回合已暗查"
-                : noCoach
-                  ? "帅位空缺"
-                  : op?.reason || meta.desc;
-            return `<button class="ap-sub-item" ${dis ? "disabled" : ""} data-act="ap-investigate" data-scope="${sc}">
-              <span class="ap-sub-head"><span>${esc(meta.label)}</span><span class="tag ${op?.open ? "emerald" : "amber"}">${op?.open ? "有破绽" : "低命中"} · -1 AP</span></span>
-              <span class="ap-sub-desc">${esc(why)}</span>
+            const pct = Math.round((op?.chance || 0.3) * 100);
+            return `<button class="ap-sub-item compact-op" ${dis ? "disabled" : ""} title="${esc(op?.reason || meta.desc)}" data-act="ap-investigate" data-scope="${sc}">
+              <span class="ap-sub-head">
+                <span>${esc(meta.label)}</span>
+                <span class="tag ${op?.open ? "emerald" : "amber"} mono">${used ? "已查" : `${op?.open ? "破绽" : "低"} ${pct}%`}</span>
+              </span>
             </button>`;
           })
           .join("")}
@@ -928,33 +1095,9 @@ function renderPowerOpsCard(s) {
     </div>`;
 }
 
-/* ---------- 5 席董事会实时风向雷达（非听证会期也能随时盯盘抢票） ---------- */
+/* ---------- 兼容保留：极简 5 席速览 ---------- */
 function renderBoardSeatsRadar(s) {
-  const seats = Engine.previewBoardSeats(s);
-  if (!seats.length) return "";
-  const votesFor = Engine.hearingVotesFor(seats);
-  const rv = Engine.ensureRival(s);
-  return `<div class="card navy-top">
-    <div class="card-kicker">
-      <span>${icon("users", "ico-sm")} 5 席董事会实时风向</span>
-      <span class="tag ${votesFor >= 4 ? "emerald" : votesFor >= 3 ? "royal" : "rose"} mono">支持 ${votesFor}/5 票</span>
-    </div>
-    <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
-      ${seats
-        .map((st) => {
-          const cls =
-            st.stance === "for" ? "emerald" : st.stance === "against" ? "rose" : "amber";
-          const txt =
-            st.stance === "for" ? "支持你" : st.stance === "against" ? "倒向主帅" : "摇摆";
-          const b = rv.seatBias?.[st.id] || 0;
-          return `<div class="kv-row" style="padding:2px 0;">
-            <span><strong>${esc(st.name)}</strong> <small style="color:var(--muted-light);">${esc(st.note)}</small></span>
-            <span class="tag ${cls}">${txt}${b !== 0 ? ` (${b > 0 ? "+" + b : b})` : ""}</span>
-          </div>`;
-        })
-        .join("")}
-    </div>
-  </div>`;
+  return renderBoardCouncilStrip(s);
 }
 
 /* ============================================================
@@ -1256,23 +1399,23 @@ function renderInboxTab(s) {
             can = false;
           return `
         <button class="choice-btn" ${can ? "" : "disabled"} data-act="resolve-event" data-uid="${ev.uid}" data-idx="${idx}">
-          ${circledNum(idx)} ${esc(o.label)}
-          <small>${esc(o.hint)}${can ? "" : available ? "（当前条件不满足）" : "（不可用：预算或名额不足）"}</small>
+          <span>${circledNum(idx)} ${esc(o.label)}</span>
+          ${renderHintPills(o.hint)}${can ? "" : `<span class="ef-pill bad">${available ? "条件不足" : "预算/名额不足"}</span>`}
         </button>`;
         })
         .join("");
       const levOpt = !expired ? Engine.leverageOptionForEvent(s, ev) : null;
       const levBtn = levOpt
         ? `<button class="choice-btn leverage-choice" data-act="resolve-event-leverage" data-uid="${ev.uid}" data-card="${esc(levOpt.cardId)}">
-            ${icon("bolt", "ico-sm")} ${esc(levOpt.label)}
-            <small>${esc(levOpt.hint)}</small>
+            <span>${icon("bolt", "ico-sm")} ${esc(levOpt.label)}</span>
+            ${renderHintPills(levOpt.hint)}
           </button>`
         : "";
       return `
       <div class="card ${topCls} ${isFocused ? "pulse-focus" : ""}" data-ev-uid="${ev.uid}">
         <div class="card-kicker">
-          <span>随机事件 ${eIdx + 1}/${totalEv} · ${esc(ev.tag)}</span>
-          <span class="tag ${tagCls}">${ev.isFlag ? "后续进展" : ev.isOwner ? "老板越级干预" : ev.isAI ? "AI 突发" : "待决事项"}</span>
+          <span>待办 ${eIdx + 1}/${totalEv} · ${esc(ev.tag)}</span>
+          <span class="tag ${tagCls}">${ev.isFlag ? "伏笔" : ev.isOwner ? "老板干预" : ev.isAI ? "AI" : "拍板"}</span>
         </div>
         <div class="card-title">${esc(ev.title)}</div>
         <p class="card-desc">${esc(ev.text)}</p>
@@ -1286,72 +1429,44 @@ function renderInboxTab(s) {
     s.round <= 11 &&
     s.inboxEvents.length === 0 &&
     s.lastRoundEventCount === 0
-      ? `
-    <div class="card emerald-top">
-      <div class="card-kicker"><span>本回合局势平稳</span><span class="tag emerald">0 突发危机</span></div>
-      <div class="card-title">${icon("check")} 自由运营窗口</div>
-      <p class="card-desc">俱乐部运行顺畅。你可以使用剩余 AP 定向挖宝、约谈核心或操盘舆论，也可直接推进至下一赛程节点。</p>
-    </div>`
+      ? `<div class="card emerald-top slim-strip">
+          <span>${icon("check", "ico-sm")} <strong>本轮无突发待办</strong> · 可使用剩余 AP 或直接推进</span>
+          <span class="tag emerald mono">AP ${s.ap}/${s.maxAp}</span>
+        </div>`
       : "";
 
+  const v40 = Engine.ensureV40(s);
+  const dirRes =
+    v40.lastDirectiveResult && v40.lastDirectiveResult.round === s.round
+      ? v40.lastDirectiveResult
+      : null;
   let matchCard = "";
   if (s.lastWindow && s.lastWindow.round === s.round) {
     const lw = s.lastWindow;
     const rankDiff = lw.rankBefore ? lw.rankBefore - lw.rank : 0;
     const chips = lw.results
-      .map(
-        (r) => `
-      <div class="match-chip ${r.result}">
-        <span><span class="mono" style="color:var(--muted-light);">R${r.round}</span> ${r.home ? "主" : "客"} ${esc(r.oppShort)}</span>
+      .map((r) => {
+        const isMarquee = dirRes?.marquee?.round === r.round;
+        return `
+      <div class="match-chip ${r.result} ${isMarquee ? "is-marquee" : ""}">
+        <span><span class="mono" style="color:var(--muted-light);">R${r.round}</span> ${r.home ? "主" : "客"} ${esc(r.oppShort)}${isMarquee ? ` <b class="tag amber" style="padding:0 4px;font-size:9px;">焦点</b>` : ""}</span>
         <strong class="mono">${r.gf}-${r.ga} ${r.result === "W" ? "胜" : r.result === "D" ? "平" : "负"}</strong>
         ${(r.revenge ?? []).map((text) => `<small>${esc(text)}</small>`).join("")}
-      </div>`,
-      )
+      </div>`;
+      })
       .join("");
     matchCard = `
       <div class="card navy-top">
         <div class="card-kicker">
-          <span>赛后头条摘要 · 第 ${lw.from}–${lw.to} 轮</span>
+          <span>第 ${lw.from}–${lw.to} 轮战报</span>
           <span class="tag ${rankDiff > 0 ? "emerald" : rankDiff < 0 ? "rose" : "royal"} mono">${lw.w}胜${lw.d}平${lw.l}负 · 第${lw.rank}名</span>
         </div>
         <div class="match-chips">${chips}</div>
-        <p class="card-desc">疲劳 −${lw.fatiguePenalty} · 错位 ${lw.positionLoss || 0} · 备战 ${lw.prep || 0}</p>
-      </div>`;
-  }
-
-  let aiStrip = "";
-  if (App.pref.aiAdvisorVisible) {
-    const aiRadar = FD_AI_API.analyzeState(s);
-    const canGenAI =
-      s.round >= 3 &&
-      s.round <= 11 &&
-      !s.gameOver &&
-      s.aiBonusUsedRound !== s.round;
-    const aiGenWhy =
-      s.round < 3 || s.round > 11
-        ? "T03–T11 开放"
-        : s.aiBonusUsedRound === s.round
-          ? "本轮已触发"
-          : "";
-    aiStrip = `
-      <div class="card royal-top">
-        <div class="card-kicker">
-          <span>可选 AI 总监智囊</span>
-          <span class="tag royal">${App.aiConfig.enabled && App.aiConfig.apiKey ? "LLM 实时" : "离线雷达"}</span>
-        </div>
-        <div class="card-title">${icon("sparkle")} ${esc(aiRadar.headline)}</div>
-        <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">
-          ${aiRadar.alerts.length ? `<div style="color:var(--rose);margin-bottom:3px;">• ${esc(aiRadar.alerts[0].text)}</div>` : ""}
-          ${aiRadar.tips
-            .slice(0, 2)
-            .map((t) => `<div style="margin-bottom:2px;">• ${esc(t)}</div>`)
-            .join("")}
-        </div>
-        <div style="display:flex;gap:6px;">
-          <button class="mini-btn pri" style="flex:1;" data-act="open-modal" data-modal="ai">${icon("inbox", "ico-sm")} 办公室面谈</button>
-          <button class="mini-btn" style="flex:1;" ${canGenAI && !App.aiBusy ? "" : "disabled"} data-act="gen-ai-event">
-            ${icon("bolt", "ico-sm")} ${App.aiBusy ? "生成中…" : aiGenWhy || "额外突发加戏"}
-          </button>
+        ${dirRes ? `<div class="dir-result-bar tone-${dirRes.tone}"><strong>[${esc(dirRes.name)}]</strong> ${esc(dirRes.summary)}</div>` : ""}
+        <div class="ef-pills" style="margin-top:5px;">
+          <span class="ef-pill royal mono">疲劳 −${lw.fatiguePenalty}</span>
+          ${lw.positionLoss ? `<span class="ef-pill bad mono">错位 ${lw.positionLoss}</span>` : ""}
+          ${lw.prep ? `<span class="ef-pill good mono">备战 +${lw.prep}</span>` : ""}
         </div>
       </div>`;
   }
@@ -1361,12 +1476,11 @@ function renderInboxTab(s) {
     .filter((n) => n.kind === "board" || n.tag === "内部密件")
     .slice(0, 5);
   const summaryCard = `
-    <div class="card navy-top">
-      <div class="card-kicker">
-        <span>${rd.code} · ${esc(rd.title)}</span>
+    <div class="card navy-top" style="padding:10px 12px;">
+      <div class="card-kicker" style="margin-bottom:5px;">
+        <span><strong>${rd.code}</strong> · ${esc(rd.title)}</span>
         <span class="tag ${rd.window ? "amber" : ""}">${rd.window ? "转会窗开放" : esc(intensityMeta(s.eventIntensity || "normal").label)}</span>
       </div>
-      <p class="card-desc">${esc(rd.blurb)} 下回合将按当前局势动态弹出 <strong>0–2 个</strong>随机事件。</p>
       <div class="round-dots">${dots}</div>
     </div>`;
 
@@ -1465,70 +1579,34 @@ function renderInboxTab(s) {
         </div>`;
         })()
       : "";
-  const cupCard = s.cupRun
-    ? `<div class="card emerald-top">
-        <div class="card-kicker"><span>${esc(s.cupRun.name)}晋级树</span><span class="tag ${s.cupRun.won ? "amber" : s.cupRun.eliminated ? "rose" : "emerald"} mono">${s.cupRun.won ? "夺冠" : s.cupRun.eliminated ? "已出局" : "进行中"} · 累计 +€${s.cupRun.earnedM}M</span></div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
-          ${s.cupRun.nodes
-            .map(
-              (n) =>
-                `<span class="tag ${n.status === "won" ? "emerald" : n.status === "lost" ? "rose" : ""}" title="${esc(n.opponent ? `${n.opponent} ${n.score}` : `T${String(n.round).padStart(2, "0")} · 奖金 €${n.prizeM}M`)}">${esc(n.label)} ${n.status === "won" ? "✓" : n.status === "lost" ? "✗" : `€${n.prizeM}M`}</span>`,
-            )
-            .join("")}
-        </div>
-      </div>`
-    : "";
-
   const vipCard =
     [10, 11].includes(s.round) &&
     s.vipBoxReport &&
     s.vipBoxReport.season === s.season &&
     s.vipBoxReport.round === s.round
       ? `<div class="card ${s.vipBoxReport.result === "W" ? "emerald-top" : s.vipBoxReport.result === "L" ? "rose-top" : "amber-top"}">
-          <div class="card-kicker"><span>VIP 包厢督战 · ${esc(s.vipBoxReport.stageLabel)}</span><span class="tag royal mono">${esc(s.vipBoxReport.matchLabel)}</span></div>
-          <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+          <div class="card-kicker"><span>VIP 包厢 · ${esc(s.vipBoxReport.stageLabel)}</span><span class="tag royal mono">${esc(s.vipBoxReport.matchLabel)}</span></div>
+          <div style="display:flex;flex-direction:column;gap:3px;font-size:11.5px;">
             ${s.vipBoxReport.moments.map((m) => `<div>• ${esc(m)}</div>`).join("")}
           </div>
-          <p class="card-desc" style="margin-top:6px;font-style:italic;color:var(--navy);">包厢侧写：${esc(s.vipBoxReport.bossLine)}</p>
+          <p class="card-desc" style="margin-top:5px;font-style:italic;color:var(--navy);">${esc(s.vipBoxReport.bossLine)}</p>
         </div>`
       : "";
-  const fm = Engine.fanMoodMeta(s);
-  const fanFeed = Array.isArray(s.fanFeed) ? s.fanFeed : [];
-  const fanFeedCard = `<div class="card navy-top">
-      <div class="card-kicker"><span>球迷论坛 · 回旋镖热评</span><span class="tag ${fm.tagCls}" title="${esc(fm.tip)}">${esc(fm.label)}</span></div>
-      ${
-        fanFeed.length
-          ? `<div style="display:flex;flex-direction:column;gap:6px;">
-              ${fanFeed
-                .slice(0, 4)
-                .map(
-                  (
-                    f,
-                  ) => `<div style="font-size:11.5px;border-bottom:1px dashed var(--line);padding-bottom:4px;">
-                    <strong>${esc(f.handle)}</strong> <span class="tag ${f.kind === "boomerang" ? "emerald" : f.kind === "dunk" || f.kind === "roast" ? "rose" : ""}">${esc(f.tag)}</span>${f.season && f.round ? ` <span class="mono" style="font-size:10px;color:var(--muted-light);">S${f.season}·T${String(f.round).padStart(2, "0")}</span>` : ""}
-                    <div style="color:var(--muted);margin-top:2px;">${esc(f.text)}</div>
-                  </div>`,
-                )
-                .join("")}
-            </div>`
-          : `<p class="card-desc" style="margin:0;">${esc(fm.tip)}。重磅引援、冲突决策或强赛果将牵动看台风向。</p>`
-      }
-    </div>`;
 
   const intakeCard =
     s.round === 9 && s.director.intake?.length
       ? `<section class="card emerald-top sp-card">
-          <div class="card-kicker"><span>T09 年度青训揭晓</span><span class="tag emerald">${s.director.intake.length} 名新星待拍板</span></div>
+          <div class="card-kicker"><span>T09 青训揭晓</span><span class="tag emerald">${s.director.intake.length} 新星</span></div>
           ${s.director.intake
             .map(
               (p) => `<div class="row-item sub"><div class="row-left">
                 <strong>${esc(p.name)} <span class="tag">${p.age}岁 · ${esc(p.position)}</span> <span class="tag emerald">${esc(p.intakeType)}</span></strong>
-                <small class="mono">能力 ${p.ability} / 潜力 ${Engine.prospectPotentialText(p)} · 周薪 €${p.wage_k}K</small>
+                <small class="mono">能力 ${p.ability}/潜 ${Engine.prospectPotentialText(p)} · €${p.wage_k}K</small>
                 <div class="btn-row">
                   ${[
-                    ["first", "提拔一队", "pri"],
-                    ["keep", "五年长约", ""],
-                    ["sell", "出售 €" + prospectSaleValue(p) + "M", "warn"],
+                    ["first", "提拔", "pri"],
+                    ["keep", "留队", ""],
+                    ["sell", "套现 €" + prospectSaleValue(p) + "M", "warn"],
                   ]
                     .map(
                       ([key, label, cls]) =>
@@ -1543,245 +1621,56 @@ function renderInboxTab(s) {
       : "";
 
   const route = Engine.challengeRoute(s);
-  const routeInfo = {
-    媒体施压: {
-      btn: "召开公关发布会",
-      desc: "主帅正借媒体向总监施压，可凭高星公关召开危机发布会反制（成功话语权 −15）。",
-    },
-    更衣室逼宫: {
-      btn: "联合长约队长",
-      desc: "主帅正拉拢更衣室嫡系施压，可联合合同 ≥2 年的队长稳住局面（成功话语权 −15）。",
-    },
-    越级索权: {
-      btn: "呈交引援与财务报表",
-      desc: "主帅绕过总监向老板告状，若本季引援正收益且 FFP 非负可携报表当场反杀（话语权 −15）。",
-    },
-  };
-  const conflictCard = route
-    ? `<section class="card rose-top">
-        <div class="card-kicker"><span>主帅冲突路线预警</span><span class="tag rose">${esc(route)}</span></div>
-        <p class="card-desc">${esc(routeInfo[route]?.desc || "")}</p>
-        <button class="mini-btn pri block" ${s.ap < (s.career.director.skills?.press ? 0.5 : 1) ? "disabled" : ""} data-act="counter-route">${esc(routeInfo[route]?.btn || "反制")} · ${s.career.director.skills?.press ? "0.5" : "1"} AP</button>
-      </section>`
-    : "";
-
-  const backupCard = (() => {
-    if (!s.coach) return "";
-    if (s.director.backup) {
-      const locked = Engine.coachMarket(s).find(
-        (c) => c.coach_id === s.director.backup,
-      );
-      return `<section class="card violet-top">
-        <div class="net-locked-banner">
-          <div>
-            <strong>已秘密锁定备胎主帅${locked ? " · " + esc(locked.name) : ""}</strong>
-            <div style="font-size:11px;color:var(--muted);margin-top:2px;">正式聘用时初始关系提升至 77（常规 62），换帅无缝衔接。</div>
-          </div>
-          <span class="tag violet">意向已锁定</span>
-        </div>
-      </section>`;
-    }
-    const candidates = Engine.coachMarket(s).slice(0, 3);
-    if (!candidates.length) return "";
-    return `<section class="card violet-top sp-card">
-      <details class="ui-fold">
-        <summary>
-          <span class="fold-left">
-            ${icon("shield", "ico-sm")}
-            <span>私下接洽自由身主帅</span>
-            <span class="tag violet">1 AP · 备胎筹划</span>
-          </span>
-        </summary>
-        <div class="fold-body">
-          <div class="net-risk-bar">
-            ${icon("alert", "ico-sm")}
-            <span>提前锁定意向后，正式聘用初始关系 <strong>77</strong>（常规 62）；⚠ 若队内存在未排查内鬼，2 回合后存在 <strong>85%</strong> 泄密风险（现帅关系归 0 · 信任 −12 · 更衣室 −20）。</span>
-          </div>
-          <div class="net-coach-grid">
-            ${candidates
-              .map((c) => {
-                const fam = Engine.tacticalFamily(c.tactic);
-                const fitPct = Math.round(
-                  Engine.tacticFit({ ...s, coach: c }) * 100,
-                );
-                return `<div class="net-coach-card">
-                  <div class="net-coach-top">
-                    <strong>${esc(c.name)}</strong>
-                    <span class="tag ${fitPct >= 75 ? "emerald" : fitPct >= 65 ? "royal" : "amber"} mono">适配 ${fitPct}%</span>
-                  </div>
-                  <div class="net-coach-meta">
-                    <span class="tag royal">${esc(fam)} · ${esc(Engine.coachFormationCode(c))}</span>
-                    <span class="mono">执教 <strong>${c.ability}</strong> · €${round1(c.asking_wage_m_year)}M/年</span>
-                  </div>
-                  <button class="mini-btn pri" ${s.ap < 1 ? "disabled" : ""} data-act="backup" data-id="${esc(c.coach_id)}">${s.ap < 1 ? "AP 不足" : "密谈锁定 · 1 AP"}</button>
-                </div>`;
-              })
-              .join("")}
-          </div>
-        </div>
-      </details>
-    </section>`;
-  })();
-
   const urgentNetwork = renderNetworkUrgent(s);
   const rvBrief = s.coach ? Engine.ensureRival(s) : null;
-  const rivalBriefCard =
-    s.coach && rvBrief?.lastMove && rvBrief.lastMove.round === s.round
-      ? (() => {
-          const mv = rvBrief.lastMove;
-          const pMeta = Engine.coachPersonaOf(s.coach);
-          const topCls =
-            mv.tone === "danger"
-              ? "rose-top"
-              : mv.tone === "warn"
-                ? "amber-top"
-                : "navy-top";
-          return `<div class="card ${topCls}">
-            <div class="card-kicker">
-              <span>${icon("alert", "ico-sm")} 对手落子简报 · ${esc(s.coach.name)}（${esc(pMeta.name)}）</span>
-              <span class="tag ${rvBrief.dirt.length ? "rose" : "royal"} mono">对手暗牌 ${rvBrief.dirt.length}/${Engine.COACH_DIRT_CAP} · 警觉 ${rvBrief.heat}</span>
-            </div>
-            <div class="card-title" style="font-size:13px;">${esc(mv.headline)}</div>
-            <p class="card-desc" style="margin-bottom:6px;">${esc(mv.detail)}</p>
-            <div class="btn-row" style="margin-top:0;">
-              <button class="mini-btn pri" data-act="goto-tab" data-tab="staff">前往权力中心拆招</button>
-              ${rvBrief.dirt.length ? `<button class="mini-btn warn" ${s.ap < 1 || s.apUsesThisRound?.scout_coach_dirt ? "disabled" : ""} data-act="ap-scout-coach-dirt">侦查底牌 · 1 AP</button>` : ""}
-            </div>
-          </div>`;
-        })()
-      : "";
+  const rivalBriefCard = !!(
+    s.coach &&
+    rvBrief?.lastMove &&
+    rvBrief.lastMove.round === s.round
+  );
   const sabPlayer = Engine.sabotagedPlayer(s);
-  const sabotageCard = sabPlayer
-    ? (() => {
-        const favorCard = Engine.listLeverage(s).find(
-          (c) => c.code === "favor_coach_owe" || c.code === "favor_locker_owe",
-        );
-        return `<div class="card rose-top">
-          <div class="card-kicker">
-            <span>${icon("alert", "ico-sm")} 主帅用人使绊 · 新援遭雪藏</span>
-            <span class="tag rose">待破局</span>
-          </div>
-          <div class="card-title" style="font-size:13px;">${esc(s.coach.name)} 正刻意雪藏你签下的 ${esc(sabPlayer.name)}！</div>
-          <p class="card-desc" style="margin-bottom:6px;">该新援当前无法进入比赛阵容并正沦为对手的“水货引援”黑料素材，请选择破局方式：</p>
-          <div class="choice-list" style="margin-top:0;">
-            <button class="choice-btn ${favorCard ? "leverage-choice" : ""}" ${favorCard ? "" : "disabled"} data-act="resolve-sabotage" data-mode="card">
-              ① 亮牌无损解禁${favorCard ? `（消耗「${esc(favorCard.title)}」）` : "（需持有主帅投名状或更衣室誓言）"}
-              <small>0 AP · 强制解禁首发 · 更衣室 +4 · 不伤老板信任</small>
-            </button>
-            <button class="choice-btn" ${s.ap < 1 ? "disabled" : ""} data-act="resolve-sabotage" data-mode="media">
-              ② 公关反咬主帅浪费俱乐部资产（−1 AP）
-              <small>立刻解禁 + 顺手销毁主帅手里 1 张水货黑料 · 主帅话语权 −6 · 关系 −10</small>
-            </button>
-            <button class="choice-btn" ${s.ap < 1 ? "disabled" : ""} data-act="resolve-sabotage" data-mode="board">
-              ③ 请主席出面强压解禁（−1 AP）
-              <small>立刻解禁新援 · 老板信任 −4 · 主帅关系 −8</small>
-            </button>
-          </div>
-        </div>`;
-      })()
-    : "";
 
   const openProposals = Engine.isWindowOpen(s)
     ? Engine.ensurePoliticalProposals(s).filter((x) => x.status === "open")
     : [];
   const proposalPromptCard = openProposals.length
-    ? `<div class="card amber-top">
-        <div class="card-kicker">
-          <span>${icon("briefcase", "ico-sm")} 本窗政治转会提案待批</span>
-          <span class="tag amber mono">${openProposals.length} 份未表态</span>
-        </div>
-        <p class="card-desc" style="margin-bottom:6px;">包含主帅钦点、主席点名、球探遗珠、经纪暗门与队内清洗。<strong>关窗前若对主帅/主席提案装瞎不表态，将自动触发冷处理追责！</strong></p>
-        <button class="mini-btn pri block" data-act="goto-proposals">前往政治提案桌拍板 ${icon("arrowRight", "ico-sm")}</button>
+    ? `<div class="card amber-top slim-strip">
+        <span>${icon("briefcase", "ico-sm")} <strong>${openProposals.length} 份政治转会提案</strong>待表态（关窗前冷处理将追责）</span>
+        <button class="mini-btn pri" data-act="goto-proposals">去拍板 →</button>
       </div>`
     : "";
 
   const grudge = s.career?.director?.grudgeClub;
   const grudgeCard =
     grudge && grudge.clubId !== s.clubId && grudge.settledSeason !== s.season
-      ? `<div class="card rose-top">
-          <div class="card-kicker"><span>跨队宿敌恩怨</span><span class="tag rose">待复仇</span></div>
-          <p class="card-desc" style="margin:0;">曾将你罢免的旧主 <strong>${esc(grudge.clubName)}</strong> 仍在足坛版图中。联赛正面击败老东家将触发「复仇德比大捷」（声望 +5 · 信任 +4 · 看台升档）！</p>
+      ? `<div class="card rose-top slim-strip">
+          <span>${icon("flame", "ico-sm")} 宿敌旧主 <strong>${esc(grudge.clubName)}</strong> 待复仇（胜: 声望+5 信任+4）</span>
+          <span class="tag rose">恩怨</span>
         </div>`
       : "";
 
   const v35 = Engine.ensureV35(s);
-  const hasDirtCard = Engine.listLeverage(s).some((c) => c.kind === "dirt");
-  const envoyCard = v35.envoy?.active
-    ? `<div class="card rose-top">
-        <div class="card-kicker">
-          <span>${icon("alert", "ico-sm")} 第三幕危机 · 董事会空降顾问</span>
-          <span class="tag rose mono">影响力 ${v35.envoy.clout}/100</span>
-        </div>
-        <div class="card-title" style="font-size:13px;">${esc(v35.envoy.name)}（${esc(v35.envoy.roleTitle)}）试图架空你</div>
-        <p class="card-desc" style="margin-bottom:6px;">每回合影响力持续上涨，听证会前若达到 ≥ 55 将拉偏「俱乐部主席」票仓！</p>
-        <div class="btn-row" style="margin-top:0;">
-          <button class="mini-btn pri" ${s.ap < 1 || !s.coach || (s.coach.relation || 0) < 60 ? "disabled" : ""} data-act="envoy-rally">联帅抗顾问 · 1 AP</button>
-          <button class="mini-btn warn" ${hasDirtCard ? "" : "disabled"} data-act="envoy-expose" data-mode="dirt">亮把柄掀翻 · 0 AP</button>
-          <button class="mini-btn" ${s.ap < 1 || ((s.staff?.cfo?.level || 1) < 2 && (s.staff?.chief_scout?.level || 1) < 2) ? "disabled" : ""} data-act="envoy-expose" data-mode="audit">高星数据驱逐 · 1 AP</button>
-        </div>
-      </div>`
-    : "";
-
-  const agentUltCard = v35.agentUltimatum?.active
-    ? `<div class="card rose-top">
-        <div class="card-kicker">
-          <span>${icon("alert", "ico-sm")} 第二幕危机 · 超级经纪人联手施压</span>
-          <span class="tag rose">${esc(v35.agentUltimatum.agencyName)}</span>
-        </div>
-        <div class="card-title" style="font-size:13px;">${esc(v35.agentUltimatum.boss)} 挟旗下球员逼宫！</div>
-        <p class="card-desc" style="margin-bottom:6px;">${esc(v35.agentUltimatum.summary)}（拖到下回合将触发更衣室动荡 −4）</p>
-        <div class="btn-row" style="margin-top:0;">
-          <button class="mini-btn pri" ${Engine.usableCash(s) < Engine.AGENT_ULTIMATUM_PAY_FEE ? "disabled" : ""} data-act="agent-ultimatum" data-mode="pay">支付安抚佣金 €${Engine.AGENT_ULTIMATUM_PAY_FEE}M</button>
-          <button class="mini-btn warn" ${hasDirtCard ? "" : "disabled"} data-act="agent-ultimatum" data-mode="dirt">亮把柄反杀 · 0 成本</button>
-          <button class="mini-btn" data-act="agent-ultimatum" data-mode="defy">强硬回绝（更衣室 −5）</button>
-        </div>
-      </div>`
-    : "";
-
-  const adv = Engine.activeAdversary(s);
-  const activeBets = Engine.activeTransferBets(s);
-  const seasonBetsCount = v35.bets.filter((b) => b.createdSeason === s.season).length;
-  const informantOn = Engine.hasActiveInformant(s);
-  const latestIntel = v35.informantReports?.[0];
-  const wk = Engine.currentWindowKey(s);
-  const fakeUsed = v35.fakeBidWindowKey === wk ? v35.fakeBidCount : 0;
-  const v35SideCard = `<div class="card ${adv.badgeCls === "rose" ? "rose-top" : adv.badgeCls === "amber" ? "amber-top" : "royal-top"}">
-      <div class="card-kicker">
-        <span>${icon("shield", "ico-sm")} ${esc(adv.stageLabel)}</span>
-        <span class="tag ${adv.badgeCls}">${Engine.hasGoldenEye(s) ? "点石成金光环" : esc(adv.kind === "board_envoy" ? "顾问压境" : adv.kind === "super_agent" ? "经纪寡头" : "将帅对峙")}</span>
-      </div>
-      <div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:2px;">${esc(adv.title)}</div>
-      <p class="card-desc" style="margin-bottom:6px;">${esc(adv.subtitle)}</p>
-      ${
-        activeBets.length
-          ? `<div style="border-top:1px dashed var(--line);padding-top:6px;margin-top:4px;margin-bottom:6px;">
-              <div style="font-size:11px;font-weight:700;color:var(--navy);margin-bottom:3px;">进行中转会军令状（${activeBets.length} 份 · 本季立约 ${seasonBetsCount}/${Engine.TRANSFER_BET_SEASON_CAP}）</div>
-              ${activeBets
-                .map(
-                  (b) =>
-                    `<div style="font-size:11px;color:var(--muted);margin-bottom:2px;">• <strong>${esc(b.playerName)}</strong>（${b.mode === "impact" ? "即战力" : "2季增值"}）：${esc(b.goalLabel)}</div>`,
-                )
-                .join("")}
-            </div>`
-          : ""
-      }
-      ${
-        v35.persistentFlops?.length
-          ? `<div style="font-size:11px;color:var(--rose);margin-bottom:6px;">⚠ 跨季遗留水货核弹：${v35.persistentFlops.map((f) => esc(f.playerName)).join("、")}（下季听证会仍会被反咬）</div>`
-          : ""
-      }
-      <div style="border-top:1px dashed var(--line);padding-top:6px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
-          <span style="font-size:11px;font-weight:700;color:var(--navy);">${icon("sparkle", "ico-sm")} 御用线人 & 媒体烟雾弹</span>
-          <span class="tag ${informantOn ? "emerald" : ""}">${informantOn ? esc(v35.informantName) : "未聘请"}</span>
-        </div>
-        ${latestIntel ? `<p class="card-desc" style="margin:0 0 6px;font-size:11px;"><strong>最新密报 · ${esc(latestIntel.title)}</strong>：${esc(latestIntel.text)}</p>` : `<p class="card-desc" style="margin:0 0 6px;font-size:11px;">€${Engine.INFORMANT_SEASON_FEE}M 买通名记线人：每轮自动破译主帅暗牌、提前验货高潜目标并降低烟雾弹被抓风险。</p>`}
-        <div class="btn-row" style="margin-top:0;">
-          ${!informantOn ? `<button class="mini-btn pri" ${Engine.usableCash(s) < Engine.INFORMANT_SEASON_FEE || s.gameOver ? "disabled" : ""} data-act="hire-informant">聘请线人 · €${Engine.INFORMANT_SEASON_FEE}M</button>` : ""}
-          ${Engine.isWindowOpen(s) ? `<button class="mini-btn warn" ${s.ap < 1 || fakeUsed >= 2 || s.gameOver ? "disabled" : ""} data-act="fake-bid-rival">放风抬价坑死敌 · 1 AP (${fakeUsed}/2)</button>` : ""}
-        </div>
-      </div>
-    </div>`;
+  const crisisStrips: string[] = [];
+  if (v35.envoy?.active) {
+    crisisStrips.push(
+      `<div class="card rose-top slim-strip"><span>${icon("alert", "ico-sm")} <strong>空降顾问 ${esc(v35.envoy.name)}</strong>（影响力 ${v35.envoy.clout}/100）正拉偏主席席</span><button class="mini-btn danger" data-act="goto-tab" data-tab="staff">去反制 →</button></div>`,
+    );
+  }
+  if (v35.agentUltimatum?.active) {
+    crisisStrips.push(
+      `<div class="card rose-top slim-strip"><span>${icon("alert", "ico-sm")} <strong>${esc(v35.agentUltimatum.boss)}</strong> 挟旗下球员联手逼宫</span><button class="mini-btn danger" data-act="goto-club-sub" data-sub="network">去破局 →</button></div>`,
+    );
+  }
+  if (sabPlayer) {
+    crisisStrips.push(
+      `<div class="card rose-top slim-strip"><span>${icon("alert", "ico-sm")} 主帅刻意雪藏新援 <strong>${esc(sabPlayer.name)}</strong></span><button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去解禁 →</button></div>`,
+    );
+  }
+  if (route) {
+    crisisStrips.push(
+      `<div class="card rose-top slim-strip"><span>${icon("alert", "ico-sm")} 主帅发起 <strong>${esc(route)}</strong></span><button class="mini-btn pri" data-act="goto-tab" data-tab="staff">去拆招 →</button></div>`,
+    );
+  }
 
   const turnRecapItems =
     s.director?.turnRecap?.round === s.round &&
@@ -1791,138 +1680,221 @@ function renderInboxTab(s) {
       : [];
   const turnRecapCard = turnRecapItems.length
     ? `<div class="recap-banner">
-        <div class="card-kicker" style="margin-bottom:3px;">
-          <span style="color:var(--rose);font-weight:700;">${icon("alert", "ico-sm")} 本回合交接变动说明</span>
-          <span class="tag rose">原因透明</span>
-        </div>
-        ${turnRecapItems.map((it) => `<div style="margin-top:2px;">• ${esc(it)}</div>`).join("")}
+        ${turnRecapItems.map((it) => `<div>• ${esc(it)}</div>`).join("")}
       </div>`
     : "";
 
-  const onboardingStrip =
-    s.season === 1 && !s.scenario && !App.hideGuide && !s.gameOver
-      ? (() => {
-          const step1Done =
-            Engine.listLeverage(s).some((c) => c.kind === "dirt") ||
-            Engine.hasActiveInformant(s);
-          const step2Done =
-            (s.seasonStats?.bought || 0) > 0 ||
-            (s.director?.proposals?.items || []).some((x) => x.status !== "open");
-          const step3Done =
-            !!s.director?.hearing ||
-            s.director?.impeachUsedSeason === s.season ||
-            Object.values(Engine.ensureRival(s).lobbyCounts || {}).some(
-              (n: any) => Number(n) > 0,
-            );
-          return `<div class="onboarding-strip">
-            <div class="card-kicker" style="margin-bottom:2px;">
-              <span style="color:var(--navy);font-weight:800;">${icon("compass", "ico-sm")} 总监上手 3 步核心循环（第 1 季指引）</span>
-              <button type="button" class="mini-btn" style="padding:2px 8px;font-size:10.5px;" data-act="dismiss-guide">收起引导</button>
-            </div>
-            <div class="onboarding-steps">
-              <div class="onboarding-step ${step1Done ? "is-done" : ""}">
-                <strong>${step1Done ? "✓ " : "① "}攒把柄 & 雇线人</strong>
-                <span style="color:var(--muted);">去「权力中心」暗查抓主帅把柄，或在右侧雇 €2M 线人破译暗牌。</span>
-                ${!step1Done ? `<button class="mini-btn pri" data-act="goto-tab" data-tab="staff">去权力中心暗查 →</button>` : `<span class="tag emerald" style="align-self:flex-start;">已完成</span>`}
+  // 首季 3 步交互上手指引（支持跳转与一键跳过）
+  const onboardingStrip = (() => {
+    if (App.hideGuide) return "";
+    const ft = Engine.ftueStatus(s);
+    if (!ft.active) return "";
+    return `<div class="ftue-bar">
+      <div class="ftue-head">
+        <span>${icon("compass", "ico-sm")} <strong>首季上手指引</strong> <span class="tag royal mono">${ft.doneCount}/${ft.total}</span></span>
+        <button type="button" class="mini-btn" style="padding:2px 7px;font-size:10.5px;" data-act="ftue-dismiss">跳过指引</button>
+      </div>
+      <div class="ftue-steps">
+        ${ft.steps
+          .map(
+            (st) => `<button type="button" class="ftue-step ${st.done ? "done" : ""}" data-act="ftue-go" data-tab="${st.targetTab}" data-sub="${st.targetSub || ""}" title="${esc(st.desc)}">
+              <strong>${st.done ? "✓ " : ""}${esc(st.title)}</strong>
+              <span>${esc(st.desc)}</span>
+            </button>`,
+          )
+          .join("")}
+      </div>
+    </div>`;
+  })();
+
+  const marqueeCard = (() => {
+    const mq = v40.marqueeTicker;
+    if (!mq || mq.dismissed || mq.round !== s.round) return "";
+    const shownBeats = mq.beats.slice(0, mq.stage + 1);
+    const curBeat = shownBeats[shownBeats.length - 1] || mq.beats[0];
+    const atFull = mq.stage >= mq.beats.length - 1;
+    const scoreTone =
+      curBeat.scoreFor > curBeat.scoreAgainst
+        ? "emerald"
+        : curBeat.scoreFor < curBeat.scoreAgainst
+          ? "rose"
+          : "amber";
+    return `<section class="card marquee-card ${scoreTone}-top">
+      <div class="card-kicker" style="margin-bottom:5px;">
+        <span>${icon("bolt", "ico-sm")} <strong>VIP 看台微播报</strong> · ${esc(mq.label)}</span>
+        <span style="display:inline-flex;align-items:center;gap:5px;">
+          <span class="tag ${scoreTone} mono">${esc(s.clubName)} ${curBeat.scoreFor}–${curBeat.scoreAgainst} ${esc(mq.opponentName)}</span>
+          <button type="button" class="mini-btn" style="padding:2px 7px;font-size:10.5px;" data-act="marquee-dismiss">${atFull ? "收起" : "跳过"}</button>
+        </span>
+      </div>
+      <div class="marquee-timeline">
+        ${mq.beats
+          .map(
+            (b, i) => `<button type="button" class="mq-dot ${i <= mq.stage ? "lit" : ""} ${i === mq.stage ? "cur" : ""}" data-act="marquee-beat" data-stage="${i}">${b.minute}' ${esc(b.tag)}</button>`,
+          )
+          .join("")}
+      </div>
+      <div class="marquee-beats">
+        ${shownBeats
+          .map(
+            (b) => `<div class="mq-line tone-${b.tone}">
+              <span class="mq-min mono">${b.minute}'</span>
+              <span>${esc(b.text)}</span>
+              <strong class="mono">${b.scoreFor}–${b.scoreAgainst}</strong>
+            </div>`,
+          )
+          .join("")}
+      </div>
+      ${
+        !mq.intervened
+          ? `<div class="mq-intervene-box">
+              <div class="mq-iv-hd"><span>半场 0 AP 场边微干预（选 1 项即时落定终场反馈）</span></div>
+              <div class="mq-iv-grid">
+                ${Engine.MARQUEE_INTERVENTIONS.map(
+                  (iv) => `<button type="button" class="mq-iv-btn" data-act="marquee-intervene" data-id="${iv.id}" title="${esc(iv.tip)}">
+                    <strong>${esc(iv.label)}</strong>
+                    <span>${esc(iv.costTag)} · ${esc(iv.effectTag)}</span>
+                  </button>`,
+                ).join("")}
               </div>
-              <div class="onboarding-step ${step2Done ? "is-done" : ""}">
-                <strong>${step2Done ? "✓ " : "② "}批转会提案 & 立军令状</strong>
-                <span style="color:var(--muted);">${Engine.isWindowOpen(s) ? "夏窗已开！审批政治提案、用媒体逼宫压价，签人后立军令状赢光环。" : "T03 夏窗开启后，点击左侧「转会提案」拍板引援并押注军令状。"}</span>
-                ${!step2Done && Engine.isWindowOpen(s) ? `<button class="mini-btn pri" data-act="goto-proposals">去转会提案桌 →</button>` : step2Done ? `<span class="tag emerald" style="align-self:flex-start;">已完成</span>` : `<span class="tag" style="align-self:flex-start;">T03 夏窗解锁</span>`}
+            </div>`
+          : `<div class="dir-result-bar tone-info" style="margin-top:6px;"><strong>半场干预结算：</strong>${esc(mq.interveneNote || "")}</div>`
+      }
+      ${
+        !atFull
+          ? `<div style="margin-top:6px;display:flex;justify-content:flex-end;">
+              <button type="button" class="mini-btn pri" data-act="marquee-beat" data-stage="${mq.beats.length - 1}">直看 89' 终场 →</button>
+            </div>`
+          : ""
+      }
+    </section>`;
+  })();
+
+  const causalEchoCard = (() => {
+    const echoes = Engine.roundCausalEchoes(s);
+    if (!echoes.length) return "";
+    return `<section class="card violet-top causal-echo-card">
+      <div class="card-kicker" style="margin-bottom:5px;">
+        <span>${icon("sparkle", "ico-sm")} <strong>因果回响</strong> · 往期伏笔今日兑现</span>
+        <span class="tag violet">${echoes.length} 条</span>
+      </div>
+      <div class="causal-list">
+        ${echoes
+          .slice(0, 3)
+          .map(
+            (e) => `<div class="causal-row tone-${e.tone}">
+              <div class="causal-chain">
+                <span class="tag mono">S${e.originSeason} T${String(e.originRound).padStart(2, "0")}</span>
+                <span class="causal-origin">${esc(e.originLabel)}</span>
+                <span class="causal-arrow">→</span>
+                <strong>${esc(e.outcomeTitle)}</strong>
               </div>
-              <div class="onboarding-step ${step3Done ? "is-done" : ""}">
-                <strong>${step3Done ? "✓ " : "③ "}游说 5 席 & 听证翻盘</strong>
-                <span style="color:var(--muted);">提前游说 5 席董事锁定票仓；T05 起可主动弹劾主帅，亮把柄当庭反杀！</span>
-                ${!step3Done ? `<button class="mini-btn pri" data-act="goto-tab" data-tab="staff">去权力中心抢票 →</button>` : `<span class="tag emerald" style="align-self:flex-start;">已上手</span>`}
-              </div>
-            </div>
-          </div>`;
-        })()
-      : "";
+              <div class="causal-impact">${esc(e.impactText)}</div>
+            </div>`,
+          )
+          .join("")}
+      </div>
+    </section>`;
+  })();
+
+  const freshHighlight = (v40.highlights || []).find(
+    (h) => h.season === s.season && h.round === s.round,
+  );
+  const highlightStrip = freshHighlight
+    ? `<div class="card amber-top slim-strip">
+        <span>${icon("trophy", "ico-sm")} <strong>名场面：</strong>${esc(freshHighlight.headline)}</span>
+        <button type="button" class="mini-btn pri" data-act="poster-open" data-id="${esc(freshHighlight.id)}">一键出图</button>
+      </div>`
+    : "";
+
+  const adv = Engine.activeAdversary(s);
+  const seatsNow = Engine.previewBoardSeats(s);
+  const votesNow = Engine.hearingVotesFor(seatsNow);
+  const levNow = Engine.listLeverage(s);
+  const facNow = Engine.factionOverview(s);
+  const activeBetsNow = Engine.activeTransferBets(s);
+  const powerPulseCard = `<div class="card ${adv.badgeCls === "rose" ? "rose-top" : adv.badgeCls === "amber" ? "amber-top" : "royal-top"}" style="padding:10px 12px;">
+    <div class="card-kicker" style="margin-bottom:6px;">
+      <span>${icon("shield", "ico-sm")} 权力与俱乐部脉搏</span>
+      <span class="tag ${adv.badgeCls}">${esc(adv.title.split("（")[0])}</span>
+    </div>
+    <div class="pulse-kpis mono">
+      <button type="button" class="pulse-kpi" data-act="goto-tab" data-tab="staff"><span>5席票仓</span><strong style="color:${votesNow >= 4 ? "var(--emerald)" : votesNow >= 3 ? "var(--royal)" : "var(--rose)"};">${votesNow}/5</strong></button>
+      <button type="button" class="pulse-kpi" data-act="goto-tab" data-tab="staff"><span>筹码手牌</span><strong>${levNow.length}/${Engine.LEVERAGE_CAP}</strong></button>
+      <button type="button" class="pulse-kpi" data-act="goto-tab" data-tab="staff"><span>更衣室派系</span><strong style="color:${facNow.hasMajority ? "var(--emerald)" : "var(--navy)"};">${facNow.directorCount}/3</strong></button>
+      <button type="button" class="pulse-kpi" data-act="goto-club-sub" data-sub="media"><span>线人/赌约</span><strong>${Engine.hasActiveInformant(s) ? "线人✓" : "无"} · ${activeBetsNow.length}</strong></button>
+    </div>
+    ${rivalBriefCard ? `<div class="pulse-rival-line">${esc(rvBrief.lastMove.headline)}</div>` : ""}
+    <div class="btn-row" style="margin-top:6px;">
+      <button class="mini-btn pri" style="flex:1;" data-act="goto-tab" data-tab="staff">进入权力棋局 →</button>
+      <button class="mini-btn" style="flex:1;" data-act="goto-tab" data-tab="club">外联与情报 →</button>
+    </div>
+  </div>`;
 
   const urgentItemsCount =
     s.inboxEvents.length +
     (deadlineCard ? 1 : 0) +
     (urgentNetwork ? 1 : 0) +
     (intakeCard ? 1 : 0) +
-    (conflictCard ? 1 : 0) +
-    (sabotageCard ? 1 : 0) +
-    (envoyCard ? 1 : 0) +
-    (agentUltCard ? 1 : 0);
+    (v40.press?.active ? 1 : 0) +
+    crisisStrips.length;
 
   return `
     <div class="inbox-layout">
       <div class="inbox-main">
         ${turnRecapCard}
         ${onboardingStrip}
-        ${envoyCard}
-        ${agentUltCard}
-        ${sabotageCard}
+        ${marqueeCard}
+        ${causalEchoCard}
+        ${crisisStrips.join("")}
+        ${renderPressCard(s)}
 
         <div class="inbox-tier-hd">
-          <span>${icon("inbox", "ico-sm")} 今日必办 · 危机、事件与提案</span>
-          <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待拍板` : "当前无阻塞"}</span>
+          <span>${icon("inbox", "ico-sm")} 今日待办</span>
+          <span class="tag ${urgentItemsCount ? "amber" : "emerald"}">${urgentItemsCount ? `${urgentItemsCount} 项待处理` : "无阻塞"}</span>
         </div>
         ${deadlineCard}
         ${renderTour(s)}
         ${urgentNetwork}
         ${intakeCard}
-        ${conflictCard}
         ${eventCards}
         ${proposalPromptCard}
-        ${rivalBriefCard}
         ${grudgeCard}
         ${phaseCard}
         ${calmCard}
-        ${renderApBox(s)}
-        ${matchCard}
-        ${vipCard}
-
-        <div class="inbox-tier-hd">
-          <span>${icon("handshake", "ico-sm")} 常驻工具 · 外交 / 备胎 / 智囊</span>
-          <span class="tag">默认收起 · 按需展开</span>
-        </div>
-        ${renderNetworkTools(s)}
-        ${coachContactCard(s)}
-        ${
-          aiStrip
-            ? `<details class="card ui-fold" data-fold="inbox-ai"><summary><span class="fold-left">${icon("sparkle", "ico-sm")} <span>可选 AI 总监智囊与办公室面谈</span><span class="tag royal">${App.aiConfig.enabled && App.aiConfig.apiKey ? "LLM 实时" : "离线雷达"}</span></span></summary><div class="fold-body">${aiStrip}</div></details>`
-            : ""
-        }
+        ${renderDirectiveBar(s)}
       </div>
       <div class="inbox-side">
         ${summaryCard}
-        ${v35SideCard}
-        ${renderBoardSeatsRadar(s)}
-        ${renderLeverageBox(s, true)}
-        <details class="card ui-fold"><summary><span class="fold-left">${icon("lock", "ico-sm")} <span>俱乐部内部密件</span><span class="tag ${privateNews.length ? "amber" : ""}">${privateNews.length} 条</span></span></summary>
-          <div class="fold-body">
-            ${
-              privateNews.length
-                ? privateNews
-                    .map(
-                      (n) =>
-                        `<div class="row-item sub"><div class="row-left"><strong>${esc(n.title)}</strong><small>${esc(n.text)}</small></div></div>`,
-                    )
-                    .join("")
-                : `<p class="card-desc" style="margin:0;">暂无内部密件。经纪人情报、内鬼线索与老板密令将归档于此。</p>`
-            }
-          </div>
-        </details>
-        ${careerPanel(s)}
+        ${highlightStrip}
+        ${matchCard}
+        ${vipCard}
+        ${powerPulseCard}
+        ${!s.scenario ? renderOfficeLaunch(s) : ""}
         <details class="card ui-fold" data-fold="inbox-news">
           <summary>
             <span class="fold-left">
               ${icon("inbox", "ico-sm")}
-              <span>论坛、杯赛、进度与历史动态</span>
-              <span class="tag mono">${s.news.length} 条</span>
+              <span>近期动态与内部密件</span>
+              <span class="tag mono">${s.news.length}</span>
             </span>
           </summary>
-          <div class="fold-body" style="display:flex;flex-direction:column;gap:8px;">
-            ${renderCareerProgress(s)}
-            ${cupCard}
-            ${fanFeedCard}
-            <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无新动态</div>'}</div>
+          <div class="fold-body" style="display:flex;flex-direction:column;gap:7px;">
+            ${
+              privateNews.length
+                ? `<div style="display:flex;flex-direction:column;gap:4px;">
+                    <div style="font-size:11px;font-weight:800;color:var(--amber);">内部密件 (${privateNews.length})</div>
+                    ${privateNews
+                      .slice(0, 3)
+                      .map(
+                        (n) =>
+                          `<div class="row-item sub"><div class="row-left"><strong>${esc(n.title)}</strong><small>${esc(n.text)}</small></div></div>`,
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }
+            <div class="news-list">${newsHtml || '<div class="card" style="text-align:center;color:var(--muted);">暂无动态</div>'}</div>
           </div>
         </details>
       </div>

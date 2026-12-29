@@ -169,7 +169,7 @@ function renderOfficeLaunch(s): string {
     badges.push(`<span class="tag rose">${pendingRequests} 项诉求</span>`);
   if (injuredCount > 0)
     badges.push(`<span class="tag royal">${injuredCount} 伤员</span>`);
-  const subText = `经营设施 · 任期求职 · 16 联赛世界动态 · 历史馆`;
+  const subText = `全球 16 联赛动态 · 荣誉历史馆 · 辞职求职 · 长期规划`;
   return `<button type="button" class="office-launch" data-act="office-page" data-page="home">
     <span class="office-launch-left">
       <span class="office-launch-ico">${icon("briefcase")}</span>

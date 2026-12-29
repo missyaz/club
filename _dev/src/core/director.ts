@@ -90,6 +90,7 @@ function archiveClub(s) {
     delegation,
     rival,
     v35,
+    v40,
   } = s.director;
   const { former, youth, level, hall, contracts } = s.world;
   return copy({
@@ -108,6 +109,7 @@ function archiveClub(s) {
     delegation,
     rival,
     v35,
+    v40,
     former,
     youth,
     level,
@@ -210,6 +212,7 @@ function restoreClubObligations(s) {
     delegation,
     rival,
     v35,
+    v40,
     former,
     youth,
     level,
@@ -235,6 +238,7 @@ function restoreClubObligations(s) {
     ...(delegation ? { delegation } : {}),
     ...(rival ? { rival } : {}),
     ...(v35 ? { v35 } : {}),
+    ...(v40 ? { v40 } : {}),
   });
   Object.assign(s.world, { former, youth, level, hall, contracts });
   const joiningRound = s.round;

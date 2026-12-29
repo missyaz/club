@@ -42,6 +42,144 @@ function appointCaptain(s, id: string) {
   return { ok: true, message: faction(s, p) + " 支持新任队长 " + p.name };
 }
 
+/* ---------- v4.0 更衣室三派系政治：阵营立场 / 拉拢 / 分化嫡系 ---------- */
+const FACTION_NAMES = ["主帅嫡系", "青训实干派", "高薪大牌派"] as const;
+type FactionName = (typeof FACTION_NAMES)[number];
+
+function factionOverview(s) {
+  const v40 = typeof ensureV40 === "function" ? ensureV40(s) : null;
+  const stances: Record<string, "director" | "neutral" | "coach"> =
+    v40?.factionStances || {
+      主帅嫡系: "coach",
+      青训实干派: "neutral",
+      高薪大牌派: "neutral",
+    };
+  const captain = findPlayer(s, s.director?.captain);
+  const capFac = captain ? faction(s, captain) : "";
+  const list = FACTION_NAMES.map((name) => {
+    const members = (s.squad || []).filter((p) => faction(s, p) === name);
+    const leader = members
+      .slice()
+      .sort((a, b) => (b.ability || 0) - (a.ability || 0))[0];
+    let stance: "director" | "neutral" | "coach" = stances[name] || "neutral";
+    // 队长所在非嫡系派系若未显式倒向主帅，保持良好倾向
+    if (name === "主帅嫡系" && !s.coach) stance = "neutral";
+    return {
+      name,
+      count: members.length,
+      leaderName: leader?.name || "无核心",
+      leaderId: leader?.player_id || "",
+      hasCaptain: capFac === name,
+      stance,
+    };
+  });
+  const directorCount = list.filter(
+    (x) => x.stance === "director" && x.count > 0,
+  ).length;
+  const hasMajority = directorCount >= 2;
+  return { list, directorCount, hasMajority };
+}
+
+function apCourtFaction(s, name: FactionName) {
+  if (!["青训实干派", "高薪大牌派"].includes(name))
+    return { ok: false, message: "仅可拉拢青训实干派或高薪大牌派。" };
+  if (s.gameOver || s.round >= 12)
+    return { ok: false, message: "当前阶段无法进行派系运作。" };
+  const v40 = ensureV40(s);
+  if (v40.factionActRound === absTurn(s))
+    return { ok: false, message: "本回合已执行过更衣室派系运作。" };
+  const members = (s.squad || []).filter((p) => faction(s, p) === name);
+  if (!members.length)
+    return { ok: false, message: `当前一线队中没有「${name}」成员。` };
+
+  const pay = consumeAp(s, 1, 0);
+  if (!pay.ok) return pay;
+  v40.factionActRound = absTurn(s);
+
+  const cur = v40.factionStances[name] || "neutral";
+  if (cur === "coach") {
+    v40.factionStances[name] = "neutral";
+    s.lockerRoom = clamp(s.lockerRoom + 4, 0, 100);
+    return {
+      ok: true,
+      message: `密谈安抚「${name}」奏效：立场回稳为中立，更衣室 +4（−1 AP）。`,
+    };
+  }
+  if (cur === "neutral") {
+    v40.factionStances[name] = "director";
+    s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
+    const rv = ensureRival(s);
+    rv.seatBias.locker = clamp((rv.seatBias.locker || 0) + 1, -2, 2);
+    const ov = factionOverview(s);
+    const msg = `成功拉拢「${name}」倒向总监阵营！更衣室 +5、队长团席位向你倾斜${ov.hasMajority ? "，已达成【更衣室多数派】每回合自动压制主帅话语权！" : "！"}`;
+    addNews(s, "team", "派系结盟", `拉拢 ${name} 站队`, msg, "good");
+    return { ok: true, message: msg };
+  }
+  // 已站总监 → 进一步巩固获得更衣室誓言或拉票
+  s.lockerRoom = clamp(s.lockerRoom + 4, 0, 100);
+  grantLeverage(s, "favor_locker_owe", {
+    summary: `「${name}」核心公开站队力挺总监建队路线。`,
+  });
+  return {
+    ok: true,
+    message: `巩固「${name}」同盟：更衣室 +4，获得【更衣室誓言】筹码（−1 AP）！`,
+  };
+}
+
+function apSplitTrustee(s) {
+  if (!s.coach) return { ok: false, message: "当前帅位空缺，无主帅嫡系可分化。" };
+  if (s.gameOver || s.round >= 12)
+    return { ok: false, message: "当前阶段无法进行派系运作。" };
+  const v40 = ensureV40(s);
+  if (v40.factionActRound === absTurn(s))
+    return { ok: false, message: "本回合已执行过更衣室派系运作。" };
+  const trustees = (s.squad || []).filter((p) =>
+    hasTrait(p, COACH_TRUSTEE_TRAIT),
+  );
+  if (!trustees.length)
+    return { ok: false, message: "当前队内已无主帅嫡系成员。" };
+
+  const pay = consumeAp(s, 1, 0);
+  if (!pay.ok) return pay;
+  v40.factionActRound = absTurn(s);
+
+  const target = trustees
+    .slice()
+    .sort((a, b) => (a.ability || 0) - (b.ability || 0))[0];
+  const prLv = s.staff?.pr?.level || 1;
+  const perkBonus = typeof hasPerk === "function" && hasPerk(s, "press_coalition") ? 0.2 : 0;
+  const chance = clamp(0.45 + prLv * 0.12 + perkBonus + (s.lockerRoom - 60) * 0.005, 0.4, 0.95);
+  if (rng() < chance) {
+    target.traits = (target.traits || []).filter(
+      (t) => t !== COACH_TRUSTEE_TRAIT,
+    );
+    s.coach.power = clamp(s.coach.power - 8, 0, 100);
+    s.lockerRoom = clamp(s.lockerRoom + 3, 0, 100);
+    const msg = `策反成功！${target.name} 脱离「主帅嫡系」转投俱乐部大局，${s.coach.name} 根基动摇（话语权 −8，更衣室 +3）！`;
+    addNews(s, "coach", "瓦解嫡系", `成功分化 ${target.name}`, msg, "good");
+    syncDominion(s);
+    return { ok: true, success: true, message: msg };
+  }
+  s.coach.relation = clamp(s.coach.relation - 6, 0, 100);
+  if (typeof addCoachHeat === "function") addCoachHeat(s, 15);
+  const msg = `策反 ${target.name} 走漏风声！${s.coach.name} 警觉度飙升（关系 −6，警觉 +15）。`;
+  addNews(s, "coach", "策反败露", `分化 ${target.name} 失败`, msg, "warn");
+  return { ok: true, success: false, message: msg };
+}
+
+function tickFactionPolitics(s) {
+  if (!s || s.gameOver || !s.coach || s.round < 3 || s.round >= 12) return;
+  const ov = factionOverview(s);
+  if (ov.hasMajority) {
+    const drop = typeof hasPerk === "function" && hasPerk(s, "press_coalition") ? 3 : 2;
+    s.coach.power = clamp(s.coach.power - drop, 0, 100);
+    pushTurnRecap(
+      s,
+      `更衣室多数派站队总监（${ov.directorCount}/3 派系）：主帅话语权自然回落 −${drop}`,
+    );
+  }
+}
+
 function challengeRoute(s) {
   if (!s.coach || s.coach.power < 55 || s.round >= 12) return "";
   if (s.coach.kickback_risk >= 0.15) return "越级索权";
@@ -176,5 +314,15 @@ function resolveDirectorFlag(s, fl) {
   }
   s.director.crisis = absTurn(s);
   addNews(s, "team", "队内报告", "更衣室动态", text, "warn");
+  if (typeof recordCausalEcho === "function") {
+    recordCausalEcho(s, {
+      originSeason: fl.originSeason || s.season,
+      originRound: fl.originRound || Math.max(1, s.round - 2),
+      originLabel: fl.originLabel || FLAG_CAUSAL_TITLES[id] || "早前埋下的经营伏笔",
+      outcomeTitle: text.slice(0, 28),
+      impactText: text,
+      tone: "bad",
+    });
+  }
   return true;
 }

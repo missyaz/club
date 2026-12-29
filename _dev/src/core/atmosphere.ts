@@ -147,6 +147,16 @@ function tickBoomerangComments(s, lw) {
         "boomerang",
         "回旋镖",
       );
+      if (typeof recordCausalEcho === "function") {
+        recordCausalEcho(s, {
+          originSeason: Math.ceil((roast.signedTurn || 1) / 12),
+          originRound: ((roast.signedTurn || 1) - 1) % 12 + 1,
+          originLabel: `顶住质疑 €${roast.fee}M 签下 ${roast.name}`,
+          outcomeTitle: `看台大型真香回旋镖`,
+          impactText: `${roast.name} 贡献 ${review.goals} 球 ${review.assists} 助（${review.label}）`,
+          tone: "good",
+        });
+      }
     } else if (flopping) {
       roast.resolved = true;
       roast.verdict = "补刀";
@@ -157,6 +167,16 @@ function tickBoomerangComments(s, lw) {
         "dunk",
         "锐评",
       );
+      if (typeof recordCausalEcho === "function") {
+        recordCausalEcho(s, {
+          originSeason: Math.ceil((roast.signedTurn || 1) / 12),
+          originRound: ((roast.signedTurn || 1) - 1) % 12 + 1,
+          originLabel: `€${roast.fee}M 重金引进 ${roast.name}`,
+          outcomeTitle: `球迷补刀「水货质疑」发酵`,
+          impactText: `球队战绩滑坡，高价引援成为北看台众矢之的`,
+          tone: "bad",
+        });
+      }
     }
   }
 
@@ -476,4 +496,116 @@ function exportNewspaperPoster(s, outputCanvas?: any) {
   link.href = canvas.toDataURL("image/png");
   link.click();
   return { ok: true, message: `已导出头版海报 ${d.fileName}` };
+}
+
+function exportHighlightPoster(s, momentId?: string, outputCanvas?: any) {
+  if (!outputCanvas && typeof document === "undefined")
+    return { ok: false, message: "当前环境不支持画布导出。" };
+  const canvas = outputCanvas || document.createElement("canvas");
+  if (!canvas || !canvas.getContext)
+    return { ok: false, message: "浏览器不支持海报生成。" };
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return { ok: false, message: "无法初始化画布。" };
+
+  const moments = typeof listHighlightMoments === "function" ? listHighlightMoments(s) : [];
+  const m =
+    (momentId && moments.find((x) => x.id === momentId)) || moments[0];
+  if (!m) return { ok: false, message: "暂无可导出的名场面。" };
+
+  const palette = {
+    emerald: { header: "#2D4C41", accent: "#3A6B55", stamp: "HERE WE GO" },
+    rose: { header: "#7C2D36", accent: "#AB5A5A", stamp: "BREAKING" },
+    amber: { header: "#7A521E", accent: "#9D6B2D", stamp: "HOT DEAL" },
+    navy: { header: "#25364A", accent: "#3E6B6E", stamp: "OFFICIAL" },
+  }[m.tone || "navy"];
+
+  canvas.width = 720;
+  canvas.height = 960;
+
+  ctx.fillStyle = "#F4F1EA";
+  ctx.fillRect(0, 0, 720, 960);
+  ctx.strokeStyle = palette.header;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(20, 20, 680, 920);
+  ctx.fillStyle = palette.header;
+  ctx.fillRect(36, 36, 648, 120);
+
+  ctx.fillStyle = "#FCFAF6";
+  ctx.textAlign = "center";
+  ctx.font = "bold 40px serif";
+  ctx.fillText(m.kicker || "欧洲足球报 · 名场面特刊", 360, 96);
+  ctx.font = "19px sans-serif";
+  ctx.fillText(`第 ${m.season} 季 T${String(m.round).padStart(2, "0")} · ${s.clubName} · ${s.league}`, 360, 134);
+
+  // 右上复古印章
+  ctx.save();
+  ctx.translate(585, 222);
+  ctx.rotate(-0.14);
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-86, -24, 172, 48);
+  ctx.fillStyle = palette.accent;
+  ctx.font = "bold 20px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(palette.stamp, 0, 7);
+  ctx.restore();
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#1E2D27";
+  ctx.font = "bold 38px serif";
+  wrapCanvasText(ctx, m.headline, 48, 222, 450, 48, 2);
+
+  ctx.fillStyle = "#5B6B64";
+  ctx.font = "21px sans-serif";
+  wrapCanvasText(ctx, m.subline, 48, 326, 624, 32, 2);
+
+  ctx.strokeStyle = "#CFC6B4";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(48, 388);
+  ctx.lineTo(672, 388);
+  ctx.stroke();
+
+  ctx.fillStyle = "#FCFAF6";
+  ctx.fillRect(48, 412, 624, 146);
+  ctx.strokeStyle = palette.header;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(48, 412, 624, 146);
+  ctx.fillStyle = "#1E2D27";
+  ctx.font = "bold 22px sans-serif";
+  (m.metrics || []).slice(0, 4).forEach((line, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    ctx.fillText(line, 70 + col * 304, 466 + row * 58);
+  });
+
+  ctx.fillStyle = palette.header;
+  ctx.font = "bold 23px serif";
+  ctx.fillText("现场纪实", 48, 610);
+  ctx.fillStyle = "#2C3A34";
+  ctx.font = "21px sans-serif";
+  wrapCanvasText(ctx, `“${m.quote}”`, 48, 650, 624, 34, 3);
+
+  ctx.fillStyle = "#ECE6D9";
+  ctx.fillRect(48, 774, 624, 108);
+  ctx.fillStyle = palette.header;
+  ctx.font = "bold 19px sans-serif";
+  ctx.fillText("北看台热评", 68, 808);
+  ctx.fillStyle = "#3A4943";
+  ctx.font = "20px sans-serif";
+  wrapCanvasText(ctx, m.fanQuote, 68, 842, 584, 30, 2);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#7D7565";
+  ctx.font = "15px sans-serif";
+  ctx.fillText("《足球总监模拟器》 · 名场面一键纪念海报", 360, 916);
+
+  const dataUrl = canvas.toDataURL("image/png");
+  if (outputCanvas) return { ok: true, dataUrl, moment: m, message: "名场面海报已生成" };
+  const fileName = `director-highlight-S${m.season}T${m.round}-${m.kind}.png`;
+  const link = document.createElement("a");
+  link.download = fileName;
+  link.href = dataUrl;
+  link.click();
+  return { ok: true, dataUrl, moment: m, message: `已导出名场面海报 ${fileName}` };
 }

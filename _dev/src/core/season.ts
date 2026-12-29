@@ -502,6 +502,7 @@ function nextSeason(s) {
   resetSeasonLeverage(s);
   resetRivalForNewSeason(s);
   rolloverV35ForNewSeason(s);
+  resetV40ForNewSeason(s);
   s.round = 1;
   s.cash = settlement.cashAfter;
   s.ffpMargin = round1(

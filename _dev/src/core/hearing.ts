@@ -150,7 +150,8 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
 
   const calc = (id: HearingSeatId, rawScore: number, note: string): HearingSeat => {
     const b = bias[id] || 0;
-    const adjusted = rawScore + b * 18 - (mode === "impeach" ? 12 : 0);
+    const vetoBonus = typeof hasPerk === "function" && hasPerk(s, "press_veto") ? 12 : 0;
+    const adjusted = rawScore + b * 18 + vetoBonus - (mode === "impeach" ? 12 : 0);
     const stance: SeatStance =
       adjusted >= 65 ? "for" : adjusted >= 35 ? "swing" : "against";
     return {
@@ -184,7 +185,12 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
     wg.tier * 14 -
     (s.leversUsed?.length || 0) * 8;
   const fanScore = s.fanMood === "fervent" ? 78 : s.fanMood === "hostile" ? 20 : 48;
-  const lockScore = (s.lockerRoom || 65) - debts.filter((d) => d.target === "locker").length * 18;
+  const facMajority =
+    typeof factionOverview === "function" && factionOverview(s).hasMajority;
+  const lockScore =
+    (s.lockerRoom || 65) +
+    (facMajority ? 14 : 0) -
+    debts.filter((d) => d.target === "locker").length * 18;
   const elderScore = 52 + (met ? 12 : -8) - ((s.coach?.power || 0) >= 70 ? 15 : 0);
 
   return [
@@ -202,7 +208,11 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
         (goldenEye ? " · 点石成金光环" : ""),
     ),
     calc("fans", fanScore, `看台「${fanMoodMeta(s).label}」`),
-    calc("locker", lockScore, `更衣室稳定 ${s.lockerRoom}`),
+    calc(
+      "locker",
+      lockScore,
+      `更衣室 ${s.lockerRoom}${facMajority ? " · 多数派挺总监" : ""}`,
+    ),
     calc("elder", elderScore, (s.coach?.power || 0) >= 70 ? "忌惮将帅失衡" : "审视管理秩序"),
   ];
 }
@@ -700,6 +710,23 @@ function finishHearing(s, h: HearingSession) {
       };
       addNews(s, "board", "政变大胜", h.outcome.title, h.outcome.summary, "good");
       if (typeof remember === "function") remember(s, h.outcome.summary, null, "决策");
+      if (typeof recordHighlightMoment === "function") {
+        recordHighlightMoment(s, {
+          kind: "impeach",
+          kicker: "欧洲足球报 · 董事会号外",
+          headline: `${votesFor}: ${5 - votesFor}！总监弹劾 ${coachName} 绝杀成功`,
+          subline: `零违约金免职 ｜ 董事会信任飙升至 ${Math.round(s.trust)}`,
+          metrics: [
+            `董事会票数：${votesFor}/5 赞成`,
+            `听证会天平：${v}/${h.threshold}`,
+            `节约违约金：零成本免职`,
+            `董事会信任：${Math.round(s.trust)}/100`,
+          ],
+          quote: h.outcome.summary,
+          fanQuote: `凌晨官宣！总监在董事会当庭亮牌把主帅送走了，这就是足坛纸牌屋！`,
+          tone: "rose",
+        });
+      }
     } else {
       s.trust = clamp(s.trust - 20, 0, 100);
       if (s.coach) {

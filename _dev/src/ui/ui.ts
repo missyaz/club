@@ -139,6 +139,7 @@ const App = {
   selectedScenarioId: Engine.SCENARIOS[0]
     ? Engine.SCENARIOS[0].id
     : "leverage_survival",
+  posterMomentId: "",
   tab: "inbox",
   transferSub: "squad", // 'squad' | 'market' | 'listed'
   marketShelf: "all", // 'all' | 'listed' | 'loan' | 'free' | 'search'
@@ -159,6 +160,9 @@ const App = {
   loanModalPid: "",
   pendingPackageAgency: -1,
   hideGuide: false,
+  clubSub: "media", // 'media' | 'network' | 'hr'
+  rivalPanel: "auto", // 'auto' | 'coach' | 'agent' | 'envoy'
+  alertsOpen: false,
   staffRoleKey: null, // 'chief_scout' | 'cfo' | 'medical' | 'youth' | 'pr'
   financeSub: "table", // 'table' | 'fin' | 'settings'
   apSub: null, // null | 'scout' | 'talk' | 'media' | 'board'
@@ -447,16 +451,24 @@ function renderGame() {
   }
   const unread = s.inboxEvents.length + (s.round === 1 && !s.sponsor ? 1 : 0);
   const openWin = Engine.isWindowOpen(s);
+  const rvDot =
+    Engine.powerStage(s) >= 2 ||
+    !!Engine.activeHearing(s) ||
+    !!s.espionage?.caughtRole ||
+    !!s.espionage?.leakActive ||
+    !!s.director?.v35?.envoy?.active ||
+    !!Engine.sabotagedPlayer(s);
+  const clubDot =
+    !!s.director?.v40?.press?.active ||
+    !!s.director?.v35?.agentUltimatum?.active ||
+    !!s.director?.poach;
 
   let mainHtml = "";
   if (App.tab === "inbox") mainHtml = renderInboxTab(s);
   else if (App.tab === "transfer") mainHtml = renderTransferTab(s);
   else if (App.tab === "staff") mainHtml = renderStaffTab(s);
+  else if (App.tab === "club") mainHtml = renderClubTab(s);
   else mainHtml = renderFinanceTab(s);
-
-  if (App.tab === "inbox" && !s.scenario) {
-    mainHtml = renderOfficeLaunch(s) + mainHtml;
-  }
   // 底部主推进按钮语义（对齐原型：阻塞态 warm-sand blocked / T12 royal / 正常 navy）
   let ctaLabel = "",
     ctaClass = "",
@@ -532,15 +544,19 @@ function renderGame() {
         ${unread > 0 ? `<span class="tab-badge mono">${unread}</span>` : ""}
       </button>
       <button class="tab ${App.tab === "transfer" ? "active" : ""}" data-act="goto-tab" data-tab="transfer">
-        ${icon("transfer", "ico-lg")}<span>转会提案</span>
+        ${icon("transfer", "ico-lg")}<span>转会阵容</span>
         ${openWin || s.listing || (s.director?.incomingOffers?.length || 0) > 0 ? `<span class="tab-dot"></span>` : ""}
       </button>
       <button class="tab ${App.tab === "staff" ? "active" : ""}" data-act="goto-tab" data-tab="staff">
-        ${icon("staff", "ico-lg")}<span>权力中心</span>
-        ${Engine.powerStage(s) >= 2 || Engine.activeHearing(s) ? `<span class="tab-dot danger"></span>` : ""}
+        ${icon("shield", "ico-lg")}<span>权力内斗</span>
+        ${rvDot ? `<span class="tab-dot danger"></span>` : ""}
+      </button>
+      <button class="tab ${App.tab === "club" ? "active" : ""}" data-act="goto-tab" data-tab="club">
+        ${icon("globe", "ico-lg")}<span>外联俱乐部</span>
+        ${clubDot ? `<span class="tab-dot"></span>` : ""}
       </button>
       <button class="tab ${App.tab === "finance" ? "active" : ""}" data-act="goto-tab" data-tab="finance">
-        ${icon("chart", "ico-lg")}<span>账本生涯</span>
+        ${icon("chart", "ico-lg")}<span>账本赛况</span>
       </button>
     </nav>`;
 }
@@ -604,6 +620,12 @@ function getActiveModalDescriptor(): {
     const html = renderAgentPackageModal(s);
     return html
       ? { key: "agent-package", subKey: `pkg:${App.pendingPackageAgency}`, html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "poster") {
+    const html = renderPosterModal(s);
+    return html
+      ? { key: "poster", subKey: `poster:${App.posterMomentId || ""}`, html }
       : { key: null, subKey: "", html: "" };
   }
   if (App.modal === "hearing") {
@@ -1053,6 +1075,16 @@ function syncNegotiationDOM(
       const fld = btn.dataset.field;
       if (fld) btn.classList.toggle("on", !!neg[fld]);
     });
+  const mood = App.state ? Engine.negotiationMood(App.state) : null;
+  if (mood) {
+    setTxt("negMoodFace", mood.face);
+    setTxt("negMoodLabel", mood.label);
+    setTxt("negMoodHint", mood.hint);
+    const bar = root.querySelector<HTMLElement>('[data-live="negMoodBar"]');
+    if (bar) bar.style.width = mood.pct + "%";
+    const strip = root.querySelector<HTMLElement>(".neg-mood-strip");
+    if (strip) strip.className = `neg-mood-strip tone-${mood.cls}`;
+  }
 }
 
 function syncLobbySelectionDOM(root: HTMLElement) {
@@ -1356,6 +1388,13 @@ function bindEvents() {
     // Screen 01 选队大厅交互
     if (act === "open-career") {
       openingForm.mode = "free";
+      selectOpeningClub(App.selectedClubId);
+      App.modal = "opening";
+      render();
+      return;
+    }
+    if (act === "lobby-career-mode") {
+      openingForm.mode = (el.dataset.mode || "free") as CareerMode;
       selectOpeningClub(App.selectedClubId);
       App.modal = "opening";
       render();
@@ -1680,6 +1719,29 @@ function bindEvents() {
     if (act === "finance-sub") {
       App.financeSub = el.dataset.sub;
       App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "club-sub") {
+      App.clubSub = el.dataset.sub || "media";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "goto-club-sub") {
+      App.tab = "club";
+      App.clubSub = el.dataset.sub || "media";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "rival-panel") {
+      App.rivalPanel = el.dataset.panel || "auto";
+      render();
+      return;
+    }
+    if (act === "toggle-alerts") {
+      App.alertsOpen = !App.alertsOpen;
       render();
       return;
     }
@@ -2554,6 +2616,117 @@ function bindEvents() {
     }
     if (act === "hire-informant") {
       runAction(() => Engine.hireInformant(s));
+      return;
+    }
+    if (act === "select-directive") {
+      const id = el.dataset.id as any;
+      const cur = Engine.activeDirectiveForNext(s);
+      const nextId = cur && cur.id === id ? null : id;
+      runAction(() => Engine.selectMatchDirective(s, nextId));
+      return;
+    }
+    if (act === "marquee-beat") {
+      runAction(() => Engine.advanceMarqueeBeat(s, Number(el.dataset.stage)), {
+        silent: true,
+      });
+      return;
+    }
+    if (act === "marquee-intervene") {
+      runAction(() => Engine.interveneMarqueeMatch(s, el.dataset.id as any));
+      return;
+    }
+    if (act === "marquee-dismiss") {
+      runAction(() => Engine.dismissMarqueeTicker(s), { silent: true });
+      return;
+    }
+    if (act === "ftue-go") {
+      App.tab = el.dataset.tab || "inbox";
+      const sub = el.dataset.sub;
+      if (App.tab === "club" && sub) App.clubSub = sub;
+      if (App.tab === "transfer" && sub) App.transferSub = sub;
+      if (App.tab === "finance" && sub) App.financeSub = sub;
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "ftue-dismiss") {
+      App.hideGuide = true;
+      runAction(() => Engine.dismissFtue(s));
+      return;
+    }
+    if (act === "perk-unlock") {
+      runAction(() => Engine.unlockDirectorPerk(s, el.dataset.id));
+      return;
+    }
+    if (act === "ops-facility") {
+      runAction(() => Engine.startFacility(s, el.dataset.key as any));
+      return;
+    }
+    if (act === "ops-ticket") {
+      runAction(() => Engine.selectTicket(s, Number(el.dataset.index)));
+      return;
+    }
+    if (act === "ops-market") {
+      runAction(() => Engine.investMarket(s, Number(el.dataset.index)));
+      return;
+    }
+    if (act === "squad-auto-reg") {
+      runAction(() => {
+        const keys = Engine.proposedRoster(s.squad, s.clubId, s.league).map(
+          worldPersonKey,
+        );
+        return Engine.submitRoster(s, keys);
+      });
+      return;
+    }
+    if (act === "poster-open") {
+      App.posterMomentId = el.dataset.id || "";
+      App.modal = "poster";
+      render();
+      return;
+    }
+    if (act === "poster-export") {
+      const res = Engine.exportHighlightPoster(s, el.dataset.id || App.posterMomentId);
+      showToast(res.message || "已导出海报", res.ok ? "good" : "bad");
+      return;
+    }
+    if (act === "neg-preset") {
+      const res = Engine.applyNegPreset(s, el.dataset.preset as any);
+      if (res.ok) {
+        GameStorage.save(s);
+        render();
+        showToast(res.message, "good");
+      } else {
+        showToast(res.message, "bad");
+      }
+      return;
+    }
+    if (act === "press-answer") {
+      runAction(() => Engine.answerPressConference(s, el.dataset.id));
+      return;
+    }
+    if (act === "press-dismiss") {
+      runAction(() => Engine.dismissPressConference(s));
+      return;
+    }
+    if (act === "ap-set-trap") {
+      runAction(() => Engine.apSetCounterTrap(s, el.dataset.domain as any));
+      return;
+    }
+    if (act === "pact-truce") {
+      runAction(() => Engine.pactTruceWithCoach(s));
+      return;
+    }
+    if (act === "leverage-favor-seat") {
+      runAction(() => Engine.playFavorForSeat(s, el.dataset.id));
+      return;
+    }
+    if (act === "faction-court") {
+      runAction(() => Engine.apCourtFaction(s, el.dataset.name as any));
+      return;
+    }
+    if (act === "faction-split") {
+      runAction(() => Engine.apSplitTrustee(s));
       return;
     }
   });

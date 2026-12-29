@@ -199,6 +199,70 @@ function intrigueDesk(s, _page: string, add: DeskAdd) {
       apInvestigate(s, scope as InvestigateScope),
     );
   }
+  if (s.coach) {
+    if (rv.nextIntent?.forRound === s.round + 1) {
+      add(`对手下轮征兆：${rv.nextIntent.clue}`);
+    }
+    add("设伏反制（1 AP · 命中截断并缴获筹码）");
+    for (const [dom, tm] of Object.entries(TRAP_DOMAINS)) {
+      add(`布控 · ${tm.name}（${tm.short}）`, () =>
+        apSetCounterTrap(s, dom as TrapDomain),
+      );
+    }
+    const truceChk = canPactTruce(s);
+    if (truceChk.ok) {
+      add("闭门密约 · 双向毁证休战 2 轮（0 AP）", () => pactTruceWithCoach(s));
+    }
+  }
+  const dirRound = nextMatchDirectiveRound(s);
+  if (dirRound) {
+    const curDir = activeDirectiveForNext(s);
+    add(
+      `下赛段备战指令（T${String(dirRound).padStart(2, "0")} · 0 AP${curDir ? ` · 当前：${curDir.name}` : ""}）`,
+    );
+    for (const dSpec of DIRECTIVES_CATALOG) {
+      add(`指令 · ${dSpec.name}（${dSpec.proTag}）`, () =>
+        selectMatchDirective(s, dSpec.id),
+      );
+    }
+  }
+  const facOv = factionOverview(s);
+  add(`更衣室派系政治（支持总监 ${facOv.directorCount}/3）`);
+  add("拉拢青训实干派 · 1 AP", () => apCourtFaction(s, "青训实干派"));
+  add("拉拢高薪大牌派 · 1 AP", () => apCourtFaction(s, "高薪大牌派"));
+  add("分化主帅嫡系 · 1 AP", () => apSplitTrustee(s));
+  const pc = ensureV40(s).press;
+  if (pc?.active) {
+    const q = pc.questions[pc.step];
+    if (q) {
+      add(`新闻发布会：${q.prompt}`);
+      for (const opt of q.options) {
+        add(`回应 · ${opt.label}`, () => answerPressConference(s, opt.id));
+      }
+    }
+  }
+  const mq = ensureV40(s).marqueeTicker;
+  if (mq && !mq.dismissed && !mq.intervened) {
+    add(`焦点战看台微播报：${mq.label} vs ${mq.opponentName}（${mq.finalFor}–${mq.finalAgainst}）`);
+    for (const iv of MARQUEE_INTERVENTIONS) {
+      add(`半场干预 · ${iv.label}（${iv.costTag}）`, () => interveneMarqueeMatch(s, iv.id));
+    }
+  }
+  const pt = perkTreeOverview(s);
+  if (pt.points > 0) {
+    add(`总监流派天赋树（可用 ${pt.points} 点 · 已习得 ${pt.owned.length} 项）`);
+    for (const br of pt.branches) {
+      for (const t of br.tiers) {
+        for (const pk of t.items) {
+          if (pk.canUnlock) {
+            add(`习得天赋 · ${br.name} T${t.tier}【${pk.name}】（${pk.short}）`, () =>
+              unlockDirectorPerk(s, pk.id),
+            );
+          }
+        }
+      }
+    }
+  }
   const del = ensureDelegation(s);
   add("常规杂务自动托管设置（默认开启）");
   add(

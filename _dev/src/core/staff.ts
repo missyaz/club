@@ -162,26 +162,31 @@ function counterAvailability(s, kind) {
     if (s.bet && s.bet.active) return { ok: false, reason: "对赌协议生效中" };
     if (s.squad.length >= 30)
       return { ok: false, reason: "一线队核心池已满 30 人" };
-    if (usableCash(s) + 0.001 < 12)
-      return { ok: false, reason: "可用现金不足 €12M" };
+    const betCost = typeof hasPerk === "function" && hasPerk(s, "fin_clause_cut") ? 8.4 : 12;
+    if (usableCash(s) + 0.001 < betCost)
+      return { ok: false, reason: `可用现金不足 €${betCost}M` };
     if (!availableVeteranFreeAgents(s).length)
       return { ok: false, reason: "真实自由身老将池已用完" };
     return {
       ok: true,
       chance: null,
-      label: "€12M 签嫡系 + 战绩对赌：下赛段未达标则免费解雇主帅",
+      label: `€${betCost}M 签嫡系 + 战绩对赌：下赛段未达标则免费解雇主帅`,
     };
   }
   if (kind === "fire") {
-    if (s.cash + 0.001 < (s.coach.release_clause_m || 0))
+    const fireCost = round1(
+      (s.coach.release_clause_m || 0) *
+        (typeof hasPerk === "function" && hasPerk(s, "fin_clause_cut") ? 0.7 : 1),
+    );
+    if (s.cash + 0.001 < fireCost)
       return {
         ok: false,
-        reason: `总现金不足违约金 €${s.coach.release_clause_m || 0}M`,
+        reason: `总现金不足违约金 €${fireCost}M`,
       };
     return {
       ok: true,
       chance: null,
-      label: `支付违约金 €${s.coach.release_clause_m || 0}M，立即解雇清空话语权`,
+      label: `支付违约金 €${fireCost}M，立即解雇清空话语权`,
     };
   }
   return { ok: false, reason: "未知操作" };
@@ -358,7 +363,10 @@ function backCoach(s) {
 function fireCoach(s) {
   if (!s.coach || s.gameOver || s.audit)
     return { ok: false, message: "当前无法解雇主帅。" };
-  const cost = round1(s.coach.release_clause_m || 0);
+  const cost = round1(
+    (s.coach.release_clause_m || 0) *
+      (typeof hasPerk === "function" && hasPerk(s, "fin_clause_cut") ? 0.7 : 1),
+  );
   if (s.cash + 0.001 < cost)
     return { ok: false, message: `总现金不足违约金 €${cost}M。` };
   const nm = s.coach.name;

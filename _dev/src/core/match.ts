@@ -1139,12 +1139,19 @@ function simulateWindow(s) {
   const rate = thin
     ? clamp(0.06 + (15 - healthyAvailable) * 0.015, 0.06, 0.12)
     : 0;
+  const dirMod =
+    typeof consumeDirectiveModifiers === "function"
+      ? consumeDirectiveModifiers(s)
+      : { spec: null, powerDelta: 0, fatigueMult: 1, injuryMult: 1 };
   const fatiguePenalty = round1(
-    teamPower(s) * (rate + (100 - (tour?.fitness ?? 100)) / 500),
+    teamPower(s) *
+      (rate + (100 - (tour?.fitness ?? 100)) / 500) *
+      dirMod.fatigueMult,
   );
   const playerPower =
     teamPower(s) +
     prep +
+    dirMod.powerDelta +
     ((s.simMods.boost || 0) - (s.simMods.penalty || 0)) -
     fatiguePenalty;
   const results = [];
@@ -1290,7 +1297,10 @@ function simulateWindow(s) {
     tour.fitness = clamp(tour.fitness + (congested ? -8 : 10), 60, 100);
     tour.prep = round1(tour.prep * 0.6);
   }
-  const injuryRisk = (0.04 - s.staff.medical.level * 0.005) * (thin ? 2 : 1);
+  const injuryRisk =
+    (0.04 - s.staff.medical.level * 0.005) *
+    (thin ? 2 : 1) *
+    dirMod.injuryMult;
   s.director.adapt = Math.max(0, (s.director.adapt || 0) - results.length);
   s.rank = playerRank(s);
   s.lastWindow = {
@@ -1357,6 +1367,17 @@ function simulateWindow(s) {
   );
 
   if (avg >= 2.2) shiftFanMood(s, 1, "赛段强势连捷");
+  if (typeof settleDirectiveAfterWindow === "function" && dirMod.spec) {
+    settleDirectiveAfterWindow(s, dirMod.spec, s.lastWindow);
+  }
+  if (typeof buildMarqueeTicker === "function") {
+    buildMarqueeTicker(s, s.lastWindow, dirMod.spec);
+  }
+  if (typeof hasPerk === "function" && hasPerk(s, "fin_interest") && usableCash(s) >= 25) {
+    s.cash = round1(s.cash + 2.5);
+    recordLedger(s, "资本生息理财收益", 2.5);
+    pushTurnRecap(s, "天赋【资本生息】生效：充裕现金自动生息 +€2.5M");
+  }
   evaluatePostMatch(s);
   ownerMatchHook(s, avg);
   tickAtmosphereAfterMatch(s, s.lastWindow);

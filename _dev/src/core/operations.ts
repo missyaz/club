@@ -95,10 +95,19 @@ function operationsBlock(s, cost = 0) {
   const missing = round1(cost - usableCash(s));
   return missing > 0 ? `可用预算还差 €${missing}M` : "";
 }
+function facilityCost(s, key: FacilityId): number | null {
+  const rule = facilityRules[key];
+  const base = rule.costs[facilityLevel(s, key)];
+  if (base == null) return null;
+  if (typeof hasPerk === "function" && hasPerk(s, "fin_builder")) {
+    return round1(base * 0.85);
+  }
+  return base;
+}
 function startFacility(s, key: FacilityId) {
   const op = clubOperations(s);
   const rule = facilityRules[key];
-  const cost = rule.costs[facilityLevel(s, key)];
+  const cost = facilityCost(s, key);
   if (op.building?.[key]) return { ok: false, message: rule.title + "施工中" };
   if (cost == null) return { ok: false, message: rule.title + "已满级" };
   const reason = operationsBlock(s, cost);
@@ -192,7 +201,13 @@ function ticketForecast(s, id: string, awayId: string, option: number) {
     (6000 + support * 140 + draw * 0.95) * (1 + (25 - price) * 0.03),
   );
   const attendance = Math.min(capacity, demand);
-  const revenue = round1((attendance * price) / 1e6);
+  const gateMult =
+    operationsActive(s, id) &&
+    typeof hasPerk === "function" &&
+    hasPerk(s, "fin_gate")
+      ? 1.1
+      : 1;
+  const revenue = round1(((attendance * price) / 1e6) * gateMult);
   return { price, capacity, attendance, revenue };
 }
 

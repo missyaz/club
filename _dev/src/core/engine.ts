@@ -324,6 +324,12 @@ function addDelayedFlag(s, flagId, delayTurns, probability, payload) {
   }
   const flag = {
     flagId,
+    originSeason: s.season || 1,
+    originRound: s.round || 1,
+    originLabel:
+      (payload && payload.originLabel) ||
+      (typeof FLAG_CAUSAL_TITLES !== "undefined" && FLAG_CAUSAL_TITLES[flagId]) ||
+      "早前埋下的经营伏笔",
     triggerAfterTurn: absTurn(s) + Math.max(1, delayTurns || 2),
     probability: clamp(
       probability || 0.7,
@@ -1069,6 +1075,16 @@ function spawnEvents(s) {
         const out = evDef.build(s, fl.payload || {});
         if (out && out.text && eligibleStory(s, evDef, out.args?.pid)) {
           pushEventInstance(s, evDef, out, true);
+          if (typeof recordCausalEcho === "function") {
+            recordCausalEcho(s, {
+              originSeason: fl.originSeason || s.season,
+              originRound: fl.originRound || Math.max(1, s.round - 2),
+              originLabel: fl.originLabel || FLAG_CAUSAL_TITLES[fl.flagId] || "早前埋下的伏笔",
+              outcomeTitle: (out as any).title || evDef.title || "蝴蝶效应引爆",
+              impactText: String(out.text || "").slice(0, 60),
+              tone: evDef.tag === "利好" ? "good" : "warn",
+            });
+          }
           spawned++;
           continue; // 消耗该伏笔
         }
@@ -1343,7 +1359,10 @@ function beginRound(s) {
   syncDominion(s);
   spawnEvents(s);
   ownerBeginRoundHook(s);
+  tickFactionPolitics(s);
   tickRivalCoachRound(s);
+  if (s.round === 2) planNextCoachIntent(s);
+  maybeTriggerPressConference(s);
   checkFailures(s);
   checkCrisisHearing(s);
 }
@@ -1454,6 +1473,23 @@ function finishGameOver(s, type, title, text) {
     finalRank: s.audit ? s.audit.finalRank : s.rank,
     trust: round1(s.trust),
   };
+  if (typeof recordHighlightMoment === "function") {
+    recordHighlightMoment(s, {
+      kind: "milestone",
+      kicker: "欧洲足球报 · 凌晨官宣特刊",
+      headline: `突发！${s.clubName} 官宣解雇体育总监`,
+      subline: `${title} ｜ 最终信任 ${Math.round(s.trust)}`,
+      metrics: [
+        `离任原因：${title}`,
+        `离任排名：第 ${s.rank} 名`,
+        `董事会信任：${Math.round(s.trust)}/100`,
+        `生涯声望：${Math.round(s.career?.reputation || 60)}`,
+      ],
+      quote: String(text || "董事会决定立即终止合作。").slice(0, 96),
+      fanQuote: `凌晨三点俱乐部发官宣！总监连夜打包工位，球迷论坛已经炸锅了！`,
+      tone: "rose",
+    });
+  }
   if (s.scenario && !s.scenarioResult)
     s.scenarioResult = {
       won: false,
@@ -1800,6 +1836,11 @@ const Engine = {
   deadlineAction,
   negotiateExit,
   faction,
+  FACTION_NAMES,
+  factionOverview,
+  apCourtFaction,
+  apSplitTrustee,
+  tickFactionPolitics,
   appointCaptain,
   challengeRoute,
   counterRoute,
@@ -2070,11 +2111,13 @@ const Engine = {
   counterDebtWithDirt,
   apInvestigate,
   apLeverageCoach,
+  playFavorForSeat,
   playLeverageOnDeadline,
   leverageOptionForEvent,
   resolveEventWithLeverage,
   COACH_PERSONAS,
   COACH_DIRT_CAP,
+  TRAP_DOMAINS,
   coachPersonaOf,
   ensureRival,
   resetRivalForNewSeason,
@@ -2083,6 +2126,10 @@ const Engine = {
   investigationOpenings,
   apScoutCoachDirt,
   apCleanseOwnDirt,
+  planNextCoachIntent,
+  apSetCounterTrap,
+  canPactTruce,
+  pactTruceWithCoach,
   decideCoachMove,
   executeCoachMove,
   tickRivalCoachRound,
@@ -2136,6 +2183,56 @@ const Engine = {
   tickInformantIntel,
   tickV35Round,
   rolloverV35ForNewSeason,
+  DIRECTIVES_CATALOG,
+  MARQUEE_INTERVENTIONS,
+  ensureV40,
+  resetV40ForNewSeason,
+  nextMatchDirectiveRound,
+  activeDirectiveForNext,
+  selectMatchDirective,
+  maybeTriggerPressConference,
+  answerPressConference,
+  dismissPressConference,
+  buildMarqueeTicker,
+  advanceMarqueeBeat,
+  interveneMarqueeMatch,
+  dismissMarqueeTicker,
+  recordCausalEcho,
+  roundCausalEchoes,
+  recordHighlightMoment,
+  listHighlightMoments,
+  exportHighlightPoster,
+  ftueStatus,
+  dismissFtue,
+  DIRECTOR_PERK_BRANCHES,
+  DIRECTOR_PERKS,
+  ensurePerkState,
+  hasPerk,
+  perkTreeOverview,
+  unlockDirectorPerk,
+  negotiationMood,
+  applyNegPreset,
+  facilityRules,
+  ticketOptions,
+  regionalMarkets,
+  clubOperations,
+  facilityLevel,
+  facilityCost,
+  facilityEffect,
+  operationDate,
+  operationsBlock,
+  startFacility,
+  selectTicket,
+  investMarket,
+  marketForecast,
+  currentPlan,
+  canPlan,
+  planChoices,
+  submitClubPlan,
+  signClubPlan,
+  proposedRoster,
+  draftRegistration,
+  medicallyOut,
   worldWindowKey,
   isWindowTransferred,
   isSameWindowTransferred,

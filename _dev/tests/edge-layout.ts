@@ -212,12 +212,10 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     s.director.poach = { name: s.coach.name, fee: 12 };
     s.director.internationals = [{ season: 1, name: s.squad[0].name, boost: 32 }];
     render();
-    click("[data-act=ap-sub][data-sub=scout]");
-    check(pick(".senior-panel[data-entry=ap] .senior-filter").open, "球探抽屉未默认展开");
-    open(".network-panel");
-    open(".network-internationals");
-    open(".coach-contact");
-    fold("俱乐部内部密件");
+    // 检验 5 Tab 栏与首页嵌套折叠键盘焦点
+    check(all(".p-tabbar .tab").length === 5, "导航应为 5 个 Tab");
+    tab("club");
+    click('[data-act="club-sub"][data-sub="hr"]');
     fold("俱乐部与球员履历");
     const nested = pick("details[open] details > summary");
     nested.scrollIntoView({ block: "center" });
@@ -236,6 +234,10 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     ]);
   }
   function conditions() {
+    tab("transfer");
+    click('[data-act="transfer-sub"][data-sub="market"]');
+    open(".senior-panel[data-entry=market] .senior-filter");
+    open('[data-fold="market-youth-explore"]');
     const field = (name: string) => '.senior-form [name="' + name + '"]';
     const pickAge = (preset: string) => click('[data-act=senior-age][data-age-preset="' + preset + '"]');
     for (const [low, high] of [
@@ -338,48 +340,25 @@ function pageHarness(App: any, Engine: any, render: () => void) {
         errors.push(error.message);
       }
     };
+    // 1) 转会阵容页：球探筛选与青少年探索
+    tab("transfer");
+    click('[data-act="transfer-sub"][data-sub="market"]');
+    open(".senior-panel[data-entry=market] .senior-filter");
+    open('[data-fold="market-youth-explore"]');
     test(() => {
       check(input === formState(), "跨断点后表单值丢失");
       check((getComputedStyle(pick(".p-tabbar")).flexDirection === "column") === pc, "导航断点错误");
-      check((getComputedStyle(pick(".inbox-layout")).display === "grid") === pc, "工作台栏数未切换");
-      const headerRight = pick(".header-right").getBoundingClientRect();
-      for (const badge of all(".club-title > *")) {
-        check(badge.getBoundingClientRect().right <= headerRight.left, "球队或回合标签遮住主帅按钮");
-      }
+      check(all(".p-tabbar .tab").length === 5, "应为 5 Tab 导航");
       check(
         all(".senior-position button").length === 8 && all(".senior-tactic button").length === 5,
         "胶囊选择项缺失",
       );
-      // 看实际字形的行数。按钮框本身没有溢出时，“边后卫”也可能被挤成两行。
       for (const item of all(".senior-position button,.senior-tactic button")) {
         const text = document.createRange();
         text.selectNodeContents(item);
         check(text.getClientRects().length === 1, item.textContent + " 胶囊文字换行");
       }
-      check(
-        all(".coach-option").length === 3 && all(".youth-region").length === 4,
-        "主帅或青少年卡片数错误",
-      );
-      const levels = all(".diplomacy-card").map((item) => item.dataset.level);
-      check(
-        all(".agency-card").length === 3 && levels.join() === "blocked,rival,rival,neutral,neutral,ally",
-        "外交分档错误",
-      );
-      for (const card of all(".agency-card")) {
-        const action = card.querySelector("[data-act=agency]").getBoundingClientRect();
-        const clients = card.querySelector(".agency-clients").getBoundingClientRect();
-        check(action.top >= clients.bottom, "旗下球员标签遮挡联系按钮");
-      }
-      const hint = pick(".coach-contact").textContent;
-      check(hint.includes("77") && hint.includes("62") && hint.includes("85%"), "密谈关系或风险说明缺失");
-      const title = pick(".coach-contact > summary");
-      const style = getComputedStyle(title);
-      check(
-        style.listStyleType === "none" &&
-          style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-          getComputedStyle(title, "::after").content !== "none",
-        "标题底色或箭头错误",
-      );
+      check(all(".youth-region").length === 4, "青少年卡片数错误");
     });
     for (const [selector, counts] of [
       [".senior-position", [wide ? 8 : 4]],
@@ -388,21 +367,12 @@ function pageHarness(App: any, Engine: any, render: () => void) {
       [".senior-budget", [2]],
       [".senior-footer", [wide ? 2 : 1]],
       [".youth-grid", [wide ? 4 : 2]],
-      [".agency-grid", wide ? [2, 3] : [1]],
-      [".diplomacy-grid", [wide ? 2 : 1]],
-      [".coach-grid", [wide ? 3 : 1]],
     ] as [string, number[]][]) {
       test(() => {
         result[selector] = columns(selector, counts);
       });
     }
-    for (const selector of [
-      ".senior-panel[data-entry=ap]",
-      ".youth-explore",
-      ".network-panel",
-      ".coach-contact",
-      ".network-poach",
-    ]) {
+    for (const selector of [".senior-panel[data-entry=market]", ".youth-explore"]) {
       test(() => {
         result.controls += bounds(selector);
       });
@@ -453,6 +423,60 @@ function pageHarness(App: any, Engine: any, render: () => void) {
         field.blur();
       });
     }
+
+    // 2) 外联俱乐部页：经纪与外交
+    tab("club");
+    click('[data-act="club-sub"][data-sub="network"]');
+    open(".network-panel");
+    open(".network-internationals");
+    test(() => {
+      const levels = all(".diplomacy-card").map((item) => item.dataset.level);
+      check(
+        all(".agency-card").length === 3 && levels.join() === "blocked,rival,rival,neutral,neutral,ally",
+        "外交分档错误",
+      );
+      for (const card of all(".agency-card")) {
+        const action = card.querySelector("[data-act=agency]").getBoundingClientRect();
+        const clients = card.querySelector(".agency-clients").getBoundingClientRect();
+        check(action.top >= clients.bottom, "旗下球员标签遮挡联系按钮");
+      }
+      result[".agency-grid"] = columns(".agency-grid", wide ? [2, 3] : [1]);
+      result[".diplomacy-grid"] = columns(".diplomacy-grid", [wide ? 2 : 1]);
+      result.controls += bounds(".network-panel");
+    });
+
+    // 3) 权力内斗页：5 席圆桌 + 设伏反制 + 主帅密谈
+    tab("staff");
+    open('[data-fold="legacy-counters"]');
+    open(".coach-contact");
+    test(() => {
+      check(all(".council-seat").length === 5, "5 席圆桌数量错误");
+      check(all(".trap-btn").length === 4, "4 项设伏反制缺失");
+      check(all(".coach-option").length === 3, "备胎主帅卡片数错误");
+      const hint = pick(".coach-contact").textContent;
+      check(hint.includes("77") && hint.includes("62") && hint.includes("85%"), "密谈关系或风险说明缺失");
+      const title = pick(".coach-contact > summary");
+      const style = getComputedStyle(title);
+      check(
+        style.listStyleType === "none" &&
+          style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+          getComputedStyle(title, "::after").content !== "none",
+        "标题底色或箭头错误",
+      );
+      result[".coach-grid"] = columns(".coach-grid", [wide ? 3 : 1]);
+      result.controls += bounds(".coach-contact");
+    });
+
+    // 4) 办公桌页：顶栏无遮挡 + 挖角紧急卡 + 栅格切换
+    tab("inbox");
+    test(() => {
+      check((getComputedStyle(pick(".inbox-layout")).display === "grid") === pc, "工作台栏数未切换");
+      const headerRight = pick(".header-right").getBoundingClientRect();
+      for (const badge of all(".club-title > *")) {
+        check(badge.getBoundingClientRect().right <= headerRight.left, "球队或回合标签遮住主帅按钮");
+      }
+      result.controls += bounds(".network-poach");
+    });
     for (const row of all(".btn-row")) {
       const style = getComputedStyle(row);
       test(() =>
@@ -470,6 +494,10 @@ function pageHarness(App: any, Engine: any, render: () => void) {
   function dispatch() {
     const s = App.state;
     delete s.director.poach;
+    tab("transfer");
+    click('[data-act="transfer-sub"][data-sub="market"]');
+    open(".senior-panel[data-entry=market] .senior-filter");
+    open('[data-fold="market-youth-explore"]');
     click("[data-act=senior-reset]");
     check(
       [...new FormData(pick(".senior-form")).values()].every((v) => v === ""),
@@ -485,7 +513,6 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     check(s.round === 2 && s.director.reports.length === 1, "下回合没有交付报告");
     tab("transfer");
     click("[data-act=transfer-sub][data-sub=market]");
-    check(!pick(".senior-panel[data-entry=market] .senior-filter").open, "市场默认展开筛选");
     const players = all(".senior-report[open] .senior-player");
     check(players.length === 3, "无条件委托报告人数 " + players.length);
     const prior = players[0].textContent;
@@ -504,7 +531,8 @@ function pageHarness(App: any, Engine: any, render: () => void) {
   }
   function otherPanels() {
     const s = App.state;
-    tab("inbox");
+    tab("club");
+    click('[data-act="club-sub"][data-sub="network"]');
     open(".network-panel");
     click("[data-act=agency][data-id='0']");
     check(
@@ -517,6 +545,8 @@ function pageHarness(App: any, Engine: any, render: () => void) {
         pick(".agency-card.unlocked").textContent.includes("75 折"),
       "联系后未保持展开或缺失特权",
     );
+    tab("staff");
+    open('[data-fold="legacy-counters"]');
     open(".coach-contact");
     const id = pick(".coach-option [data-act=backup]").dataset.id;
     click(".coach-option [data-act=backup]");
@@ -528,7 +558,8 @@ function pageHarness(App: any, Engine: any, render: () => void) {
       pick(".coach-contact").open && pick(".coach-contact").textContent.includes("85%"),
       "密谈提示或展开状态缺失",
     );
-    tab("staff");
+    tab("club");
+    click('[data-act="club-sub"][data-sub="hr"]');
     fold("本季招新");
     check(all("[data-act=career-keep]").length > 0, "没有青训留队入口");
     tab("finance");
@@ -677,6 +708,10 @@ async function main() {
       const row = await run("layout", input);
       results.push(row);
       faults.push(...row.errors);
+      await evaluate('document.querySelector(\'.p-tabbar [data-tab="staff"]\').click()');
+      await evaluate('{ const d = document.querySelector(\'[data-fold="legacy-counters"]\'); if (d && !d.open) d.querySelector("summary").click(); }');
+      await evaluate('{ const c = document.querySelector(".coach-contact"); if (c && !c.open) c.querySelector("summary").click(); }');
+      await pause(215);
       const arrow =
         'getComputedStyle(document.querySelector(".coach-contact > summary"),"::after").transform';
       const opened = await evaluate(arrow);
@@ -685,11 +720,16 @@ async function main() {
       assert.equal(await tapTitle(), true, width + "px 触摸展开失败");
       assert.equal(await evaluate(arrow), opened, "箭头未复位");
       assert.equal(await run("state"), before, "切换视口或折叠消耗 AP");
-      if (width === 338 || width === 960) await screenshot(width, "球探委托", ".senior-panel", "scouting");
-      if (width === 320 || width === 640) await screenshot(width, "青少年探索", ".youth-explore", "youth");
-      if (width === 639 || width === 1260)
+      if (width === 338 || width === 959) await screenshot(width, "权力内斗与主帅密谈", ".staff-layout", "coaches");
+      if (width === 338 || width === 960 || width === 320 || width === 640) {
+        await evaluate('document.querySelector(\'.p-tabbar [data-tab="transfer"]\').click(); document.querySelector(\'[data-act="transfer-sub"][data-sub="market"]\').click();');
+        if (width === 338 || width === 960) await screenshot(width, "球探委托", ".senior-panel", "scouting");
+        if (width === 320 || width === 640) await screenshot(width, "青少年探索", ".youth-explore", "youth");
+      }
+      if (width === 639 || width === 1260) {
+        await evaluate('document.querySelector(\'.p-tabbar [data-tab="club"]\').click(); document.querySelector(\'[data-act="club-sub"][data-sub="network"]\').click();');
         await screenshot(width, "经纪与外交", ".network-panel", "agencies");
-      if (width === 338 || width === 959) await screenshot(width, "主帅密谈", ".coach-contact", "coaches");
+      }
     }
     const market = await run("dispatch");
     for (const row of results) {

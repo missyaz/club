@@ -7,7 +7,7 @@ const source = html
   .match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(
     "function boot()",
-    "globalThis.cases={spawnEvents,careerClick,developmentSource,forecastPrices,forecastGrowth,coachEvidence,App,GameStorage,archiveWorldFacts,CLUB_BY_ID,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,bootStorage,readFolder,appendMessage,snapshot,decodeBundle,searchMessages,memoryBody,compactJournal,codePoints,subjects,fitMessages,seasonRandom,requestFast,skillPack,skillContext,invalidateAI,narrateRound,eventInput,evaluation,priceEvidence,validPrice,lockPrice,runSkill,develop,marketKey,validateEvent,attachEvent,importance,acceptDevelopment,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
+    "globalThis.cases={spawnEvents,careerClick,developmentSource,forecastPrices,forecastGrowth,coachEvidence,App,GameStorage,archiveWorldFacts,CLUB_BY_ID,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,bootStorage,readFolder,appendMessage,snapshot,decodeBundle,searchMessages,memoryBody,compactJournal,codePoints,subjects,fitMessages,seasonRandom,requestFast,skillPack,skillContext,invalidateAI,narrateRound,eventInput,evaluation,priceEvidence,validPrice,lockPrice,runSkill,develop,marketKey,validateEvent,attachEvent,importance,acceptDevelopment,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderClubTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
   );
 const storage = new Map();
 const context: any = {
@@ -221,8 +221,10 @@ async function memory() {
   // 新版将生涯设置放在财务页，继续验证历史管理入口。
   C.App.financeSub = "settings";
   assert(C.renderFinanceTab(loaded).includes("Markdown"));
-  assert(C.renderInboxTab(loaded).includes("承诺与谈判"));
-  assert(C.renderStaffTab(loaded).includes("青训中心"));
+  C.App.clubSub = "hr";
+  const clubHrHtml = C.renderClubTab(loaded);
+  assert(clubHrHtml.includes("承诺与谈判"));
+  assert(clubHrHtml.includes("青训中心"));
   const id = loaded.world.id;
   assert.deepEqual([...disk.keys()].sort(), [
     "conversations.md",
@@ -2002,9 +2004,11 @@ function legacyAndCooldown() {
     !legacyStaff.includes("promote-youth"),
     "old separate promote button is gone",
   );
+  C.App.clubSub = "hr";
+  const legacyClubHr = C.renderClubTab(legacy);
   assert(
-    legacyStaff.includes("旧存档兼容"),
-    "legacy hint is rendered on the staff tab",
+    legacyClubHr.includes("旧存档兼容"),
+    "legacy hint is rendered on the club hr tab",
   );
   const legacyProspect = legacy.youthProspect;
   const legacyMove = E.promoteProspect(legacy);

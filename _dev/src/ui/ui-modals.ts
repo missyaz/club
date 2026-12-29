@@ -170,6 +170,26 @@ function renderNegotiationModal(s) {
           <strong style="color:var(--navy);font-size:12.5px;">阶段一：俱乐部转会费谈判</strong>
           <div style="display:flex;align-items:center;gap:5px;"><span>耐心</span>${pipsHtml(neg.clubPatience, 3)}</div>
         </div>
+        ${(() => {
+          const mood = Engine.negotiationMood(s);
+          return mood
+            ? `<div class="neg-mood-strip tone-${mood.cls}">
+                <span class="neg-mood-face" data-live="negMoodFace">${mood.face}</span>
+                <div class="neg-mood-body">
+                  <div class="neg-mood-top">
+                    <strong data-live="negMoodLabel">${esc(mood.label)}</strong>
+                    <span class="neg-mood-bar"><i data-live="negMoodBar" style="width:${mood.pct}%;"></i></span>
+                  </div>
+                  <small data-live="negMoodHint">${esc(mood.hint)}</small>
+                </div>
+              </div>`
+            : "";
+        })()}
+        <div class="neg-presets">
+          <button type="button" class="neg-preset-btn" data-act="neg-preset" data-preset="probe" title="全款压至区间下沿 + 浮动与二转">极限试探</button>
+          <button type="button" class="neg-preset-btn pri" data-act="neg-preset" data-preset="fair" title="直击卖方心理区间中上沿，高通过率">公允速签</button>
+          <button type="button" class="neg-preset-btn" ${isRelClause ? "disabled" : ""} data-act="neg-preset" data-preset="installment" title="2 年分期大幅减轻当季现款压力">分期腾现款</button>
+        </div>
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
         ${counterCard}
         ${neg.pricing ? `<p class="card-desc" style="margin:-2px 0 6px;">${esc(neg.pricing.reason + " · 薪资诉求 " + neg.pricing.wage + " · 转会意愿 " + neg.pricing.will)}</p>` : ""}
@@ -289,6 +309,26 @@ function renderNegotiationModal(s) {
         <div class="card-kicker">
           <strong style="color:var(--navy);font-size:12.5px;">${isBuy ? (isFree ? "自由身直签：个人条款谈判" : "阶段二：经纪人个人条款") : "队内续约个人条款"}</strong>
           <div style="display:flex;align-items:center;gap:5px;"><span>耐心</span>${pipsHtml(neg.agentPatience, 3)}</div>
+        </div>
+        ${(() => {
+          const mood = Engine.negotiationMood(s);
+          return mood
+            ? `<div class="neg-mood-strip tone-${mood.cls}">
+                <span class="neg-mood-face" data-live="negMoodFace">${mood.face}</span>
+                <div class="neg-mood-body">
+                  <div class="neg-mood-top">
+                    <strong data-live="negMoodLabel">${esc(mood.label)}</strong>
+                    <span class="neg-mood-bar"><i data-live="negMoodBar" style="width:${mood.pct}%;"></i></span>
+                  </div>
+                  <small data-live="negMoodHint">${esc(mood.hint)}</small>
+                </div>
+              </div>`
+            : "";
+        })()}
+        <div class="neg-presets">
+          <button type="button" class="neg-preset-btn" data-act="neg-preset" data-preset="wage_cap" title="用解约金换取更低周薪，严控工资帽">严控薪资帽</button>
+          <button type="button" class="neg-preset-btn pri" data-act="neg-preset" data-preset="wage_fair" title="公允周薪无解约金，稳步落笔">诚意直签</button>
+          <button type="button" class="neg-preset-btn" data-act="neg-preset" data-preset="wage_clause" title="提升队内定位锁定 5 年长约">核心长约</button>
         </div>
         ${isBuy && neg.willingness?.tier === "caution" ? `<div class="feedback-box" style="margin-bottom:8px;">声望观望提示：对方认为本队平台略低，个人索薪上浮；承诺「绝对核心」地位或加入「解约金条款」可有效缓和溢价。</div>` : ""}
         ${contractCounterCard}
@@ -1021,8 +1061,8 @@ function renderHearingModal(s) {
                 ${opts
                   .map(
                     (o, idx) => `<button class="choice-btn ${o.cardId ? "leverage-choice" : ""}" style="padding:7px 10px;" data-act="hearing-choice" data-id="${esc(o.id)}">
-                      ${o.cardId ? `${icon("bolt", "ico-sm")} ` : `${circledNum(idx)} `}${esc(o.label)}
-                      <small>${esc(o.hint)}</small>
+                      <span>${o.cardId ? `${icon("bolt", "ico-sm")} ` : `${circledNum(idx)} `}${esc(o.label)}</span>
+                      ${renderHintPills(o.hint)}
                     </button>`,
                   )
                   .join("")}
@@ -1124,6 +1164,51 @@ function renderAgentPackageModal(s) {
       <div class="grid-2">
         <button class="mini-btn block" data-act="close-modal">取消，暂不打包</button>
         <button class="cta-btn ${overCap > 0 ? "blocked" : ""}" style="min-width:0;padding:9px 12px;font-size:12.5px;" data-act="confirm-agent-package" data-id="${offer.agencyIndex}">确认吞老将并开启 75 折谈判</button>
+      </div>
+    </div>`;
+}
+
+// P1-4 · 名场面复古海报预览与一键下载弹窗
+function renderPosterModal(s) {
+  const moments = Engine.listHighlightMoments(s);
+  const curId = App.posterMomentId || moments[0]?.id;
+  const cur = moments.find((x) => x.id === curId) || moments[0];
+  let dataUrl = "";
+  if (cur && typeof document !== "undefined") {
+    const cv = document.createElement("canvas");
+    const res = Engine.exportHighlightPoster(s, cur.id, cv);
+    if (res.ok && res.dataUrl) dataUrl = res.dataUrl;
+  }
+  return `
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">${icon("trophy")} 名场面复古纪念海报</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">纯离线 Canvas 高清渲染 · 适合一键存图分享</div>
+      </div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      ${
+        moments.length > 1
+          ? `<div class="filter-strip" style="margin-bottom:8px;">
+              ${moments
+                .map(
+                  (m) => `<button type="button" class="f-pill ${m.id === cur?.id ? "active" : ""}" data-act="poster-open" data-id="${esc(m.id)}">S${m.season}T${String(m.round).padStart(2, "0")} · ${esc(m.headline.slice(0, 10))}</button>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+      ${
+        dataUrl
+          ? `<div style="text-align:center;margin-bottom:10px;">
+              <img src="${dataUrl}" alt="名场面海报预览" style="max-width:100%;max-height:460px;border-radius:10px;border:1px solid var(--line);box-shadow:0 6px 18px rgba(0,0,0,0.12);" />
+            </div>`
+          : `<p class="card-desc">点击下方按钮直接导出 PNG 纪念海报。</p>`
+      }
+      <div class="grid-2">
+        <button type="button" class="mini-btn block" data-act="close-modal">关闭</button>
+        <button type="button" class="cta-btn" style="min-width:0;padding:9px 12px;font-size:12.5px;" data-act="poster-export" data-id="${esc(cur?.id || "")}">下载高清 PNG 海报</button>
       </div>
     </div>`;
 }

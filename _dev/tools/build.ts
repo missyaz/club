@@ -227,6 +227,7 @@ const engineJs = [
   "hearing",
   "proposals",
   "intrigue-v35",
+  "directives",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))

@@ -428,7 +428,7 @@ function apInvestigate(s, scope: InvestigateScope) {
   };
 }
 
-// 带着实锤直接敲打主帅：消耗把柄牌 + 1 AP，强势压制夺权且不触发反扑。
+// 带着实锤直接敲打主帅：消耗把柄牌 + 1 AP，强势压制夺权并冻结对手 2 回合反制。
 function apLeverageCoach(s, cardId: string) {
   if (!s.coach) return { ok: false, message: "当前帅位空缺。" };
   const lev = ensureLeverage(s);
@@ -443,18 +443,66 @@ function apLeverageCoach(s, cardId: string) {
   consumeLeverage(s, cardId);
   const drop = found.code === "dirt_kickback" ? 30 : found.code === "dirt_mole_tape" ? 26 : 20;
   s.coach.power = clamp(s.coach.power - drop, 0, 100);
+  let freezeNote = "";
   if (found.kind === "dirt") {
     s.trust = clamp(s.trust + 4, 0, 100);
     s.coach.relation = clamp(s.coach.relation - 6, 0, 100);
+    if (typeof ensureRival === "function") {
+      const rv = ensureRival(s);
+      rv.frozenUntilTurn = absTurn(s) + 2;
+      rv.nextIntent = null;
+      freezeNote = "，并震慑冻结对手 2 回合政治反制";
+    }
   } else {
     s.coach.relation = clamp(s.coach.relation + 3, 0, 100);
   }
-  const text = `你在办公室拍出【${found.title}】，${s.coach.name} 被迫低头让步：话语权 −${drop}${found.kind === "dirt" ? "，老板信任 +4" : "，关系缓和 +3"}！`;
+  const text = `你在办公室拍出【${found.title}】，${s.coach.name} 被迫低头让步：话语权 −${drop}${found.kind === "dirt" ? "，老板信任 +4" : "，关系缓和 +3"}${freezeNote}！`;
   addNews(s, "coach", "亮牌敲打", `凭【${found.title}】压制 ${s.coach.name}`, text, "good");
   if (typeof remember === "function") remember(s, text, null, "决策");
   syncDominion(s);
   checkFailures(s);
   return { ok: true, message: text };
+}
+
+// 0 AP 主动打出人情牌：直接撬动对应董事会席位 + 即时政治收益
+function playFavorForSeat(s, cardId: string) {
+  if (s.gameOver || s.round >= 12)
+    return { ok: false, message: "当前阶段无法使用人情牌。" };
+  const lev = ensureLeverage(s);
+  const card = lev.cards.find((c) => c.id === cardId && c.kind === "favor");
+  if (!card) return { ok: false, message: "未找到可用的人情牌。" };
+  consumeLeverage(s, card.id);
+
+  const rv = ensureRival(s);
+  const seatMap: Record<string, HearingSeatId> = {
+    favor_owner_owe: "owner",
+    favor_locker_owe: "locker",
+    favor_agent_owe: "finance",
+    favor_coach_owe: "elder",
+  };
+  const seatId: HearingSeatId = seatMap[card.code] || "owner";
+  rv.seatBias[seatId] = clamp((rv.seatBias[seatId] || 0) + 1, -2, 2);
+
+  let extra = "";
+  if (card.code === "favor_owner_owe") {
+    s.trust = clamp(s.trust + 5, 0, 100);
+    extra = "信任 +5";
+  } else if (card.code === "favor_locker_owe") {
+    s.lockerRoom = clamp(s.lockerRoom + 6, 0, 100);
+    extra = "更衣室 +6";
+  } else if (card.code === "favor_coach_owe" && s.coach) {
+    s.coach.relation = clamp(s.coach.relation + 6, 0, 100);
+    s.coach.power = clamp(s.coach.power - 8, 0, 100);
+    extra = "主帅关系 +6、话语权 −8";
+  } else {
+    s.ffpMargin = round1(s.ffpMargin + 3);
+    extra = "FFP +€3M";
+  }
+  const seatName = SEAT_META[seatId]?.name || "董事会席位";
+  const msg = `兑现【${card.title}】（0 AP）：直接拉拢「${seatName}」站队，${extra}！`;
+  addNews(s, "board", "人情兑现", `凭【${card.title}】拉票`, msg, "good");
+  syncDominion(s);
+  return { ok: true, seatId, message: msg };
 }
 
 function canUseLeverageOnDeadline(card: LeverageCard | null | undefined): boolean {

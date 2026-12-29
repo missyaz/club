@@ -13,6 +13,65 @@ type CoachPersonaId =
   | "mercenary";
 
 type HearingSeatId = "owner" | "finance" | "fans" | "locker" | "elder";
+type TrapDomain = "media" | "finance" | "locker" | "wash";
+
+interface CoachIntentClue {
+  domain: TrapDomain;
+  clue: string;
+  plannedMove: CoachMoveResult["move"];
+  forRound: number;
+}
+
+interface ArmedCounterTrap {
+  domain: TrapDomain;
+  label: string;
+  setRound: number;
+}
+
+const TRAP_DOMAINS: Record<
+  TrapDomain,
+  {
+    id: TrapDomain;
+    name: string;
+    short: string;
+    counterLabel: string;
+    rewardCode: string;
+    clueText: string;
+  }
+> = {
+  media: {
+    id: "media",
+    name: "舆论布控",
+    short: "防媒体",
+    counterLabel: "截杀媒体发难",
+    rewardCode: "dirt_press_wave",
+    clueText: "频繁接触跟队记者与看台意见领袖",
+  },
+  finance: {
+    id: "finance",
+    name: "账本设局",
+    short: "防查账",
+    counterLabel: "反套查账与拉票",
+    rewardCode: "dirt_kickback",
+    clueText: "暗中调阅本季引援报表并走动高层",
+  },
+  locker: {
+    id: "locker",
+    name: "更衣室盯防",
+    short: "防使绊",
+    counterLabel: "拦截更衣室串联",
+    rewardCode: "favor_locker_owe",
+    clueText: "闭门约谈多名核心并调整训练分组",
+  },
+  wash: {
+    id: "wash",
+    name: "反毁证拦截",
+    short: "防洗白",
+    counterLabel: "人赃并获抓毁证",
+    rewardCode: "dirt_coach_affair",
+    clueText: "警觉升温，疑似转移证据或酝酿摊牌",
+  },
+};
 
 interface CoachDirtCard {
   id: string;
@@ -63,6 +122,12 @@ interface RivalState {
   lastPreemptTurn?: number;
   lastMove: CoachMoveResult | null;
   sabotagedPid?: string;
+  nextIntent?: CoachIntentClue | null;
+  armedTrap?: ArmedCounterTrap | null;
+  frozenUntilTurn?: number;
+  truceUntilTurn?: number;
+  truceUsedSeason?: number;
+  truceCountSeason?: number;
 }
 
 const COACH_DIRT_CAP = 4;
@@ -748,11 +813,252 @@ function executeCoachMove(s, move: CoachMoveResult) {
   return move;
 }
 
+function moveDomainOf(move: CoachMoveResult): TrapDomain | null {
+  if (!move || move.move === "quiet") return null;
+  if (move.move === "preempt_media") return "media";
+  if (move.move === "wash_dirt" || move.move === "blackmail_door") return "wash";
+  if (move.move === "sabotage_signing") return "locker";
+  if (move.move === "collect_dirt") {
+    if (move.seat === "fans") return "media";
+    if (move.seat === "locker") return "locker";
+    return "finance";
+  }
+  if (move.move === "lobby_seat") {
+    if (move.seat === "fans") return "media";
+    if (move.seat === "locker" || move.seat === "elder") return "locker";
+    return "finance";
+  }
+  return "finance";
+}
+
+function planNextCoachIntent(s): CoachIntentClue | null {
+  if (!s.coach || s.gameOver || s.round < 2 || s.round >= 11 || footballWorld(s)?.unemployed)
+    return null;
+  const r = ensureRival(s);
+  const curTurn = absTurn(s);
+  if ((r.truceUntilTurn || 0) > curTurn || (r.frozenUntilTurn || 0) > curTurn) {
+    r.nextIntent = null;
+    return null;
+  }
+  const persona = coachPersonaOf(s.coach);
+  const playerCoachDirt = listLeverage(s).filter(
+    (c) => c.kind === "dirt" && c.target === "coach",
+  );
+  let domain: TrapDomain = "finance";
+  let plannedMove: CoachMoveResult["move"] = "collect_dirt";
+
+  if (r.dirt.length >= 2 && s.round >= 4 && s.round <= 9 && r.blackmailUsedSeason !== s.season) {
+    domain = "wash";
+    plannedMove = "blackmail_door";
+  } else if (playerCoachDirt.length > 0 && r.heat >= 40) {
+    domain = "wash";
+    plannedMove = "wash_dirt";
+  } else if (persona.id === "media_hawk") {
+    domain = "media";
+    plannedMove = r.heat >= 30 || (s.streak?.lossStreak || 0) >= 2 ? "preempt_media" : "lobby_seat";
+  } else if (persona.id === "locker_godfather") {
+    domain = "locker";
+    plannedMove = s.round >= 4 ? "sabotage_signing" : "lobby_seat";
+  } else if (persona.id === "board_favorite") {
+    domain = "finance";
+    plannedMove = "collect_dirt";
+  } else {
+    domain = r.heat >= 30 ? "wash" : "finance";
+    plannedMove = r.heat >= 30 ? "wash_dirt" : "collect_dirt";
+  }
+
+  r.nextIntent = {
+    domain,
+    clue: TRAP_DOMAINS[domain].clueText,
+    plannedMove,
+    forRound: s.round + 1,
+  };
+  return r.nextIntent;
+}
+
+function apSetCounterTrap(s, domain: TrapDomain) {
+  if (!s.coach) return { ok: false, message: "当前帅位空缺，无需布置反制陷阱。" };
+  if (s.gameOver || s.round >= 11)
+    return { ok: false, message: "当前阶段无法布置反制陷阱。" };
+  const meta = TRAP_DOMAINS[domain];
+  if (!meta) return { ok: false, message: "未知布控方向。" };
+  const r = ensureRival(s);
+  if (r.armedTrap && r.armedTrap.setRound === s.round) {
+    return { ok: false, message: `本回合已布置「${r.armedTrap.label}」，等待下回合收网。` };
+  }
+  const pay = consumeAp(s, 1, 0);
+  if (!pay.ok) return pay;
+  r.armedTrap = { domain, label: meta.name, setRound: s.round };
+  const msg = `已部署【${meta.name}】（−1 AP）：若 ${s.coach.name} 下回合在该方向落子，将当场拦截并缴获重磅筹码！`;
+  addNews(s, "board", "设伏布控", `布控 · ${meta.name}`, msg, "info");
+  return { ok: true, trap: r.armedTrap, message: msg };
+}
+
+function canPactTruce(s): { ok: boolean; reason: string } {
+  if (!s.coach || s.gameOver || s.round >= 12)
+    return { ok: false, reason: "当前阶段无法签订闭门密约。" };
+  const r = ensureRival(s);
+  const maxTruces = typeof hasPerk === "function" && hasPerk(s, "press_pact") ? 2 : 1;
+  const usedCount = r.truceUsedSeason === s.season ? (r.truceCountSeason || 1) : 0;
+  if (usedCount >= maxTruces)
+    return { ok: false, reason: maxTruces > 1 ? "本季 2 次闭门密约已用完。" : "本季已签过闭门密约。" };
+  const myDirt = listLeverage(s).find(
+    (c) => c.kind === "dirt" && ["coach", "media"].includes(c.target),
+  );
+  if (!myDirt) return { ok: false, reason: "需持有至少 1 张主帅/媒体把柄牌作为交易筹码。" };
+  if (!r.dirt.length) return { ok: false, reason: "主帅当前未持有你的黑料，无需双向毁证。" };
+  return { ok: true, reason: "" };
+}
+
+function pactTruceWithCoach(s) {
+  const chk = canPactTruce(s);
+  if (!chk.ok) return { ok: false, message: chk.reason };
+  const r = ensureRival(s);
+  const myDirt = listLeverage(s).find(
+    (c) => c.kind === "dirt" && ["coach", "media"].includes(c.target),
+  );
+  if (!myDirt) return { ok: false, message: "缺少交易筹码。" };
+
+  consumeLeverage(s, myDirt.id);
+  const removedCoachDirt = r.dirt.shift();
+  const pf = s.director?.v35?.persistentFlops;
+  if (removedCoachDirt && Array.isArray(pf) && pf.length) {
+    s.director.v35.persistentFlops = pf.filter(
+      (f) => `世纪水货·${f.playerName}` !== removedCoachDirt.title,
+    );
+  }
+  r.heat = 0;
+  r.truceCountSeason = r.truceUsedSeason === s.season ? (r.truceCountSeason || 1) + 1 : 1;
+  r.truceUsedSeason = s.season;
+  r.truceUntilTurn = absTurn(s) + 2;
+  r.nextIntent = null;
+  r.armedTrap = null;
+  delete r.sabotagedPid;
+  const pactBonus = typeof hasPerk === "function" && hasPerk(s, "press_pact") ? 8 : 0;
+  s.coach.relation = clamp(s.coach.relation + 15 + pactBonus, 0, 100);
+  s.coach.power = clamp(s.coach.power - 6, 0, 100);
+  s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
+  const msg = `闭门密约达成！你与 ${s.coach.name} 各自销毁【${myDirt.title}】与【${removedCoachDirt?.title || "黑料"}】，警觉清零、关系 +15、休战 2 回合合力冲战绩！`;
+  addNews(s, "coach", "闭门密约", "将帅双向毁证休战", msg, "good");
+  if (typeof remember === "function") remember(s, msg, null, "决策");
+  syncDominion(s);
+  return { ok: true, message: msg };
+}
+
 function tickRivalCoachRound(s, externalOverride?: Partial<CoachMoveResult> | null) {
   if (!s.coach || s.gameOver || s.round < 3 || s.round >= 12 || footballWorld(s)?.unemployed)
     return null;
+  const r = ensureRival(s);
+  const curTurn = absTurn(s);
+
+  // 未被测试强制指定动作时，检查休战与禁言状态
+  if (!externalOverride) {
+    if ((r.truceUntilTurn || 0) >= curTurn) {
+      r.armedTrap = null;
+      r.lastMove = {
+        move: "quiet",
+        round: s.round,
+        season: s.season,
+        coachName: s.coach.name,
+        persona: coachPersonaOf(s.coach).id,
+        headline: "密约休战期 · 暂息干戈",
+        detail: `${s.coach.name} 遵守闭门密约，本回合专注带队未发动政治反制。`,
+        tone: "info",
+      };
+      if ((r.truceUntilTurn || 0) === curTurn) planNextCoachIntent(s);
+      return r.lastMove;
+    }
+    if ((r.frozenUntilTurn || 0) >= curTurn) {
+      r.armedTrap = null;
+      r.lastMove = {
+        move: "quiet",
+        round: s.round,
+        season: s.season,
+        coachName: s.coach.name,
+        persona: coachPersonaOf(s.coach).id,
+        headline: "把柄震慑生效 · 主帅按兵不动",
+        detail: `受你亮牌敲打威慑，${s.coach.name} 本回合被迫收手不敢轻举妄动。`,
+        tone: "info",
+      };
+      if ((r.frozenUntilTurn || 0) === curTurn) planNextCoachIntent(s);
+      return r.lastMove;
+    }
+  }
+
   const move = decideCoachMove(s, externalOverride);
-  return executeCoachMove(s, move);
+  const trap = r.armedTrap;
+  r.armedTrap = null;
+
+  // 设伏反制结算：若玩家精准预判主帅动作领域，当场打断并缴获筹码！
+  const domain = moveDomainOf(move);
+  if (trap && domain && (trap.domain === domain || (r.nextIntent?.forRound === s.round && r.nextIntent.domain === trap.domain))) {
+    const tMeta = TRAP_DOMAINS[trap.domain];
+    const extraDrop = typeof hasPerk === "function" && hasPerk(s, "press_mole") ? 4 : 0;
+    s.coach.power = clamp(s.coach.power - (10 + extraDrop), 0, 100);
+    r.heat = clamp(r.heat - 8, 0, 100);
+    let burnedNote = "";
+    if (typeof hasPerk === "function" && hasPerk(s, "press_burn_dirt") && r.dirt.length > 0) {
+      const burned = r.dirt.shift();
+      burnedNote = `；天赋【窃密反噬】顺手撕毁了对手攥着的「${burned?.title || "黑料"}」`;
+    }
+    const grant = grantLeverage(s, tMeta.rewardCode, {
+      actorId: s.coach.coach_id,
+      strength: 3,
+      summary: `凭借「${tMeta.name}」精准预判并截断 ${s.coach.name} 的「${move.headline}」，人赃并获！`,
+      silent: true,
+    });
+    const intercepted: CoachMoveResult = {
+      move: "quiet",
+      round: s.round,
+      season: s.season,
+      coachName: s.coach.name,
+      persona: move.persona,
+      headline: `设伏大捷！${tMeta.name}精准截断主帅阴招`,
+      detail: `你提前布控识破 ${s.coach.name} 动向，行动被当场打断：主帅话语权 −${10 + extraDrop}，缴获 3★【${grant.card?.title || "重磅把柄"}】${burnedNote}！`,
+      tone: "info",
+    };
+    r.lastMove = intercepted;
+    addNews(s, "coach", "设伏反杀", intercepted.headline, intercepted.detail, "good");
+    pushTurnRecap(s, `设伏命中！截断 ${s.coach.name} 行动，话语权 −${10 + extraDrop} 并缴获筹码`);
+    if (typeof recordCausalEcho === "function") {
+      recordCausalEcho(s, {
+        originSeason: s.season,
+        originRound: trap.setRound,
+        originLabel: `提前部署【${tMeta.name}】设伏`,
+        outcomeTitle: `精准截杀 ${s.coach.name} 阴招`,
+        impactText: `主帅权 −${10 + extraDrop} · 缴获 3★【${grant.card?.title || "把柄"}】`,
+        tone: "good",
+      });
+    }
+    if (typeof recordHighlightMoment === "function") {
+      recordHighlightMoment(s, {
+        kind: "impeach",
+        kicker: "欧洲足球报 · 权谋号外",
+        headline: `请君入瓮！总监设伏截杀 ${s.coach.name}`,
+        subline: `${tMeta.name}当场收网 ｜ 缴获 3★【${grant.card?.title || "把柄"}】`,
+        metrics: [
+          `主帅话语权：直降至 ${Math.round(s.coach.power)}`,
+          `截获把柄：3★ ${grant.card?.title || "实锤"}`,
+          `当前支持席位：${hearingVotesFor(previewBoardSeats(s))}/5 票`,
+          `对手警觉度：${r.heat}/100`,
+        ],
+        quote: intercepted.detail,
+        fanQuote: `主帅刚想搞小动作就被总监逮个正着，这波权谋段位差了三个档次！`,
+        tone: "rose",
+      });
+    }
+    syncDominion(s);
+    planNextCoachIntent(s);
+    return intercepted;
+  }
+
+  const executed = executeCoachMove(s, move);
+  if (trap && move.move !== "quiet") {
+    r.heat = clamp(r.heat - 5, 0, 100);
+    pushTurnRecap(s, `「${trap.label}」未撞上对手主攻方向（警觉略降 −5）`);
+  }
+  planNextCoachIntent(s);
+  return executed;
 }
 
 /* ---------- 断点 B：主帅「用人使绊（sabotage_signing）」3 选 1 专属破局 ---------- */

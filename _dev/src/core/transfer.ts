@@ -192,18 +192,19 @@ function buyDownPayment(neg, feeOverride?: number) {
   if (yrs === 3) return round1(fee * 0.4);
   return fee;
 }
-// 分期付款总价倍率：全款 1.00×（最低总价），2年分期 +8%（1.08×），3年分期 +16%（1.16×，三年最贵）
-function installmentSurchargeMult(yrs: number) {
-  if (yrs === 2) return 1.08;
-  if (yrs === 3) return 1.16;
+// 分期付款总价倍率：全款 1.00×（最低总价），2年分期 +8%（精算分期天赋 +4%），3年分期 +16%（精算分期 +8%）
+function installmentSurchargeMult(yrs: number, s?: any) {
+  const half = s && typeof hasPerk === "function" && hasPerk(s, "fin_installment");
+  if (yrs === 2) return half ? 1.04 : 1.08;
+  if (yrs === 3) return half ? 1.08 : 1.16;
   return 1;
 }
 // 卖方对报价的现款折算系数：分期付款因延迟回款被折现（等价于买方必须多付总价）；极度缺钱卖方对全款额外认可 +6%。
 function installmentOfferFactor(s, neg) {
   if (!neg || neg.mode !== "buy") return 1;
   const yrs = neg.installmentYears || 0;
-  if (yrs === 2) return 1 / 1.08;
-  if (yrs === 3) return 1 / 1.16;
+  if (yrs === 2) return 1 / installmentSurchargeMult(2, s);
+  if (yrs === 3) return 1 / installmentSurchargeMult(3, s);
   const t = getTargetDef(s, neg.targetId);
   const sellerId = t ? currentSeller(s, t) : null;
   if (sellerId && CLUB_BY_ID[sellerId] && worldClub(s, sellerId).cash < 8)
@@ -522,8 +523,8 @@ function negotiationView(s) {
         : round1((neg.fixedFee || 0) / instMult)
       : 0;
   const fullCashPrice = cashBaseFee;
-  const twoYearPrice = round1(cashBaseFee * installmentSurchargeMult(2));
-  const threeYearPrice = round1(cashBaseFee * installmentSurchargeMult(3));
+  const twoYearPrice = round1(cashBaseFee * installmentSurchargeMult(2, s));
+  const threeYearPrice = round1(cashBaseFee * installmentSurchargeMult(3, s));
   const installmentExtra =
     neg.mode === "buy" && instYears > 0
       ? round1(Math.max(0, (neg.fixedFee || 0) - cashBaseFee))
@@ -589,8 +590,172 @@ function negotiationView(s) {
       neg.mode === "buy" &&
       !!t &&
       !!t.hidden_injury_risk &&
-      s.staff.medical.level >= 2,
+      (s.staff.medical.level >= 2 || (typeof hasPerk === "function" && hasPerk(s, "trade_hawk"))),
   };
+}
+
+// 谈判桌对手微表情与态度仪（P1-3）
+function negotiationMood(s): {
+  face: string;
+  label: string;
+  cls: "emerald" | "royal" | "amber" | "rose";
+  pct: number;
+  hint: string;
+} | null {
+  const neg = s?.negotiation;
+  if (!neg) return null;
+  const v = negotiationView(s);
+  if (!v) return null;
+  if (neg.field === "club") {
+    const rg = v.reserveRange;
+    const ratio = rg.lo > 0 ? v.clubValue / rg.lo : 1;
+    const pat = neg.clubPatience ?? 3;
+    if (pat <= 1 && ratio < 0.96) {
+      return {
+        face: "😡",
+        label: "即将拍桌离席",
+        cls: "rose",
+        pct: 18,
+        hint: "对方只剩最后 1 点耐心，继续压价极易直接谈崩！",
+      };
+    }
+    if (v.clubValue >= rg.hi * 0.97) {
+      return {
+        face: "😄",
+        label: "颇为满意 · 大概率秒过",
+        cls: "emerald",
+        pct: 92,
+        hint: "报价已触达卖方心理高位，提交几乎稳进个人条款。",
+      };
+    }
+    if (v.clubValue >= rg.lo * 0.98) {
+      return {
+        face: "🙂",
+        label: "愿意坐谈 · 区间博弈",
+        cls: "royal",
+        pct: 68,
+        hint: "落在卖方预估区间内，可成交或换取对方还价草案。",
+      };
+    }
+    if (ratio >= 0.82) {
+      return {
+        face: "🤨",
+        label: "眉头紧锁 · 偏低试探",
+        cls: "amber",
+        pct: 42,
+        hint: "略低于对方底线，建议加浮动奖金或二转分成补齐。",
+      };
+    }
+    return {
+      face: "😠",
+      label: "视为侮辱报价",
+      cls: "rose",
+      pct: 15,
+      hint: "远低于估值区间，直接提交将重创谈判耐心 −2！",
+    };
+  }
+  // 阶段二：经纪人个人条款
+  const req = v.requiredWage || 40;
+  const ratio = req > 0 ? (neg.wage || 0) / req : 1;
+  const pat = neg.agentPatience ?? 3;
+  if (pat <= 1 && ratio < 0.95) {
+    return {
+      face: "😡",
+      label: "经纪人准备摔门",
+      cls: "rose",
+      pct: 18,
+      hint: "仅剩 1 点耐心，加周薪、提定位或加解约金才能救回！",
+    };
+  }
+  if (ratio >= 1.03) {
+    return {
+      face: "😄",
+      label: "笑逐颜开 · 随时落笔",
+      cls: "emerald",
+      pct: 92,
+      hint: "薪资待遇诚意满满，经纪人随时愿意签字。",
+    };
+  }
+  if (ratio >= 0.94) {
+    return {
+      face: "🙂",
+      label: "基本认可 · 可谈签约",
+      cls: "royal",
+      pct: 68,
+      hint: "接近心理预期，配合定位或签字费即可落袋。",
+    };
+  }
+  return {
+    face: "🤨",
+    label: "嫌薪水太低",
+    cls: "amber",
+    pct: 36,
+    hint: "建议拉高定位承诺或开启解约金条款来压低周薪底线。",
+  };
+}
+
+// 一键谈判策略预设（P1-3：大幅降低滑块微操疲劳，100% 兼容手动微调）
+function applyNegPreset(
+  s,
+  preset: "probe" | "fair" | "installment" | "wage_cap" | "wage_fair" | "wage_clause",
+) {
+  const neg = s?.negotiation;
+  if (!neg) return { ok: false, message: "当前没有进行中的谈判。" };
+  const v = negotiationView(s);
+  if (!v) return { ok: false, message: "谈判状态不可用。" };
+
+  if (neg.field === "club") {
+    const rg = v.reserveRange;
+    const isRel = v.isReleaseClause;
+    if (preset === "probe") {
+      neg.installmentYears = 0;
+      neg.fixedFee = round1(Math.max(0.5, rg.lo * 0.92));
+      neg.bonusAmount = Math.min(6, Math.max(2, Math.round(rg.lo * 0.08)));
+      neg.sellOn = 10;
+      return { ok: true, message: "已套用「极限试探」：全款压底 + 浮动与二转补位。" };
+    }
+    if (preset === "fair") {
+      neg.installmentYears = 0;
+      neg.fixedFee = round1(Math.max(0.5, (rg.lo + rg.hi) * 0.52));
+      neg.bonusAmount = Math.min(5, Math.max(0, Math.round((rg.hi - rg.lo) * 0.35)));
+      neg.sellOn = 0;
+      return { ok: true, message: "已套用「公允速签」：全款直击区间中上沿，高通过率。" };
+    }
+    if (preset === "installment") {
+      if (isRel) return { ok: false, message: "违约金一口价不支持分期。" };
+      neg.installmentYears = 2;
+      const mult = installmentSurchargeMult(2, s);
+      neg.fixedFee = round1(Math.max(1, rg.lo * 1.01 * mult));
+      neg.bonusAmount = Math.min(8, Math.max(2, Math.round(rg.lo * 0.1)));
+      neg.sellOn = 5;
+      return { ok: true, message: "已套用「分期腾现款」：2 年分期大幅压低当季首付现金。" };
+    }
+  } else if (neg.field === "contract") {
+    const req = v.requiredWage || neg.wage || 40;
+    if (preset === "wage_cap") {
+      neg.releaseClause = true;
+      neg.releaseClauseTier = "standard";
+      neg.years = 4;
+      neg.wage = round1(Math.max(5, Math.min(v.maxWage, req * 0.91)));
+      return { ok: true, message: "已套用「严控薪资帽」：附带解约金换取更低周薪。" };
+    }
+    if (preset === "wage_fair") {
+      neg.releaseClause = false;
+      neg.years = 4;
+      neg.wage = round1(Math.max(5, Math.min(v.maxWage, req * 1.04)));
+      return { ok: true, message: "已套用「诚意直签」：无解约金条款 + 公允周薪稳过。" };
+    }
+    if (preset === "wage_clause") {
+      const idx = Math.max(0, ROLES.indexOf(neg.role) - 1);
+      neg.role = ROLES[idx] || ROLES[0];
+      neg.releaseClause = true;
+      neg.releaseClauseTier = "ucl";
+      neg.years = 5;
+      neg.wage = round1(Math.max(5, Math.min(v.maxWage, req * 0.94)));
+      return { ok: true, message: `已套用「核心长约」：升档定位为「${neg.role}」换 5 年低薪锁定。` };
+    }
+  }
+  return { ok: false, message: "预设与当前谈判阶段不匹配。" };
 }
 function startNegotiation(s, targetId, opts?: { initialTab?: "buy" | "loan" }) {
   if (!isWindowOpen(s))
@@ -1237,6 +1402,25 @@ function finalizeSigning(s, feeOverride?: number, allowLastCall = false) {
     .filter(Boolean)
     .join("；");
   recordFanRoast(s, p, fee);
+  if (typeof recordHighlightMoment === "function" && (fee >= 25 || p.ability >= 82 || s.round === 4 || s.round === 8)) {
+    recordHighlightMoment(s, {
+      kind: "signing",
+      kicker: "欧洲足球报 · HERE WE GO 官宣",
+      headline: `官宣！${s.clubName} 签下 ${p.name}`,
+      subline: `${p.position} · ${p.age}岁 · 能力 ${p.ability} ｜ 转会费 €${round1(fee)}M · 周薪 €${p.wage_k}K`,
+      metrics: [
+        `转会成交价：${fee > 0 ? `€${round1(fee)}M` : "免签落袋"}`,
+        `签约周薪：€${p.wage_k}K / 周`,
+        `合同定位：${p.role_promise}（${p.contract_years}年）`,
+        `战力评分：能力 ${p.ability}`,
+      ],
+      quote: `${s.clubName} 体育总监雷霆出手！${p.name} 正式披上战袍，转会市场为之震动。`,
+      fanQuote: fee >= 25
+        ? `€${round1(fee)}M 豪购 ${p.name}！只要踢出来总监直接封神！`
+        : `这笔 ${p.name} 性价比拉满，总监谈判桌把对方拿捏死了！`,
+      tone: "emerald",
+    });
+  }
   const wgAfter = wageOverInfo(s);
   const wgNote =
     wgAfter.tier > 0
@@ -2387,6 +2571,29 @@ function acceptListing(s, offerId) {
     recordLedger(s, "原东家二转分成", -clawback);
   }
   recordSigningSale(s, p, netFfp);
+  const saleProfit = round1(netFfp - (p.cost || 0));
+  if (typeof hasPerk === "function" && hasPerk(s, "trade_midas") && saleProfit >= 15) {
+    s.trust = clamp(s.trust + 4, 0, 100);
+    if (s.career) s.career.reputation = clamp((s.career.reputation || 60) + 2, 0, 100);
+    pushTurnRecap(s, `天赋【点石成金·宗师】生效：出售 ${p.name} 净赚 €${saleProfit}M，信任 +4、声望 +2！`);
+  }
+  if (typeof recordHighlightMoment === "function" && (o.total >= 30 || saleProfit >= 15)) {
+    recordHighlightMoment(s, {
+      kind: "profit",
+      kicker: "欧洲足球报 · 黑店财经专刊",
+      headline: `神级套现！€${round1(o.total)}M 高价送走 ${p.name}`,
+      subline: `买家 ${o.buyer} ｜ 本笔净溢价 ${saleProfit >= 0 ? "+" : ""}€${saleProfit}M`,
+      metrics: [
+        `成交总价：€${round1(o.total)}M`,
+        `即期到账：€${round1(netCash)}M`,
+        `账面盈利：${saleProfit >= 0 ? "+" : ""}€${saleProfit}M`,
+        `当前可用预算：€${round1(usableCash(s))}M`,
+      ],
+      quote: `${s.clubName} 总监再次在转会市场完成教科书级高卖套现，账房笑开了花！`,
+      fanQuote: `€${round1(o.total)}M 卖给 ${o.buyer}？欧洲第一黑店实至名归！`,
+      tone: "amber",
+    });
+  }
   if (rest > 0.05)
     s.receivables.push({
       dueSeason: s.season + 1,
@@ -2537,7 +2744,8 @@ function sellOnCashoutValue(s, p) {
   if (!p?.resale || !(p.resale.share > 0) || p.retired) return 0;
   const member = worldMember(s, worldPersonKey(p));
   const curVal = member?.player?.market_value_m ?? calcMarketValue(p);
-  return round1(Math.max(1, curVal * p.resale.share * 0.55));
+  const mult = typeof hasPerk === "function" && hasPerk(s, "trade_youth_gold") ? 0.616 : 0.55;
+  return round1(Math.max(1, curVal * p.resale.share * mult));
 }
 
 function cashoutSellOnClause(s, formerId: string) {

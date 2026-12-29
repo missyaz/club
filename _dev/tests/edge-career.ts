@@ -92,17 +92,18 @@ const observer = new MutationObserver(async () => {
   };
   const league = name =>
     document.querySelector('[data-act="lobby-league"][data-league="' + name + '"]').click();
-  // 核对可见圆点总数和点亮数，覆盖开局以及实际消耗 AP 之后的状态。
+  // 核对顶栏 AP 徽标，覆盖开局以及实际消耗 AP 之后的状态。
   const checkDots = (total, left) => {
-    const dots = document.querySelectorAll(".ap-dots .ap-dot");
-    const lit = document.querySelectorAll(".ap-dots .ap-dot:not(.used)");
-    if (dots.length !== total || lit.length !== left)
-      throw Error("行动点显示错误 " + lit.length + "/" + dots.length);
+    const pills = [...document.querySelectorAll(".p-header .turn-pill, .p-header .tag")];
+    const apPill = pills.find(el => el.textContent.trim().startsWith("AP "));
+    if (!apPill || apPill.textContent.trim() !== "AP " + left + "/" + total)
+      throw Error("行动点显示错误 " + (apPill ? apPill.textContent.trim() : "缺失") + " 期望 AP " + left + "/" + total);
   };
   const spendPoint = () => {
-    if (!pick("ap-board"))
-      document.querySelector('[data-act="ap-sub"][data-sub="board"]').click();
+    tab("finance");
+    document.querySelector('[data-act="finance-sub"][data-sub="fin"]').click();
     click("ap-board");
+    tab("inbox");
   };
   if (pick("start-club")) throw Error("未选队就可以签约");
   league("中超");
@@ -354,7 +355,7 @@ const observer = new MutationObserver(async () => {
       market();
       click("watch-player");
       click("inspect-player");
-      click("start-buy");
+      click("start-loan-buy");
       click("incoming");
       if(!App.state.squad.some(p=>p.incoming))throw Error("租入失败");
       tab("inbox");
