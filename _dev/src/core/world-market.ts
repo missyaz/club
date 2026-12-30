@@ -289,12 +289,25 @@ function autonomousMarket(s) {
       );
       if (available.length < 2) continue;
       for (const p of available) {
+        // AI 市场同样遵守真实需求与保护分层：避免低价强挖他队 T1 非卖核心，优先 T3 合同年与位置刚需。
+        if (
+          typeof evaluateBuyerDemand === "function" &&
+          !evaluateBuyerDemand(s, b, p, p.wage_k, false).eligible
+        ) {
+          continue;
+        }
+        const sTier =
+          typeof sellerProtectionTier === "function"
+            ? sellerProtectionTier(s, { ...p, sourceClub: a })
+            : null;
+        const tierMult = sTier?.tier === "T1" ? 1.55 : 1;
         const fee = round1(
-          Math.max(0.5, p.market_value_m * contractAskingFactor(s, p, a)),
+          Math.max(0.5, p.market_value_m * contractAskingFactor(s, p, a) * tierMult),
         );
         if (fee > team.cash * 1.45) continue;
         const score =
           p.ability +
+          (sTier?.tier === "T3" ? 12 : sTier?.tier === "T1" ? -10 : 0) +
           (p.contract_years === 1 ? 10 : 0) +
           (p.age <= 24 ? 5 : 0) +
           rand() * 8;

@@ -2358,6 +2358,7 @@ const Engine = {
   checkNemesisRound,
   evaluateBuyerDemand,
   diagnoseNoOfferReasons,
+  isHotBargainTarget,
   sellerProtectionTier,
   wageStructureAnchorInfo,
   checkSellPlayerConsent,

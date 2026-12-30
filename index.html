@@ -12717,8 +12717,115 @@ function transferWillingness(s, p, opts) {
     const tapBonus = typeof tappedWillingnessBonus === "function"
         ? tappedWillingnessBonus(s, p)
         : 0;
-    const loanEligibleYouth = age <= 23 && !isReleaseClauseTarget(p) && !isLoanBlockedStar(p);
+    const sellerAllowsLoan = typeof sellerProtectionTier === "function"
+        ? sellerProtectionTier(s, p).allowLoan
+        : true;
+    const loanEligibleYouth = age <= 23 &&
+        !isReleaseClauseTarget(p) &&
+        !isLoanBlockedStar(p) &&
+        sellerAllowsLoan;
     const loanBonus = opts?.pureLoan && loanEligibleYouth ? 600 : 0;
+    // 合同保护期（转会规格 §4.2.4）：本窗或上窗刚签 ≥3 年长约且未挂牌/非同窗纯租的球员默认拒绝二次谈判。
+    const isSameWin = typeof isWindowTransferred === "function" &&
+        typeof marketPerson === "function" &&
+        isWindowTransferred(s, marketPerson(p));
+    const curSeason = s.season || 1;
+    const prevWinKey = (s.round || 1) <= 4 ? `${curSeason - 1}-winter` : `${curSeason}-summer`;
+    const signedRecentLongDeal = Number(p.contract_years || 3) >= 3 &&
+        ((p.signedSeason != null && Number(p.signedSeason) >= curSeason) ||
+            (p.signedWindow != null && p.signedWindow === prevWinKey));
+    if (!p.isFreeAgent &&
+        !isSameWin &&
+        signedRecentLongDeal &&
+        !p.isTransferListed &&
+        p.marketCategory !== "listed" &&
+        p.marketCategory !== "loan") {
+        return {
+            tier: "refuse",
+            allowed: false,
+            loanOnly: false,
+            clubRep,
+            renown,
+            rawGap: 0,
+            effGap: 9999,
+            veteranBonus,
+            agentBonus,
+            loanBonus,
+            wageMult: 1,
+            preferCore: false,
+            label: "新签长约保护期",
+            tagCls: "rose",
+            reason: `${p.name} 近期刚签下长期合同，处于合同保护期，暂拒绝二次谈判。`,
+        };
+    }
+    // 俱乐部层级声望落差（转会规格 §4.2.1）：目标现效力俱乐部声望高出本队 >1500 时原则拒永久加盟（U23 可纯租）；600–1500 进入高薪/核心/跳板观望带。
+    const isFreeOrBosman = !!p.isFreeAgent ||
+        String(p.id || "").startsWith("bos_") ||
+        p.signingBonusM != null;
+    const sellerId = !isFreeOrBosman && typeof currentSeller === "function"
+        ? currentSeller(s, p)
+        : null;
+    const sellerClubDef = sellerId ? CLUB_BY_ID[sellerId] : null;
+    const sellerRep = sellerClubDef
+        ? Number(worldReputation(s, sellerId) || sellerClubDef.reputation || 0)
+        : 0;
+    const rawSellerGap = sellerRep > 0 ? sellerRep - clubRep : 0;
+    const contractYrDiscount = Number(p.contract_years ?? 3) <= 1 ? 700 : 0;
+    const listedDiscount = p.isTransferListed ||
+        p.marketCategory === "listed" ||
+        String(p.player_id || "").startsWith("mkt_")
+        ? 600
+        : 0;
+    const effSellerGap = rawSellerGap -
+        veteranBonus -
+        agentBonus -
+        tapBonus -
+        contractYrDiscount -
+        listedDiscount -
+        loanBonus;
+    if (sellerClubDef && effSellerGap > 1500) {
+        const canCrossTierLoan = loanEligibleYouth &&
+            rawSellerGap - veteranBonus - agentBonus - tapBonus - 600 <= 3600;
+        if (opts?.pureLoan && canCrossTierLoan) {
+            return {
+                tier: "willing",
+                allowed: true,
+                loanOnly: false,
+                clubRep,
+                renown,
+                rawGap: rawSellerGap,
+                effGap: effSellerGap,
+                veteranBonus,
+                agentBonus,
+                loanBonus,
+                wageMult: 1,
+                preferCore: false,
+                label: "接受纯租借练级",
+                tagCls: "emerald",
+                reason: `U23 跨级纯租借豁免：${p.name} 愿意以纯租借方式前来积累一线队出场。`,
+            };
+        }
+        const sellerLoanOnly = !opts?.pureLoan && canCrossTierLoan;
+        return {
+            tier: sellerLoanOnly ? "loan_only" : "refuse",
+            allowed: false,
+            loanOnly: sellerLoanOnly,
+            clubRep,
+            renown,
+            rawGap: rawSellerGap,
+            effGap: effSellerGap,
+            veteranBonus,
+            agentBonus,
+            loanBonus,
+            wageMult: 1,
+            preferCore: false,
+            label: sellerLoanOnly ? "跨级仅接受纯租借" : "俱乐部声望落差·婉拒",
+            tagCls: sellerLoanOnly ? "violet" : "rose",
+            reason: sellerLoanOnly
+                ? `${p.name} 现效力 ${sellerClubDef.display_name}（平台声望落差过大，高出本队逾 1500），暂不考虑永久降级转会，但接受纯租借练级。`
+                : `${p.name} 现效力 ${sellerClubDef.display_name}（平台声望落差过大，高出本队逾 1500），原则上拒绝永久加盟（可待其进入合同年或提升本队声望后再谈）。`,
+        };
+    }
     const rawGap = renown - clubRep;
     const effGap = rawGap - veteranBonus - agentBonus - tapBonus - loanBonus;
     const pureLoanGap = loanEligibleYouth
@@ -12746,16 +12853,20 @@ function transferWillingness(s, p, opts) {
                 : `${p.name}（${meta.label}）认为本队当前声望与竞技平台落差过大，明确拒绝加盟。`,
         };
     }
-    if (effGap > 350) {
-        const wageMult = round1(1.15 + clamp((effGap - 350) / 550, 0, 1) * 0.1);
+    if (effGap > 350 || (sellerClubDef && effSellerGap > 600)) {
+        const renownMult = effGap > 350 ? 1.15 + clamp((effGap - 350) / 550, 0, 1) * 0.1 : 1.15;
+        const clubMult = sellerClubDef && effSellerGap > 600
+            ? 1.15 + clamp((effSellerGap - 600) / 900, 0, 1) * 0.15
+            : 1.15;
+        const wageMult = Math.round(Math.max(renownMult, clubMult) * 100) / 100;
         return {
             tier: "caution",
             allowed: true,
             loanOnly: false,
             clubRep,
             renown,
-            rawGap,
-            effGap,
+            rawGap: Math.max(rawGap, rawSellerGap),
+            effGap: Math.max(effGap, effSellerGap),
             veteranBonus,
             agentBonus,
             loanBonus,
@@ -12763,7 +12874,9 @@ function transferWillingness(s, p, opts) {
             preferCore: true,
             label: "需高薪/核心说服",
             tagCls: "amber",
-            reason: "对方认为本队平台略低于预期，索薪上浮且更看重绝对核心地位或解约金跳板条款。",
+            reason: sellerClubDef && effSellerGap > 600
+                ? `现东家 ${sellerClubDef.display_name} 声望高于本队（落差 600–1500），需提供 +${Math.round((wageMult - 1) * 100)}% 周薪、核心定位或跳板解约金说服加盟。`
+                : "对方认为本队平台略低于预期，索薪上浮且更看重绝对核心地位或解约金跳板条款。",
         };
     }
     let reason = "声望匹配，愿意加盟";
@@ -15107,8 +15220,9 @@ function refreshWindowMarket(s) {
                 continue;
             const posRank = posList.indexOf(p);
             const overallRank = overallRankMap.get(p) ?? 99;
-            const will = transferWillingness(s, p);
-            const loanWill = transferWillingness(s, p, { pureLoan: true });
+            const pWithClub = { ...p, sourceClub: clubId };
+            const will = transferWillingness(s, pWithClub);
+            const loanWill = transferWillingness(s, pWithClub, { pureLoan: true });
             const fitBonus = s.coach && fitsSystem(p, s.coach.tactic) ? 40 : 0;
             const pRenown = effectivePlayerRenown(p);
             const repFit = Math.max(0, 50 - Math.round(Math.abs(pRenown - clubRep) / 60));
@@ -17350,7 +17464,10 @@ function negotiationView(s) {
     const installmentExtra = neg.mode === "buy" && instYears > 0
         ? round1(Math.max(0, (neg.fixedFee || 0) - cashBaseFee))
         : 0;
-    const canLoan = neg.mode === "buy" && canLoanInTarget(t);
+    const sTierView = neg.mode === "buy" && t ? sellerProtectionTier(s, t) : null;
+    const canLoan = neg.mode === "buy" &&
+        canLoanInTarget(t) &&
+        (!sTierView || sTierView.allowLoan);
     const dealTab = canLoan &&
         (neg.dealTab === "loan" ||
             neg.willingness?.loanOnly ||
@@ -17465,6 +17582,19 @@ function negotiationMood(s) {
         };
     }
     // 阶段二：经纪人个人条款
+    if (neg.mode === "buy" &&
+        v.base.age >= 23 &&
+        v.base.age <= 28 &&
+        (v.base.desiredRole === ROLES[0] || v.base.desiredRole === ROLES[1]) &&
+        ROLES.indexOf(neg.role) >= 2) {
+        return {
+            face: "😠",
+            label: "拒接受低定位",
+            cls: "rose",
+            pct: 22,
+            hint: `黄金期主力拒绝「${neg.role}」定位，请至少提升至「${ROLES[1]}」。`,
+        };
+    }
     const req = v.requiredWage || 40;
     const ratio = req > 0 ? (neg.wage || 0) / req : 1;
     const pat = neg.agentPatience ?? 3;
@@ -18402,6 +18532,30 @@ function submitContractOffer(s) {
     const base = contractBase(s, neg);
     if (!base)
         return { ok: false, message: "谈判对象不存在。" };
+    // 定位匹配硬门槛（转会规格 §4.2.2）：黄金期（23–28 岁）即战主力拒绝接受「轮换/潜力」低定位承诺。
+    if (neg.mode === "buy" &&
+        base.age >= 23 &&
+        base.age <= 28 &&
+        (base.desiredRole === ROLES[0] || base.desiredRole === ROLES[1]) &&
+        ROLES.indexOf(neg.role) >= 2) {
+        neg.agentPatience -= 1;
+        syncMarketFromNeg(s);
+        if (neg.agentPatience <= 0) {
+            neg.field = "contract_failed";
+            neg.contractCounter = null;
+            neg.lastQuote =
+                "经纪人合上文件夹起身离席：“我的客户正值黄金期，绝不会为了坐板凳转会！”";
+            return {
+                ok: false,
+                message: `定位过低导致谈判破裂：黄金期主力拒绝「${neg.role}」定位。`,
+            };
+        }
+        neg.lastQuote = `经纪人当场回绝：“${base.name}（${base.age}岁）正值当打之年，拒绝「${neg.role}」定位，至少需要「${ROLES[1]}」承诺！”`;
+        return {
+            ok: false,
+            message: `黄金期主力拒绝「${neg.role}」定位，请至少提升至「${ROLES[1]}」（耐心 −1）。`,
+        };
+    }
     const need = demandedWage(s, neg);
     if (neg.wage < need) {
         const gf = gapFeedback(neg.wage, need);
@@ -18759,7 +18913,7 @@ function startListing(s, playerId, opts) {
     const windowSales = s.director?.windowListedSales?.[wk] || 0;
     const massSaleFactor = windowSales >= 3 ? 0.92 : 1;
     const staleMark = s.director?.staleListings?.[playerId];
-    const staleFactor = staleMark && staleMark.window === wk && staleMark.round < s.round ? 0.8 : 1;
+    const staleFactor = staleMark && staleMark.window === wk && staleMark.round < s.round ? 0.78 : 1;
     const val = Math.min(p.releasePrice ?? Infinity, round1(p.market_value_m *
         pricing.factor *
         tierMult *
@@ -18771,15 +18925,15 @@ function startListing(s, playerId, opts) {
     for (const q of s.world.promises)
         if (q.id === personKey(p) && q.status === "进行中")
             q.offer = true;
-    const cashFee = round1(val * randf(0.88, 1.02));
-    const structTotal = round1(val * randf(1.12, 1.28)), structImm = round1(structTotal * 0.55);
-    // 报价和询价共用真实俱乐部名称，并按需求分（demandScore >= 40）与声望层级过滤；高薪老化冗余可触发 0 报价冷场。
+    // 主动挂牌折价曲线（转会规格 §3.3）：首轮挂牌现金 0.82×–0.95×，滞销次轮叠加 0.78× 流动性折价。
+    const cashFee = round1(val * randf(0.82, 0.95));
+    const structTotal = round1(val * randf(1.05, 1.18)), structImm = round1(structTotal * 0.55);
+    // 报价和询价共用真实俱乐部名称，并按需求分（demandScore >= 40）与声望层级过滤；非超巨且 0 真实买家时严格触发 0 报价冷场。
     const rawBuyers = listingBuyers(s, p, Math.max(cashFee, structImm), wageSubsidyPct);
     const isUnmarketableCold = !rawBuyers.length &&
         !p.releasePrice &&
         !(s.director.domino?.round === s.round && s.director.domino?.position === p.position) &&
-        (p.ability || 65) < 80 &&
-        ((p.age || 25) >= 30 || (p.wage_k || 0) >= 120);
+        (p.ability || 65) < 82;
     if (isUnmarketableCold) {
         const coldReasons = diagnoseNoOfferReasons(s, p, wageSubsidyPct);
         s.director.staleListings ??= {};
@@ -19783,6 +19937,10 @@ function generateIncomingOffers(s) {
                 return false;
             if ((s.director.relations[c.display_name] || 0) <= -40)
                 return false;
+            if (typeof evaluateBuyerDemand === "function" &&
+                !evaluateBuyerDemand(s, c.club_id, p, p.wage_k).eligible) {
+                return false;
+            }
             const testImm = cash < fee ? round1(Math.min(fee * 0.6, cash)) : fee;
             const testDeal = marketDeal(s, p, s.clubId, c.club_id, fee, testImm, p.wage_k, 3, p.role_promise);
             return !worldDealBlock(s, testDeal);
@@ -27193,10 +27351,20 @@ function autonomousMarket(s) {
             if (available.length < 2)
                 continue;
             for (const p of available) {
-                const fee = round1(Math.max(0.5, p.market_value_m * contractAskingFactor(s, p, a)));
+                // AI 市场同样遵守真实需求与保护分层：避免低价强挖他队 T1 非卖核心，优先 T3 合同年与位置刚需。
+                if (typeof evaluateBuyerDemand === "function" &&
+                    !evaluateBuyerDemand(s, b, p, p.wage_k, false).eligible) {
+                    continue;
+                }
+                const sTier = typeof sellerProtectionTier === "function"
+                    ? sellerProtectionTier(s, { ...p, sourceClub: a })
+                    : null;
+                const tierMult = sTier?.tier === "T1" ? 1.55 : 1;
+                const fee = round1(Math.max(0.5, p.market_value_m * contractAskingFactor(s, p, a) * tierMult));
                 if (fee > team.cash * 1.45)
                     continue;
                 const score = p.ability +
+                    (sTier?.tier === "T3" ? 12 : sTier?.tier === "T1" ? -10 : 0) +
                     (p.contract_years === 1 ? 10 : 0) +
                     (p.age <= 24 ? 5 : 0) +
                     rand() * 8;
@@ -29652,6 +29820,8 @@ function seniorTarget(s, p, id, extra) {
         ...(p.pos_prof ? { pos_prof: { ...p.pos_prof } } : {}),
         age: p.age,
         contract_years: p.contract_years ?? 2,
+        ...(p.signedSeason != null ? { signedSeason: p.signedSeason } : {}),
+        ...(p.signedWindow != null ? { signedWindow: p.signedWindow } : {}),
         nation: p.nation,
         renown: p.renown,
         true_ability: p.ability,
@@ -29770,6 +29940,26 @@ function auctionAskingFee(s, t) {
     return effectiveAskingFee(s, t);
 }
 const RIVAL_BID_CHANCE = 0.3;
+// 高性价比 T3 香饽饽判定（转会规格 §4.3）：T3 层级且能力 ≥ 本队首发均值，或 ≤22 岁高潜（潜 ≥ 80）触发更高概率 AI 竞价。
+function isHotBargainTarget(s, t) {
+    if (!t || t.isFreeAgent)
+        return false;
+    const sTier = typeof sellerProtectionTier === "function"
+        ? sellerProtectionTier(s, t)
+        : null;
+    if (!sTier || sTier.tier !== "T3")
+        return false;
+    const ab = Number(t.true_ability ?? t.ability ?? 65);
+    const pot = Number(t.potential ?? ab);
+    const age = Number(t.age ?? 25);
+    if (age <= 22 && pot >= 80)
+        return true;
+    const xi = typeof selectBestXI === "function" ? selectBestXI(s).xi : (s.squad || []).slice(0, 11);
+    const xiAvg = xi.length
+        ? xi.reduce((sum, p) => sum + (Number(p.ability) || 68), 0) / xi.length
+        : 72;
+    return ab >= xiAvg;
+}
 function openAuction(s, t, opts) {
     const from = currentSeller(s, t);
     if (!from)
@@ -29797,9 +29987,10 @@ function openAuction(s, t, opts) {
         exited: false,
         closed: false,
     });
-    // 普通买人谈判仅 30% 概率触发其他俱乐部抢购竞价（截止日截胡预警线除外）。
+    // 普通买人 30% 触发抢购；高性价比 T3 香饽饽提升至 72%，防止无限慢慢磨价。
+    const rivalChance = isHotBargainTarget(s, t) ? 0.72 : RIVAL_BID_CHANCE;
     if (!opts?.forceRivals &&
-        worldRandom(s, "auction-gate-" + key)() >= RIVAL_BID_CHANCE) {
+        worldRandom(s, "auction-gate-" + key)() >= rivalChance) {
         return;
     }
     // 按世界身份、本档种子和声望/需求分层生成跟价者，避免草根被顶级豪门抢或超巨被弱旅抢。
@@ -30101,7 +30292,7 @@ function searchWorldPlayers(s, q = {}) {
                 key: pKey,
                 player: p,
                 askEst: round1(Math.max(1, (p.market_value_m || 1) * mult)),
-                willing: transferWillingness(s, p),
+                willing: transferWillingness(s, { ...p, sourceClub: clubId }),
                 windowTransferred: isWindowTransferred(s, pKey),
             });
         }
@@ -30286,7 +30477,7 @@ function refuseBid(s, id) {
     };
 }
 // 模拟经营卖人端需求评分（0–100）：位置缺口 × 层级能力匹配 × 年龄策略 × 周薪性价比 × 梦想/卫星加成。
-function evaluateBuyerDemand(s, clubId, p, effWage) {
+function evaluateBuyerDemand(s, clubId, p, effWage, fromHuman = true) {
     const sim = footballWorld(s);
     const clubState = sim.clubs[clubId];
     const def = CLUB_BY_ID[clubId];
@@ -30341,9 +30532,9 @@ function evaluateBuyerDemand(s, clubId, p, effWage) {
         score += 20;
     else if (age >= 30 && ab <= avgXiAb + 1)
         score -= 30;
-    // 4. 梦想/旧主或卫星队加成
+    // 4. 梦想/旧主或卫星队加成（仅玩家俱乐部对外卖人时计入玩家外交互动关系）
     const goal = p.profile?.goal;
-    const rel = s.director?.relations?.[def.display_name] || 0;
+    const rel = fromHuman ? s.director?.relations?.[def.display_name] || 0 : 0;
     if ((goal?.kind === "dream" && goal.club === clubId && !goal.done) || rel >= 20) {
         score += 15;
     }
@@ -34674,9 +34865,10 @@ function ensurePoliticalProposals(s) {
             });
         }
     }
-    // 2) 首席球探数据遗珠
+    // 2) 首席球探数据遗珠（高潜投资：优先 ≤22 岁高潜升值标的）
     {
-        const t = takeFromPool((x) => x.age <= 23, (a, b) => (b.potential || 0) - (a.potential || 0) || a.asking_fee_m - b.asking_fee_m);
+        const t = takeFromPool((x) => x.age <= 22, (a, b) => (b.potential || 0) - (a.potential || 0) ||
+            a.asking_fee_m - b.asking_fee_m);
         if (t) {
             items.push({
                 id: `prop_scout_${wk}`,
@@ -34736,9 +34928,16 @@ function ensurePoliticalProposals(s) {
             });
         }
     }
-    // 4) 超级经纪人暗门搭售
+    // 4) 性价比捡漏 / 超级经纪人暗门搭售（优先 T3 合同年、冬窗清仓、挂牌或低成本租借标的）
     {
-        const t = takeFromPool(() => true, (a, b) => (b.true_ability || 0) - (a.true_ability || 0));
+        const isT3Bargain = (x) => (typeof sellerProtectionTier === "function" &&
+            sellerProtectionTier(s, x).tier === "T3") ||
+            (x.contract_years ?? 3) <= 1 ||
+            x.marketCategory === "listed" ||
+            x.marketCategory === "loan";
+        const t = takeFromPool(isT3Bargain, (a, b) => Number(isT3Bargain(b)) - Number(isT3Bargain(a)) ||
+            (a.asking_fee_m || 20) / Math.max(1, a.true_ability || 65) -
+                (b.asking_fee_m || 20) / Math.max(1, b.true_ability || 65));
         if (t) {
             const agIdx = typeof agencyOf === "function" ? agencyOf(t) : 0;
             const agName = agencies[agIdx] || "超级经纪公司";
@@ -39351,6 +39550,7 @@ const Engine = {
     checkNemesisRound,
     evaluateBuyerDemand,
     diagnoseNoOfferReasons,
+    isHotBargainTarget,
     sellerProtectionTier,
     wageStructureAnchorInfo,
     checkSellPlayerConsent,
@@ -52089,7 +52289,9 @@ function renderTransferTab(s) {
             if (hasTrait(p, COACH_TRUSTEE_TRAIT))
                 badgeHtml = `<span class="tag royal">主帅嫡系</span>`;
             else if (p.contract_years <= 1)
-                badgeHtml = `<span class="tag amber">合同年</span>`;
+                badgeHtml = `<span class="tag rose">合同年</span>`;
+            else if (p.contract_years === 2 && !p.incoming)
+                badgeHtml = `<span class="tag royal">剩2季·可续约</span>`;
             else if (p.origin === "youth" ||
                 (p.age <= 21 && Engine.prospectPotentialBasis(p) >= 82))
                 badgeHtml = `<span class="tag emerald">青训高潜</span>`;
@@ -52382,6 +52584,7 @@ function renderTransferTab(s) {
                     .map((h) => {
                     const p = h.player;
                     const rMeta = Engine.playerRenownMeta(p);
+                    const sTier = Engine.sellerProtectionTier(s, { ...p, sourceClub: h.clubId });
                     const regTag = Engine.registrationOriginTag(s, p);
                     const blocked = !open || (!h.willing.allowed && !h.willing.loanOnly);
                     const winMoved = !!h.windowTransferred;
@@ -52391,6 +52594,7 @@ function renderTransferTab(s) {
                       <div class="pc-title-wrap">
                         <strong class="pc-name">${esc(p.name)}</strong>
                         <span class="tag">${esc(h.clubName)}</span>
+                        <span class="tag ${sTier.tagCls}" title="${esc(sTier.reason)}">${esc(sTier.label)}</span>
                         <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
                         <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
                         ${winMoved ? `<span class="tag amber">本窗已转会</span>` : ""}
@@ -52405,9 +52609,9 @@ function renderTransferTab(s) {
                       <div class="pc-stat"><span>所属联赛</span><strong>${esc(h.league)}</strong></div>
                     </div>
                     <div class="pc-foot">
-                      <div class="pc-foot-aux"><span class="pc-note">${winMoved ? "本窗禁连线转会，仅可纯租借" : esc(h.willing.label)}</span></div>
+                      <div class="pc-foot-aux"><span class="pc-note">${winMoved ? "本窗禁连线转会，仅可纯租借" : sTier.tier === "T1" ? esc(sTier.reason) : esc(h.willing.label)}</span></div>
                       <div class="pc-foot-main">
-                        ${!blocked && Engine.canLoanInTarget(p) ? `<button class="mini-btn ${winMoved ? "pri" : ""}" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
+                        ${!blocked && Engine.canLoanInTarget(p) && sTier.allowLoan ? `<button class="mini-btn ${winMoved ? "pri" : ""}" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
                         <button class="mini-btn ${buyBlocked ? "" : "pri"}" ${buyBlocked ? "disabled" : ""} data-act="quick-approach" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">${!open ? "休窗" : winMoved ? "本窗已转会" : !h.willing.allowed && !h.willing.loanOnly ? "婉拒" : "立即询价"}</button>
                       </div>
                     </div>
@@ -52462,6 +52666,7 @@ function renderTransferTab(s) {
                 const blacklisted = m.blacklistWindow === Engine.currentWindowKey(s);
                 const available = Engine.isTargetAvailable(s, t.player_id);
                 const rMeta = Engine.playerRenownMeta(t);
+                const sTier = Engine.sellerProtectionTier(s, t);
                 const will = Engine.transferWillingness(s, t);
                 const refused = !m.signed && !m.gone && !will.allowed && !will.loanOnly;
                 const disabled = !open || stage >= 3 || !available || refused;
@@ -52515,6 +52720,7 @@ function renderTransferTab(s) {
                             : "";
                 const canLoanBtn = !disabled &&
                     Engine.canLoanInTarget(t) &&
+                    sTier.allowLoan &&
                     !will.loanOnly;
                 const btnText = m.signed
                     ? "已签入"
@@ -52566,6 +52772,7 @@ function renderTransferTab(s) {
             <div class="pc-title-wrap">
               <strong class="pc-name">${esc(t.name)}</strong>
               ${inNegotiation ? `<span class="tag emerald">谈判中</span>` : ""}
+              <span class="tag ${sTier.tagCls}" title="${esc(sTier.reason)}">${esc(sTier.label)}</span>
               ${tagHtml}
               <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
               <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
@@ -54672,9 +54879,11 @@ function renderNegotiationModal(s) {
 
         ${(() => {
             const pTarget = neg.mode === "buy" ? Engine.getTargetDef(s, neg.targetId) : Engine.findPlayer(s, neg.playerId);
-            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage, neg.mode === "renew" ? pTarget : null);
+            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage);
+            const willBreak = anchor.broken &&
+                (neg.mode === "buy" || neg.wage > (Number(pTarget?.wage_k) || 0));
             const ageWarn = (Number(pTarget?.age) || 24) >= 29 && (neg.years || 3) >= 4;
-            return `${anchor.broken ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ ${esc(anchor.warning)}</div>` : ""}${ageWarn ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ 高龄长约折旧警示：${pTarget.age} 岁签 ${neg.years} 年合同，后期能力下滑将极难脱手。</div>` : ""}`;
+            return `${willBreak ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ ${esc(anchor.warning)}</div>` : ""}${ageWarn ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ 高龄长约折旧警示：${pTarget.age} 岁签 ${neg.years} 年合同，后期能力下滑将极难脱手。</div>` : ""}`;
         })()}
 
         <div class="slider-row">
@@ -54730,10 +54939,21 @@ function renderNegotiationModal(s) {
         ${isBuy ? `<div class="clause-bar">${clause("extend", "25 场续约一年")}${clause("reduction", "无缘欧冠降薪 20%")}${clause("raise", "签字费 €2M · 解约金 +50%")}</div>` : ""}
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
 
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:9px;">
-          <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong>${isBuy && v.deferredTotal > 0 ? ` <span style="font-size:10.5px;">（余 €${v.deferredTotal}M 分${v.installmentYears}年）</span>` : ""}</span>
-          <span>可用预算：<strong class="mono" data-live="usable" style="color:${v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)"};">€${v.usable}M</strong></span>
-        </div>
+        ${(() => {
+            const pTarget = neg.mode === "buy" ? Engine.getTargetDef(s, neg.targetId) : Engine.findPlayer(s, neg.playerId);
+            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage);
+            const willBreak = anchor.broken &&
+                (neg.mode === "buy" || neg.wage > (Number(pTarget?.wage_k) || 0));
+            const ffpDelta = isBuy ? round1((v.downPayment || 0) + (v.swapClawback || 0)) : 0;
+            const capRatio = wp.cap > 0 ? ((wp.total / wp.cap) * 100).toFixed(1) : "0.0";
+            return `<div class="card card-tight mono" style="margin-bottom:8px;font-size:11px;display:flex;flex-direction:column;gap:3px;">
+              <div class="between">
+                <span>签约前影响预览</span>
+                <span class="tag ${willBreak ? "rose" : wp.tier > 0 ? "amber" : "emerald"}">${willBreak ? "⚠ 打破薪资梯度" : wp.tier > 0 ? "超帽风险" : "结构健康"}</span>
+              </div>
+              <div>现金 −<strong style="color:${v.usable >= v.totalCash ? "var(--navy)" : "var(--rose)"};" data-live="totalCash">€${v.totalCash}M</strong>（余 <strong data-live="usable">€${v.usable}M</strong>） · FFP <strong>${ffpDelta > 0 ? `−€${ffpDelta}M` : "€0M"}</strong> · 占帽 <strong data-live="wageAfterRatio">${capRatio}%</strong>${isBuy && v.deferredTotal > 0 ? ` · 分${v.installmentYears}年余€${v.deferredTotal}M` : ""}</div>
+            </div>`;
+        })()}
 
         <div style="display:flex;gap:7px;">
           <button class="mini-btn" style="flex:0.65;" data-act="neg-suspend">挂起</button>
@@ -55600,6 +55820,7 @@ function renderPlayerSheet(s) {
         <div class="kv-row"><span>当前周薪 / 估值</span><strong class="mono">€${p.wage_k}K/周 · €${p.market_value_m}M</strong></div>
         <div class="kv-row"><span>角色与状态</span><span style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
           <span class="tag">${esc(p.role_promise)}</span>
+          ${p.contract_years <= 1 ? `<span class="tag rose">合同年·高危</span>` : p.contract_years === 2 ? `<span class="tag royal">剩2季·安全续约窗</span>` : ""}
           ${fits ? `<span class="tag emerald">契合战术</span>` : `<span class="tag amber">待磨合</span>`}
           ${regTag ? `<span class="tag ${regTag.cls}">${esc(regTag.label)}</span>` : ""}
           ${isCap ? `<span class="tag royal">队长</span>` : ""}

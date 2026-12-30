@@ -355,8 +355,9 @@ function refreshWindowMarket(s) {
       if (depth < 2) continue;
       const posRank = posList.indexOf(p);
       const overallRank = overallRankMap.get(p) ?? 99;
-      const will = transferWillingness(s, p);
-      const loanWill = transferWillingness(s, p, { pureLoan: true });
+      const pWithClub = { ...p, sourceClub: clubId };
+      const will = transferWillingness(s, pWithClub);
+      const loanWill = transferWillingness(s, pWithClub, { pureLoan: true });
       const fitBonus = s.coach && fitsSystem(p, s.coach.tactic) ? 40 : 0;
       const pRenown = effectivePlayerRenown(p);
       const repFit = Math.max(

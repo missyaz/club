@@ -21,7 +21,7 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInContext(
   script.replace(
     "const Engine = {",
-    "const Engine = { demandedWage, seniorTarget, recordGate, settleOperations, beginOperations, worldClub, worldRoster,",
+    "const Engine = { demandedWage, seniorTarget, recordGate, settleOperations, beginOperations, worldClub, worldRoster, autonomousMarket, openAuction, activeAuction, marketPerson,",
   ),
   env,
 );
@@ -317,6 +317,140 @@ function fresh(club = "eng_man_red") {
   assert.equal(E.evaluatePhilosophySeason(sLev).honored, true);
   assert.equal(E.useFinancialLever(sLev, "naming_rights").ok, true);
   assert.equal(E.evaluatePhilosophySeason(sLev).honored, false, "动用球场冠名权杠杆后应识别偏离财务稳健");
+}
+
+// 10. 买人端：俱乐部声望落差（>1500 拒永久/U23 仅纯租；600-1500 观望带）+ 合同保护期
+{
+  const lowClub = E.CLUBS_DB.clubs
+    .filter((c: any) => c.reputation >= 5200 && c.reputation <= 5800)[0];
+  const s = fresh(lowClub.club_id);
+  s.round = 3;
+  const realMadridId = "esp_mad_white"; // rep ~8800 -> gap > 2500
+  const primeTarget = {
+    player_id: "test_gap_prime",
+    source_uid: 9981001,
+    sourceClub: realMadridId,
+    source_club_name: E.CLUBS_DB.clubs.find((c: any) => c.club_id === realMadridId).display_name,
+    name: "豪门当打中场",
+    position: "中场",
+    age: 26,
+    ability: 76,
+    true_ability: 76,
+    potential: 78,
+    renown: lowClub.reputation + 100, // 球员本人声望不高，测试俱乐部声望落差拦截
+    contract_years: 3,
+    asking_fee_m: 18,
+    fair_value_m: 18,
+    desired_wage_k: 40,
+    desired_role: "常规主力",
+    tactic_tags: ["高位逼抢"],
+    traits: [],
+  };
+  const wPrime = E.transferWillingness(s, primeTarget);
+  assert.equal(wPrime.allowed, false, "现东家声望高出 >1500 且非合同年时应拒绝永久加盟");
+  assert.equal(wPrime.loanOnly, false);
+
+  // 20 岁非超巨且非 T1 青训允许仅纯租借，且 pureLoan: true 必须返回 allowed: true
+  const youthTarget = { ...primeTarget, player_id: "test_gap_u21", age: 20, renown: 4800, potential: 80 };
+  const wYouth = E.transferWillingness(s, youthTarget);
+  assert.equal(wYouth.allowed, false);
+  assert.equal(wYouth.loanOnly, true, "跨级俱乐部 U23 非超巨应允许仅纯租借");
+  assert.equal(
+    E.transferWillingness(s, youthTarget, { pureLoan: true }).allowed,
+    true,
+    "pureLoan: true 必须与 loanOnly 保持一致",
+  );
+  // T1 非卖青训（potential >= 84）不可产生 loanOnly 死胡同
+  const t1CrownYouth = { ...youthTarget, player_id: "test_t1_crown", potential: 90 };
+  const wCrown = E.transferWillingness(s, t1CrownYouth);
+  assert.equal(wCrown.loanOnly, false, "T1 非卖核心青训不应标记为 loanOnly");
+
+  // 合同保护期：本季或上窗刚签 ≥3 年长约拒绝二次谈判
+  const protectedTarget = {
+    ...primeTarget,
+    player_id: "test_contract_protected",
+    sourceClub: lowClub.club_id,
+    signedSeason: s.season,
+    contract_years: 4,
+  };
+  const wProt = E.transferWillingness(s, protectedTarget);
+  assert.equal(wProt.allowed, false);
+  assert.match(wProt.label, /保护期/);
+  const prevWinProtected = {
+    ...primeTarget,
+    player_id: "test_prev_win_protected",
+    sourceClub: lowClub.club_id,
+    signedWindow: `${s.season - 1}-winter`,
+    contract_years: 4,
+  };
+  assert.equal(E.transferWillingness(s, prevWinProtected).allowed, false);
+}
+
+// 11. 买人端：黄金期（23–28 岁）即战主力拒绝「轮换/潜力」定位承诺
+{
+  const s = fresh("eng_man_red");
+  s.round = 3;
+  s.cash = 300;
+  s.wageCap = 20000;
+  const primeStar = {
+    player_id: "test_prime_role",
+    source_uid: 9981002,
+    source_club_name: "测试队",
+    name: "黄金期主力边锋",
+    position: "边锋",
+    age: 26,
+    ability: 80,
+    true_ability: 80,
+    potential: 82,
+    renown: 7200,
+    contract_years: 2,
+    asking_fee_m: 25,
+    fair_value_m: 25,
+    desired_wage_k: 70,
+    desired_role: "常规主力",
+    club_patience: 3,
+    agent_patience: 3,
+    tactic_tags: ["高位逼抢"],
+    traits: [],
+  };
+  s.dynamicTargets.push(primeStar);
+  s.market[primeStar.player_id] = { clubPatience: 3, agentPatience: 3, blacklistWindow: null, signed: false, gone: false };
+  assert.equal(E.startNegotiation(s, primeStar.player_id).ok, true);
+  s.negotiation.field = "contract";
+  s.negotiation.wage = 120;
+  s.negotiation.role = "轮换奇兵";
+  assert.match(E.negotiationMood(s).label, /低定位/);
+  const rej = E.submitContractOffer(s);
+  assert.equal(rej.ok, false, "26 岁黄金期主力必须拒绝轮换定位");
+  assert.match(rej.message, /黄金期主力拒绝/);
+  // 提升至「常规主力」后可通过
+  s.negotiation.role = "常规主力";
+  assert.equal(E.submitContractOffer(s).ok, true);
+}
+
+// 12. 买人端：T3 香饽饽识别与 AI 世界市场流动性验证（不死锁）
+{
+  const s = fresh("eng_man_red");
+  s.round = 3;
+  const bargain = {
+    player_id: "test_t3_hot",
+    source_uid: 9981003,
+    name: "合同年高潜小妖",
+    position: "中场",
+    age: 21,
+    ability: 76,
+    true_ability: 76,
+    potential: 86,
+    contract_years: 1,
+    asking_fee_m: 14,
+  };
+  assert.equal(E.isHotBargainTarget(s, bargain), true);
+
+  // 运行自主 AI 市场，确保接入 demandScore + sellerTier 后 300 队仍保持健康流动性
+  const movesBefore = (s.career.sim?.moves || []).length;
+  E.autonomousMarket(s);
+  const movesAfter = (s.career.sim?.moves || []).length;
+  assert.ok(movesAfter > movesBefore, "AI 世界市场接入需求与分层后不应死锁（应有真实成交）");
 }
 
 console.log("✓ 模拟经营核心玩法重构（Phase 0–3）全量回归测试通过！");

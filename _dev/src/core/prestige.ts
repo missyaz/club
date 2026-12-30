@@ -118,9 +118,131 @@ function transferWillingness(
     typeof tappedWillingnessBonus === "function"
       ? tappedWillingnessBonus(s, p)
       : 0;
+  const sellerAllowsLoan =
+    typeof sellerProtectionTier === "function"
+      ? sellerProtectionTier(s, p).allowLoan
+      : true;
   const loanEligibleYouth =
-    age <= 23 && !isReleaseClauseTarget(p) && !isLoanBlockedStar(p);
+    age <= 23 &&
+    !isReleaseClauseTarget(p) &&
+    !isLoanBlockedStar(p) &&
+    sellerAllowsLoan;
   const loanBonus = opts?.pureLoan && loanEligibleYouth ? 600 : 0;
+
+  // 合同保护期（转会规格 §4.2.4）：本窗或上窗刚签 ≥3 年长约且未挂牌/非同窗纯租的球员默认拒绝二次谈判。
+  const isSameWin =
+    typeof isWindowTransferred === "function" &&
+    typeof marketPerson === "function" &&
+    isWindowTransferred(s, marketPerson(p));
+  const curSeason = s.season || 1;
+  const prevWinKey =
+    (s.round || 1) <= 4 ? `${curSeason - 1}-winter` : `${curSeason}-summer`;
+  const signedRecentLongDeal =
+    Number(p.contract_years || 3) >= 3 &&
+    ((p.signedSeason != null && Number(p.signedSeason) >= curSeason) ||
+      (p.signedWindow != null && p.signedWindow === prevWinKey));
+  if (
+    !p.isFreeAgent &&
+    !isSameWin &&
+    signedRecentLongDeal &&
+    !p.isTransferListed &&
+    p.marketCategory !== "listed" &&
+    p.marketCategory !== "loan"
+  ) {
+    return {
+      tier: "refuse",
+      allowed: false,
+      loanOnly: false,
+      clubRep,
+      renown,
+      rawGap: 0,
+      effGap: 9999,
+      veteranBonus,
+      agentBonus,
+      loanBonus,
+      wageMult: 1,
+      preferCore: false,
+      label: "新签长约保护期",
+      tagCls: "rose",
+      reason: `${p.name} 近期刚签下长期合同，处于合同保护期，暂拒绝二次谈判。`,
+    };
+  }
+
+  // 俱乐部层级声望落差（转会规格 §4.2.1）：目标现效力俱乐部声望高出本队 >1500 时原则拒永久加盟（U23 可纯租）；600–1500 进入高薪/核心/跳板观望带。
+  const isFreeOrBosman =
+    !!p.isFreeAgent ||
+    String(p.id || "").startsWith("bos_") ||
+    p.signingBonusM != null;
+  const sellerId =
+    !isFreeOrBosman && typeof currentSeller === "function"
+      ? currentSeller(s, p)
+      : null;
+  const sellerClubDef = sellerId ? CLUB_BY_ID[sellerId] : null;
+  const sellerRep = sellerClubDef
+    ? Number(worldReputation(s, sellerId) || sellerClubDef.reputation || 0)
+    : 0;
+  const rawSellerGap = sellerRep > 0 ? sellerRep - clubRep : 0;
+  const contractYrDiscount = Number(p.contract_years ?? 3) <= 1 ? 700 : 0;
+  const listedDiscount =
+    p.isTransferListed ||
+    p.marketCategory === "listed" ||
+    String(p.player_id || "").startsWith("mkt_")
+      ? 600
+      : 0;
+  const effSellerGap =
+    rawSellerGap -
+    veteranBonus -
+    agentBonus -
+    tapBonus -
+    contractYrDiscount -
+    listedDiscount -
+    loanBonus;
+
+  if (sellerClubDef && effSellerGap > 1500) {
+    const canCrossTierLoan =
+      loanEligibleYouth &&
+      rawSellerGap - veteranBonus - agentBonus - tapBonus - 600 <= 3600;
+    if (opts?.pureLoan && canCrossTierLoan) {
+      return {
+        tier: "willing",
+        allowed: true,
+        loanOnly: false,
+        clubRep,
+        renown,
+        rawGap: rawSellerGap,
+        effGap: effSellerGap,
+        veteranBonus,
+        agentBonus,
+        loanBonus,
+        wageMult: 1,
+        preferCore: false,
+        label: "接受纯租借练级",
+        tagCls: "emerald",
+        reason: `U23 跨级纯租借豁免：${p.name} 愿意以纯租借方式前来积累一线队出场。`,
+      };
+    }
+    const sellerLoanOnly = !opts?.pureLoan && canCrossTierLoan;
+    return {
+      tier: sellerLoanOnly ? "loan_only" : "refuse",
+      allowed: false,
+      loanOnly: sellerLoanOnly,
+      clubRep,
+      renown,
+      rawGap: rawSellerGap,
+      effGap: effSellerGap,
+      veteranBonus,
+      agentBonus,
+      loanBonus,
+      wageMult: 1,
+      preferCore: false,
+      label: sellerLoanOnly ? "跨级仅接受纯租借" : "俱乐部声望落差·婉拒",
+      tagCls: sellerLoanOnly ? "violet" : "rose",
+      reason: sellerLoanOnly
+        ? `${p.name} 现效力 ${sellerClubDef.display_name}（平台声望落差过大，高出本队逾 1500），暂不考虑永久降级转会，但接受纯租借练级。`
+        : `${p.name} 现效力 ${sellerClubDef.display_name}（平台声望落差过大，高出本队逾 1500），原则上拒绝永久加盟（可待其进入合同年或提升本队声望后再谈）。`,
+    };
+  }
+
   const rawGap = renown - clubRep;
   const effGap = rawGap - veteranBonus - agentBonus - tapBonus - loanBonus;
   const pureLoanGap = loanEligibleYouth
@@ -150,18 +272,22 @@ function transferWillingness(
         : `${p.name}（${meta.label}）认为本队当前声望与竞技平台落差过大，明确拒绝加盟。`,
     };
   }
-  if (effGap > 350) {
-    const wageMult = round1(
-      1.15 + clamp((effGap - 350) / 550, 0, 1) * 0.1,
-    );
+  if (effGap > 350 || (sellerClubDef && effSellerGap > 600)) {
+    const renownMult =
+      effGap > 350 ? 1.15 + clamp((effGap - 350) / 550, 0, 1) * 0.1 : 1.15;
+    const clubMult =
+      sellerClubDef && effSellerGap > 600
+        ? 1.15 + clamp((effSellerGap - 600) / 900, 0, 1) * 0.15
+        : 1.15;
+    const wageMult = Math.round(Math.max(renownMult, clubMult) * 100) / 100;
     return {
       tier: "caution",
       allowed: true,
       loanOnly: false,
       clubRep,
       renown,
-      rawGap,
-      effGap,
+      rawGap: Math.max(rawGap, rawSellerGap),
+      effGap: Math.max(effGap, effSellerGap),
       veteranBonus,
       agentBonus,
       loanBonus,
@@ -170,7 +296,9 @@ function transferWillingness(
       label: "需高薪/核心说服",
       tagCls: "amber",
       reason:
-        "对方认为本队平台略低于预期，索薪上浮且更看重绝对核心地位或解约金跳板条款。",
+        sellerClubDef && effSellerGap > 600
+          ? `现东家 ${sellerClubDef.display_name} 声望高于本队（落差 600–1500），需提供 +${Math.round((wageMult - 1) * 100)}% 周薪、核心定位或跳板解约金说服加盟。`
+          : "对方认为本队平台略低于预期，索薪上浮且更看重绝对核心地位或解约金跳板条款。",
     };
   }
   let reason = "声望匹配，愿意加盟";

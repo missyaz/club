@@ -354,9 +354,12 @@ function renderNegotiationModal(s) {
         ${
           (() => {
             const pTarget = neg.mode === "buy" ? Engine.getTargetDef(s, neg.targetId) : Engine.findPlayer(s, neg.playerId);
-            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage, neg.mode === "renew" ? pTarget : null);
+            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage);
+            const willBreak =
+              anchor.broken &&
+              (neg.mode === "buy" || neg.wage > (Number(pTarget?.wage_k) || 0));
             const ageWarn = (Number(pTarget?.age) || 24) >= 29 && (neg.years || 3) >= 4;
-            return `${anchor.broken ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ ${esc(anchor.warning)}</div>` : ""}${ageWarn ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ 高龄长约折旧警示：${pTarget.age} 岁签 ${neg.years} 年合同，后期能力下滑将极难脱手。</div>` : ""}`;
+            return `${willBreak ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ ${esc(anchor.warning)}</div>` : ""}${ageWarn ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ 高龄长约折旧警示：${pTarget.age} 岁签 ${neg.years} 年合同，后期能力下滑将极难脱手。</div>` : ""}`;
           })()
         }
 
@@ -418,10 +421,24 @@ function renderNegotiationModal(s) {
         ${isBuy ? `<div class="clause-bar">${clause("extend", "25 场续约一年")}${clause("reduction", "无缘欧冠降薪 20%")}${clause("raise", "签字费 €2M · 解约金 +50%")}</div>` : ""}
         <div class="feedback-box">${esc(neg.lastQuote)}</div>
 
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:9px;">
-          <span>本次立即支付：<strong class="mono" style="color:var(--navy);" data-live="totalCash">€${v.totalCash}M</strong>${isBuy && v.deferredTotal > 0 ? ` <span style="font-size:10.5px;">（余 €${v.deferredTotal}M 分${v.installmentYears}年）</span>` : ""}</span>
-          <span>可用预算：<strong class="mono" data-live="usable" style="color:${v.usable >= v.totalCash ? "var(--emerald)" : "var(--rose)"};">€${v.usable}M</strong></span>
-        </div>
+        ${
+          (() => {
+            const pTarget = neg.mode === "buy" ? Engine.getTargetDef(s, neg.targetId) : Engine.findPlayer(s, neg.playerId);
+            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage);
+            const willBreak =
+              anchor.broken &&
+              (neg.mode === "buy" || neg.wage > (Number(pTarget?.wage_k) || 0));
+            const ffpDelta = isBuy ? round1((v.downPayment || 0) + (v.swapClawback || 0)) : 0;
+            const capRatio = wp.cap > 0 ? ((wp.total / wp.cap) * 100).toFixed(1) : "0.0";
+            return `<div class="card card-tight mono" style="margin-bottom:8px;font-size:11px;display:flex;flex-direction:column;gap:3px;">
+              <div class="between">
+                <span>签约前影响预览</span>
+                <span class="tag ${willBreak ? "rose" : wp.tier > 0 ? "amber" : "emerald"}">${willBreak ? "⚠ 打破薪资梯度" : wp.tier > 0 ? "超帽风险" : "结构健康"}</span>
+              </div>
+              <div>现金 −<strong style="color:${v.usable >= v.totalCash ? "var(--navy)" : "var(--rose)"};" data-live="totalCash">€${v.totalCash}M</strong>（余 <strong data-live="usable">€${v.usable}M</strong>） · FFP <strong>${ffpDelta > 0 ? `−€${ffpDelta}M` : "€0M"}</strong> · 占帽 <strong data-live="wageAfterRatio">${capRatio}%</strong>${isBuy && v.deferredTotal > 0 ? ` · 分${v.installmentYears}年余€${v.deferredTotal}M` : ""}</div>
+            </div>`;
+          })()
+        }
 
         <div style="display:flex;gap:7px;">
           <button class="mini-btn" style="flex:0.65;" data-act="neg-suspend">挂起</button>
@@ -1351,6 +1368,7 @@ function renderPlayerSheet(s) {
         <div class="kv-row"><span>当前周薪 / 估值</span><strong class="mono">€${p.wage_k}K/周 · €${p.market_value_m}M</strong></div>
         <div class="kv-row"><span>角色与状态</span><span style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
           <span class="tag">${esc(p.role_promise)}</span>
+          ${p.contract_years <= 1 ? `<span class="tag rose">合同年·高危</span>` : p.contract_years === 2 ? `<span class="tag royal">剩2季·安全续约窗</span>` : ""}
           ${fits ? `<span class="tag emerald">契合战术</span>` : `<span class="tag amber">待磨合</span>`}
           ${regTag ? `<span class="tag ${regTag.cls}">${esc(regTag.label)}</span>` : ""}
           ${isCap ? `<span class="tag royal">队长</span>` : ""}

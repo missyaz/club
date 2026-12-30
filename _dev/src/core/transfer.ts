@@ -640,7 +640,12 @@ function negotiationView(s) {
     neg.mode === "buy" && instYears > 0
       ? round1(Math.max(0, (neg.fixedFee || 0) - cashBaseFee))
       : 0;
-  const canLoan = neg.mode === "buy" && canLoanInTarget(t);
+  const sTierView =
+    neg.mode === "buy" && t ? sellerProtectionTier(s, t) : null;
+  const canLoan =
+    neg.mode === "buy" &&
+    canLoanInTarget(t) &&
+    (!sTierView || sTierView.allowLoan);
   const dealTab =
     canLoan &&
     (neg.dealTab === "loan" ||
@@ -766,6 +771,21 @@ function negotiationMood(s): {
     };
   }
   // 阶段二：经纪人个人条款
+  if (
+    neg.mode === "buy" &&
+    v.base.age >= 23 &&
+    v.base.age <= 28 &&
+    (v.base.desiredRole === ROLES[0] || v.base.desiredRole === ROLES[1]) &&
+    ROLES.indexOf(neg.role) >= 2
+  ) {
+    return {
+      face: "😠",
+      label: "拒接受低定位",
+      cls: "rose",
+      pct: 22,
+      hint: `黄金期主力拒绝「${neg.role}」定位，请至少提升至「${ROLES[1]}」。`,
+    };
+  }
   const req = v.requiredWage || 40;
   const ratio = req > 0 ? (neg.wage || 0) / req : 1;
   const pat = neg.agentPatience ?? 3;
@@ -1710,6 +1730,32 @@ function submitContractOffer(s) {
     return { ok: false, message: "不在合同阶段。" };
   const base = contractBase(s, neg);
   if (!base) return { ok: false, message: "谈判对象不存在。" };
+  // 定位匹配硬门槛（转会规格 §4.2.2）：黄金期（23–28 岁）即战主力拒绝接受「轮换/潜力」低定位承诺。
+  if (
+    neg.mode === "buy" &&
+    base.age >= 23 &&
+    base.age <= 28 &&
+    (base.desiredRole === ROLES[0] || base.desiredRole === ROLES[1]) &&
+    ROLES.indexOf(neg.role) >= 2
+  ) {
+    neg.agentPatience -= 1;
+    syncMarketFromNeg(s);
+    if (neg.agentPatience <= 0) {
+      neg.field = "contract_failed";
+      neg.contractCounter = null;
+      neg.lastQuote =
+        "经纪人合上文件夹起身离席：“我的客户正值黄金期，绝不会为了坐板凳转会！”";
+      return {
+        ok: false,
+        message: `定位过低导致谈判破裂：黄金期主力拒绝「${neg.role}」定位。`,
+      };
+    }
+    neg.lastQuote = `经纪人当场回绝：“${base.name}（${base.age}岁）正值当打之年，拒绝「${neg.role}」定位，至少需要「${ROLES[1]}」承诺！”`;
+    return {
+      ok: false,
+      message: `黄金期主力拒绝「${neg.role}」定位，请至少提升至「${ROLES[1]}」（耐心 −1）。`,
+    };
+  }
   const need = demandedWage(s, neg);
   if (neg.wage < need) {
     const gf = gapFeedback(neg.wage, need);
@@ -2117,7 +2163,7 @@ function startListing(
   const massSaleFactor = windowSales >= 3 ? 0.92 : 1;
   const staleMark = s.director?.staleListings?.[playerId];
   const staleFactor =
-    staleMark && staleMark.window === wk && staleMark.round < s.round ? 0.8 : 1;
+    staleMark && staleMark.window === wk && staleMark.round < s.round ? 0.78 : 1;
   const val = Math.min(
     p.releasePrice ?? Infinity,
     round1(
@@ -2133,10 +2179,11 @@ function startListing(
   );
   for (const q of s.world.promises)
     if (q.id === personKey(p) && q.status === "进行中") q.offer = true;
-  const cashFee = round1(val * randf(0.88, 1.02));
-  const structTotal = round1(val * randf(1.12, 1.28)),
+  // 主动挂牌折价曲线（转会规格 §3.3）：首轮挂牌现金 0.82×–0.95×，滞销次轮叠加 0.78× 流动性折价。
+  const cashFee = round1(val * randf(0.82, 0.95));
+  const structTotal = round1(val * randf(1.05, 1.18)),
     structImm = round1(structTotal * 0.55);
-  // 报价和询价共用真实俱乐部名称，并按需求分（demandScore >= 40）与声望层级过滤；高薪老化冗余可触发 0 报价冷场。
+  // 报价和询价共用真实俱乐部名称，并按需求分（demandScore >= 40）与声望层级过滤；非超巨且 0 真实买家时严格触发 0 报价冷场。
   const rawBuyers = listingBuyers(
     s,
     p,
@@ -2147,8 +2194,7 @@ function startListing(
     !rawBuyers.length &&
     !p.releasePrice &&
     !(s.director.domino?.round === s.round && s.director.domino?.position === p.position) &&
-    (p.ability || 65) < 80 &&
-    ((p.age || 25) >= 30 || (p.wage_k || 0) >= 120);
+    (p.ability || 65) < 82;
   if (isUnmarketableCold) {
     const coldReasons = diagnoseNoOfferReasons(s, p, wageSubsidyPct);
     s.director.staleListings ??= {};
@@ -3234,6 +3280,12 @@ function generateIncomingOffers(s) {
         footballWorld(s).clubs[c.club_id]?.cash ?? c.finance.transfer_budget_m;
       if (cash < fee * 0.5) return false;
       if ((s.director.relations[c.display_name] || 0) <= -40) return false;
+      if (
+        typeof evaluateBuyerDemand === "function" &&
+        !evaluateBuyerDemand(s, c.club_id, p, p.wage_k).eligible
+      ) {
+        return false;
+      }
       const testImm = cash < fee ? round1(Math.min(fee * 0.6, cash)) : fee;
       const testDeal = marketDeal(
         s,

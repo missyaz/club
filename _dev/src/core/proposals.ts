@@ -325,11 +325,13 @@ function ensurePoliticalProposals(s): PoliticalProposal[] {
     }
   }
 
-  // 2) 首席球探数据遗珠
+  // 2) 首席球探数据遗珠（高潜投资：优先 ≤22 岁高潜升值标的）
   {
     const t = takeFromPool(
-      (x) => x.age <= 23,
-      (a, b) => (b.potential || 0) - (a.potential || 0) || a.asking_fee_m - b.asking_fee_m,
+      (x) => x.age <= 22,
+      (a, b) =>
+        (b.potential || 0) - (a.potential || 0) ||
+        a.asking_fee_m - b.asking_fee_m,
     );
     if (t) {
       items.push({
@@ -397,11 +399,20 @@ function ensurePoliticalProposals(s): PoliticalProposal[] {
     }
   }
 
-  // 4) 超级经纪人暗门搭售
+  // 4) 性价比捡漏 / 超级经纪人暗门搭售（优先 T3 合同年、冬窗清仓、挂牌或低成本租借标的）
   {
+    const isT3Bargain = (x) =>
+      (typeof sellerProtectionTier === "function" &&
+        sellerProtectionTier(s, x).tier === "T3") ||
+      (x.contract_years ?? 3) <= 1 ||
+      x.marketCategory === "listed" ||
+      x.marketCategory === "loan";
     const t = takeFromPool(
-      () => true,
-      (a, b) => (b.true_ability || 0) - (a.true_ability || 0),
+      isT3Bargain,
+      (a, b) =>
+        Number(isT3Bargain(b)) - Number(isT3Bargain(a)) ||
+        (a.asking_fee_m || 20) / Math.max(1, a.true_ability || 65) -
+          (b.asking_fee_m || 20) / Math.max(1, b.true_ability || 65),
     );
     if (t) {
       const agIdx = typeof agencyOf === "function" ? agencyOf(t) : 0;

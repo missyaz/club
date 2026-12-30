@@ -46,6 +46,8 @@ function seniorTarget(s, p, id: string, extra?: any) {
     ...(p.pos_prof ? { pos_prof: { ...p.pos_prof } } : {}),
     age: p.age,
     contract_years: p.contract_years ?? 2,
+    ...(p.signedSeason != null ? { signedSeason: p.signedSeason } : {}),
+    ...(p.signedWindow != null ? { signedWindow: p.signedWindow } : {}),
     nation: p.nation,
     renown: p.renown,
     true_ability: p.ability,
@@ -176,6 +178,26 @@ function auctionAskingFee(s, t) {
 
 const RIVAL_BID_CHANCE = 0.3;
 
+// 高性价比 T3 香饽饽判定（转会规格 §4.3）：T3 层级且能力 ≥ 本队首发均值，或 ≤22 岁高潜（潜 ≥ 80）触发更高概率 AI 竞价。
+function isHotBargainTarget(s, t): boolean {
+  if (!t || t.isFreeAgent) return false;
+  const sTier =
+    typeof sellerProtectionTier === "function"
+      ? sellerProtectionTier(s, t)
+      : null;
+  if (!sTier || sTier.tier !== "T3") return false;
+  const ab = Number(t.true_ability ?? t.ability ?? 65);
+  const pot = Number(t.potential ?? ab);
+  const age = Number(t.age ?? 25);
+  if (age <= 22 && pot >= 80) return true;
+  const xi =
+    typeof selectBestXI === "function" ? selectBestXI(s).xi : (s.squad || []).slice(0, 11);
+  const xiAvg = xi.length
+    ? xi.reduce((sum, p) => sum + (Number(p.ability) || 68), 0) / xi.length
+    : 72;
+  return ab >= xiAvg;
+}
+
 function openAuction(s, t, opts?: { forceRivals?: boolean }) {
   const from = currentSeller(s, t);
   if (!from) return;
@@ -204,10 +226,11 @@ function openAuction(s, t, opts?: { forceRivals?: boolean }) {
     exited: false,
     closed: false,
   });
-  // 普通买人谈判仅 30% 概率触发其他俱乐部抢购竞价（截止日截胡预警线除外）。
+  // 普通买人 30% 触发抢购；高性价比 T3 香饽饽提升至 72%，防止无限慢慢磨价。
+  const rivalChance = isHotBargainTarget(s, t) ? 0.72 : RIVAL_BID_CHANCE;
   if (
     !opts?.forceRivals &&
-    worldRandom(s, "auction-gate-" + key)() >= RIVAL_BID_CHANCE
+    worldRandom(s, "auction-gate-" + key)() >= rivalChance
   ) {
     return;
   }
@@ -610,7 +633,7 @@ function searchWorldPlayers(
         key: pKey,
         player: p,
         askEst: round1(Math.max(1, (p.market_value_m || 1) * mult)),
-        willing: transferWillingness(s, p),
+        willing: transferWillingness(s, { ...p, sourceClub: clubId }),
         windowTransferred: isWindowTransferred(s, pKey),
       });
     }
@@ -827,7 +850,7 @@ function refuseBid(s, id) {
 }
 
 // 模拟经营卖人端需求评分（0–100）：位置缺口 × 层级能力匹配 × 年龄策略 × 周薪性价比 × 梦想/卫星加成。
-function evaluateBuyerDemand(s, clubId: string, p, effWage: number) {
+function evaluateBuyerDemand(s, clubId: string, p, effWage: number, fromHuman = true) {
   const sim = footballWorld(s);
   const clubState = sim.clubs[clubId];
   const def = CLUB_BY_ID[clubId];
@@ -881,9 +904,9 @@ function evaluateBuyerDemand(s, clubId: string, p, effWage: number) {
   if (age <= 23 && pot > ab + 6) score += 20;
   else if (age >= 30 && ab <= avgXiAb + 1) score -= 30;
 
-  // 4. 梦想/旧主或卫星队加成
+  // 4. 梦想/旧主或卫星队加成（仅玩家俱乐部对外卖人时计入玩家外交互动关系）
   const goal = p.profile?.goal;
-  const rel = s.director?.relations?.[def.display_name] || 0;
+  const rel = fromHuman ? s.director?.relations?.[def.display_name] || 0 : 0;
   if ((goal?.kind === "dream" && goal.club === clubId && !goal.done) || rel >= 20) {
     score += 15;
   }

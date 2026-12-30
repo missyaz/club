@@ -299,7 +299,9 @@ function renderTransferTab(s) {
         if (hasTrait(p, COACH_TRUSTEE_TRAIT))
           badgeHtml = `<span class="tag royal">主帅嫡系</span>`;
         else if (p.contract_years <= 1)
-          badgeHtml = `<span class="tag amber">合同年</span>`;
+          badgeHtml = `<span class="tag rose">合同年</span>`;
+        else if (p.contract_years === 2 && !p.incoming)
+          badgeHtml = `<span class="tag royal">剩2季·可续约</span>`;
         else if (
           p.origin === "youth" ||
           (p.age <= 21 && Engine.prospectPotentialBasis(p) >= 82)
@@ -617,6 +619,7 @@ function renderTransferTab(s) {
                 .map((h) => {
                   const p = h.player;
                   const rMeta = Engine.playerRenownMeta(p);
+                  const sTier = Engine.sellerProtectionTier(s, { ...p, sourceClub: h.clubId });
                   const regTag = Engine.registrationOriginTag(s, p);
                   const blocked =
                     !open || (!h.willing.allowed && !h.willing.loanOnly);
@@ -627,6 +630,7 @@ function renderTransferTab(s) {
                       <div class="pc-title-wrap">
                         <strong class="pc-name">${esc(p.name)}</strong>
                         <span class="tag">${esc(h.clubName)}</span>
+                        <span class="tag ${sTier.tagCls}" title="${esc(sTier.reason)}">${esc(sTier.label)}</span>
                         <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
                         <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
                         ${winMoved ? `<span class="tag amber">本窗已转会</span>` : ""}
@@ -641,9 +645,9 @@ function renderTransferTab(s) {
                       <div class="pc-stat"><span>所属联赛</span><strong>${esc(h.league)}</strong></div>
                     </div>
                     <div class="pc-foot">
-                      <div class="pc-foot-aux"><span class="pc-note">${winMoved ? "本窗禁连线转会，仅可纯租借" : esc(h.willing.label)}</span></div>
+                      <div class="pc-foot-aux"><span class="pc-note">${winMoved ? "本窗禁连线转会，仅可纯租借" : sTier.tier === "T1" ? esc(sTier.reason) : esc(h.willing.label)}</span></div>
                       <div class="pc-foot-main">
-                        ${!blocked && Engine.canLoanInTarget(p) ? `<button class="mini-btn ${winMoved ? "pri" : ""}" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
+                        ${!blocked && Engine.canLoanInTarget(p) && sTier.allowLoan ? `<button class="mini-btn ${winMoved ? "pri" : ""}" data-act="quick-loan" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">纯租借</button>` : ""}
                         <button class="mini-btn ${buyBlocked ? "" : "pri"}" ${buyBlocked ? "disabled" : ""} data-act="quick-approach" data-club="${esc(h.clubId)}" data-key="${esc(h.key)}">${!open ? "休窗" : winMoved ? "本窗已转会" : !h.willing.allowed && !h.willing.loanOnly ? "婉拒" : "立即询价"}</button>
                       </div>
                     </div>
@@ -702,6 +706,7 @@ function renderTransferTab(s) {
           const blacklisted = m.blacklistWindow === Engine.currentWindowKey(s);
           const available = Engine.isTargetAvailable(s, t.player_id);
           const rMeta = Engine.playerRenownMeta(t);
+          const sTier = Engine.sellerProtectionTier(s, t);
           const will = Engine.transferWillingness(s, t);
           const refused = !m.signed && !m.gone && !will.allowed && !will.loanOnly;
           const disabled = !open || stage >= 3 || !available || refused;
@@ -757,6 +762,7 @@ function renderTransferTab(s) {
           const canLoanBtn =
             !disabled &&
             Engine.canLoanInTarget(t) &&
+            sTier.allowLoan &&
             !will.loanOnly;
           const btnText = m.signed
             ? "已签入"
@@ -810,6 +816,7 @@ function renderTransferTab(s) {
             <div class="pc-title-wrap">
               <strong class="pc-name">${esc(t.name)}</strong>
               ${inNegotiation ? `<span class="tag emerald">谈判中</span>` : ""}
+              <span class="tag ${sTier.tagCls}" title="${esc(sTier.reason)}">${esc(sTier.label)}</span>
               ${tagHtml}
               <span class="tag ${regTag.cls}">${esc(regTag.label)}</span>
               <span class="tag ${rMeta.tagCls}">${esc(rMeta.label)}</span>
