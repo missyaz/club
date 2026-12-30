@@ -1177,27 +1177,27 @@ function ftueStatus(s) {
   const steps = [
     {
       id: "step1",
-      title: "1. 立威定调",
-      desc: "查看预算/审批待办，或点「天赋树」选首枚流派天赋",
+      title: "1. 经营定调",
+      desc: "查看预算与设施回报，或在「经营」选首枚经营流派天赋",
       done: step1Done,
-      targetTab: "club",
-      targetSub: "hr",
+      targetTab: "ops",
+      targetSub: "plan",
     },
     {
       id: "step2",
-      title: "2. 操盘市场",
-      desc: "去「转会阵容」派球探或发起一笔引援谈判",
+      title: "2. 阵容补强",
+      desc: "去「阵容」检查阵型缺口、看推荐目标或发起引援谈判",
       done: step2Done,
       targetTab: "transfer",
       targetSub: "market",
     },
     {
       id: "step3",
-      title: "3. 权力博弈",
-      desc: "去「权力内斗」布设反制陷阱、游说董事或下达赛段指令",
+      title: "3. 造血备战",
+      desc: "去「青训」派球探或培养新星，并在「总览」定赛段备战",
       done: step3Done,
-      targetTab: "staff",
-      targetSub: null,
+      targetTab: "academy",
+      targetSub: "camp",
     },
   ];
   const doneCount = steps.filter((x) => x.done).length;

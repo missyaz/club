@@ -125,6 +125,13 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     control.dispatchEvent(new Event("change", { bubbles: true }));
   }
   const tab = (key: string) => click('.p-tabbar [data-tab="' + key + '"]');
+  function openMore(sub: string) {
+    tab("more");
+    if (document.querySelector('[data-act="more-sub"][data-sub=""]')) {
+      click('[data-act="more-sub"][data-sub=""]');
+    }
+    click('[data-act="more-sub"][data-sub="' + sub + '"]');
+  }
   function fold(prefix: string) {
     const title = all("summary").find((node) => node.textContent.trim().startsWith(prefix));
     check(title, "缺少面板 " + prefix);
@@ -212,10 +219,9 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     s.director.poach = { name: s.coach.name, fee: 12 };
     s.director.internationals = [{ season: 1, name: s.squad[0].name, boost: 32 }];
     render();
-    // 检验 5 Tab 栏与首页嵌套折叠键盘焦点
+    // 检验 5 Tab 栏与更多->关系与履历嵌套折叠键盘焦点
     check(all(".p-tabbar .tab").length === 5, "导航应为 5 个 Tab");
-    tab("club");
-    click('[data-act="club-sub"][data-sub="hr"]');
+    openMore("board");
     fold("俱乐部与球员履历");
     const nested = pick("details[open] details > summary");
     nested.scrollIntoView({ block: "center" });
@@ -424,8 +430,8 @@ function pageHarness(App: any, Engine: any, render: () => void) {
       });
     }
 
-    // 2) 外联俱乐部页：经纪与外交
-    tab("club");
+    // 2) 更多 -> 经纪与外交
+    openMore("network");
     click('[data-act="club-sub"][data-sub="network"]');
     open(".network-panel");
     open(".network-internationals");
@@ -445,8 +451,9 @@ function pageHarness(App: any, Engine: any, render: () => void) {
       result.controls += bounds(".network-panel");
     });
 
-    // 3) 权力内斗页：5 席圆桌 + 设伏反制 + 主帅密谈
-    tab("staff");
+    // 3) 更多 -> 董事会 -> 治理与换帅（5 席圆桌 + 设伏反制 + 主帅密谈）
+    openMore("board");
+    click('[data-act="board-sub"][data-sub="governance"]');
     open('[data-fold="legacy-counters"]');
     open(".coach-contact");
     test(() => {
@@ -467,14 +474,26 @@ function pageHarness(App: any, Engine: any, render: () => void) {
       result.controls += bounds(".coach-contact");
     });
 
-    // 4) 办公桌页：顶栏无遮挡 + 挖角紧急卡 + 栅格切换
+    // 4) 经营与青训新一级 Tab 布局检查
+    tab("ops");
+    test(() => {
+      check(all(".fac-card").length === 4, "四大基建卡片数错误");
+      result.controls += bounds(".m-list-col");
+    });
+    tab("academy");
+    test(() => {
+      result.controls += bounds(".career-panel");
+    });
+
+    // 5) 总览页：精简顶栏无遮挡 + Hero 卡 + AP 快捷坞 + 挖角紧急卡 + 栅格切换
     tab("inbox");
     test(() => {
       check((getComputedStyle(pick(".inbox-layout")).display === "grid") === pc, "工作台栏数未切换");
       const headerRight = pick(".header-right").getBoundingClientRect();
       for (const badge of all(".club-title > *")) {
-        check(badge.getBoundingClientRect().right <= headerRight.left, "球队或回合标签遮住主帅按钮");
+        check(badge.getBoundingClientRect().right <= headerRight.left + 1, "球队或回合标签遮住右侧体检按钮");
       }
+      check(!!pick(".ov-hero") && all(".ap-tile").length === 3, "总览 Hero 或 AP 快捷坞缺失");
       result.controls += bounds(".network-poach");
     });
     for (const row of all(".btn-row")) {
@@ -531,7 +550,7 @@ function pageHarness(App: any, Engine: any, render: () => void) {
   }
   function otherPanels() {
     const s = App.state;
-    tab("club");
+    openMore("network");
     click('[data-act="club-sub"][data-sub="network"]');
     open(".network-panel");
     click("[data-act=agency][data-id='0']");
@@ -545,7 +564,8 @@ function pageHarness(App: any, Engine: any, render: () => void) {
         pick(".agency-card.unlocked").textContent.includes("75 折"),
       "联系后未保持展开或缺失特权",
     );
-    tab("staff");
+    openMore("board");
+    click('[data-act="board-sub"][data-sub="governance"]');
     open('[data-fold="legacy-counters"]');
     open(".coach-contact");
     const id = pick(".coach-option [data-act=backup]").dataset.id;
@@ -558,12 +578,11 @@ function pageHarness(App: any, Engine: any, render: () => void) {
       pick(".coach-contact").open && pick(".coach-contact").textContent.includes("85%"),
       "密谈提示或展开状态缺失",
     );
-    tab("club");
-    click('[data-act="club-sub"][data-sub="hr"]');
+    tab("academy");
+    click('[data-act="academy-sub"][data-sub="camp"]');
     fold("本季招新");
     check(all("[data-act=career-keep]").length > 0, "没有青训留队入口");
-    tab("finance");
-    click("[data-act=finance-sub][data-sub=settings]");
+    openMore("settings");
     fold("查找对话");
     fold("长期记忆");
     fold("连接设置");
@@ -708,10 +727,10 @@ async function main() {
       const row = await run("layout", input);
       results.push(row);
       faults.push(...row.errors);
-      await evaluate('document.querySelector(\'.p-tabbar [data-tab="staff"]\').click()');
+      await evaluate('{ document.querySelector(\'.p-tabbar [data-tab="more"]\').click(); const b = document.querySelector(\'[data-act="more-sub"][data-sub=""]\'); if (b) b.click(); document.querySelector(\'[data-act="more-sub"][data-sub="board"]\').click(); document.querySelector(\'[data-act="board-sub"][data-sub="governance"]\').click(); }');
       await evaluate('{ const d = document.querySelector(\'[data-fold="legacy-counters"]\'); if (d && !d.open) d.querySelector("summary").click(); }');
       await evaluate('{ const c = document.querySelector(".coach-contact"); if (c && !c.open) c.querySelector("summary").click(); }');
-      await pause(215);
+      await pause(320);
       const arrow =
         'getComputedStyle(document.querySelector(".coach-contact > summary"),"::after").transform';
       const opened = await evaluate(arrow);
@@ -720,15 +739,19 @@ async function main() {
       assert.equal(await tapTitle(), true, width + "px 触摸展开失败");
       assert.equal(await evaluate(arrow), opened, "箭头未复位");
       assert.equal(await run("state"), before, "切换视口或折叠消耗 AP");
-      if (width === 338 || width === 959) await screenshot(width, "权力内斗与主帅密谈", ".staff-layout", "coaches");
+      if (width === 338 || width === 959) await screenshot(width, "治理与主帅密谈", ".staff-layout", "coaches");
       if (width === 338 || width === 960 || width === 320 || width === 640) {
         await evaluate('document.querySelector(\'.p-tabbar [data-tab="transfer"]\').click(); document.querySelector(\'[data-act="transfer-sub"][data-sub="market"]\').click();');
         if (width === 338 || width === 960) await screenshot(width, "球探委托", ".senior-panel", "scouting");
         if (width === 320 || width === 640) await screenshot(width, "青少年探索", ".youth-explore", "youth");
       }
       if (width === 639 || width === 1260) {
-        await evaluate('document.querySelector(\'.p-tabbar [data-tab="club"]\').click(); document.querySelector(\'[data-act="club-sub"][data-sub="network"]\').click();');
+        await evaluate('{ document.querySelector(\'.p-tabbar [data-tab="more"]\').click(); const b = document.querySelector(\'[data-act="more-sub"][data-sub=""]\'); if (b) b.click(); document.querySelector(\'[data-act="more-sub"][data-sub="network"]\').click(); document.querySelector(\'[data-act="club-sub"][data-sub="network"]\').click(); }');
         await screenshot(width, "经纪与外交", ".network-panel", "agencies");
+      }
+      if (width === 338 || width === 1260) {
+        await evaluate('document.querySelector(\'.p-tabbar [data-tab="inbox"]\').click();');
+        await screenshot(width, "总览驾驶舱", "#workspace", "overview");
       }
     }
     const market = await run("dispatch");

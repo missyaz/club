@@ -99,9 +99,15 @@ const observer = new MutationObserver(async () => {
     if (!apPill || apPill.textContent.trim() !== "AP " + left + "/" + total)
       throw Error("行动点显示错误 " + (apPill ? apPill.textContent.trim() : "缺失") + " 期望 AP " + left + "/" + total);
   };
+  const openSettings = () => {
+    tab("more");
+    const sub = document.querySelector('[data-act="more-sub"][data-sub="settings"]');
+    if (sub) sub.click();
+  };
   const spendPoint = () => {
-    tab("finance");
-    document.querySelector('[data-act="finance-sub"][data-sub="fin"]').click();
+    tab("more");
+    const sub = document.querySelector('[data-act="more-sub"][data-sub="finance"]');
+    if (sub) sub.click();
     click("ap-board");
     tab("inbox");
   };
@@ -133,7 +139,7 @@ const observer = new MutationObserver(async () => {
   click("begin-opening");
   const jobState = App.state;
   if (jobState.clubId !== vacancy.club_id) throw Error("应聘球队不一致");
-  click("goto-settings");
+  openSettings();
   click("back-lobby");
   click("open-career");
   select("setup-mode", "custom");
@@ -148,7 +154,7 @@ const observer = new MutationObserver(async () => {
   checkDots(3, 3);
   spendPoint();
   checkDots(3, 2);
-  click("goto-settings");
+  openSettings();
   click("back-lobby");
   click("open-career");
   select("setup-mode", "custom");
@@ -158,7 +164,7 @@ const observer = new MutationObserver(async () => {
   checkDots(1, 1);
   spendPoint();
   checkDots(1, 0);
-  click("goto-settings");
+  openSettings();
   click("back-lobby");
   // 与微信模拟回放相同的办公室决策。仅从真实入口取按钮，后台持久化走浏览器 OPFS。
   {
@@ -190,7 +196,7 @@ const observer = new MutationObserver(async () => {
         click("back-lobby");
       } else {
         click("office-close");
-        click("goto-settings");
+        openSettings();
         click("back-lobby");
       }
       careers.set(game.world.id, restored);
@@ -261,7 +267,7 @@ const observer = new MutationObserver(async () => {
     const files = async () => Promise.all(["save.json", "memory.md", "conversations.md"].map(name => readText(folder, name)));
     const previous = await files();
     const count = careers.size;
-    click("goto-settings");
+    openSettings();
     document.querySelector('[data-act="open-modal"][data-modal="saveio"]').click();
     const broken = JSON.parse(JSON.stringify(hired));
     broken.career.sim.terms = null;
@@ -316,8 +322,9 @@ const observer = new MutationObserver(async () => {
       throw Error("顾问面谈记录错误 "+id);
   }
   click("close-modal");
-  tab("staff");
-  tab("finance");
+  tab("ops");
+  tab("academy");
+  tab("more");
   // 等开档写入结束，随后只浏览市场。不能用手动存盘掩盖初评没有自动保存的问题。
   const marketState = App.state;
   const journal = journalState(marketState);

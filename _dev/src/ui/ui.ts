@@ -121,6 +121,12 @@ const SVG_PATHS = {
   chevronRight: '<polyline points="9 18 15 12 9 6"/>',
   award:
     '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+  stadium:
+    '<ellipse cx="12" cy="8" rx="9" ry="4"/><path d="M3 8v8c0 2.2 4 4 9 4s9-1.8 9-4V8"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
 };
 
 function icon(name: string, cls?: string) {
@@ -141,7 +147,13 @@ const App = {
     : "leverage_survival",
   posterMomentId: "",
   tab: "inbox",
-  transferSub: "squad", // 'squad' | 'market' | 'listed'
+  transferSub: "pitch", // 'pitch' | 'squad' | 'market' | 'listed'
+  opsSub: "infra", // 'infra' | 'biz' | 'plan'
+  academySub: "camp", // 'camp' | 'scout'
+  moreSub: "", // '' | 'standings' | 'finance' | 'board' | 'network' | 'settings'
+  boardSub: "relations", // 'relations' | 'governance'
+  sheetPlayerId: "",
+  sheetFacilityKey: "",
   marketShelf: "all", // 'all' | 'listed' | 'loan' | 'free' | 'search'
   marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
   worldSearch: {
@@ -257,6 +269,49 @@ function fmtWage(v) {
   return n >= 1000
     ? `€${n.toLocaleString("en-US", { maximumFractionDigits: 1 })}K`
     : `€${n}K`;
+}
+function isClubCrisis(s) {
+  if (!s) return false;
+  return (
+    s.ffpMargin < 0 ||
+    s.trust < 40 ||
+    !!Engine.activeHearing(s) ||
+    Engine.emergencySackUnlocked(s) ||
+    Engine.powerStage(s) >= 2 ||
+    !!s.espionage?.caughtRole ||
+    !!s.director?.v35?.envoy?.active ||
+    !!s.director?.v35?.agentUltimatum?.active
+  );
+}
+function seasonCashForecast(s) {
+  const annualWageM = round1(Engine.totalWage(s) * 0.052);
+  const wageBudgetM = round1((Number(s.wageCap) || 0) * 0.052);
+  const maxSavings = round1(wageBudgetM * 0.15);
+  const wageNetDelta = round1(Math.min(maxSavings, wageBudgetM - annualWageM));
+  const sponsorTail =
+    s.sponsor && !s.sponsor.tailPaid && !s.sponsor.collapsed
+      ? Number(s.sponsor.tailAmount) || 0
+      : 0;
+  const nextReceivable = (s.receivables || [])
+    .filter((r) => r.dueSeason === s.season + 1)
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const nextPayable = (s.payables || [])
+    .filter((p) => p.dueSeason === s.season + 1)
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const projected = round1(
+    Engine.usableCash(s) +
+      wageNetDelta +
+      sponsorTail +
+      nextReceivable -
+      nextPayable,
+  );
+  return {
+    projected,
+    wageNetDelta,
+    sponsorTail: round1(sponsorTail),
+    nextReceivable: round1(nextReceivable),
+    nextPayable: round1(nextPayable),
+  };
 }
 function shortGoal(label) {
   return String(label || "")
@@ -451,25 +506,27 @@ function renderGame() {
   }
   const unread = s.inboxEvents.length + (s.round === 1 && !s.sponsor ? 1 : 0);
   const openWin = Engine.isWindowOpen(s);
-  const rvDot =
-    Engine.powerStage(s) >= 2 ||
-    !!Engine.activeHearing(s) ||
-    !!s.espionage?.caughtRole ||
-    !!s.espionage?.leakActive ||
-    !!s.director?.v35?.envoy?.active ||
-    !!Engine.sabotagedPlayer(s);
-  const clubDot =
-    !!s.director?.v40?.press?.active ||
-    !!s.director?.v35?.agentUltimatum?.active ||
-    !!s.director?.poach;
+  const transferDot =
+    openWin ||
+    !!s.listing ||
+    (s.director?.incomingOffers?.length || 0) > 0;
+  const opCur = s.scenario ? null : Engine.clubOperations(s);
+  const opsDot =
+    (s.round === 1 && !s.sponsor) ||
+    !!(opCur?.bids?.at(-1) && !opCur.bids.at(-1).decision);
+  const academyDot =
+    (s.round === 9 && (s.director?.intake?.length || 0) > 0) ||
+    (s.director?.reports?.length || 0) > 0;
+  const moreCrisis = isClubCrisis(s);
 
   let mainHtml = "";
   if (App.tab === "inbox") mainHtml = renderInboxTab(s);
   else if (App.tab === "transfer") mainHtml = renderTransferTab(s);
-  else if (App.tab === "staff") mainHtml = renderStaffTab(s);
-  else if (App.tab === "club") mainHtml = renderClubTab(s);
-  else mainHtml = renderFinanceTab(s);
-  // 底部主推进按钮语义（对齐原型：阻塞态 warm-sand blocked / T12 royal / 正常 navy）
+  else if (App.tab === "ops") mainHtml = renderOpsTab(s);
+  else if (App.tab === "academy") mainHtml = renderAcademyTab(s);
+  else mainHtml = renderMoreTab(s);
+
+  // 底部主推进按钮语义（待拍板暖琥珀 pending / T12 深青 royal / 正常深森绿）
   let ctaLabel = "",
     ctaClass = "",
     ctaDisabled = false,
@@ -491,37 +548,37 @@ function renderGame() {
     const ah = Engine.activeHearing(s);
     ctaLabel =
       ah.mode === "annual"
-        ? "进入 T12 董事会 5 席听证会（需先答辩）"
-        : "进入 5 席董事会闭门听证会（待答辩）";
-    ctaClass = "blocked";
+        ? "进入 T12 年度复盘听证（需先答辩）"
+        : "进入董事会质询（待答辩）";
+    ctaClass = "pending";
     ctaAct = "open-hearing";
     ctaIcon = "shield";
   } else if (s.round === 12) {
-    ctaLabel = `进入第 ${s.season + 1} 赛季 · 新夏窗开启`;
+    ctaLabel = `开启第 ${s.season + 1} 赛季 · 新夏窗`;
     ctaClass = "royal";
     ctaAct = "next-season";
   } else if (s.listing) {
-    ctaLabel = `还有 1 笔挂牌报价待处理（点击定位）`;
-    ctaClass = "blocked";
+    ctaLabel = `还有 1 笔挂牌报价待处理 · 点击定位`;
+    ctaClass = "pending";
     ctaAct = "focus-listing";
     ctaIcon = "tag";
   } else if (s.round === 1 && !s.sponsor) {
-    ctaLabel = "原赞助已到期 · 点击签署胸前赞助";
-    ctaClass = "blocked";
+    ctaLabel = "胸前赞助待签署 · 点击选择";
+    ctaClass = "pending";
     ctaAct = "open-sponsor";
     ctaIcon = "briefcase";
   } else if (!s.coach && s.round !== 1) {
     ctaLabel = "帅位空缺 · 点击任命新主帅";
-    ctaClass = "blocked";
+    ctaClass = "pending";
     ctaAct = "open-hire";
     ctaIcon = "users";
   } else if (s.inboxEvents.length > 0) {
-    ctaLabel = `还有 ${s.inboxEvents.length} 张待办事件待拍板（点击定位）`;
-    ctaClass = "blocked";
+    ctaLabel = `还有 ${s.inboxEvents.length} 件事待拍板 · 点击定位`;
+    ctaClass = "pending";
     ctaAct = "focus-decision";
     ctaIcon = "arrowDown";
-  } else if (App.tab === "finance" && App.financeSub === "settings") {
-    ctaLabel = "保存进度并返回待办";
+  } else if (App.tab === "more" && App.moreSub === "settings") {
+    ctaLabel = "保存进度并返回总览";
     ctaClass = "";
     ctaAct = "save-back-inbox";
     ctaIcon = "check";
@@ -538,25 +595,26 @@ function renderGame() {
     <div class="p-cta">
       <button class="cta-btn ${ctaClass}" ${ctaDisabled ? "disabled" : ""} data-act="${ctaAct}">${esc(ctaLabel)} ${icon(ctaIcon, "ico-sm")}</button>
     </div>
-    <nav class="p-tabbar">
+    <nav class="p-tabbar" aria-label="主导航">
       <button class="tab ${App.tab === "inbox" ? "active" : ""}" data-act="goto-tab" data-tab="inbox">
-        ${icon("inbox", "ico-lg")}<span>办公桌</span>
+        ${icon("home", "ico-lg")}<span>总览</span>
         ${unread > 0 ? `<span class="tab-badge mono">${unread}</span>` : ""}
       </button>
       <button class="tab ${App.tab === "transfer" ? "active" : ""}" data-act="goto-tab" data-tab="transfer">
-        ${icon("transfer", "ico-lg")}<span>转会阵容</span>
-        ${openWin || s.listing || (s.director?.incomingOffers?.length || 0) > 0 ? `<span class="tab-dot"></span>` : ""}
+        ${icon("users", "ico-lg")}<span>阵容</span>
+        ${transferDot ? `<span class="tab-dot"></span>` : ""}
       </button>
-      <button class="tab ${App.tab === "staff" ? "active" : ""}" data-act="goto-tab" data-tab="staff">
-        ${icon("shield", "ico-lg")}<span>权力内斗</span>
-        ${rvDot ? `<span class="tab-dot danger"></span>` : ""}
+      <button class="tab ${App.tab === "ops" ? "active" : ""}" data-act="goto-tab" data-tab="ops">
+        ${icon("building", "ico-lg")}<span>经营</span>
+        ${opsDot ? `<span class="tab-dot"></span>` : ""}
       </button>
-      <button class="tab ${App.tab === "club" ? "active" : ""}" data-act="goto-tab" data-tab="club">
-        ${icon("globe", "ico-lg")}<span>外联俱乐部</span>
-        ${clubDot ? `<span class="tab-dot"></span>` : ""}
+      <button class="tab ${App.tab === "academy" ? "active" : ""}" data-act="goto-tab" data-tab="academy">
+        ${icon("sprout", "ico-lg")}<span>青训</span>
+        ${academyDot ? `<span class="tab-dot"></span>` : ""}
       </button>
-      <button class="tab ${App.tab === "finance" ? "active" : ""}" data-act="goto-tab" data-tab="finance">
-        ${icon("chart", "ico-lg")}<span>账本赛况</span>
+      <button class="tab ${App.tab === "more" ? "active" : ""}" data-act="goto-tab" data-tab="more">
+        ${icon("grid", "ico-lg")}<span>更多</span>
+        ${moreCrisis ? `<span class="tab-dot danger"></span>` : ""}
       </button>
     </nav>`;
 }
@@ -637,6 +695,20 @@ function getActiveModalDescriptor(): {
           subKey: `hearing:${h?.id || ""}:${h?.roundIndex ?? 0}:${h?.resolved ? 1 : 0}`,
           html,
         }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "health")
+    return { key: "health", subKey: "health", html: renderHealthSheet(s) };
+  if (App.modal === "player") {
+    const html = renderPlayerSheet(s);
+    return html
+      ? { key: "player", subKey: `player:${App.sheetPlayerId}`, html }
+      : { key: null, subKey: "", html: "" };
+  }
+  if (App.modal === "facility") {
+    const html = renderFacilitySheet(s);
+    return html
+      ? { key: "facility", subKey: `fac:${App.sheetFacilityKey}`, html }
       : { key: null, subKey: "", html: "" };
   }
   if (App.modal === "hire")
@@ -841,7 +913,8 @@ function renderModalLayer(root: HTMLElement) {
     const keepScroll = App.activeModalSubKey === next.subKey;
     const prevScroll = keepScroll && prevBody ? prevBody.scrollTop : 0;
     existingSheet.classList.remove("is-entering");
-    existingSheet.innerHTML = next.html;
+    existingSheet.innerHTML =
+      '<div class="sheet-handle" aria-hidden="true"></div>' + next.html;
     const nextBody = existingSheet.querySelector<HTMLElement>(".modal-body");
     if (nextBody) {
       nextBody.scrollTop = prevScroll;
@@ -860,7 +933,7 @@ function renderModalLayer(root: HTMLElement) {
   } else {
     modalLayer.innerHTML = `
       <div class="modal-backdrop is-entering">
-        <div class="modal-sheet is-entering">${next.html}</div>
+        <div class="modal-sheet is-entering"><div class="sheet-handle" aria-hidden="true"></div>${next.html}</div>
       </div>`;
   }
   App.activeModalKey = next.key;
@@ -1519,8 +1592,16 @@ function bindEvents() {
         void forecastGrowth(saved, App.aiConfig);
         App.pref.eventIntensity =
           saved.eventIntensity || App.pref.eventIntensity || "normal";
+        App.desk = "";
         App.screen = "game";
         App.tab = "inbox";
+        App.transferSub = "pitch";
+        App.opsSub = "infra";
+        App.academySub = "camp";
+        App.moreSub = "";
+        App.boardSub = "relations";
+        App.sheetPlayerId = "";
+        App.sheetFacilityKey = "";
         App.modal = null;
         App.apSub = null;
         App.staffRoleKey = null;
@@ -1671,18 +1752,75 @@ function bindEvents() {
       return;
     }
     if (act === "goto-tab") {
-      App.tab = el.dataset.tab;
-      // 转会窗开放时点左侧「转会提案」默认直达「政治提案与市场」，不再先撞 26 人大名单。
-      if (App.tab === "transfer" && s && Engine.isWindowOpen(s)) {
-        App.transferSub = "market";
+      const targetTab = el.dataset.tab || "inbox";
+      App.modal = null;
+      if (targetTab === "staff") {
+        App.tab = "more";
+        App.moreSub = "board";
+        App.boardSub = "governance";
+      } else if (targetTab === "club") {
+        App.tab = "ops";
+      } else if (targetTab === "finance") {
+        App.tab = "more";
+        App.moreSub = "finance";
+      } else if (targetTab === "more") {
+        App.moreSub = "";
+        App.tab = "more";
+      } else {
+        App.tab = targetTab;
+      }
+      if (el.dataset.sub) {
+        if (App.tab === "ops") App.opsSub = el.dataset.sub;
+        else if (App.tab === "academy") App.academySub = el.dataset.sub;
+        else if (App.tab === "more") App.moreSub = el.dataset.sub;
+        else if (App.tab === "transfer") App.transferSub = el.dataset.sub;
       }
       App.resetScroll = true;
       render();
       return;
     }
+    if (act === "ops-sub") {
+      App.opsSub = el.dataset.sub || "infra";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "academy-sub") {
+      App.academySub = el.dataset.sub || "camp";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "more-sub") {
+      App.modal = null;
+      App.tab = "more";
+      App.moreSub = el.dataset.sub || "";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "board-sub") {
+      App.boardSub = el.dataset.sub || "relations";
+      App.resetScroll = true;
+      render();
+      return;
+    }
+    if (act === "open-player-sheet") {
+      App.sheetPlayerId = el.dataset.id || "";
+      App.modal = "player";
+      render();
+      return;
+    }
+    if (act === "open-facility-sheet") {
+      App.sheetFacilityKey = el.dataset.key || "";
+      App.modal = "facility";
+      render();
+      return;
+    }
     if (act === "goto-settings") {
-      App.tab = "finance";
-      App.financeSub = "settings";
+      App.modal = null;
+      App.tab = "more";
+      App.moreSub = "settings";
       App.resetScroll = true;
       render();
       return;
@@ -1717,20 +1855,40 @@ function bindEvents() {
       return;
     }
     if (act === "finance-sub") {
-      App.financeSub = el.dataset.sub;
+      const fsub = el.dataset.sub;
+      App.tab = "more";
+      App.moreSub =
+        fsub === "table" ? "standings" : fsub === "settings" ? "settings" : "finance";
+      App.financeSub = fsub;
       App.resetScroll = true;
       render();
       return;
     }
     if (act === "club-sub") {
-      App.clubSub = el.dataset.sub || "media";
+      const csub = el.dataset.sub || "media";
+      App.clubSub = csub;
+      if (csub === "hr") {
+        App.tab = "academy";
+        App.academySub = "camp";
+      } else {
+        App.tab = "more";
+        App.moreSub = "network";
+      }
       App.resetScroll = true;
       render();
       return;
     }
     if (act === "goto-club-sub") {
-      App.tab = "club";
-      App.clubSub = el.dataset.sub || "media";
+      const csub = el.dataset.sub || "media";
+      App.modal = null;
+      App.clubSub = csub;
+      if (csub === "hr") {
+        App.tab = "academy";
+        App.academySub = "camp";
+      } else {
+        App.tab = "more";
+        App.moreSub = "network";
+      }
       App.resetScroll = true;
       render();
       return;
@@ -1870,8 +2028,9 @@ function bindEvents() {
     }
     if (act === "scout-gap") {
       const pos = el.dataset.pos || "";
-      App.tab = "transfer";
-      App.transferSub = "market";
+      App.modal = null;
+      App.tab = "academy";
+      App.academySub = "scout";
       const nextDraft: SeniorQuery = {};
       if (pos) nextDraft.position = pos;
       if (s.coach) nextDraft.tactic = Engine.tacticalFamily(s.coach.tactic);
@@ -1886,7 +2045,7 @@ function bindEvents() {
       }
       showToast(
         pos
-          ? `已带入「${pos}」补强条件至一线队球探，可直接派遣`
+          ? `已带入「${pos}」补强条件至球探委托，可直接派遣`
           : "已打开一线队球探委托",
         "good",
       );
@@ -2130,6 +2289,7 @@ function bindEvents() {
       return;
     }
     if (act === "start-renew") {
+      App.modal = null;
       runAction(() => Engine.startRenewal(s, el.dataset.id), { silent: true });
       return;
     }
@@ -2500,6 +2660,7 @@ function bindEvents() {
       return;
     }
     if (act === "open-desk") {
+      App.modal = null;
       App.desk = el.dataset.page || "home";
       App.resetScroll = true;
       render();
@@ -2640,11 +2801,26 @@ function bindEvents() {
       return;
     }
     if (act === "ftue-go") {
-      App.tab = el.dataset.tab || "inbox";
+      App.modal = null;
+      const t = el.dataset.tab || "inbox";
       const sub = el.dataset.sub;
-      if (App.tab === "club" && sub) App.clubSub = sub;
-      if (App.tab === "transfer" && sub) App.transferSub = sub;
-      if (App.tab === "finance" && sub) App.financeSub = sub;
+      if (t === "staff") {
+        App.tab = "more";
+        App.moreSub = "board";
+        App.boardSub = "governance";
+      } else if (t === "club") {
+        App.tab = sub === "hr" ? "academy" : "ops";
+        if (sub === "hr") App.academySub = "camp";
+      } else if (t === "finance") {
+        App.tab = "more";
+        App.moreSub = sub === "table" ? "standings" : sub === "settings" ? "settings" : "finance";
+      } else {
+        App.tab = t;
+        if (t === "ops" && sub) App.opsSub = sub;
+        if (t === "academy" && sub) App.academySub = sub;
+        if (t === "transfer" && sub) App.transferSub = sub;
+        if (t === "more" && sub) App.moreSub = sub;
+      }
       App.resetScroll = true;
       render();
       return;
@@ -2659,6 +2835,7 @@ function bindEvents() {
       return;
     }
     if (act === "ops-facility") {
+      App.modal = null;
       runAction(() => Engine.startFacility(s, el.dataset.key as any));
       return;
     }
@@ -3040,8 +3217,16 @@ function activateCareer(state) {
   invalidateAI();
   Object.assign(App, {
     state,
+    desk: "",
     screen: "game",
     tab: "inbox",
+    transferSub: "pitch",
+    opsSub: "infra",
+    academySub: "camp",
+    moreSub: "",
+    boardSub: "relations",
+    sheetPlayerId: "",
+    sheetFacilityKey: "",
     modal: null,
     apSub: null,
     seniorDraft: {

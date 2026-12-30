@@ -134,6 +134,11 @@ function enterNewCareer(state) {
     state,
     screen: "game",
     tab: "inbox",
+    transferSub: "pitch",
+    opsSub: "infra",
+    academySub: "camp",
+    moreSub: "",
+    boardSub: "relations",
     modal: null,
     apSub: null,
     seniorDraft: {

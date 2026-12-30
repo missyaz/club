@@ -1212,3 +1212,170 @@ function renderPosterModal(s) {
       </div>
     </div>`;
 }
+
+/* ============================================================
+ * 手机端底部抽屉：俱乐部体检卡 / 球员详情卡 / 设施升级确认卡
+ * ============================================================ */
+function renderHealthSheet(s) {
+  const fc = seasonCashForecast(s);
+  const wageTot = Engine.totalWage(s);
+  const wagePct = Math.round((wageTot / Math.max(1, s.wageCap)) * 100);
+  const fm = Engine.fanMoodMeta(s);
+  const arch = Engine.ownerArchetype(s);
+  const coachRel = s.coach ? Math.round(s.coach.relation) : 0;
+  const meter = (label: string, val: number, cls = "") => `
+    <div class="sh-meter">
+      <div class="sh-meter-hd"><span>${esc(label)}</span><strong class="mono">${val}</strong></div>
+      <div class="bar-track"><div class="bar-fill ${cls}" style="width:${clamp(val, 2, 100)}%;"></div></div>
+    </div>`;
+  return `
+    <div class="modal-head">
+      <div class="modal-title">${renderClubCrest(s.clubId, "xs", s.clubName)} 俱乐部体检卡</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="ov-kpis mono" style="margin-top:0;padding-top:0;border-top:none;">
+        <div class="kpi-cell"><span>联赛排名</span><strong>${s.rank ? `第 ${s.rank} 名` : "待开赛"}</strong></div>
+        <div class="kpi-cell"><span>可用预算</span><strong>€${Engine.usableCash(s)}M</strong></div>
+        <div class="kpi-cell"><span>FFP 余量</span><strong style="color:${s.ffpMargin < 0 ? "var(--rose)" : s.ffpMargin <= 10 ? "var(--amber)" : "var(--emerald)"};">${fmtEurSigned(s.ffpMargin)}</strong></div>
+      </div>
+      <div class="ov-forecast">
+        <div class="ov-forecast-hd">
+          <span>季末现金流预测（周薪帽 ${wagePct}%）</span>
+          <strong class="mono" style="color:${fc.projected < 0 ? "var(--rose)" : "var(--emerald)"};">${fmtEurSigned(fc.projected)}</strong>
+        </div>
+        <div class="bar-track"><div class="bar-fill ${fc.projected < 0 ? "bad" : fc.projected < 5 ? "warn" : ""}" style="width:${clamp(Math.round(((fc.projected + 12) / 36) * 100), 6, 100)}%;"></div></div>
+      </div>
+      <div class="card" style="background:var(--surface-sub);gap:8px;display:flex;flex-direction:column;">
+        <div style="font-size:11.5px;font-weight:700;color:var(--muted);">关系与氛围（经营辅助指标）</div>
+        ${meter("董事会信任", Math.round(s.trust), s.trust < 45 ? "bad" : "")}
+        ${s.coach ? meter(`主帅关系 · ${s.coach.name}`, coachRel, coachRel < 45 ? "warn" : "") : `<div class="kv-row"><span>主帅</span><span class="tag amber">帅位空缺</span></div>`}
+        ${meter("更衣室稳定", Math.round(s.lockerRoom), s.lockerRoom < 45 ? "warn" : "")}
+        <div class="kv-row" style="margin-top:2px;">
+          <span>老板风格 / 看台风向</span>
+          <span style="display:inline-flex;gap:5px;"><span class="tag ${arch.tagCls}">${esc(arch.short)}</span><span class="tag ${fm.tagCls}">${esc(fm.label)}</span></span>
+        </div>
+      </div>
+      <div class="btn-row">
+        ${App.pref.aiAdvisorVisible ? `<button class="mini-btn pri" style="flex:1;" data-act="open-modal" data-modal="ai">${icon("sparkle", "ico-sm")} 智囊面谈</button>` : ""}
+        ${!s.scenario ? `<button class="mini-btn" style="flex:1;" data-act="open-desk" data-page="home">总监办公室</button>` : ""}
+        <button class="mini-btn" style="flex:1;" data-act="goto-settings">${icon("settings", "ico-sm")} 设置与存档</button>
+      </div>
+    </div>`;
+}
+
+function renderPlayerSheet(s) {
+  const p = Engine.findPlayer(s, App.sheetPlayerId);
+  if (!p) return "";
+  const stage = Engine.powerStage(s);
+  const fits = s.coach ? p.tactic_tags.includes(s.coach.tactic) : true;
+  const injured = (p.injuredRounds || 0) > 0;
+  const lockedTrustee = stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT);
+  const saleBlocked = !!s.saleBlocked[p.player_id];
+  const sameWindowNew = Engine.isSameWindowTransferred(s, p);
+  const canSell =
+    !p.incoming &&
+    s.squad.length > 4 &&
+    !lockedTrustee &&
+    !saleBlocked &&
+    !sameWindowNew;
+  const loanChk = Engine.canLoanOut(s, p);
+  const potText = Engine.prospectPotentialText(p);
+  const isCap = s.director?.captain === p.player_id;
+  const regTag = Engine.registrationOriginTag(s, p);
+
+  let alertBox = "";
+  if (p.exitRequest) {
+    const req = p.exitRequest;
+    const reasons = Object.values(req.reasons || {}).join("，");
+    alertBox += `<div class="fm-squad-alert">
+      <span><strong>${esc(req.status)}</strong>：${esc(reasons)}</span>
+      <div class="btn-row" style="margin-top:5px;">
+        ${req.status !== "同意挂牌" ? `<button class="mini-btn" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="allow">同意挂牌</button>` : ""}
+        ${req.status !== "同意挂牌" && !req.promise ? `<button class="mini-btn pri" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="talk">承诺出场和解</button>` : ""}
+        ${req.status !== "同意挂牌" && !req.rejected && !req.promise ? `<button class="mini-btn warn" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="reject">强硬拒绝</button>` : ""}
+      </div>
+    </div>`;
+  }
+  if (p.payClaim) {
+    alertBox += `<div class="fm-squad-alert">
+      <span><strong>加薪诉求</strong>：参照 ${esc(p.payClaim.name)}（€${p.payClaim.wage}K/周）</span>
+      <div class="btn-row" style="margin-top:5px;">
+        <button class="mini-btn pri" data-act="start-renew" data-id="${esc(p.player_id)}">协商加薪续约</button>
+        <button class="mini-btn danger" data-act="squad-deny-raise" data-id="${esc(p.player_id)}">拒绝加薪</button>
+      </div>
+    </div>`;
+  }
+  if (p.retirement) {
+    alertBox += `<div class="fm-squad-alert">
+      <span><strong>退役预告</strong>：预计第 ${p.retirement.year} 季末挂靴</span>
+      ${!p.retirement.asked ? `<div class="btn-row" style="margin-top:5px;"><button class="mini-btn pri" data-act="squad-keep-retire" data-id="${esc(p.player_id)}">挽留多踢一季</button></div>` : ""}
+    </div>`;
+  }
+
+  return `
+    <div class="modal-head">
+      <div class="modal-title"><span class="pos-badge">${esc(p.position)}</span> ${esc(p.name)}</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="ov-kpis mono" style="margin-top:0;padding-top:0;border-top:none;">
+        <div class="kpi-cell"><span>当前能力</span><strong>${p.ability}</strong></div>
+        <div class="kpi-cell"><span>潜力评估</span><strong>${esc(potText)}</strong></div>
+        <div class="kpi-cell"><span>年龄 / 合同</span><strong>${p.age}岁 / ${p.contract_years}年</strong></div>
+      </div>
+      <div class="card card-tight" style="display:flex;flex-direction:column;gap:6px;">
+        <div class="kv-row"><span>当前周薪 / 估值</span><strong class="mono">€${p.wage_k}K/周 · €${p.market_value_m}M</strong></div>
+        <div class="kv-row"><span>角色与状态</span><span style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+          <span class="tag">${esc(p.role_promise)}</span>
+          ${fits ? `<span class="tag emerald">契合战术</span>` : `<span class="tag amber">待磨合</span>`}
+          ${regTag ? `<span class="tag ${regTag.cls}">${esc(regTag.label)}</span>` : ""}
+          ${isCap ? `<span class="tag royal">队长</span>` : ""}
+          ${injured ? `<span class="tag rose">伤停 ${p.injuredRounds} 轮</span>` : ""}
+        </span></div>
+      </div>
+      ${alertBox}
+      <div class="grid-2">
+        <button class="mini-btn pri" ${p.incoming ? "disabled" : ""} data-act="start-renew" data-id="${esc(p.player_id)}">协商续约</button>
+        <button class="mini-btn" ${canSell ? "" : "disabled"} data-act="open-sell-modal" data-id="${esc(p.player_id)}">${lockedTrustee ? "禁售" : sameWindowNew ? "同窗禁售" : "挂牌推销"}</button>
+        <button class="mini-btn" ${loanChk.ok ? "" : "disabled"} data-act="open-loan-modal" data-id="${esc(p.player_id)}" title="${esc(loanChk.ok ? "安排外租练级" : loanChk.reason)}">安排外租</button>
+        <button class="mini-btn" data-act="scout-gap" data-pos="${esc(p.position)}">找同位接班人</button>
+      </div>
+      <div class="btn-row">
+        ${!isCap && !p.incoming ? `<button class="mini-btn" style="flex:1;" data-act="captain" data-id="${esc(p.player_id)}">任命为球队队长</button>` : ""}
+        <button class="mini-btn" style="flex:1;" data-act="close-modal">关闭</button>
+      </div>
+    </div>`;
+}
+
+function renderFacilitySheet(s) {
+  const key = App.sheetFacilityKey as FacilityId;
+  const rule = Engine.facilityRules[key];
+  if (!rule) return "";
+  const op = Engine.clubOperations(s);
+  const lv = Engine.facilityLevel(s, key);
+  const due = op.building?.[key];
+  const cost = Engine.facilityCost(s, key);
+  const blocked = cost == null ? "已达最高等级" : Engine.operationsBlock(s, cost);
+  const nextLv = Math.min(3, lv + 1);
+  return `
+    <div class="modal-head">
+      <div class="modal-title">${esc(rule.title)} · Lv.${lv}/3</div>
+      <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body scroll-thin">
+      <div class="card" style="display:flex;flex-direction:column;gap:6px;">
+        <div class="kv-row"><span>当前收益</span><strong>${esc(Engine.facilityEffect(key, lv))}</strong></div>
+        ${lv < 3 ? `<div class="kv-row"><span>升级后收益</span><strong style="color:var(--emerald);">${esc(Engine.facilityEffect(key, nextLv))}</strong></div>` : ""}
+        <div class="kv-row"><span>升级费用</span><strong class="mono">${cost == null ? "已满级" : `€${cost}M`}</strong></div>
+        <div class="kv-row"><span>施工周期</span><span class="mono">${due ? `施工中 · ${esc(Engine.operationDate(due))} 投用` : `${rule.turns} 个回合`}</span></div>
+      </div>
+      <p class="card-desc" style="margin:0;">可用转会预算 <strong class="mono">€${Engine.usableCash(s)}M</strong>。设施竣工后将永久提升俱乐部长期经营与青训/战力效率。</p>
+      <div class="grid-2">
+        <button class="mini-btn block" data-act="close-modal">暂不升级</button>
+        <button class="cta-btn ${due || blocked ? "blocked" : ""}" style="min-width:0;padding:9px 12px;font-size:13px;" ${due || blocked ? "disabled" : ""} data-act="ops-facility" data-key="${key}">
+          ${due ? "施工进行中" : cost == null ? "已满级" : blocked ? esc(blocked) : `确认升级 Lv.${nextLv}`}
+        </button>
+      </div>
+    </div>`;
+}

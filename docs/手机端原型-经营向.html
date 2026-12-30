@@ -1,0 +1,2034 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <title>足球总监模拟器 · 手机端经营向 UI 原型</title>
+  <style>
+    :root {
+      --canvas-bg: #e4e0d6;
+      --phone-bg: #f4f1ea;
+      --surface: #fcfaf6;
+      --surface-sub: #efece4;
+      --navy: #2d4c41;
+      --navy-deep: #1f372e;
+      --navy-soft: #3d6355;
+      --royal: #3e6b6e;
+      --royal-dim: #e3eded;
+      --emerald: #2f6f52;
+      --emerald-dim: #e3f0e9;
+      --amber: #9d6b2d;
+      --amber-dim: #f5ebd8;
+      --rose: #a14444;
+      --rose-dim: #f5e2e2;
+      --line: #dcd6c9;
+      --line-strong: #c5bdb0;
+      --text: #262c29;
+      --muted: #606964;
+      --muted-light: #868e89;
+      --pitch: #3a7554;
+      --pitch-stripe: #356c4d;
+      --radius-sm: 10px;
+      --radius-md: 14px;
+      --radius-lg: 18px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--canvas-bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      border: none;
+      background: none;
+      cursor: pointer;
+      padding: 0;
+      touch-action: manipulation;
+    }
+
+    button:active { transform: scale(0.98); }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---------- Desktop Preview Stage ---------- */
+    .stage {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 18px 16px;
+    }
+
+    .stage-toolbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #4f5752;
+    }
+
+    .stage-badge {
+      font-weight: 700;
+      color: var(--navy);
+      background: rgba(252, 250, 246, 0.85);
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      padding: 5px 12px;
+    }
+
+    .stage-btn {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-weight: 600;
+      color: var(--text);
+      transition: background .15s, border-color .15s;
+    }
+
+    .stage-btn:hover { border-color: var(--navy); }
+    .stage-btn.active {
+      background: var(--rose-dim);
+      border-color: var(--rose);
+      color: var(--rose);
+    }
+
+    /* ---------- Phone Shell (390 × 844) ---------- */
+    .phone {
+      position: relative;
+      width: 390px;
+      height: min(844px, calc(100dvh - 82px));
+      min-height: 620px;
+      background: var(--phone-bg);
+      border-radius: 40px;
+      box-shadow:
+        0 0 0 9px #232a27,
+        0 0 0 11px #444d48,
+        0 26px 60px rgba(20, 28, 24, 0.30);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Real mobile viewport: go edge-to-edge */
+    @media (max-width: 500px) {
+      .stage { padding: 0; gap: 0; justify-content: stretch; }
+      .stage-toolbar { display: none; }
+      .phone {
+        width: 100%;
+        height: 100dvh;
+        min-height: 100dvh;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+
+    /* ---------- 1. Compact Single-Line Top HUD (56px) ---------- */
+    .top-hud {
+      flex: 0 0 56px;
+      height: 56px;
+      background: var(--navy);
+      color: #f8f6f1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 12px 0 14px;
+      z-index: 10;
+    }
+
+    .hud-club {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .crest {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: linear-gradient(145deg, #4b9fd4, #286c9e);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.32);
+    }
+
+    .hud-meta {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .hud-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-sub {
+      font-size: 11px;
+      color: rgba(248, 246, 241, 0.76);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .hud-right {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .ap-pill {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.14);
+      border: 1px solid rgba(255,255,255,0.22);
+      color: #f8f6f1;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .hud-drawer-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      position: relative;
+    }
+
+    .hud-drawer-btn .warn-dot {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #e56a6a;
+      box-shadow: 0 0 0 2px var(--navy);
+    }
+
+    /* ---------- 2. Scrollable Workspace ---------- */
+    .workspace {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      padding: 12px 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: none;
+    }
+    .workspace::-webkit-scrollbar { display: none; }
+
+    /* Sticky Segmented Control */
+    .seg-wrap {
+      position: sticky;
+      top: -12px;
+      z-index: 6;
+      background: var(--phone-bg);
+      margin: -12px -14px 0;
+      padding: 10px 14px 8px;
+    }
+
+    .seg {
+      display: flex;
+      background: var(--surface-sub);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .seg-btn {
+      flex: 1;
+      height: 34px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      transition: background .16s, color .16s, box-shadow .16s;
+    }
+
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--navy);
+      box-shadow: 0 1px 3px rgba(38, 44, 41, 0.08);
+    }
+
+    /* ---------- Cards & Common Atoms ---------- */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 13px;
+    }
+
+    .card-tight { padding: 11px 12px; }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: -4px;
+      padding: 0 2px;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--navy);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .section-link {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--royal);
+    }
+
+    .count-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--amber-dim);
+      color: var(--amber);
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-sub);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .tag.ok { background: var(--emerald-dim); color: var(--emerald); }
+    .tag.warn { background: var(--amber-dim); color: var(--amber); }
+    .tag.bad { background: var(--rose-dim); color: var(--rose); }
+    .tag.info { background: var(--royal-dim); color: var(--royal); }
+
+    .btn {
+      min-height: 40px;
+      padding: 0 13px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .btn.pri {
+      background: var(--navy);
+      border-color: var(--navy);
+      color: #fff;
+    }
+    .btn.soft {
+      background: var(--emerald-dim);
+      border-color: transparent;
+      color: var(--emerald);
+    }
+    .btn.warn {
+      background: var(--amber-dim);
+      border-color: transparent;
+      color: var(--amber);
+    }
+    .btn.danger {
+      background: var(--rose-dim);
+      border-color: transparent;
+      color: var(--rose);
+    }
+    .btn.sm {
+      min-height: 34px;
+      padding: 0 10px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+    .btn.block { width: 100%; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+    /* Crisis Banner (hidden by default!) */
+    .crisis-banner {
+      background: var(--rose-dim);
+      border: 1px solid #e4bebe;
+      color: var(--rose);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    /* ---------- Overview Hero Card ---------- */
+    .hero-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .hero-rank {
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--navy);
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+    }
+    .hero-goal {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .hero-kpis {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 11px;
+      border-top: 1px solid var(--line);
+    }
+    .kpi-cell span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted-light);
+    }
+    .kpi-cell strong {
+      display: block;
+      margin-top: 2px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .forecast {
+      margin-top: 11px;
+      background: var(--surface-sub);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .forecast-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 5px;
+    }
+    .bar-track {
+      height: 7px;
+      border-radius: 999px;
+      background: #ded9cd;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--emerald);
+      transition: width .25s ease;
+    }
+    .bar-fill.warn { background: #c78b3d; }
+    .bar-fill.bad { background: var(--rose); }
+
+    /* Horizontal Snap Strips */
+    .snap-row {
+      display: flex;
+      gap: 9px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      margin: 0 -14px;
+      padding: 0 14px 2px;
+      scrollbar-width: none;
+    }
+    .snap-row::-webkit-scrollbar { display: none; }
+
+    .brief-card {
+      flex: 0 0 162px;
+      scroll-snap-align: start;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .brief-card .b-k { font-size: 11px; color: var(--muted-light); font-weight: 600; }
+    .brief-card .b-v { font-size: 15px; font-weight: 700; color: var(--navy); }
+    .brief-card .b-s { font-size: 11.5px; color: var(--muted); }
+
+    /* AP Quick Dock */
+    .ap-dock {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .ap-tile {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 11px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      text-align: center;
+      min-height: 78px;
+    }
+    .ap-tile:hover { border-color: var(--navy-soft); }
+    .ap-tile .ap-ico {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--emerald-dim);
+      color: var(--emerald);
+      display: grid;
+      place-items: center;
+    }
+    .ap-tile strong { font-size: 12.5px; color: var(--text); }
+    .ap-tile span { font-size: 11px; color: var(--muted); }
+
+    /* Event Decision Card */
+    .event-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-md);
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .event-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1.3;
+    }
+    .event-desc {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0;
+    }
+    .event-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 2px;
+    }
+    .choice-btn {
+      width: 100%;
+      min-height: 46px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface-sub);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+    }
+    .choice-btn.primary {
+      background: var(--emerald-dim);
+      border-color: #b7d3c3;
+    }
+    .choice-btn strong { font-size: 13px; color: var(--text); }
+    .choice-tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+
+    /* ---------- Pitch Card (Squad Tab) ---------- */
+    .pitch {
+      background:
+        repeating-linear-gradient(
+          0deg,
+          var(--pitch) 0px,
+          var(--pitch) 42px,
+          var(--pitch-stripe) 42px,
+          var(--pitch-stripe) 84px
+        );
+      border-radius: var(--radius-lg);
+      padding: 14px 8px 12px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      color: #fff;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.2);
+    }
+    .pitch::before {
+      content: "";
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      top: 50%;
+      height: 1px;
+      background: rgba(255,255,255,0.22);
+      pointer-events: none;
+    }
+    .pitch-row {
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      gap: 6px;
+      position: relative;
+      z-index: 1;
+    }
+    .p-node {
+      min-width: 72px;
+      max-width: 82px;
+      padding: 6px 5px;
+      border-radius: 9px;
+      background: rgba(252, 250, 246, 0.94);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.16);
+    }
+    .p-node.gap {
+      background: #fff4df;
+      box-shadow: 0 0 0 2px #d59a45, 0 2px 6px rgba(0,0,0,0.16);
+    }
+    .p-node-top {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .p-node-ab { color: var(--navy); }
+    .p-node-name {
+      font-size: 11.5px;
+      font-weight: 700;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Compact List Rows */
+    .list-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      width: 100%;
+      text-align: left;
+    }
+    .list-main { min-width: 0; flex: 1; }
+    .list-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .list-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .list-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .pos-badge {
+      display: inline-grid;
+      place-items: center;
+      min-width: 34px;
+      height: 22px;
+      padding: 0 5px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--surface-sub);
+      color: var(--navy);
+    }
+
+    /* Facility Card */
+    .fac-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      text-align: left;
+      width: 100%;
+    }
+    .fac-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .fac-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .fac-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--emerald-dim);
+      color: var(--emerald);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .lv-dots { display: flex; gap: 4px; margin-top: 3px; }
+    .lv-dot { width: 12px; height: 5px; border-radius: 99px; background: #ded9cd; }
+    .lv-dot.on { background: var(--emerald); }
+
+    /* Grouped Menu (More Tab) */
+    .menu-group {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .menu-item {
+      width: 100%;
+      min-height: 50px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+    .menu-item:last-child { border-bottom: none; }
+    .menu-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .menu-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Slider */
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--navy);
+      height: 28px;
+    }
+
+    /* ---------- 3. Sticky Bottom CTA + 5-Tab Bar ---------- */
+    .bottom-cta-wrap {
+      flex: 0 0 auto;
+      padding: 8px 14px 6px;
+      background: linear-gradient(to top, var(--phone-bg) 78%, rgba(244,241,234,0));
+      z-index: 10;
+    }
+
+    .primary-cta {
+      width: 100%;
+      height: 46px;
+      border-radius: 13px;
+      background: var(--navy);
+      color: #fff;
+      font-size: 14.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      box-shadow: 0 4px 12px rgba(45, 76, 65, 0.22);
+    }
+
+    .primary-cta.pending {
+      background: var(--amber);
+      box-shadow: 0 4px 12px rgba(157, 107, 45, 0.24);
+    }
+
+    .tabbar {
+      flex: 0 0 auto;
+      height: calc(58px + var(--safe-bottom));
+      padding-bottom: var(--safe-bottom);
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      z-index: 10;
+    }
+
+    .tab-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted-light);
+      position: relative;
+    }
+
+    .tab-btn.active { color: var(--navy); }
+    .tab-btn.active::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      width: 24px;
+      height: 2.5px;
+      border-radius: 0 0 99px 99px;
+      background: var(--navy);
+    }
+
+    .tab-badge {
+      position: absolute;
+      top: 6px;
+      right: calc(50% - 19px);
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 99px;
+      background: var(--amber);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+
+    /* ---------- 4. Bottom Sheet ---------- */
+    .sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(25, 34, 30, 0.44);
+      z-index: 40;
+      display: flex;
+      align-items: flex-end;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s ease;
+    }
+    .sheet-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .sheet {
+      width: 100%;
+      max-height: 82%;
+      background: var(--surface);
+      border-radius: 20px 20px 0 0;
+      display: flex;
+      flex-direction: column;
+      transform: translateY(100%);
+      transition: transform .24s cubic-bezier(.22, .85, .3, 1);
+      padding-bottom: var(--safe-bottom);
+      box-shadow: 0 -10px 30px rgba(20, 28, 24, 0.22);
+    }
+    .sheet-backdrop.open .sheet { transform: translateY(0); }
+
+    .sheet-handle {
+      width: 38px;
+      height: 4px;
+      border-radius: 99px;
+      background: #cbc4b6;
+      margin: 9px auto 4px;
+      flex-shrink: 0;
+    }
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 16px 10px;
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+    .sheet-head h3 {
+      margin: 0;
+      font-size: 16px;
+      color: var(--navy);
+    }
+    .sheet-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 99px;
+      background: var(--surface-sub);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      font-size: 16px;
+    }
+    .sheet-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .sheet-foot {
+      padding: 10px 16px 14px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* ---------- 5. Action Toast ---------- */
+    .toast {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: calc(122px + var(--safe-bottom));
+      background: rgba(31, 55, 46, 0.94);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 14px;
+      border-radius: 12px;
+      text-align: center;
+      z-index: 60;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Standings table */
+    .mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .mini-table th, .mini-table td {
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+    .mini-table th { font-size: 11px; color: var(--muted-light); font-weight: 600; }
+    .mini-table tr.me { background: var(--emerald-dim); font-weight: 700; }
+    .mini-table .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    /* Meter row */
+    .meter-row { display: flex; flex-direction: column; gap: 4px; }
+    .meter-head { display: flex; justify-content: space-between; font-size: 12.5px; }
+
+    /* Stepper */
+    .stepper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface-sub);
+      border-radius: 10px;
+      padding: 6px 8px;
+    }
+    .stepper button {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    details.risk-fold {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+    }
+    details.risk-fold summary {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .ico { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    .ico-lg { width: 21px; height: 21px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .col { display: flex; flex-direction: column; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="stage-toolbar">
+      <span class="stage-badge">📱 手机端 UI 交互原型 · 模拟经营向（去权谋）</span>
+      <button class="stage-btn" id="toggleCrisisBtn" onclick="toggleCrisis()">模拟危机态：关</button>
+      <button class="stage-btn" onclick="resetDemo()">重置示例状态</button>
+    </div>
+
+    <div class="phone" id="phone">
+      <!-- 1. Compact Top HUD (56px) -->
+      <header class="top-hud">
+        <div class="hud-club">
+          <div class="crest">C</div>
+          <div class="hud-meta">
+            <div class="hud-name">考文垂</div>
+            <div class="hud-sub mono" id="hudSub">S1 · T03 夏窗</div>
+          </div>
+        </div>
+        <div class="hud-right">
+          <button class="ap-pill mono" id="hudApBtn" onclick="openSheet('health')">AP 2/2</button>
+          <button class="hud-drawer-btn" onclick="openSheet('health')" aria-label="俱乐部体检抽屉">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+            <span class="warn-dot" id="hudWarnDot" style="display:none;"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- 2. Workspace -->
+      <main class="workspace" id="workspace"></main>
+
+      <!-- 3. Sticky Bottom CTA -->
+      <div class="bottom-cta-wrap">
+        <button class="primary-cta" id="primaryCta" onclick="handlePrimaryCta()"></button>
+      </div>
+
+      <!-- 4. Bottom 5-Tab Bar -->
+      <nav class="tabbar" id="tabbar"></nav>
+
+      <!-- 5. Action Toast -->
+      <div class="toast" id="toast"></div>
+
+      <!-- 6. Bottom Sheet -->
+      <div class="sheet-backdrop" id="sheetBackdrop" onclick="backdropClick(event)">
+        <div class="sheet" role="dialog" aria-modal="true">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 id="sheetTitle">详情</h3>
+            <button class="sheet-close" onclick="closeSheet()" aria-label="关闭">×</button>
+          </div>
+          <div class="sheet-body" id="sheetBody"></div>
+          <div class="sheet-foot" id="sheetFoot" style="display:none;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const ICONS = {
+      home: '<svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
+      users: '<svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+      building: '<svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1M10 21v-3h4v3"/></svg>',
+      sprout: '<svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M12 21V11"/><path d="M12 11C12 6.5 8 4 4 4c0 4 2.5 7 8 7Z"/><path d="M12 14c0-4 3.5-6.5 8-6.5 0 4-3 6.5-8 6.5Z"/></svg>',
+      grid: '<svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>',
+      scout: '<svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+      wrench: '<svg class="ico" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5 2.5-2.5Z"/></svg>',
+      heart: '<svg class="ico" viewBox="0 0 24 24"><path d="M20.8 5.6a5.4 5.4 0 0 0-7.7 0L12 6.7l-1.1-1.1a5.4 5.4 0 0 0-7.7 7.7L12 22l8.8-8.7a5.4 5.4 0 0 0 0-7.7Z"/></svg>',
+      stadium: '<svg class="ico" viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="9" ry="4"/><path d="M3 8v8c0 2.2 4 4 9 4s9-1.8 9-4V8"/></svg>',
+      chevron: '<svg class="ico" style="width:15px;height:15px;color:#999f9b;" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+      arrow: '<svg class="ico" style="width:16px;height:16px;" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+    };
+
+    const ROUNDS = [
+      { code: 'T01', label: '季初规划' }, { code: 'T02', label: '赞助签约' },
+      { code: 'T03', label: '夏窗开启' }, { code: 'T04', label: '夏窗冲刺' },
+      { code: 'T05', label: '赛季开打' }, { code: 'T06', label: '上半程' },
+      { code: 'T07', label: '半程冲刺' }, { code: 'T08', label: '冬窗补漏' },
+      { code: 'T09', label: '下半程' }, { code: 'T10', label: '冲刺阶段' },
+      { code: 'T11', label: '收官战' }, { code: 'T12', label: '年度复盘' },
+    ];
+
+    function initialState() {
+      return {
+        tab: 'overview',
+        squadSeg: 'pitch',
+        opsSeg: 'infra',
+        academySeg: 'camp',
+        season: 1,
+        round: 3,
+        ap: 2,
+        maxAp: 2,
+        rank: 4,
+        rankDelta: 2,
+        cash: 28.5,
+        ffp: 12.0,
+        wageUsed: 410,
+        wageCap: 460,
+        forecast: 6.2,
+        trust: 74,
+        coachRel: 71,
+        locker: 78,
+        fanMood: '狂热支持',
+        ticketPrice: 38,
+        crisis: false,
+        academyRoi: { cost: 4.2, sold: 14.5 },
+        events: [
+          {
+            id: 'e1',
+            tag: '赞助',
+            tagCls: 'info',
+            title: '地区银行胸前赞助续约',
+            desc: '保底收益更高，或选择与升级名次挂钩的阶梯奖金方案。',
+            options: [
+              { label: '签稳健方案', pri: true, pills: [{ t: '现金 +€4.0M', c: 'ok' }, { t: 'FFP +€3M', c: 'ok' }], eff: s => { s.cash += 4; s.ffp += 3; s.forecast += 2.5; } },
+              { label: '签冲超对赌方案', pri: false, pills: [{ t: '冲超 +€7.5M', c: 'info' }, { t: '保底 €2.2M', c: 'warn' }], eff: s => { s.cash += 2.2; s.forecast += 3.8; } },
+            ]
+          },
+          {
+            id: 'e2',
+            tag: '续约',
+            tagCls: 'warn',
+            title: '队长谢夫请求提前续约',
+            desc: '目前剩 1 年合同。提前续约可稳住更衣室并防明夏免签流失。',
+            options: [
+              { label: '续约 3 年（+€8K/周）', pri: true, pills: [{ t: '更衣室 +6', c: 'ok' }, { t: '周薪 +8K', c: 'warn' }], eff: s => { s.locker = Math.min(100, s.locker + 6); s.wageUsed += 8; s.forecast -= 0.8; } },
+              { label: '暂缓至冬窗再谈', pri: false, pills: [{ t: '现金不变', c: '' }, { t: '关系 -3', c: 'warn' }], eff: s => { s.locker = Math.max(20, s.locker - 3); } },
+            ]
+          }
+        ],
+        squad: [
+          { id: 'p1', name: '威尔逊', pos: 'GK', line: 3, ab: 71, pot: 73, age: 27, wage: 18, contract: 3, status: '主力' },
+          { id: 'p2', name: '范埃维克', pos: 'RB', line: 2, ab: 72, pot: 78, age: 24, wage: 22, contract: 3, status: '主力' },
+          { id: 'p3', name: '托马斯', pos: 'CB', line: 2, ab: 71, pot: 76, age: 25, wage: 20, contract: 2, status: '主力' },
+          { id: 'p4', name: '基钦', pos: 'CB', line: 2, ab: 70, pot: 73, age: 26, wage: 19, contract: 2, status: '主力' },
+          { id: 'p5', name: '比德韦尔', pos: 'LB', line: 2, ab: 68, pot: 68, age: 31, wage: 17, contract: 1, status: '合同年', gap: true },
+          { id: 'p6', name: '谢夫', pos: 'CM', line: 1, ab: 73, pot: 77, age: 26, wage: 28, contract: 1, status: '队长' },
+          { id: 'p7', name: '鲁多尼', pos: 'AM', line: 1, ab: 72, pot: 80, age: 23, wage: 24, contract: 4, status: '核心' },
+          { id: 'p8', name: '坂元达裕', pos: 'RW', line: 1, ab: 71, pot: 72, age: 28, wage: 22, contract: 2, status: '主力' },
+          { id: 'p9', name: '赖特', pos: 'LW', line: 0, ab: 74, pot: 77, age: 26, wage: 32, contract: 3, status: '主力' },
+          { id: 'p10', name: '西姆斯', pos: 'ST', line: 0, ab: 73, pot: 79, age: 24, wage: 26, contract: 3, status: '主力' },
+          { id: 'p11', name: '埃克尔斯', pos: 'CM', line: 1, ab: 69, pot: 75, age: 24, wage: 16, contract: 2, status: '轮换' },
+          { id: 'p12', name: '塔瓦雷斯', pos: 'ST', line: 0, ab: 66, pot: 74, age: 21, wage: 9, contract: 3, status: '新星' },
+          { id: 'p13', name: '巴塞特', pos: 'CB', line: 2, ab: 67, pot: 73, age: 22, wage: 11, contract: 2, status: '轮换' },
+        ],
+        market: [
+          { id: 'm1', tag: '补强刚需', tagCls: 'warn', name: '加勒特', pos: 'LB', age: 23, ab: 72, pot: '77–81', fee: 6.5, wage: 18, note: '左路年轻主力，直接解决老化短板' },
+          { id: 'm2', tag: '高潜投资', tagCls: 'ok', name: '科林斯', pos: 'CM', age: 20, ab: 68, pot: '80–86', fee: 4.8, wage: 11, note: '升值空间大，2 季内预计翻倍' },
+          { id: 'm3', tag: '免签捡漏', tagCls: 'info', name: '霍姆斯', pos: 'CB', age: 27, ab: 71, pot: '72', fee: 0, wage: 19, note: '自由身即战力，零转会费补充轮换' },
+          { id: 'm4', tag: '待售冗余', tagCls: '', name: '达西尔瓦', pos: 'LB', age: 27, ab: 67, pot: '67', fee: 3.2, wage: 15, note: '已有球队询问租借/永久买断' },
+        ],
+        facilities: [
+          { id: 'stadium', name: '主场球场', lv: 3, max: 5, upkeep: 1.8, upgradeCost: 14, roi: '预计年增收 +€3.2M', tip: '上座率 96%，已接近容量瓶颈', icon: 'stadium' },
+          { id: 'training', name: '训练基地', lv: 3, max: 5, upkeep: 1.2, upgradeCost: 9.5, roi: 'U23 成长速度 +18%', tip: '队内 6 名 U24 主力，投资回报高', icon: 'heart' },
+          { id: 'medical', name: '医疗中心', lv: 2, max: 5, upkeep: 0.9, upgradeCost: 6.5, roi: '伤停时长 −22%', tip: '保护高身价核心出勤率与估值', icon: 'heart' },
+          { id: 'scouting', name: '球探网络', lv: 3, max: 5, upkeep: 1.0, upgradeCost: 7.0, roi: '潜力区间误差 −30%', tip: '可更早解锁合同年捡漏情报', icon: 'scout' },
+        ],
+        academy: [
+          { id: 'a1', name: '本·帕里', pos: 'CM', age: 17, ab: 58, pot: '74–82', cost: 0.4, status: '重点培养' },
+          { id: 'a2', name: '奥利弗·梅森', pos: 'RW', age: 18, ab: 60, pot: '71–78', cost: 0.5, status: '可提拔' },
+          { id: 'a3', name: '利亚姆·科尔', pos: 'CB', age: 17, ab: 56, pot: '69–76', cost: 0.3, status: '待外租' },
+        ],
+        scoutReports: [
+          { region: '英冠 / 英甲', target: '左后卫 · ≤24岁', status: '进行中（剩 1 轮）', done: false },
+          { region: '北欧联赛', target: '中场 · ≤22岁', status: '已发现 2 名新星', done: true },
+        ],
+        scoutDraft: { pos: 'LB', maxAge: 24, maxFee: 8 },
+        negDraft: { fee: 6.5, inst: 1, wage: 18 },
+      };
+    }
+
+    let state = initialState();
+    let toastTimer = null;
+
+    function fmt(n, signed = false) {
+      const v = Number(n).toFixed(1);
+      if (signed && n > 0) return '+€' + v + 'M';
+      if (n < 0) return '−€' + Math.abs(n).toFixed(1) + 'M';
+      return '€' + v + 'M';
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+    }
+
+    function toggleCrisis() {
+      state.crisis = !state.crisis;
+      const btn = document.getElementById('toggleCrisisBtn');
+      btn.classList.toggle('active', state.crisis);
+      btn.textContent = '模拟危机态：' + (state.crisis ? '开' : '关');
+      if (state.crisis) {
+        state.ffp = -4.2;
+        state.forecast = -6.5;
+        state.trust = 36;
+        showToast('已模拟赤字与信任危机态');
+      } else {
+        state.ffp = 12.0;
+        state.forecast = 6.2;
+        state.trust = 74;
+        showToast('已恢复稳健经营态');
+      }
+      render();
+    }
+
+    function resetDemo() {
+      state = initialState();
+      const btn = document.getElementById('toggleCrisisBtn');
+      btn.classList.remove('active');
+      btn.textContent = '模拟危机态：关';
+      closeSheet();
+      render();
+      showToast('已重置为 S1 · T03 示例状态');
+    }
+
+    function switchTab(t) {
+      state.tab = t;
+      render();
+      document.getElementById('workspace').scrollTop = 0;
+    }
+
+    function render() {
+      const rd = ROUNDS[state.round - 1] || ROUNDS[0];
+      document.getElementById('hudSub').textContent = `S${state.season} · ${rd.code} ${rd.label}`;
+      document.getElementById('hudApBtn').textContent = `AP ${state.ap}/${state.maxAp}`;
+      document.getElementById('hudWarnDot').style.display = state.crisis ? 'block' : 'none';
+
+      const ws = document.getElementById('workspace');
+      if (state.tab === 'overview') ws.innerHTML = renderOverview();
+      else if (state.tab === 'squad') ws.innerHTML = renderSquad();
+      else if (state.tab === 'ops') ws.innerHTML = renderOps();
+      else if (state.tab === 'academy') ws.innerHTML = renderAcademy();
+      else ws.innerHTML = renderMore();
+
+      renderPrimaryCta();
+      renderTabbar();
+    }
+
+    function renderPrimaryCta() {
+      const btn = document.getElementById('primaryCta');
+      if (state.events.length > 0) {
+        btn.className = 'primary-cta pending';
+        btn.innerHTML = `还有 ${state.events.length} 件事待拍板 · 点击定位 ${ICONS.arrow}`;
+      } else if (state.round >= 12) {
+        btn.className = 'primary-cta';
+        btn.innerHTML = `查看年度财报 · 开启第 ${state.season + 1} 季 ${ICONS.arrow}`;
+      } else {
+        const next = ROUNDS[state.round] || ROUNDS[0];
+        btn.className = 'primary-cta';
+        btn.innerHTML = `推进至 ${next.code} · ${next.label} ${ICONS.arrow}`;
+      }
+    }
+
+    function handlePrimaryCta() {
+      if (state.events.length > 0) {
+        if (state.tab !== 'overview') {
+          state.tab = 'overview';
+          render();
+        }
+        const ev = document.getElementById('eventsAnchor');
+        if (ev) ev.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        showToast('请先拍板当前待办事项');
+        return;
+      }
+      if (state.round >= 12) {
+        openSheet('annual');
+        return;
+      }
+      state.round += 1;
+      state.ap = state.maxAp;
+      state.cash = +(state.cash + 1.2).toFixed(1);
+      state.forecast = +(state.forecast + (Math.random() > 0.4 ? 0.6 : -0.3)).toFixed(1);
+      const rd = ROUNDS[state.round - 1];
+      if (state.round % 2 === 0) {
+        state.events.push({
+          id: 'ev_' + state.round,
+          tag: '经营',
+          tagCls: 'ok',
+          title: '主场加开球迷开放日',
+          desc: '提升社区氛围与上座预期，小幅增加赛前运营支出。',
+          options: [
+            { label: '举办开放日', pri: true, pills: [{ t: '球迷 ↑', c: 'ok' }, { t: '现金 −€0.4M', c: 'warn' }], eff: s => { s.cash = +(s.cash - 0.4).toFixed(1); s.fanMood = '狂热支持'; s.trust = Math.min(100, s.trust + 2); } },
+            { label: '常规备战', pri: false, pills: [{ t: '收支不变', c: '' }], eff: () => {} },
+          ]
+        });
+      }
+      render();
+      showToast(`已推进至 ${rd.code} · ${rd.label}（AP 已刷新）`);
+    }
+
+    function renderTabbar() {
+      const items = [
+        { id: 'overview', label: '总览', icon: ICONS.home, badge: state.events.length },
+        { id: 'squad', label: '阵容', icon: ICONS.users },
+        { id: 'ops', label: '经营', icon: ICONS.building },
+        { id: 'academy', label: '青训', icon: ICONS.sprout },
+        { id: 'more', label: '更多', icon: ICONS.grid },
+      ];
+      document.getElementById('tabbar').innerHTML = items.map(it => `
+        <button class="tab-btn ${state.tab === it.id ? 'active' : ''}" onclick="switchTab('${it.id}')">
+          ${it.icon}
+          <span>${it.label}</span>
+          ${it.badge ? `<span class="tab-badge mono">${it.badge}</span>` : ''}
+        </button>
+      `).join('');
+    }
+
+    /* ---------- Tab 1: Overview ---------- */
+    function renderOverview() {
+      const fcPct = Math.max(8, Math.min(100, Math.round((state.forecast + 10) / 22 * 100)));
+      const fcCls = state.forecast < 0 ? 'bad' : state.forecast < 3 ? 'warn' : '';
+      const ffpCls = state.ffp < 0 ? 'var(--rose)' : state.ffp < 5 ? 'var(--amber)' : 'var(--emerald)';
+      const wagePct = Math.round(state.wageUsed / state.wageCap * 100);
+
+      const crisisHtml = state.crisis ? `
+        <div class="crisis-banner">
+          <span>⚠ FFP 预计超支 ${fmt(state.ffp)} · 信任 ${state.trust}</span>
+          <button class="btn sm danger" onclick="openSheet('board')">查看质询</button>
+        </div>` : '';
+
+      const evHtml = state.events.length ? state.events.map(ev => `
+        <div class="event-card">
+          <div class="between">
+            <span class="tag ${ev.tagCls}">${ev.tag}</span>
+            <span class="small muted">待拍板</span>
+          </div>
+          <div class="event-title">${ev.title}</div>
+          <p class="event-desc">${ev.desc}</p>
+          <div class="event-actions">
+            ${ev.options.map((op, i) => `
+              <button class="choice-btn ${op.pri ? 'primary' : ''}" onclick="resolveEvent('${ev.id}', ${i})">
+                <strong>${op.label}</strong>
+                <span class="choice-tags">${op.pills.map(p => `<span class="tag ${p.c}">${p.t}</span>`).join('')}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `).join('') : `
+        <div class="card between" style="background:var(--emerald-dim);border-color:#c3dacd;">
+          <div>
+            <strong style="color:var(--emerald);">本回合待办已清空</strong>
+            <div class="small muted">可用底部按钮推进至下一回合</div>
+          </div>
+          <span class="tag ok">✓ 就绪</span>
+        </div>`;
+
+      return `
+        ${crisisHtml}
+        <section class="card">
+          <div class="hero-top">
+            <div>
+              <div class="hero-rank mono">第 ${state.rank} 名</div>
+              <div class="hero-goal">董事会目标：前 6（附加赛区）</div>
+            </div>
+            <span class="tag ok">▲ 升 ${state.rankDelta}</span>
+          </div>
+          <div class="hero-kpis mono">
+            <div class="kpi-cell"><span>可用预算</span><strong>${fmt(state.cash)}</strong></div>
+            <div class="kpi-cell"><span>FFP 余量</span><strong style="color:${ffpCls};">${fmt(state.ffp, true)}</strong></div>
+            <div class="kpi-cell"><span>周薪帽</span><strong>${wagePct}%</strong></div>
+          </div>
+          <div class="forecast">
+            <div class="forecast-head">
+              <span class="muted">季末现金流预测</span>
+              <strong class="mono" style="color:${state.forecast < 0 ? 'var(--rose)' : 'var(--emerald)'};">${fmt(state.forecast, true)}</strong>
+            </div>
+            <div class="bar-track"><div class="bar-fill ${fcCls}" style="width:${fcPct}%;"></div></div>
+          </div>
+        </section>
+
+        <div class="section-head">
+          <span class="section-title">本轮简报</span>
+          <span class="small muted">左滑查看</span>
+        </div>
+        <div class="snap-row">
+          <button class="brief-card" onclick="openSheet('standings')">
+            <span class="b-k">上轮赛果</span>
+            <span class="b-v mono">2 - 1 胜</span>
+            <span class="b-s">客场全取 3 分</span>
+          </button>
+          <button class="brief-card" onclick="switchTab('squad')">
+            <span class="b-k">阵容健康</span>
+            <span class="b-v">伤病 1 · 合同年 2</span>
+            <span class="b-s">LB 位建议提前接班</span>
+          </button>
+          <button class="brief-card" onclick="switchTab('ops')">
+            <span class="b-k">上座与风向</span>
+            <span class="b-v mono">96% · ${state.fanMood}</span>
+            <span class="b-s">球场容量已接近上限</span>
+          </button>
+        </div>
+
+        <div class="section-head">
+          <span class="section-title">快捷行动（AP ${state.ap}/${state.maxAp}）</span>
+          <button class="section-link" onclick="openSheet('health')">全部指标 →</button>
+        </div>
+        <div class="ap-dock">
+          <button class="ap-tile" onclick="openSheet('scout')">
+            <span class="ap-ico">${ICONS.scout}</span>
+            <strong>派球探</strong>
+            <span class="mono">1 AP · 找人</span>
+          </button>
+          <button class="ap-tile" onclick="switchTab('academy')">
+            <span class="ap-ico">${ICONS.sprout}</span>
+            <strong>练青训</strong>
+            <span class="mono">重点培养</span>
+          </button>
+          <button class="ap-tile" onclick="switchTab('ops')">
+            <span class="ap-ico">${ICONS.wrench}</span>
+            <strong>扩基建</strong>
+            <span class="mono">看回报率</span>
+          </button>
+        </div>
+
+        <div class="section-head" id="eventsAnchor">
+          <span class="section-title">待拍板事项 ${state.events.length ? `<span class="count-pill mono">${state.events.length}</span>` : ''}</span>
+        </div>
+        ${evHtml}
+      `;
+    }
+
+    function resolveEvent(id, idx) {
+      const evIdx = state.events.findIndex(e => e.id === id);
+      if (evIdx < 0) return;
+      const ev = state.events[evIdx];
+      const op = ev.options[idx];
+      op.eff(state);
+      state.events.splice(evIdx, 1);
+      render();
+      showToast(`已拍板：${op.label}`);
+    }
+
+    /* ---------- Tab 2: Squad & Transfer ---------- */
+    function renderSquad() {
+      const segs = [
+        { id: 'pitch', label: '阵型' },
+        { id: 'list', label: '名单' },
+        { id: 'market', label: '转会' },
+      ];
+      let body = '';
+      if (state.squadSeg === 'pitch') {
+        const starters = state.squad.slice(0, 10);
+        const gk = state.squad[0];
+        const rows = [
+          starters.filter(p => p.line === 0),
+          starters.filter(p => p.line === 1),
+          starters.filter(p => p.line === 2),
+          [gk],
+        ];
+        body = `
+          <div class="card card-tight between">
+            <div>
+              <div class="small muted">当前阵型 4-2-3-1</div>
+              <strong style="color:var(--navy);">战术契合 84% · 平均 25.4 岁</strong>
+            </div>
+            <span class="tag warn">LB 老化</span>
+          </div>
+          <div class="pitch">
+            ${rows.map(r => `
+              <div class="pitch-row">
+                ${r.map(p => `
+                  <button class="p-node ${p.gap ? 'gap' : ''}" onclick="openPlayer('${p.id}')">
+                    <div class="p-node-top"><span>${p.pos}</span><span class="p-node-ab mono">${p.ab}</span></div>
+                    <div class="p-node-name">${p.name}</div>
+                  </button>
+                `).join('')}
+              </div>
+            `).join('')}
+          </div>
+          <div class="card card-tight between">
+            <div class="small">
+              <strong>阵型缺口提醒：</strong>
+              <span class="muted">左后卫比德韦尔 31 岁且合同年</span>
+            </div>
+            <button class="btn sm soft" onclick="state.squadSeg='market';render();">找接班人</button>
+          </div>
+        `;
+      } else if (state.squadSeg === 'list') {
+        body = `
+          <div class="between" style="padding:0 2px;">
+            <span class="small muted">一线队 ${state.squad.length} 人 · 周薪 ${state.wageUsed}K / ${state.wageCap}K</span>
+            <button class="section-link" onclick="showToast('原型中默认按能力排序')">按能力 ↓</button>
+          </div>
+          <div class="col">
+            ${state.squad.map(p => `
+              <button class="list-row" onclick="openPlayer('${p.id}')">
+                <div class="list-main">
+                  <div class="list-title">
+                    <span class="pos-badge">${p.pos}</span>
+                    <span>${p.name}</span>
+                    ${p.contract === 1 ? '<span class="tag warn">合同年</span>' : ''}
+                  </div>
+                  <div class="list-sub">${p.age} 岁 · 剩 ${p.contract} 年 · ${p.status}</div>
+                </div>
+                <div class="list-right mono">
+                  <strong style="color:var(--navy);font-size:15px;">${p.ab}</strong>
+                  <span class="small muted">€${p.wage}K/周</span>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        body = `
+          <div class="card card-tight between">
+            <div>
+              <div class="small muted">可用转会预算 / FFP</div>
+              <strong class="mono" style="color:var(--navy);">${fmt(state.cash)} / ${fmt(state.ffp, true)}</strong>
+            </div>
+            <button class="btn sm soft" onclick="openSheet('scout')">派球探</button>
+          </div>
+          <div class="col">
+            ${state.market.map(m => `
+              <button class="card" style="text-align:left;display:flex;flex-direction:column;gap:7px;" onclick="openNegotiate('${m.id}')">
+                <div class="between">
+                  <div class="row">
+                    <span class="tag ${m.tagCls}">${m.tag}</span>
+                    <strong style="font-size:15px;">${m.name}</strong>
+                    <span class="small muted">${m.pos} · ${m.age}岁</span>
+                  </div>
+                  <span class="mono" style="font-weight:800;color:var(--navy);">${m.ab}</span>
+                </div>
+                <div class="small muted">${m.note}</div>
+                <div class="between small mono">
+                  <span>估算参考：<strong style="color:var(--text);">${m.fee === 0 ? '免签' : fmt(m.fee)}</strong> · 潜 ${m.pot}</span>
+                  <span style="color:var(--royal);font-weight:600;">去谈判 →</span>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="seg-wrap">
+          <div class="seg">
+            ${segs.map(s => `<button class="seg-btn ${state.squadSeg === s.id ? 'active' : ''}" onclick="state.squadSeg='${s.id}';render();">${s.label}</button>`).join('')}
+          </div>
+        </div>
+        ${body}
+      `;
+    }
+
+    /* ---------- Tab 3: Club Operations ---------- */
+    function renderOps() {
+      const segs = [
+        { id: 'infra', label: '基建' },
+        { id: 'biz', label: '商业' },
+        { id: 'plan', label: '计划' },
+      ];
+      let body = '';
+      if (state.opsSeg === 'infra') {
+        body = `
+          <div class="col">
+            ${state.facilities.map(f => `
+              <button class="fac-card" onclick="openFacility('${f.id}')">
+                <div class="fac-head">
+                  <div class="fac-title">
+                    <span class="fac-ico">${ICONS[f.icon]}</span>
+                    <div>
+                      <strong style="font-size:14.5px;color:var(--navy);">${f.name}</strong>
+                      <div class="lv-dots">${Array.from({length: f.max}, (_, i) => `<span class="lv-dot ${i < f.lv ? 'on' : ''}"></span>`).join('')}</div>
+                    </div>
+                  </div>
+                  <span class="tag info mono">Lv.${f.lv}/${f.max}</span>
+                </div>
+                <div class="small muted">${f.tip}</div>
+                <div class="between small" style="padding-top:6px;border-top:1px solid var(--line);">
+                  <span class="mono muted">维护 ${fmt(f.upkeep)}/季</span>
+                  <strong style="color:var(--emerald);">${f.roi}</strong>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        `;
+      } else if (state.opsSeg === 'biz') {
+        const occ = Math.max(68, Math.min(99, Math.round(112 - state.ticketPrice * 0.42)));
+        const rev = +(state.ticketPrice * occ * 0.0022).toFixed(1);
+        body = `
+          <div class="card col">
+            <div class="between">
+              <strong style="color:var(--navy);">主场单场均价</strong>
+              <span class="mono" style="font-size:16px;font-weight:800;color:var(--navy);">€${state.ticketPrice}</span>
+            </div>
+            <input type="range" min="25" max="60" value="${state.ticketPrice}" oninput="state.ticketPrice=+this.value;render();" />
+            <div class="between small mono">
+              <span>预计上座率 <strong>${occ}%</strong></span>
+              <span>比赛日年收 <strong style="color:var(--emerald);">${fmt(rev)}</strong></span>
+            </div>
+          </div>
+          <div class="card between">
+            <div>
+              <div class="small muted">当前胸前赞助</div>
+              <strong> Midlands 航空 · €4.2M / 季</strong>
+              <div class="small muted">冲超额外奖励 +€2.5M</div>
+            </div>
+            <span class="tag ok">履约中</span>
+          </div>
+          <details class="risk-fold">
+            <summary>高风险融资工具（财政杠杆 · 默认收起）</summary>
+            <div class="small muted" style="margin:8px 0;">使用杠杆可快速换取现金与 FFP，但会降低看台氛围并增加未来还款负担。</div>
+            <button class="btn sm danger block" onclick="showToast('原型演示：实际应用会弹出二次确认')">查看球场冠名 / 转播权质押选项</button>
+          </details>
+        `;
+      } else {
+        body = `
+          <div class="card col">
+            <div class="between"><strong style="color:var(--navy);">三年发展计划</strong><span class="tag ok">进度正常</span></div>
+            <div class="meter-row">
+              <div class="meter-head"><span>1. 升入顶级联赛</span><span class="mono">第 4 名</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:68%;"></div></div>
+            </div>
+            <div class="meter-row">
+              <div class="meter-head"><span>2. 青训出售累计 €20M</span><span class="mono">${fmt(state.academyRoi.sold)} / €20M</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(state.academyRoi.sold / 20 * 100))}%;"></div></div>
+            </div>
+            <div class="meter-row">
+              <div class="meter-head"><span>3. 训练基地升至 Lv.4</span><span class="mono">Lv.${state.facilities[1].lv}/4</span></div>
+              <div class="bar-track"><div class="bar-fill warn" style="width:${state.facilities[1].lv / 4 * 100}%;"></div></div>
+            </div>
+          </div>
+          <div class="card between">
+            <div>
+              <div class="small muted">看台风向与社区氛围</div>
+              <strong>${state.fanMood}</strong>
+              <div class="small muted">主场加成 +5% · 赞助报价 +5%</div>
+            </div>
+            <span class="tag ok">积极</span>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="seg-wrap">
+          <div class="seg">
+            ${segs.map(s => `<button class="seg-btn ${state.opsSeg === s.id ? 'active' : ''}" onclick="state.opsSeg='${s.id}';render();">${s.label}</button>`).join('')}
+          </div>
+        </div>
+        ${body}
+      `;
+    }
+
+    /* ---------- Tab 4: Academy & Scouting ---------- */
+    function renderAcademy() {
+      const segs = [
+        { id: 'camp', label: '青训营' },
+        { id: 'scout', label: '球探' },
+      ];
+      let body = '';
+      if (state.academySeg === 'camp') {
+        const net = +(state.academyRoi.sold - state.academyRoi.cost).toFixed(1);
+        body = `
+          <div class="card">
+            <div class="between">
+              <div>
+                <div class="small muted">青训累计净利润（ROI 账本）</div>
+                <div class="hero-rank mono" style="color:var(--emerald);">${fmt(net, true)}</div>
+              </div>
+              <span class="tag ok">造血顺畅</span>
+            </div>
+            <div class="hero-kpis mono" style="grid-template-columns:1fr 1fr;">
+              <div class="kpi-cell"><span>累计投入成本</span><strong>${fmt(state.academyRoi.cost)}</strong></div>
+              <div class="kpi-cell"><span>出售与二转收益</span><strong>${fmt(state.academyRoi.sold)}</strong></div>
+            </div>
+          </div>
+          <div class="section-head"><span class="section-title">本季青训候选</span></div>
+          <div class="col">
+            ${state.academy.map(a => `
+              <div class="card col">
+                <div class="between">
+                  <div class="row">
+                    <span class="pos-badge">${a.pos}</span>
+                    <strong>${a.name}</strong>
+                    <span class="small muted">${a.age} 岁</span>
+                  </div>
+                  <span class="tag info">${a.status}</span>
+                </div>
+                <div class="small mono muted">当前 ${a.ab} · 潜力区间 ${a.pot} · 投入 ${fmt(a.cost)}</div>
+                <div class="row">
+                  <button class="btn sm soft" style="flex:1;" onclick="academyAct('${a.id}','promote')">提拔一线队</button>
+                  <button class="btn sm" style="flex:1;" onclick="academyAct('${a.id}','loan')">外租练级</button>
+                  <button class="btn sm" style="flex:1;" onclick="academyAct('${a.id}','sell')">挂牌套现</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        body = `
+          <button class="btn pri block" onclick="openSheet('scout')">+ 派遣新球探委托（1 AP）</button>
+          <div class="section-head"><span class="section-title">在途与近期报告</span></div>
+          <div class="col">
+            ${state.scoutReports.map(r => `
+              <div class="card between">
+                <div>
+                  <strong>${r.region}</strong>
+                  <div class="small muted">${r.target}</div>
+                </div>
+                <span class="tag ${r.done ? 'ok' : 'warn'}">${r.status}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="seg-wrap">
+          <div class="seg">
+            ${segs.map(s => `<button class="seg-btn ${state.academySeg === s.id ? 'active' : ''}" onclick="state.academySeg='${s.id}';render();">${s.label}</button>`).join('')}
+          </div>
+        </div>
+        ${body}
+      `;
+    }
+
+    function academyAct(id, type) {
+      const idx = state.academy.findIndex(x => x.id === id);
+      if (idx < 0) return;
+      const a = state.academy[idx];
+      if (type === 'promote') {
+        state.squad.push({ id: 'pr_' + a.id, name: a.name, pos: a.pos, line: 1, ab: a.ab, pot: 78, age: a.age, wage: 4, contract: 4, status: '青训提拔' });
+        state.academy.splice(idx, 1);
+        showToast(`${a.name} 已提拔至一线队`);
+      } else if (type === 'loan') {
+        a.status = '外租练级中';
+        showToast(`${a.name} 已安排外租，季末结算成长`);
+      } else {
+        state.cash = +(state.cash + 2.8).toFixed(1);
+        state.academyRoi.sold = +(state.academyRoi.sold + 2.8).toFixed(1);
+        state.academy.splice(idx, 1);
+        showToast(`出售 ${a.name} · 回收 €2.8M（计入青训 ROI）`);
+      }
+      render();
+    }
+
+    /* ---------- Tab 5: More (Grouped List + Deprioritized Governance) ---------- */
+    function renderMore() {
+      return `
+        <div class="section-head"><span class="section-title">赛况与财务</span></div>
+        <div class="menu-group">
+          <button class="menu-item" onclick="openSheet('standings')">
+            <span class="menu-left">联赛积分榜</span>
+            <span class="menu-right">英冠第 ${state.rank} 名 ${ICONS.chevron}</span>
+          </button>
+          <button class="menu-item" onclick="openSheet('annual')">
+            <span class="menu-left">年度收支与财报预览</span>
+            <span class="menu-right mono">${fmt(state.forecast, true)} ${ICONS.chevron}</span>
+          </button>
+        </div>
+
+        <div class="section-head"><span class="section-title">关系与董事会</span></div>
+        <div class="menu-group">
+          <button class="menu-item" onclick="openSheet('board')">
+            <span class="menu-left">董事会信任与年度考核</span>
+            <span class="menu-right mono">${state.trust} ${ICONS.chevron}</span>
+          </button>
+          <button class="menu-item" onclick="openSheet('board')">
+            <span class="menu-left">主帅关系与更衣室</span>
+            <span class="menu-right mono">${state.coachRel} / ${state.locker} ${ICONS.chevron}</span>
+          </button>
+          <button class="menu-item" onclick="showToast('原型中可收起低频治理项')">
+            <span class="menu-left">主动换帅 / 辞职求职</span>
+            <span class="menu-right">低频治理 ${ICONS.chevron}</span>
+          </button>
+        </div>
+
+        <div class="section-head"><span class="section-title">荣耀与设置</span></div>
+        <div class="menu-group">
+          <button class="menu-item" onclick="showToast('里程碑墙：已达成 2 / 8 项经营目标')">
+            <span class="menu-left">俱乐部里程碑与历史馆</span>
+            <span class="menu-right">2 / 8 ${ICONS.chevron}</span>
+          </button>
+          <button class="menu-item" onclick="showToast('支持 OPFS / IndexedDB / .clubsave 导入导出')">
+            <span class="menu-left">存档管理与设置</span>
+            <span class="menu-right">离线引擎 ${ICONS.chevron}</span>
+          </button>
+        </div>
+      `;
+    }
+
+    /* ---------- Bottom Sheets ---------- */
+    function openSheet(kind, payload) {
+      const title = document.getElementById('sheetTitle');
+      const body = document.getElementById('sheetBody');
+      const foot = document.getElementById('sheetFoot');
+      foot.style.display = 'none';
+      foot.innerHTML = '';
+
+      if (kind === 'health') {
+        title.textContent = '俱乐部体检卡';
+        body.innerHTML = `
+          <div class="hero-kpis mono" style="margin-top:0;padding-top:0;border-top:none;">
+            <div class="kpi-cell"><span>联赛排名</span><strong>第 ${state.rank} 名</strong></div>
+            <div class="kpi-cell"><span>可用预算</span><strong>${fmt(state.cash)}</strong></div>
+            <div class="kpi-cell"><span>FFP 余量</span><strong style="color:${state.ffp < 0 ? 'var(--rose)' : 'var(--emerald)'};">${fmt(state.ffp, true)}</strong></div>
+          </div>
+          <div class="card col" style="background:var(--surface-sub);">
+            <div class="small muted" style="font-weight:700;">关系与稳定性（仅作经营辅助，不常驻抢戏）</div>
+            ${meter('董事会信任', state.trust, state.trust < 45 ? 'bad' : '')}
+            ${meter('主帅关系', state.coachRel, '')}
+            ${meter('更衣室稳定', state.locker, '')}
+            <div class="between small"><span>看台风向</span><span class="tag ok">${state.fanMood}</span></div>
+          </div>
+        `;
+      } else if (kind === 'standings') {
+        title.textContent = '英冠积分榜（节选）';
+        const rows = [
+          [1, '利兹联', 18, 39], [2, '伯恩利', 18, 36], [3, '谢菲联', 18, 34],
+          [4, '考文垂', 18, 31, true], [5, '桑德兰', 18, 30], [6, '布莱克本', 18, 28],
+        ];
+        body.innerHTML = `
+          <table class="mini-table">
+            <thead><tr><th>#</th><th>球队</th><th class="num">赛</th><th class="num">积</th></tr></thead>
+            <tbody>
+              ${rows.map(r => `<tr class="${r[4] ? 'me' : ''}"><td class="mono">${r[0]}</td><td>${r[1]}</td><td class="num">${r[2]}</td><td class="num">${r[3]}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        `;
+      } else if (kind === 'board') {
+        title.textContent = state.crisis ? '董事会风险质询' : '董事会与关系概览';
+        body.innerHTML = `
+          <div class="card col">
+            ${meter('董事会信任', state.trust, state.trust < 45 ? 'bad' : '')}
+            ${meter('主帅关系', state.coachRel, '')}
+            ${meter('更衣室稳定', state.locker, '')}
+          </div>
+          <div class="small muted">
+            ${state.crisis
+              ? '当前触发赤字或信任 <40，系统才升级为质询对话；稳健经营期则保持清爽不打扰。'
+              : '常规经营期不主动触发宫斗/假征兆/听证对抗，专注建队与财务成长。'}
+          </div>
+        `;
+      } else if (kind === 'annual') {
+        title.textContent = `S${state.season} 年度经营复盘`;
+        body.innerHTML = `
+          <div class="card col">
+            <div class="between"><span>最终目标</span><span class="tag ok">达标（前 6）</span></div>
+            <div class="between"><span>季末现金流预测</span><strong class="mono" style="color:var(--emerald);">${fmt(state.forecast, true)}</strong></div>
+            <div class="between"><span>青训累计净收益</span><strong class="mono">${fmt(state.academyRoi.sold - state.academyRoi.cost, true)}</strong></div>
+          </div>
+        `;
+        foot.style.display = 'flex';
+        foot.innerHTML = `<button class="btn pri block" onclick="startNextSeason()">开启第 ${state.season + 1} 赛季</button>`;
+      } else if (kind === 'scout') {
+        title.textContent = '派遣定向球探（1 AP）';
+        const d = state.scoutDraft;
+        body.innerHTML = `
+          <div class="small muted">用滑块/步进器快速设定条件，避免手机键盘频繁弹出。</div>
+          <div class="seg">
+            ${['LB','CB','CM','ST'].map(pos => `<button class="seg-btn ${d.pos === pos ? 'active' : ''}" onclick="state.scoutDraft.pos='${pos}';openSheet('scout');">${pos}</button>`).join('')}
+          </div>
+          <div class="stepper">
+            <button onclick="state.scoutDraft.maxAge=Math.max(18,state.scoutDraft.maxAge-1);openSheet('scout');">−</button>
+            <span>最高年龄 <strong class="mono">${d.maxAge}</strong> 岁</span>
+            <button onclick="state.scoutDraft.maxAge=Math.min(34,state.scoutDraft.maxAge+1);openSheet('scout');">+</button>
+          </div>
+          <div class="stepper">
+            <button onclick="state.scoutDraft.maxFee=Math.max(1,state.scoutDraft.maxFee-1);openSheet('scout');">−</button>
+            <span>预算上限 <strong class="mono">€${d.maxFee}M</strong></span>
+            <button onclick="state.scoutDraft.maxFee=Math.min(30,state.scoutDraft.maxFee+1);openSheet('scout');">+</button>
+          </div>
+        `;
+        foot.style.display = 'flex';
+        foot.innerHTML = `<button class="btn pri block" ${state.ap < 1 ? 'disabled' : ''} onclick="dispatchScout()">确认派遣（扣 1 AP）</button>`;
+      }
+
+      document.getElementById('sheetBackdrop').classList.add('open');
+    }
+
+    function openPlayer(id) {
+      const p = state.squad.find(x => x.id === id);
+      if (!p) return;
+      document.getElementById('sheetTitle').textContent = `${p.name} · ${p.pos}`;
+      document.getElementById('sheetBody').innerHTML = `
+        <div class="hero-kpis mono" style="margin-top:0;padding-top:0;border-top:none;">
+          <div class="kpi-cell"><span>当前能力</span><strong>${p.ab}</strong></div>
+          <div class="kpi-cell"><span>潜力评估</span><strong>${p.pot}</strong></div>
+          <div class="kpi-cell"><span>年龄 / 合同</span><strong>${p.age}岁 / ${p.contract}年</strong></div>
+        </div>
+        <div class="card card-tight between small">
+          <span>当前周薪</span><strong class="mono">€${p.wage}K / 周</strong>
+        </div>
+        <div class="small muted">点选下方快捷操作即可在当前页面完成决策，无需跳页。</div>
+      `;
+      const foot = document.getElementById('sheetFoot');
+      foot.style.display = 'flex';
+      foot.innerHTML = `
+        <button class="btn" style="flex:1;" onclick="closeSheet();showToast('已启动 ${p.name} 续约意向评估');">启动续约</button>
+        <button class="btn soft" style="flex:1;" onclick="closeSheet();state.squadSeg='market';render();showToast('已跳转相似位置推荐');">找接班人</button>
+      `;
+      document.getElementById('sheetBackdrop').classList.add('open');
+    }
+
+    function openNegotiate(id) {
+      const m = state.market.find(x => x.id === id);
+      if (!m) return;
+      const d = state.negDraft;
+      if (d._id !== id) { d._id = id; d.fee = m.fee; d.inst = 1; d.wage = m.wage; }
+      const down = d.inst === 1 ? d.fee : +(d.fee * (d.inst === 2 ? 0.55 : 0.4)).toFixed(1);
+      document.getElementById('sheetTitle').textContent = `谈判 · ${m.name}`;
+      document.getElementById('sheetBody').innerHTML = `
+        <div class="between">
+          <span class="tag ${m.tagCls}">${m.tag}</span>
+          <span class="small mono muted">${m.pos} · ${m.age}岁 · 能力 ${m.ab}</span>
+        </div>
+        <div class="card card-tight col">
+          <div class="between small"><span>转会费报价</span><strong class="mono">${d.fee === 0 ? '免签' : fmt(d.fee)}</strong></div>
+          <div class="stepper">
+            <button onclick="state.negDraft.fee=Math.max(0,+(state.negDraft.fee-0.5).toFixed(1));openNegotiate('${id}');">−</button>
+            <span class="mono">当季首付 ${fmt(down)}</span>
+            <button onclick="state.negDraft.fee=+(state.negDraft.fee+0.5).toFixed(1);openNegotiate('${id}');">+</button>
+          </div>
+          <div class="small muted" style="margin-top:4px;">付款方式</div>
+          <div class="seg">
+            ${[1,2,3].map(y => `<button class="seg-btn ${d.inst === y ? 'active' : ''}" onclick="state.negDraft.inst=${y};openNegotiate('${id}');">${y === 1 ? '全款' : y + '年分期'}</button>`).join('')}
+          </div>
+        </div>
+        <div class="card card-tight between small mono">
+          <span>签约后周薪帽</span>
+          <strong>${state.wageUsed + d.wage}K / ${state.wageCap}K</strong>
+        </div>
+      `;
+      const foot = document.getElementById('sheetFoot');
+      foot.style.display = 'flex';
+      foot.innerHTML = `
+        <button class="btn" onclick="closeSheet()">取消</button>
+        <button class="btn pri" style="flex:1;" onclick="submitOffer('${id}', ${down})">提交报价</button>
+      `;
+      document.getElementById('sheetBackdrop').classList.add('open');
+    }
+
+    function submitOffer(id, down) {
+      const m = state.market.find(x => x.id === id);
+      if (!m) return;
+      state.cash = +(state.cash - down).toFixed(1);
+      state.ffp = +(state.ffp - m.fee).toFixed(1);
+      state.wageUsed += state.negDraft.wage;
+      state.market = state.market.filter(x => x.id !== id);
+      closeSheet();
+      render();
+      showToast(`已向 ${m.name} 提交报价（首付 ${fmt(down)}）`);
+    }
+
+    function openFacility(id) {
+      const f = state.facilities.find(x => x.id === id);
+      if (!f) return;
+      document.getElementById('sheetTitle').textContent = `${f.name} · Lv.${f.lv}`;
+      document.getElementById('sheetBody').innerHTML = `
+        <div class="card col">
+          <div class="between"><span>升级费用</span><strong class="mono">${fmt(f.upgradeCost)}</strong></div>
+          <div class="between"><span>预计回报</span><strong style="color:var(--emerald);">${f.roi}</strong></div>
+          <div class="between"><span>季度维护费</span><span class="mono">${fmt(f.upkeep)} → ${fmt(f.upkeep + 0.4)}</span></div>
+        </div>
+        <div class="small muted">${f.tip}</div>
+      `;
+      const foot = document.getElementById('sheetFoot');
+      foot.style.display = 'flex';
+      foot.innerHTML = `
+        <button class="btn" onclick="closeSheet()">暂不升级</button>
+        <button class="btn pri" style="flex:1;" ${f.lv >= f.max || state.cash < f.upgradeCost ? 'disabled' : ''} onclick="upgradeFacility('${id}')">确认升级至 Lv.${f.lv + 1}</button>
+      `;
+      document.getElementById('sheetBackdrop').classList.add('open');
+    }
+
+    function upgradeFacility(id) {
+      const f = state.facilities.find(x => x.id === id);
+      if (!f) return;
+      state.cash = +(state.cash - f.upgradeCost).toFixed(1);
+      f.lv += 1;
+      f.upkeep = +(f.upkeep + 0.4).toFixed(1);
+      closeSheet();
+      render();
+      showToast(`${f.name} 已动工升级至 Lv.${f.lv}`);
+    }
+
+    function dispatchScout() {
+      if (state.ap < 1) return;
+      state.ap -= 1;
+      const d = state.scoutDraft;
+      state.scoutReports.unshift({ region: '定向委托', target: `${d.pos} · ≤${d.maxAge}岁 · ≤€${d.maxFee}M`, status: '进行中（剩 1 轮）', done: false });
+      closeSheet();
+      state.tab = 'academy';
+      state.academySeg = 'scout';
+      render();
+      showToast(`已派遣 ${d.pos} 球探委托（−1 AP）`);
+    }
+
+    function startNextSeason() {
+      state.season += 1;
+      state.round = 1;
+      state.ap = state.maxAp;
+      closeSheet();
+      render();
+      showToast(`欢迎来到第 ${state.season} 赛季！`);
+    }
+
+    function meter(label, val, cls) {
+      return `
+        <div class="meter-row">
+          <div class="meter-head"><span>${label}</span><strong class="mono">${val}</strong></div>
+          <div class="bar-track"><div class="bar-fill ${cls}" style="width:${Math.max(4, Math.min(100, val))}%;"></div></div>
+        </div>
+      `;
+    }
+
+    function backdropClick(e) {
+      if (e.target.id === 'sheetBackdrop') closeSheet();
+    }
+
+    function closeSheet() {
+      document.getElementById('sheetBackdrop').classList.remove('open');
+    }
+
+    render();
+  </script>
+</body>
+</html>
