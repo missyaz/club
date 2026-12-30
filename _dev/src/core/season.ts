@@ -197,6 +197,28 @@ function runAudit(s) {
       notes.push(`进前四浮动奖金兑现：现金 −€${bonusPaid}M`);
     }
   }
+  let incentivePaid = 0;
+  if (met || finalRank <= 4) {
+    for (const p of s.squad) {
+      const inc = Number(p.terms?.incentiveBonusM) || 0;
+      if (inc > 0) incentivePaid = round1(incentivePaid + inc);
+    }
+    if (incentivePaid > 0) {
+      s.cash = round1(s.cash - incentivePaid);
+      s.ffpMargin = round1(s.ffpMargin - incentivePaid);
+      recordLedger(s, "球员绩效激励奖金", -incentivePaid);
+      notes.push(`绩效激励合同达标兑现：现金/FFP −€${incentivePaid}M`);
+    }
+  }
+
+  const philEval =
+    typeof evaluatePhilosophySeason === "function"
+      ? evaluatePhilosophySeason(s)
+      : null;
+  if (philEval && s.director?.seasonPlan?.confirmed && philEval.honored) {
+    trustDelta += 2;
+    notes.push(`践行「${philEval.philosophy.name}」俱乐部哲学：董事会信任额外 +2`);
+  }
 
   const newTrust = clamp(s.trust + trustDelta, 0, 100);
   s.trust = newTrust;
@@ -259,6 +281,113 @@ function runAudit(s) {
       : `最终位列第 ${finalRank} 名略逊于「${s.board.goal_label}」，但董事会认可你在更衣室与账本上的止损努力，决定再给一个赛季并批复 €${budgetNext}M 预算。`;
 
   const wageCapNext = wageCapForNextSeason(s, { met, finalRank, ffpPenalty });
+  const gradeOfScore = (val: number) =>
+    val >= 88 ? "S" : val >= 74 ? "A" : val >= 58 ? "B" : val >= 42 ? "C" : "D";
+  const sportingScore = clamp(
+    Math.round(
+      (met ? 76 + (finalRank === 1 ? 22 : Math.max(0, (target - finalRank) * 4)) : Math.max(18, 60 - missBy * 7)) +
+        (s.cupRun?.won ? 12 : s.cupRun?.stage >= 3 ? 6 : 0),
+    ),
+    10,
+    100,
+  );
+  const financeScore = clamp(
+    Math.round(
+      (s.ffpMargin >= 15 ? 88 : s.ffpMargin >= 0 ? 74 : Math.max(15, 55 + s.ffpMargin * 2)) -
+        wgInfo.tier * 14 -
+        (typeof leversUsedCount === "function" ? leversUsedCount(s) : 0) * 8 +
+        (netSpend > 0 ? Math.min(10, Math.round(netSpend / 5)) : 0),
+    ),
+    10,
+    100,
+  );
+  const promotedYouthCnt = s.squad.filter((p) => p.origin === "youth").length;
+  const u23Cnt = s.squad.filter((p) => (p.age || 25) <= 23).length;
+  const youthSalesM = round1(
+    Math.max(
+      (s.ledger || [])
+        .filter((item) => item.season === s.season && item.amount > 0 && /青训/.test(String(item.label || "")))
+        .reduce((sum, item) => sum + Number(item.amount || 0), 0),
+      (s.world?.former || [])
+        .filter((p) => p.origin === "youth" && Number(p.soldFee) > 0)
+        .reduce((sum, p) => sum + Number(p.soldFee || 0), 0),
+    ),
+  );
+  const youthScore = clamp(
+    Math.round(
+      36 +
+        (s.world?.level || 1) * 7 +
+        promotedYouthCnt * 12 +
+        Math.min(18, u23Cnt * 3) +
+        Math.min(20, Math.round(youthSalesM * 1.2)),
+    ),
+    15,
+    100,
+  );
+  const fanMoodScore =
+    s.fanMood === "fervent" ? 88 : s.fanMood === "hostile" ? 28 : 62;
+  const fansScore = clamp(
+    Math.round(fanMoodScore * 0.65 + (s.director?.fans ?? 60) * 0.35),
+    10,
+    100,
+  );
+  const boardScore = clamp(
+    Math.round(newTrust * 0.78 + (philEval ? philEval.score * 0.22 : 15)),
+    10,
+    100,
+  );
+  const scorecard = {
+    overallScore: Math.round(
+      (sportingScore + financeScore + youthScore + boardScore + fansScore) / 5,
+    ),
+    philosophy: philEval
+      ? {
+          id: philEval.philosophy.id,
+          name: philEval.philosophy.name,
+          honored: philEval.honored,
+          score: philEval.score,
+          summary: philEval.summary,
+        }
+      : null,
+    dimensions: [
+      {
+        key: "sporting",
+        label: "竞技成绩",
+        score: sportingScore,
+        grade: gradeOfScore(sportingScore),
+        note: `联赛第 ${finalRank} 名（目标前 ${target}）${s.cupRun?.won ? ` · ${s.cupRun.name}夺冠` : ""}`,
+      },
+      {
+        key: "finance",
+        label: "财务健康",
+        score: financeScore,
+        grade: gradeOfScore(financeScore),
+        note: `FFP ${s.ffpMargin >= 0 ? "+" : ""}€${round1(s.ffpMargin)}M · ${wgInfo.label}`,
+      },
+      {
+        key: "youth",
+        label: "青训产出",
+        score: youthScore,
+        grade: gradeOfScore(youthScore),
+        note: `一线队青训 ${promotedYouthCnt} 人 · U23 共 ${u23Cnt} 人 · 青训变现 €${youthSalesM}M`,
+      },
+      {
+        key: "board",
+        label: "董事会信任",
+        score: boardScore,
+        grade: gradeOfScore(boardScore),
+        note: `信任 ${Math.round(newTrust)}${philEval ? ` · 哲学「${philEval.philosophy.name}」${philEval.honored ? "达标" : "待加强"}` : ""}`,
+      },
+      {
+        key: "fans",
+        label: "球迷满意度",
+        score: fansScore,
+        grade: gradeOfScore(fansScore),
+        note: `看台「${fanMoodMeta(s).label}」 · 支持度 ${Math.round(s.director?.fans ?? 60)}`,
+      },
+    ],
+  };
+
   s.audit = {
     season: s.season,
     promotion,
@@ -268,7 +397,7 @@ function runAudit(s) {
     missBy,
     trustBefore,
     trustDelta,
-    newTrust,
+    newTrust: s.trust,
     wageOver: wgOver,
     wagePenaltyTier: wgInfo.tier,
     wageOverRatio: round1(wgInfo.ratio * 100),
@@ -287,6 +416,7 @@ function runAudit(s) {
     repDelta,
     reputation: repAfter,
     boardComment,
+    scorecard,
   };
   reviewOperations(s);
   budgetNext = s.audit.budgetNext;
@@ -514,6 +644,7 @@ function nextSeason(s) {
   rolloverV35ForNewSeason(s);
   resetV40ForNewSeason(s);
   if (typeof rollSeasonTheme === "function") rollSeasonTheme(s);
+  if (s.director) s.director.seasonPlan = null;
   s.round = 1;
   s.cash = settlement.cashAfter;
   s.ffpMargin = round1(

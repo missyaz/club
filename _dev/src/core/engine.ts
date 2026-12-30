@@ -414,10 +414,126 @@ function contractPricingLabel(s, t) {
   return tags.join(" · ");
 }
 
+/* ---------- 卖方资产保护分层（T1 非卖核心 / T2 常规主力 / T3 可淘金窗口） ---------- */
+function sellerProtectionTier(s, t) {
+  if (!t || t.isFreeAgent) {
+    return {
+      tier: "T3" as const,
+      label: "T3 · 自由身/可淘金",
+      tagCls: "emerald",
+      mult: 1,
+      maxPatience: 3,
+      allowLoan: false,
+      allowInstallments: true,
+      reason: "自由身免转会费窗口",
+    };
+  }
+  const isCatalogMarket = String(t.player_id || "").startsWith("mkt_");
+  const yearsLeft = Number(t.contract_years ?? 3);
+  const ab = Number(t.true_ability ?? t.ability ?? 70);
+  const pot = Number(t.potential ?? ab);
+  const age = Number(t.age ?? 25);
+  const isBargainReason = /合同年|清仓|挂牌|冗余|失宠|租/.test(
+    String(t.marketReason || ""),
+  );
+  if (
+    yearsLeft <= 1 ||
+    isWinterClearanceTarget(t) ||
+    isBargainReason ||
+    t.isTransferListed ||
+    t.marketCategory === "listed" ||
+    t.marketCategory === "loan"
+  ) {
+    return {
+      tier: "T3" as const,
+      label: t.marketCategory === "loan" ? "T3 · 可租/淘金" : "T3 · 可淘金窗口",
+      tagCls: "emerald",
+      // 合同年与冬窗清仓已在 contractAskingFactor / effectiveAskingFee 体现折价，此处不重复打折。
+      mult: 1,
+      maxPatience: 3,
+      allowLoan: true,
+      allowInstallments: !isReleaseClauseTarget(t),
+      reason:
+        t.marketCategory === "loan"
+          ? "卖方开放外租练级，租借与买断条款友好"
+          : yearsLeft <= 1
+            ? "进入合同年，卖方急于止损变现"
+            : "卖方有放人意愿，具备淘金空间",
+    };
+  }
+  const sameWinMoved =
+    typeof isWindowTransferred === "function" &&
+    typeof marketPerson === "function" &&
+    isWindowTransferred(s, marketPerson(t));
+  if (sameWinMoved) {
+    return {
+      tier: "T2" as const,
+      label: "T2 · 同窗仅纯租",
+      tagCls: "royal",
+      mult: 1,
+      maxPatience: 3,
+      allowLoan: !isLoanBlockedStar(t),
+      allowInstallments: false,
+      reason: "本转会窗已完成永久转会，同窗仅允许非超巨纯租借",
+    };
+  }
+  const sellerId = typeof currentSeller === "function" ? currentSeller(s, t) : null;
+  if (!isCatalogMarket && sellerId && CLUB_BY_ID[sellerId]) {
+    const roster = worldRoster(s, sellerId).filter((x) => !x.retired);
+    const sorted = roster.slice().sort((a, b) => (b.ability || 60) - (a.ability || 60));
+    const top3Cut = sorted[Math.min(2, Math.max(0, sorted.length - 1))]?.ability ?? 80;
+    const avgAb = sorted.length
+      ? sorted.reduce((sum, x) => sum + (x.ability || 65), 0) / sorted.length
+      : 68;
+    const isTopCore = ab >= top3Cut && yearsLeft >= 2 && age < 32;
+    const isCrownYouth = age <= 21 && pot >= 84 && yearsLeft >= 2;
+    const recentlySigned =
+      t.signedSeason != null && s && s.season - Number(t.signedSeason) <= 1 && age < 32;
+    if (isTopCore || isCrownYouth || recentlySigned) {
+      return {
+        tier: "T1" as const,
+        label: "T1 · 非卖核心",
+        tagCls: "rose",
+        mult: isReleaseClauseTarget(t) ? 1 : 1.65,
+        maxPatience: 2,
+        allowLoan: false,
+        allowInstallments: false,
+        reason: isCrownYouth
+          ? "母队重点非卖青训，拒绝分期与外租"
+          : "母队前 3 核心且长约在身，需高溢价强挖且不支持分期/租借",
+      };
+    }
+    if (ab < avgAb - 3) {
+      return {
+        tier: "T3" as const,
+        label: "T3 · 边缘可淘金",
+        tagCls: "emerald",
+        mult: 1,
+        maxPatience: 3,
+        allowLoan: true,
+        allowInstallments: !isReleaseClauseTarget(t),
+        reason: "在原队属边缘轮换，转会与租借门槛更友好",
+      };
+    }
+  }
+  return {
+    tier: "T2" as const,
+    label: "T2 · 常规主力",
+    tagCls: "royal",
+    mult: 1,
+    maxPatience: 3,
+    allowLoan: !isLoanBlockedStar(t),
+    allowInstallments: !isReleaseClauseTarget(t),
+    reason: "常规主力/轮换资产，可正常拉锯谈分期、二转或互换",
+  };
+}
+
 function effectiveAskingFee(s, t) {
   if (!t) return 0;
   if (t.isFreeAgent) return 0;
   let fee = t.asking_fee_m;
+  const sTier = sellerProtectionTier(s, t);
+  if (sTier.mult !== 1) fee = round1(fee * sTier.mult);
   const tapEntry =
     typeof tappedDiscountEntry === "function" ? tappedDiscountEntry(s, t) : null;
   const tapDisc = tapEntry ? clamp(Number(tapEntry.rate) || 0, 0, 0.3) : 0;
@@ -1214,14 +1330,18 @@ function beginRound(s) {
     addNews(
       s,
       "board",
-      "赛季审计",
-      "赛季审计与财报核对开启",
-      "董事会正在比对联赛最终排名、薪资帽与 FFP 财报。",
+      "赛季末评估",
+      "赛季末五维评估与财报复盘开启",
+      "董事会正在从竞技成绩、财务健康、青训产出、信任与球迷满意度全面复盘本季表现。",
       "info",
     );
     if (!s.gameOver) settleSeasonTransferBets(s);
     runAudit(s);
-    initAnnualHearing(s);
+    if (shouldTriggerAnnualInquiry(s)) {
+      initAnnualHearing(s);
+    } else if (!s.gameOver) {
+      resetSeasonLeverage(s);
+    }
     return;
   }
 
@@ -1447,7 +1567,11 @@ function evaluatePostMatch(s) {
     }
   }
   checkGrudgeMatch(s);
-  checkNemesisRound(s);
+  // 模拟经营降噪：宿敌炮轰降频为高怨恨（Lv.2+）或在 T04/T10 低频足坛彩蛋，避免每季频繁打断节奏。
+  const highHeatNem = ensureNemeses(s).some(
+    (n) => n.season < s.season && n.settledSeason !== s.season && n.heat >= 2,
+  );
+  if (highHeatNem || s.round === 10) checkNemesisRound(s);
 }
 
 function checkFailures(s) {
@@ -2205,6 +2329,19 @@ const Engine = {
   exportHighlightPoster,
   ftueStatus,
   dismissFtue,
+  ROUND_INFO,
+  SEASON_STAGES,
+  CLUB_PHILOSOPHIES,
+  clubPhilosophyDef,
+  ensureClubPhilosophy,
+  setClubPhilosophy,
+  evaluateCoachPhilosophyFit,
+  ensureSeasonPlan,
+  confirmSeasonPlan,
+  philosophySigningFeedback,
+  evaluatePhilosophySeason,
+  shouldTriggerAnnualInquiry,
+  isHighConflictCoach,
   DIRECTOR_PERK_BRANCHES,
   DIRECTOR_PERKS,
   ensurePerkState,
@@ -2219,6 +2356,13 @@ const Engine = {
   registerNemesis,
   listNemeses,
   checkNemesisRound,
+  evaluateBuyerDemand,
+  diagnoseNoOfferReasons,
+  sellerProtectionTier,
+  wageStructureAnchorInfo,
+  checkSellPlayerConsent,
+  severanceCost,
+  PAY_STRUCTURE_TIERS,
   negotiationMood,
   applyNegPreset,
   facilityRules,
@@ -2228,6 +2372,12 @@ const Engine = {
   facilityLevel,
   facilityCost,
   facilityEffect,
+  facilityMaintenanceCost,
+  financialStatementSummary,
+  facilityInsights,
+  youthRoiReport,
+  clubIdentityTags,
+  clubMilestonesProgress,
   operationDate,
   operationsBlock,
   startFacility,

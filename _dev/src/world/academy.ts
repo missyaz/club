@@ -151,6 +151,94 @@ function youthWages(s) {
     0,
   );
 }
+
+function youthRoiReport(s) {
+  const w = s.world || { level: 1, youth: [], former: [] };
+  const youthList = Array.isArray(w.youth) ? w.youth : [];
+  const squadYouth = (s.squad || []).filter((p) => p.origin === "youth");
+  const loanedYouth = [
+    ...youthList.filter((p) => !!p.loan),
+    ...(s.loanedPlayers || []).filter((p) => p.origin === "youth"),
+  ];
+  const ledgerYouthSold = (s.ledger || [])
+    .filter((item) => item.amount > 0 && /青训/.test(String(item.label || "")))
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const formerYouthSold = (w.former || [])
+    .filter((p) => p.origin === "youth" && Number(p.soldFee) > 0)
+    .reduce((sum, p) => sum + Number(p.soldFee || 0), 0);
+  const sellOnYouth = (s.ledger || [])
+    .filter((item) => item.amount > 0 && /二转/.test(String(item.label || "")))
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const pathYouthSold =
+    s.career?.path?.mode === "academy" ? Number(s.career.path.sales || 0) : 0;
+  const revenueM = round1(
+    Math.max(ledgerYouthSold + sellOnYouth * 0.5, formerYouthSold, pathYouthSold),
+  );
+  const upgradeSpent =
+    w.level > 1
+      ? Array.from({ length: w.level - 1 }, (_, i) => (i + 1) * 5).reduce(
+          (a, b) => a + b,
+          0,
+        )
+      : 0;
+  const wageCostEst = round1(youthWages(s) * 0.052 + youthList.length * 0.25);
+  const investedM = round1(upgradeSpent + wageCostEst);
+  const netProfitM = round1(revenueM - investedM);
+
+  const squadAvgAb = (s.squad || []).length
+    ? (s.squad || []).reduce((sum, p) => sum + (Number(p.ability) || 65), 0) /
+      s.squad.length
+    : 68;
+  const recommendations = youthList.map((p) => {
+    const pot = Number(p.potential || p.ability || 65);
+    const ab = Number(p.ability || 60);
+    let path: "stay" | "loan" | "cashout" = "stay";
+    let label = "留队跟练";
+    let reason = "享受训练基地与老将传帮带，稳步打底";
+    if (p.loan) {
+      path = "loan";
+      label = "外租练级中";
+      reason = `正在 ${p.loan.club} 积累实战经验`;
+    } else if (ab >= squadAvgAb - 5 && p.age >= 18) {
+      path = "stay";
+      label = "可提拔一线队";
+      reason = "即战力已接近轮换门槛，可享本土/青训注册红利";
+    } else if (p.age >= 19 && pot >= squadAvgAb + 4) {
+      path = "loan";
+      label = "建议外租练级";
+      reason = "潜力高但一线队难获稳定出场，外租刷实战成长最快";
+    } else if (p.age >= 21 && pot < squadAvgAb - 2) {
+      path = "cashout";
+      label = "建议适时套现";
+      reason = "上限略逊于一线队标准，趁年轻套现并留二转分成更划算";
+    }
+    return {
+      playerId: p.player_id,
+      name: p.name,
+      age: p.age,
+      position: p.position,
+      path,
+      label,
+      reason,
+    };
+  });
+
+  return {
+    facilityLevel: w.level || 1,
+    investedM,
+    revenueM,
+    netProfitM,
+    promotedCount: squadYouth.length,
+    loanedCount: loanedYouth.length,
+    youthSquadCount: youthList.length,
+    pathCounts: {
+      stay: recommendations.filter((x) => x.path === "stay").length,
+      loan: recommendations.filter((x) => x.path === "loan").length,
+      cashout: recommendations.filter((x) => x.path === "cashout").length,
+    },
+    recommendations,
+  };
+}
 function academyAction(s, act, index) {
   const w = s.world;
   const cap = academySizes[w.level];

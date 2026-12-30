@@ -6428,113 +6428,167 @@ const STAGE_META = [
         note: "彻底丧失自主买人权；若 3 个回合内未能反扑压回 90 以下，将被边缘化辞退。",
     },
 ];
+const SEASON_STAGES = [
+    {
+        id: 1,
+        key: "plan",
+        name: "赛季前规划",
+        rounds: [1, 2],
+        summary: "核对董事会目标，确定预算分配、足球哲学与阵容缺口。",
+    },
+    {
+        id: 2,
+        key: "window",
+        name: "转会窗执行",
+        rounds: [3, 4],
+        summary: "球探推荐、谈判竞价、卖人套现、续约、外租与青训提拔。",
+    },
+    {
+        id: 3,
+        key: "monitor",
+        name: "赛季中监控",
+        rounds: [5, 6, 7, 8, 9, 10, 11],
+        summary: "跟踪伤病、状态、主帅压力、球员不满、媒体事件与 T08 冬窗补强。",
+    },
+    {
+        id: 4,
+        key: "review",
+        name: "赛季末评估",
+        rounds: [12],
+        summary: "竞技成绩、财务健康、青训产出、董事会信任、球迷满意度五维复盘。",
+    },
+];
 const ROUND_INFO = [
     null,
     {
         n: 1,
         code: "T01",
-        phase: "筹备",
-        title: "赛季筹备与布局",
-        blurb: "核对董事会目标与既有胸前赞助（可在财报页随时主动更换赞助），利用本轮 AP 抢先布局。",
+        stage: 1,
+        stageName: "赛季前规划",
+        phase: "规划",
+        title: "赛季前规划 · 目标与预算",
+        blurb: "核对董事会目标、预算与周薪帽余量，选定本季足球哲学并排查阵容缺口。",
         window: null,
         matches: null,
     },
     {
         n: 2,
         code: "T02",
-        phase: "评估",
-        title: "主帅评估与备战",
-        blurb: "听取现任主帅战术诉求（仅供参考不卡推进）；可提前续约、换帅或派球探挖宝。",
+        stage: 1,
+        stageName: "赛季前规划",
+        phase: "规划",
+        title: "赛季前规划 · 主帅与备战",
+        blurb: "对照主帅战术需求与俱乐部哲学，确认阵容补强优先级、续约/换帅及季前巡回。",
         window: null,
         matches: null,
     },
     {
         n: 3,
         code: "T03",
-        phase: "夏窗",
-        title: "夏窗上半段",
-        blurb: "FM 式买卖球员与合同谈判开放。可配合舆论施压压价、吹捧待售球员溢价套现。",
+        stage: 2,
+        stageName: "转会窗执行",
+        phase: "转会窗",
+        title: "转会窗执行 · 夏窗开启",
+        blurb: "执行球探推荐、转会谈判、卖人清理、核心续约、外租练级与青训提拔。",
         window: "summer",
         matches: null,
     },
     {
         n: 4,
         code: "T04",
-        phase: "夏窗",
-        title: "夏窗截止日",
-        blurb: "压哨补强与套现最后机会。本轮结束后夏窗关闭，阵容锁定至冬窗。",
+        stage: 2,
+        stageName: "转会窗执行",
+        phase: "转会窗",
+        title: "转会窗执行 · 夏窗截止日",
+        blurb: "压哨补强与冗员处置最后窗口。本轮结束后阵容锁定至 T08 冬窗。",
         window: "summer",
         matches: null,
     },
     {
         n: 5,
         code: "T05",
-        phase: "联赛",
-        title: "联赛前期",
-        blurb: "新赛季揭幕，首阶段赛果已出。局势动荡时将动态触发更多突发危机事件。",
+        stage: 3,
+        stageName: "赛季中监控",
+        phase: "监控",
+        title: "赛季中监控 · 联赛开局",
+        blurb: "新赛季揭幕，监控球队状态、新援磨合、更衣室氛围与看台反馈。",
         window: null,
         matches: [1, 8],
     },
     {
         n: 6,
         code: "T06",
-        phase: "联赛",
-        title: "联赛中前期",
-        blurb: "新援磨合见分晓。若排名跌破换帅警戒线，可启动紧急解雇或死保主帅。",
+        stage: 3,
+        stageName: "赛季中监控",
+        phase: "监控",
+        title: "赛季中监控 · 磨合检验",
+        blurb: "评估战绩走势与主帅压力；关注伤病负荷与核心合同倒计时。",
         window: null,
         matches: [9, 15],
     },
     {
         n: 7,
         code: "T07",
-        phase: "魔鬼",
-        title: "圣诞魔鬼赛程",
-        blurb: "伤病与旧伤高发期，考验医疗主管与板凳深度。下半程董事会汇报额度刷新。",
+        stage: 3,
+        stageName: "赛季中监控",
+        phase: "监控",
+        title: "赛季中监控 · 圣诞魔鬼赛程",
+        blurb: "伤病与体能负荷高峰，考验医疗中心与阵容厚度，并为 T08 冬窗列好清单。",
         window: null,
         matches: [16, 20],
     },
     {
         n: 8,
         code: "T08",
+        stage: 3,
+        stageName: "赛季中监控",
         phase: "冬窗",
-        title: "冬季转会窗",
-        blurb: "仅此一轮的冬窗：高价救火、抄底半年合同目标、签下定向球探从真实候选或新生代中发掘的新目标。",
+        title: "赛季中监控 · 冬窗补强",
+        blurb: "中期体检与纠偏窗口：低成本租借救急、淘金合同年目标或清理高薪冗余。",
         window: "winter",
         matches: null,
     },
     {
         n: 9,
         code: "T09",
-        phase: "联赛",
-        title: "下半程开局",
-        blurb: "赞助尾款结算点；续约逼宫、更衣室风暴与前期争议开始发酵。",
+        stage: 3,
+        stageName: "赛季中监控",
+        phase: "监控",
+        title: "赛季中监控 · 下半程与青训日",
+        blurb: "赞助尾款结算与年度青训新星揭晓；重点处理核心续约与球员情绪。",
         window: null,
         matches: [21, 26],
     },
     {
         n: 10,
         code: "T10",
-        phase: "冲刺",
-        title: "赛季冲刺",
-        blurb: "争冠、欧战与保级白热化。若主帅话语权失控，摊牌近在眼前。",
+        stage: 3,
+        stageName: "赛季中监控",
+        phase: "监控",
+        title: "赛季中监控 · 冲刺期",
+        blurb: "争冠、欧战与保级白热化，平衡短期战绩压力与下季阵容布局。",
         window: null,
         matches: [27, 32],
     },
     {
         n: 11,
         code: "T11",
-        phase: "收官",
-        title: "收官生死战",
-        blurb: "收官决战，打封闭、德比风波与最终排名一锤定音。",
+        stage: 3,
+        stageName: "赛季中监控",
+        phase: "监控",
+        title: "赛季中监控 · 收官决战",
+        blurb: "联赛收官战与杯赛决胜，最终名次、伤病风险与赛季收支一锤定音。",
         window: null,
         matches: [33, 38],
     },
     {
         n: 12,
         code: "T12",
-        phase: "审计",
-        title: "赛季审计与结算",
-        blurb: "董事会核对排名目标与 FFP 财报，决定留任加薪、豪门邀约或惨遭解雇。",
+        stage: 4,
+        stageName: "赛季末评估",
+        phase: "评估",
+        title: "赛季末评估 · 五维复盘",
+        blurb: "全面评估竞技成绩、财务健康、青训产出、董事会信任与球迷满意度，开启新季。",
         window: null,
         matches: null,
     },
@@ -8797,6 +8851,87 @@ function recruitBatch(s) {
 }
 function youthWages(s) {
     return (s.world?.youth || []).reduce((n, p) => n + p.wage_k * (p.loan?.share ?? 1), 0);
+}
+function youthRoiReport(s) {
+    const w = s.world || { level: 1, youth: [], former: [] };
+    const youthList = Array.isArray(w.youth) ? w.youth : [];
+    const squadYouth = (s.squad || []).filter((p) => p.origin === "youth");
+    const loanedYouth = [
+        ...youthList.filter((p) => !!p.loan),
+        ...(s.loanedPlayers || []).filter((p) => p.origin === "youth"),
+    ];
+    const ledgerYouthSold = (s.ledger || [])
+        .filter((item) => item.amount > 0 && /青训/.test(String(item.label || "")))
+        .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const formerYouthSold = (w.former || [])
+        .filter((p) => p.origin === "youth" && Number(p.soldFee) > 0)
+        .reduce((sum, p) => sum + Number(p.soldFee || 0), 0);
+    const sellOnYouth = (s.ledger || [])
+        .filter((item) => item.amount > 0 && /二转/.test(String(item.label || "")))
+        .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const pathYouthSold = s.career?.path?.mode === "academy" ? Number(s.career.path.sales || 0) : 0;
+    const revenueM = round1(Math.max(ledgerYouthSold + sellOnYouth * 0.5, formerYouthSold, pathYouthSold));
+    const upgradeSpent = w.level > 1
+        ? Array.from({ length: w.level - 1 }, (_, i) => (i + 1) * 5).reduce((a, b) => a + b, 0)
+        : 0;
+    const wageCostEst = round1(youthWages(s) * 0.052 + youthList.length * 0.25);
+    const investedM = round1(upgradeSpent + wageCostEst);
+    const netProfitM = round1(revenueM - investedM);
+    const squadAvgAb = (s.squad || []).length
+        ? (s.squad || []).reduce((sum, p) => sum + (Number(p.ability) || 65), 0) /
+            s.squad.length
+        : 68;
+    const recommendations = youthList.map((p) => {
+        const pot = Number(p.potential || p.ability || 65);
+        const ab = Number(p.ability || 60);
+        let path = "stay";
+        let label = "留队跟练";
+        let reason = "享受训练基地与老将传帮带，稳步打底";
+        if (p.loan) {
+            path = "loan";
+            label = "外租练级中";
+            reason = `正在 ${p.loan.club} 积累实战经验`;
+        }
+        else if (ab >= squadAvgAb - 5 && p.age >= 18) {
+            path = "stay";
+            label = "可提拔一线队";
+            reason = "即战力已接近轮换门槛，可享本土/青训注册红利";
+        }
+        else if (p.age >= 19 && pot >= squadAvgAb + 4) {
+            path = "loan";
+            label = "建议外租练级";
+            reason = "潜力高但一线队难获稳定出场，外租刷实战成长最快";
+        }
+        else if (p.age >= 21 && pot < squadAvgAb - 2) {
+            path = "cashout";
+            label = "建议适时套现";
+            reason = "上限略逊于一线队标准，趁年轻套现并留二转分成更划算";
+        }
+        return {
+            playerId: p.player_id,
+            name: p.name,
+            age: p.age,
+            position: p.position,
+            path,
+            label,
+            reason,
+        };
+    });
+    return {
+        facilityLevel: w.level || 1,
+        investedM,
+        revenueM,
+        netProfitM,
+        promotedCount: squadYouth.length,
+        loanedCount: loanedYouth.length,
+        youthSquadCount: youthList.length,
+        pathCounts: {
+            stay: recommendations.filter((x) => x.path === "stay").length,
+            loan: recommendations.filter((x) => x.path === "loan").length,
+            cashout: recommendations.filter((x) => x.path === "cashout").length,
+        },
+        recommendations,
+    };
 }
 function academyAction(s, act, index) {
     const w = s.world;
@@ -12353,6 +12488,134 @@ function useFinancialLever(s, leverId) {
         message: `已启动「${lever.name}」：现金 +€${lever.cash}M，FFP +€${lever.ffp}M（${extraNote}）。`,
     };
 }
+/* ---------- 模拟经营：三柱营收拆分、维护费与季末现金流预测 ---------- */
+function leversUsedCount(s) {
+    if (!s)
+        return 0;
+    const staticCount = Object.values(s.leversUsed || {}).filter(Boolean).length;
+    const hasTvRights = Array.isArray(s.payables)
+        ? s.payables.some((p) => p?.source === "tv_rights")
+        : false;
+    return staticCount + (hasTvRights ? 1 : 0);
+}
+function facilityMaintenanceCost(s, id = s?.clubId) {
+    if (!s || typeof facilityLevel !== "function")
+        return 0;
+    const totalLv = facilityLevel(s, "stadium", id) +
+        facilityLevel(s, "training", id) +
+        facilityLevel(s, "medical", id) +
+        facilityLevel(s, "scout", id);
+    return round1(totalLv * 0.5);
+}
+function financialStatementSummary(s) {
+    const curSeason = s.season || 1;
+    const entries = (s.ledger || []).filter((x) => (x.season || 1) === curSeason);
+    let matchday = 0;
+    let commercial = 0;
+    let prize = 0;
+    let transferIn = 0;
+    let leverIn = 0;
+    let transferOut = 0;
+    let opsCost = 0;
+    let maintenancePaid = 0;
+    for (const e of entries) {
+        const amt = Number(e.amount) || 0;
+        const lbl = String(e.label || "");
+        if (amt > 0) {
+            if (/杠杆/.test(lbl))
+                leverIn += amt;
+            else if (/票房|主场/.test(lbl))
+                matchday += amt;
+            else if (/赞助|商业|市场|球衣|巡回/.test(lbl))
+                commercial += amt;
+            else if (/奖金|分红|杯赛|升级|联赛/.test(lbl))
+                prize += amt;
+            else
+                transferIn += amt;
+        }
+        else if (amt < 0) {
+            const abs = -amt;
+            if (/维护费/.test(lbl))
+                maintenancePaid += abs;
+            else if (/签入|转会|分期|买断|解约|遣散|违约金/.test(lbl))
+                transferOut += abs;
+            else
+                opsCost += abs;
+        }
+    }
+    const weeklyWage = totalWage(s);
+    const annualWageM = round1(weeklyWage * 0.052);
+    const wageBudgetM = round1((Number(s.wageCap) || 0) * 0.052);
+    const maxSavings = round1(wageBudgetM * 0.15);
+    const wageNetDelta = round1(Math.min(maxSavings, wageBudgetM - annualWageM));
+    const annualMaintenanceM = facilityMaintenanceCost(s);
+    // 只读路径不调用 clubOperations 避免在未初始化球队上隐式创建空对象。
+    const maintPaidSeason = footballWorld(s)?.clubs?.[s.clubId]?.operations?.maintPaidSeason;
+    const unpaidMaintM = !s.scenario && maintPaidSeason !== worldSeason(s) ? annualMaintenanceM : 0;
+    const sponsorTail = s.sponsor && !s.sponsor.tailPaid && !s.sponsor.collapsed
+        ? round1(Number(s.sponsor.tailAmount) || 0)
+        : 0;
+    const nextReceivable = round1((s.receivables || [])
+        .filter((r) => r.dueSeason === curSeason + 1)
+        .reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+    const nextPayable = round1((s.payables || [])
+        .filter((p) => p.dueSeason === curSeason + 1)
+        .reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
+    const projectedCash = round1(usableCash(s) +
+        wageNetDelta +
+        sponsorTail +
+        nextReceivable -
+        nextPayable -
+        unpaidMaintM);
+    const projectedFfp = round1((Number(s.ffpMargin) || 0) +
+        round1(sponsorTail * 0.5) -
+        unpaidMaintM -
+        (wageOverInfo(s).ffpPenaltyM || 0));
+    const wagePct = Math.round((weeklyWage / Math.max(1, s.wageCap || 1)) * 100);
+    const warnings = [];
+    if (wagePct > 100)
+        warnings.push(`周薪已超帽（${wagePct}%），季末将扣信任与 FFP`);
+    else if (wagePct >= 92)
+        warnings.push(`周薪帽占用 ${wagePct}%，续约/引援空间紧张`);
+    if (projectedFfp < 0)
+        warnings.push(`季末预计 FFP 缺口 €${Math.abs(projectedFfp)}M`);
+    if (projectedCash < 0)
+        warnings.push(`季末预计现金流缺口 €${Math.abs(projectedCash)}M`);
+    if (nextPayable >= 15)
+        warnings.push(`下季待付分期/杠杆合计 €${nextPayable}M`);
+    return {
+        revenue: {
+            matchday: round1(matchday),
+            commercial: round1(commercial),
+            prize: round1(prize),
+            transfer: round1(transferIn),
+            lever: round1(leverIn),
+            total: round1(matchday + commercial + prize + transferIn),
+        },
+        expense: {
+            wagesAnnual: annualWageM,
+            maintenance: round1(Math.max(maintenancePaid, annualMaintenanceM)),
+            transfer: round1(transferOut),
+            operations: round1(opsCost),
+            total: round1(annualWageM +
+                Math.max(maintenancePaid, annualMaintenanceM) +
+                transferOut +
+                opsCost),
+        },
+        forecast: {
+            usableCash: usableCash(s),
+            projectedCash,
+            projectedFfp,
+            wageNetDelta,
+            sponsorTail,
+            nextReceivable,
+            nextPayable,
+            annualMaintenanceM,
+            wagePct,
+        },
+        warnings,
+    };
+}
 /* ============================================================
  * 足球总监模拟器 · 声望分层与生态匹配引擎（v2.4）
  * 1) 俱乐部有效吸引力 effectiveClubRep(s) & 分级标签
@@ -15833,6 +16096,27 @@ function runAudit(s) {
             notes.push(`进前四浮动奖金兑现：现金 −€${bonusPaid}M`);
         }
     }
+    let incentivePaid = 0;
+    if (met || finalRank <= 4) {
+        for (const p of s.squad) {
+            const inc = Number(p.terms?.incentiveBonusM) || 0;
+            if (inc > 0)
+                incentivePaid = round1(incentivePaid + inc);
+        }
+        if (incentivePaid > 0) {
+            s.cash = round1(s.cash - incentivePaid);
+            s.ffpMargin = round1(s.ffpMargin - incentivePaid);
+            recordLedger(s, "球员绩效激励奖金", -incentivePaid);
+            notes.push(`绩效激励合同达标兑现：现金/FFP −€${incentivePaid}M`);
+        }
+    }
+    const philEval = typeof evaluatePhilosophySeason === "function"
+        ? evaluatePhilosophySeason(s)
+        : null;
+    if (philEval && s.director?.seasonPlan?.confirmed && philEval.honored) {
+        trustDelta += 2;
+        notes.push(`践行「${philEval.philosophy.name}」俱乐部哲学：董事会信任额外 +2`);
+    }
     const newTrust = clamp(s.trust + trustDelta, 0, 100);
     s.trust = newTrust;
     const missBy = finalRank - target;
@@ -15895,6 +16179,77 @@ function runAudit(s) {
             ? `顶住赛季起伏锁定第 ${finalRank} 名顺利完成「${s.board.goal_label}」，${highlightSigning}${ffpPenalty > 0 ? "虽有 FFP 扣分隐忧，但" : "FFP 账本健康稳健，"}董事会批准你留任并批复下季基础预算 €${budgetNext}M！`
             : `最终位列第 ${finalRank} 名略逊于「${s.board.goal_label}」，但董事会认可你在更衣室与账本上的止损努力，决定再给一个赛季并批复 €${budgetNext}M 预算。`;
     const wageCapNext = wageCapForNextSeason(s, { met, finalRank, ffpPenalty });
+    const gradeOfScore = (val) => val >= 88 ? "S" : val >= 74 ? "A" : val >= 58 ? "B" : val >= 42 ? "C" : "D";
+    const sportingScore = clamp(Math.round((met ? 76 + (finalRank === 1 ? 22 : Math.max(0, (target - finalRank) * 4)) : Math.max(18, 60 - missBy * 7)) +
+        (s.cupRun?.won ? 12 : s.cupRun?.stage >= 3 ? 6 : 0)), 10, 100);
+    const financeScore = clamp(Math.round((s.ffpMargin >= 15 ? 88 : s.ffpMargin >= 0 ? 74 : Math.max(15, 55 + s.ffpMargin * 2)) -
+        wgInfo.tier * 14 -
+        (typeof leversUsedCount === "function" ? leversUsedCount(s) : 0) * 8 +
+        (netSpend > 0 ? Math.min(10, Math.round(netSpend / 5)) : 0)), 10, 100);
+    const promotedYouthCnt = s.squad.filter((p) => p.origin === "youth").length;
+    const u23Cnt = s.squad.filter((p) => (p.age || 25) <= 23).length;
+    const youthSalesM = round1(Math.max((s.ledger || [])
+        .filter((item) => item.season === s.season && item.amount > 0 && /青训/.test(String(item.label || "")))
+        .reduce((sum, item) => sum + Number(item.amount || 0), 0), (s.world?.former || [])
+        .filter((p) => p.origin === "youth" && Number(p.soldFee) > 0)
+        .reduce((sum, p) => sum + Number(p.soldFee || 0), 0)));
+    const youthScore = clamp(Math.round(36 +
+        (s.world?.level || 1) * 7 +
+        promotedYouthCnt * 12 +
+        Math.min(18, u23Cnt * 3) +
+        Math.min(20, Math.round(youthSalesM * 1.2))), 15, 100);
+    const fanMoodScore = s.fanMood === "fervent" ? 88 : s.fanMood === "hostile" ? 28 : 62;
+    const fansScore = clamp(Math.round(fanMoodScore * 0.65 + (s.director?.fans ?? 60) * 0.35), 10, 100);
+    const boardScore = clamp(Math.round(newTrust * 0.78 + (philEval ? philEval.score * 0.22 : 15)), 10, 100);
+    const scorecard = {
+        overallScore: Math.round((sportingScore + financeScore + youthScore + boardScore + fansScore) / 5),
+        philosophy: philEval
+            ? {
+                id: philEval.philosophy.id,
+                name: philEval.philosophy.name,
+                honored: philEval.honored,
+                score: philEval.score,
+                summary: philEval.summary,
+            }
+            : null,
+        dimensions: [
+            {
+                key: "sporting",
+                label: "竞技成绩",
+                score: sportingScore,
+                grade: gradeOfScore(sportingScore),
+                note: `联赛第 ${finalRank} 名（目标前 ${target}）${s.cupRun?.won ? ` · ${s.cupRun.name}夺冠` : ""}`,
+            },
+            {
+                key: "finance",
+                label: "财务健康",
+                score: financeScore,
+                grade: gradeOfScore(financeScore),
+                note: `FFP ${s.ffpMargin >= 0 ? "+" : ""}€${round1(s.ffpMargin)}M · ${wgInfo.label}`,
+            },
+            {
+                key: "youth",
+                label: "青训产出",
+                score: youthScore,
+                grade: gradeOfScore(youthScore),
+                note: `一线队青训 ${promotedYouthCnt} 人 · U23 共 ${u23Cnt} 人 · 青训变现 €${youthSalesM}M`,
+            },
+            {
+                key: "board",
+                label: "董事会信任",
+                score: boardScore,
+                grade: gradeOfScore(boardScore),
+                note: `信任 ${Math.round(newTrust)}${philEval ? ` · 哲学「${philEval.philosophy.name}」${philEval.honored ? "达标" : "待加强"}` : ""}`,
+            },
+            {
+                key: "fans",
+                label: "球迷满意度",
+                score: fansScore,
+                grade: gradeOfScore(fansScore),
+                note: `看台「${fanMoodMeta(s).label}」 · 支持度 ${Math.round(s.director?.fans ?? 60)}`,
+            },
+        ],
+    };
     s.audit = {
         season: s.season,
         promotion,
@@ -15904,7 +16259,7 @@ function runAudit(s) {
         missBy,
         trustBefore,
         trustDelta,
-        newTrust,
+        newTrust: s.trust,
         wageOver: wgOver,
         wagePenaltyTier: wgInfo.tier,
         wageOverRatio: round1(wgInfo.ratio * 100),
@@ -15923,6 +16278,7 @@ function runAudit(s) {
         repDelta,
         reputation: repAfter,
         boardComment,
+        scorecard,
     };
     reviewOperations(s);
     budgetNext = s.audit.budgetNext;
@@ -16126,6 +16482,8 @@ function nextSeason(s) {
     resetV40ForNewSeason(s);
     if (typeof rollSeasonTheme === "function")
         rollSeasonTheme(s);
+    if (s.director)
+        s.director.seasonPlan = null;
     s.round = 1;
     s.cash = settlement.cashAfter;
     s.ffpMargin = round1(c.finance.ffp_margin_m * 0.85 +
@@ -16385,6 +16743,75 @@ function contractBase(s, neg) {
         probeDiscount: disc,
     };
 }
+/* ---------- 合同薪酬 3 档结构与队内薪资梯度锚定（模拟经营转会规格） ---------- */
+const PAY_STRUCTURE_TIERS = {
+    standard: {
+        id: "standard",
+        label: "稳健标准",
+        wageMult: 1,
+        demandMult: 1,
+        bonusM: 0,
+        desc: "100% 固定周薪，无额外赛季达标奖金",
+    },
+    incentive: {
+        id: "incentive",
+        label: "绩效激励",
+        wageMult: 0.82,
+        demandMult: 0.88,
+        bonusM: 2.5,
+        desc: "82% 固定周薪降占帽，达成前四/夺冠时兑现浮动奖金",
+    },
+    heavy: {
+        id: "heavy",
+        label: "核心重金",
+        wageMult: 1.15,
+        demandMult: 1,
+        bonusM: 0,
+        desc: "一键提高 15% 固定周薪促成签约，注意队内薪资梯度锚定风险",
+    },
+};
+function wageStructureAnchorInfo(s, newWage, excludePlayer) {
+    const wages = (s?.squad || [])
+        .filter((p) => !excludePlayer || p.player_id !== excludePlayer.player_id)
+        .map((p) => Number(p.wage_k) || 0)
+        .filter((w) => w > 0)
+        .sort((a, b) => b - a);
+    const top3 = wages.slice(0, 3);
+    const top3AvgWage = top3.length
+        ? round1(top3.reduce((a, b) => a + b, 0) / top3.length)
+        : 0;
+    const threshold = round1(top3AvgWage * 1.25);
+    const ratio = top3AvgWage > 0 ? round1(newWage / top3AvgWage) : 1;
+    const broken = top3AvgWage > 0 && newWage > threshold;
+    const surchargePct = broken
+        ? clamp(Math.round((ratio - 1.25) * 40 + 10), 10, 20)
+        : 0;
+    return {
+        broken,
+        top3AvgWage,
+        threshold,
+        ratio,
+        surchargePct,
+        warning: broken
+            ? `打破队内薪资梯度（€${round1(newWage)}K > 队内前3均薪 €${top3AvgWage}K × 1.25）：未来 2 季核心续约索薪基准将上浮 ${surchargePct}%！`
+            : "",
+    };
+}
+function recordWageAnchorIfBroken(s, p, newWage, excludePlayer) {
+    const info = wageStructureAnchorInfo(s, newWage, excludePlayer);
+    if (!info.broken)
+        return info;
+    ensureDirector(s);
+    s.director.wageAnchor = {
+        untilSeason: (s.season || 1) + 2,
+        playerName: p.name,
+        thresholdWage: round1(newWage),
+        minAbility: Math.max(60, (Number(p.ability) || 75) - 3),
+        surchargePct: info.surchargePct,
+    };
+    addNews(s, "finance", "薪资梯度警报", `${p.name} 新合同打破队内薪资结构`, info.warning, "warn");
+    return info;
+}
 function demandedWage(s, neg) {
     const base = contractBase(s, neg);
     if (!base)
@@ -16414,6 +16841,15 @@ function demandedWage(s, neg) {
         }
         if (s.world.theme === "经纪人战争")
             w *= 1.08;
+        // 队内薪资结构锚定效应：曾砸出打破前 3 均薪 1.25× 的高薪合同后，核心续约索薪基准上浮 10%–20%。
+        const anchor = s.director?.wageAnchor;
+        if (anchor &&
+            (s.season || 1) <= anchor.untilSeason &&
+            p &&
+            ((p.ability || 65) >= (anchor.minAbility || 70) ||
+                p.role_promise === "绝对核心")) {
+            w *= 1 + (Number(anchor.surchargePct) || 12) / 100;
+        }
     }
     if (roleDelta > 0)
         w *= Math.max(0.62, 1 - 0.08 * roleDelta);
@@ -16425,17 +16861,37 @@ function demandedWage(s, neg) {
         if (neg.role === ROLES[0])
             mult -= 0.05;
         if (neg.releaseClause)
-            mult -= 0.04;
-        w *= Math.max(1.06, mult);
+            mult -= neg.releaseClauseTier === "stepping_stone" ? 0.08 : 0.04;
+        w *= Math.max(1.04, mult);
     }
     const years = neg.years || 3;
     w *= 1 + 0.05 * Math.max(0, 3 - years) - 0.015 * Math.max(0, years - 3);
     if (neg.releaseClause) {
         const tier = neg.releaseClauseTier || "standard";
-        w *= tier === "high" ? 0.96 : tier === "ucl" ? 0.94 : 0.92;
+        w *=
+            tier === "stepping_stone"
+                ? 0.88
+                : tier === "high"
+                    ? 0.96
+                    : tier === "ucl"
+                        ? 0.94
+                        : 0.92;
     }
     else {
         w *= 1.04;
+    }
+    // 薪酬结构 3 档：绩效激励降低固定周薪底线（但对重利或 30+ 球员折让收敛，且达标季末须兑现 €2.5M 奖金）。
+    const payMeta = PAY_STRUCTURE_TIERS[neg.payStructure] ||
+        PAY_STRUCTURE_TIERS.standard;
+    if (payMeta.id === "incentive") {
+        const pRef = neg.mode === "renew"
+            ? findPlayer(s, neg.playerId)
+            : getTargetDef(s, neg.targetId);
+        const riskAverse = (pRef?.profile?.money || 10) >= 15 || (Number(pRef?.age) || 25) >= 30;
+        w *= riskAverse ? 0.95 : payMeta.demandMult;
+    }
+    else {
+        w *= payMeta.demandMult;
     }
     w *= 1 - Math.min(0.22, 0.03 * (neg.commission || 0));
     return round1(Math.max(5, w));
@@ -17075,6 +17531,14 @@ function applyNegPreset(s, preset) {
         if (preset === "installment") {
             if (isRel)
                 return { ok: false, message: "违约金一口价不支持分期。" };
+            const t = getTargetDef(s, neg.targetId);
+            const sTier = neg.sellerTier || (t ? sellerProtectionTier(s, t) : null);
+            if (sTier && !sTier.allowInstallments) {
+                return {
+                    ok: false,
+                    message: `对方视 ${t?.name || "该球员"} 为【${sTier.label}】，拒绝分期，仅接受全款。`,
+                };
+            }
             neg.installmentYears = 2;
             const mult = installmentSurchargeMult(2, s);
             neg.fixedFee = round1(Math.max(1, rg.lo * 1.01 * mult));
@@ -17121,7 +17585,8 @@ function startNegotiation(s, targetId, opts) {
     const t = getTargetDef(s, targetId), m = s.market[targetId];
     if (!t || !m || m.signed || m.gone)
         return { ok: false, message: "该目标已不可签。" };
-    const canLoanTarget = canLoanInTarget(t);
+    const sTier = sellerProtectionTier(s, t);
+    const canLoanTarget = canLoanInTarget(t) && sTier.allowLoan;
     const wantTab = canLoanTarget && opts?.initialTab === "loan" ? "loan" : "buy";
     const existingKey = "buy:" + targetId;
     if (s.negotiation && negKey(s.negotiation) === existingKey) {
@@ -17203,8 +17668,10 @@ function startNegotiation(s, targetId, opts) {
             reason: will.reason,
         },
         usedMediaDisc,
-        clubPatience: m.clubPatience,
+        sellerTier: sTier,
+        clubPatience: Math.min(m.clubPatience, sTier.maxPatience),
         agentPatience: m.agentPatience,
+        payStructure: "standard",
         fixedFee: initFixed,
         baseCashFee: initFixed,
         installmentYears: 0,
@@ -17377,6 +17844,9 @@ function setNegotiationField(s, field, value, adjustPrice = false) {
         const t = getTargetDef(s, neg.targetId);
         if (yrs > 0 && isReleaseClauseTarget(t))
             return { ok: false, message: "违约金一口价不支持分期付款。" };
+        const sTier = neg.sellerTier || (t ? sellerProtectionTier(s, t) : null);
+        if (yrs > 0 && sTier && !sTier.allowInstallments)
+            return { ok: false, message: `对方视 ${t?.name || "该球员"} 为【${sTier.label}】，拒绝分期，仅接受全款报价。` };
         const oldYrs = neg.installmentYears || 0;
         const oldMult = installmentSurchargeMult(oldYrs);
         const newMult = installmentSurchargeMult(yrs);
@@ -17439,10 +17909,23 @@ function setNegotiationField(s, field, value, adjustPrice = false) {
         if (ROLES.includes(value))
             neg.role = value;
     }
+    else if (field === "payStructure") {
+        const key = String(value);
+        if (Object.hasOwn(PAY_STRUCTURE_TIERS, key)) {
+            const oldMeta = PAY_STRUCTURE_TIERS[neg.payStructure] ||
+                PAY_STRUCTURE_TIERS.standard;
+            const nextMeta = PAY_STRUCTURE_TIERS[key];
+            const baseWage = round1((neg.wage || 30) / (oldMeta.wageMult || 1));
+            neg.payStructure = key;
+            if (adjustPrice) {
+                neg.wage = round1(clamp(baseWage * nextMeta.wageMult, 5, 1500));
+            }
+        }
+    }
     else if (field === "releaseClause")
         neg.releaseClause = !!value;
     else if (field === "releaseClauseTier") {
-        if (["standard", "high", "ucl"].includes(String(value))) {
+        if (["standard", "high", "ucl", "stepping_stone"].includes(String(value))) {
             neg.releaseClauseTier = String(value);
             neg.releaseClause = true;
         }
@@ -17494,6 +17977,13 @@ function submitClubOffer(s) {
     const t = getTargetDef(s, neg.targetId);
     if (!isWindowOpen(s) || !isTargetAvailable(s, neg.targetId))
         return { ok: false, message: "该目标当前不可谈" };
+    const sTier = neg.sellerTier || (t ? sellerProtectionTier(s, t) : null);
+    if ((neg.installmentYears || 0) > 0 && sTier && !sTier.allowInstallments) {
+        return {
+            ok: false,
+            message: `对方视 ${t?.name || "该球员"} 为【${sTier.label}】，拒绝分期，请改用全款报价。`,
+        };
+    }
     const swapP = neg.swapPlayerId ? findPlayer(s, neg.swapPlayerId) : null;
     const swapClawback = swapClawbackOf(s, swapP, t);
     const downNeeded = round1((t.isFreeAgent ? 0 : buyDownPayment(neg)) + swapClawback);
@@ -17645,7 +18135,10 @@ function finalizeSigning(s, feeOverride, allowLastCall = false) {
     }
     if (neg.releaseClause) {
         const tier = neg.releaseClauseTier || "standard";
-        if (tier === "high") {
+        if (tier === "stepping_stone") {
+            p.releasePrice = round1(Math.max(calcMarketValue(p) * 1.2, 10));
+        }
+        else if (tier === "high") {
             p.releasePrice = round1(Math.max(calcMarketValue(p) * 1.65, 14));
         }
         else if (tier === "ucl") {
@@ -17656,6 +18149,9 @@ function finalizeSigning(s, feeOverride, allowLastCall = false) {
             ensureReleasePrice(p);
         }
     }
+    const incentiveBonusM = neg.payStructure === "incentive"
+        ? PAY_STRUCTURE_TIERS.incentive.bonusM
+        : 0;
     Object.assign(p, {
         cost: fee + agentFee + swapRawVal,
         terms: {
@@ -17664,6 +18160,7 @@ function finalizeSigning(s, feeOverride, allowLastCall = false) {
             extend: neg.extend,
             reduction: neg.reduction,
             available: 0,
+            ...(incentiveBonusM > 0 ? { incentiveBonusM } : {}),
         },
     });
     if (neg.raise) {
@@ -17734,6 +18231,15 @@ function finalizeSigning(s, feeOverride, allowLastCall = false) {
         }
     }
     completePurchase(s, purchase.deal, p, fee);
+    recordWageAnchorIfBroken(s, p, neg.wage, p);
+    if (typeof philosophySigningFeedback === "function") {
+        const fb = philosophySigningFeedback(s, p, fee);
+        if (fb.trustDelta)
+            s.trust = clamp(s.trust + fb.trustDelta, 0, 100);
+        if (fb.note) {
+            addNews(s, "board", "哲学契合", `${p.name} 签约与俱乐部哲学对照`, fb.note, fb.tone === "warn" ? "warn" : "info");
+        }
+    }
     if (t.is_kickback_trap && fee >= t.fair_value_m * 1.6) {
         addDelayedFlag(s, "kickback_audit", 2, 0.75, { signingName: p.name, fee });
     }
@@ -17815,6 +18321,16 @@ function finalizeRenewalOffer(s) {
     if (agentFee > 0)
         recordLedger(s, `续约佣金·${p.name}`, -agentFee);
     p.wage_k = neg.wage;
+    if (neg.payStructure === "incentive") {
+        p.terms = { ...(p.terms || {}), incentiveBonusM: PAY_STRUCTURE_TIERS.incentive.bonusM };
+    }
+    else if (p.terms?.incentiveBonusM) {
+        delete p.terms.incentiveBonusM;
+    }
+    // 续约只有在真正加薪且超过全队现行前 3 均薪 1.25× 时才触发薪资结构锚定（不把续约者本人从样本中剔除）。
+    if (neg.wage > oldWage) {
+        recordWageAnchorIfBroken(s, p, neg.wage);
+    }
     s.world.renewed = true;
     remember(s, "续约 " + neg.years + " 年", p);
     p.contract_years = neg.years;
@@ -17833,7 +18349,9 @@ function finalizeRenewalOffer(s) {
     p.releaseClause = !!neg.releaseClause;
     if (p.releaseClause) {
         const tier = neg.releaseClauseTier || "standard";
-        if (tier === "high")
+        if (tier === "stepping_stone")
+            p.releasePrice = round1(Math.max(calcMarketValue(p) * 1.2, 10));
+        else if (tier === "high")
             p.releasePrice = round1(Math.max(calcMarketValue(p) * 1.65, 14));
         else if (tier === "ucl") {
             p.releasePrice = round1(Math.max(calcMarketValue(p) * 1.35, 12));
@@ -17887,7 +18405,14 @@ function submitContractOffer(s) {
     const need = demandedWage(s, neg);
     if (neg.wage < need) {
         const gf = gapFeedback(neg.wage, need);
-        const drop = gf.tier === "far" ? 2 : 1;
+        const pRef = neg.mode === "renew"
+            ? findPlayer(s, neg.playerId)
+            : getTargetDef(s, neg.targetId);
+        const incentiveRisk = neg.payStructure === "incentive" &&
+            ((pRef?.profile?.money || 10) >= 15 || (Number(pRef?.age) || 25) >= 30)
+            ? 1
+            : 0;
+        const drop = Math.min(2, (gf.tier === "far" ? 2 : 1) + incentiveRisk);
         neg.agentPatience -= drop;
         neg.lastGapTier = gf;
         if (neg.mode === "buy")
@@ -18230,9 +18755,16 @@ function startListing(s, playerId, opts) {
             message: "本转会窗刚完成转会的新援不可同窗二次出售（禁止连线转会），但可安排外租。",
         };
     }
+    const wk = currentWindowKey(s);
+    const windowSales = s.director?.windowListedSales?.[wk] || 0;
+    const massSaleFactor = windowSales >= 3 ? 0.92 : 1;
+    const staleMark = s.director?.staleListings?.[playerId];
+    const staleFactor = staleMark && staleMark.window === wk && staleMark.round < s.round ? 0.8 : 1;
     const val = Math.min(p.releasePrice ?? Infinity, round1(p.market_value_m *
         pricing.factor *
         tierMult *
+        massSaleFactor *
+        staleFactor *
         (s.career.director.skills.trade ? 1.1 : 1) *
         (1 + hype) *
         (s.world.theme === "金元入侵" ? 1.1 : 1)));
@@ -18241,8 +18773,42 @@ function startListing(s, playerId, opts) {
             q.offer = true;
     const cashFee = round1(val * randf(0.88, 1.02));
     const structTotal = round1(val * randf(1.12, 1.28)), structImm = round1(structTotal * 0.55);
-    // 报价和询价共用真实俱乐部名称，并按球员名气匹配对应声望层级，支持工资补贴解锁买方薪资空间。
+    // 报价和询价共用真实俱乐部名称，并按需求分（demandScore >= 40）与声望层级过滤；高薪老化冗余可触发 0 报价冷场。
     const rawBuyers = listingBuyers(s, p, Math.max(cashFee, structImm), wageSubsidyPct);
+    const isUnmarketableCold = !rawBuyers.length &&
+        !p.releasePrice &&
+        !(s.director.domino?.round === s.round && s.director.domino?.position === p.position) &&
+        (p.ability || 65) < 80 &&
+        ((p.age || 25) >= 30 || (p.wage_k || 0) >= 120);
+    if (isUnmarketableCold) {
+        const coldReasons = diagnoseNoOfferReasons(s, p, wageSubsidyPct);
+        s.director.staleListings ??= {};
+        s.director.staleListings[playerId] = { window: wk, round: s.round };
+        s.listing = {
+            playerId,
+            playerName: p.name,
+            value: val,
+            pricing,
+            hypeApplied: hype > 0,
+            raised: false,
+            warTriggered: false,
+            counter: null,
+            coldMarket: true,
+            coldReasons,
+            opts: customMode
+                ? { askingTier, payMode, wageSubsidyPct, wantBuyback }
+                : null,
+            offers: [],
+        };
+        return {
+            ok: true,
+            coldMarket: true,
+            coldReasons,
+            message: `市场冷场：暂无俱乐部愿接盘 ${p.name}（${coldReasons[0]}）。可尝试贴薪出售、先租后卖或协商遣散解约。`,
+        };
+    }
+    s.director.staleListings ??= {};
+    s.director.staleListings[playerId] = { window: wk, round: s.round };
     const clubByName = new Map(CLUBS_DB.clubs.map((c) => [c.display_name, c]));
     let buyers = rawBuyers;
     if (rawBuyers.length) {
@@ -18705,6 +19271,8 @@ function raiseListing(s) {
         return { ok: false, message: "无挂牌报价。" };
     if (l.raised)
         return { ok: false, message: "本轮已抬过价。" };
+    if (!l.offers.some((o) => !o.withdrawn && o.id !== "release"))
+        return { ok: false, message: "当前暂无有效报价，无法抬价。" };
     if (!spendNegotiationTime(s, 30))
         return { ok: false, message: "抬价超时" };
     l.raised = true;
@@ -18754,6 +19322,75 @@ function saleAmounts(p, total, immediate, subsidyCost = 0) {
         ffp: round1(total - share - subsidyCost),
     };
 }
+/* ---------- 卖人端球员拒走权（Sell-side Player Consent）与冗余合同遣散解约 ---------- */
+function checkSellPlayerConsent(s, p, o) {
+    if (!p || !o || o.id === "release" || !o.clubId)
+        return { allowed: true, reasonCode: "city", reason: "" };
+    const buyerClub = CLUB_BY_ID[o.clubId];
+    if (!buyerClub)
+        return { allowed: true, reasonCode: "city", reason: "" };
+    const curRep = effectiveClubRep(s);
+    const buyerRep = Number(worldReputation(s, buyerClub.club_id) || buyerClub.reputation || 6000);
+    const wantsOut = !!p.exitRequest || (p.contract_years || 1) <= 1;
+    const subsidyPct = Number(o.wageSubsidyPct) || 0;
+    const buyerRoster = worldRoster(s, buyerClub.club_id);
+    const buyerAvgWage = buyerRoster.length
+        ? buyerRoster.reduce((sum, x) => sum + (x.wage_k || 15), 0) /
+            buyerRoster.length
+        : 25;
+    const effectiveOfferedWage = subsidyPct > 0
+        ? p.wage_k
+        : round1(Math.max(buyerAvgWage * 1.15, p.wage_k * (buyerRep / Math.max(3000, curRep))));
+    // 1) 当打主力/核心拒绝被强推至声望落差 > 1200 的低级平台（除非已主动要求离队或合同年）
+    if (!wantsOut &&
+        curRep - buyerRep > 1200 &&
+        (p.age || 25) < 31 &&
+        (p.role_promise === "绝对核心" || p.role_promise === "常规主力")) {
+        return {
+            allowed: false,
+            reasonCode: "city",
+            reason: `不愿降级前往声望落差过大的 ${buyerClub.display_name}（可付忠诚奖安抚或改选同级买家）`,
+        };
+    }
+    // 2) 未贴薪且买方平均薪资远低于当前合同（隐含大幅降薪），非 31+ 老将拒绝降薪离队
+    if (!wantsOut &&
+        subsidyPct === 0 &&
+        (p.age || 25) < 31 &&
+        effectiveOfferedWage < p.wage_k * 0.72 &&
+        curRep - buyerRep > 800) {
+        return {
+            allowed: false,
+            reasonCode: "salary",
+            reason: `拒绝大幅降薪加盟 ${buyerClub.display_name}（可补薪和解或贴薪 25%–50% 重挂）`,
+        };
+    }
+    // 3) 功勋留队目标或明确死敌拒绝直接转投
+    if (rivalRefuses(s, { source_club_name: buyerClub.display_name })) {
+        return {
+            allowed: false,
+            reasonCode: "city",
+            reason: `不愿直接转投死敌 ${buyerClub.display_name}`,
+        };
+    }
+    const stayGoal = p.profile?.goal;
+    if (!wantsOut &&
+        stayGoal?.kind === "stay" &&
+        stayGoal.club === s.clubId &&
+        !stayGoal.done &&
+        p.role_promise === "绝对核心" &&
+        curRep - buyerRep > 1000) {
+        return {
+            allowed: false,
+            reasonCode: "city",
+            reason: `怀有留队功勋心愿，不愿离队转投 ${buyerClub.display_name}`,
+        };
+    }
+    return { allowed: true, reasonCode: "city", reason: "" };
+}
+function severanceCost(s, p) {
+    const q = terminationQuote(s, p);
+    return q.ok ? q.fee : round1(Math.max(0.3, (Number(p?.wage_k) || 10) * 0.052 * Math.max(0.5, Number(p?.contract_years) || 1) * 0.62));
+}
 function acceptListing(s, offerId) {
     if (!isWindowOpen(s))
         return { ok: false, message: "当前不在可交易窗口" };
@@ -18798,6 +19435,28 @@ function acceptListing(s, offerId) {
         const cause = refusalReasonFor(s, p, o);
         l.refusal = { offer: offerId, reason: cause.reason, detail: cause.detail };
         return { ok: false, message: cause.detail };
+    }
+    if (l.acceptedByPlayer !== offerId) {
+        const consent = checkSellPlayerConsent(s, p, o);
+        if (!consent.allowed) {
+            l.refusal = {
+                offer: offerId,
+                reason: consent.reasonCode,
+                detail: `${p.name} 拒绝加盟 ${o.buyer}（${consent.reason}）`,
+            };
+            return { ok: false, message: l.refusal.detail };
+        }
+    }
+    if (p.role_promise === "绝对核心" || p.role_promise === "常规主力") {
+        const wkSale = currentWindowKey(s);
+        s.director.windowListedSales ??= {};
+        s.director.windowListedSales[wkSale] =
+            (s.director.windowListedSales[wkSale] || 0) + 1;
+        if (s.director.windowListedSales[wkSale] === 3) {
+            s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
+            shiftFanMood(s, -1, "同窗频繁甩卖主力");
+            addNews(s, "transfer", "市场警戒", "同窗大面积清洗主力引发市场与看台警惕", "本窗已连续挂牌出售 3 名常规主力，后续挂牌估值触发 −8% 议价折价，更衣室 −3、看台风向下调。", "warn");
+        }
     }
     const rest = round1(o.total - o.immediate);
     p.destination = o.buyer;
@@ -18953,8 +19612,11 @@ function terminationQuote(s, p) {
 function terminatePlayerContract(s, playerId) {
     if (!s || s.gameOver || s.audit || footballWorld(s)?.unemployed)
         return { ok: false, message: "当前阶段无法办理协商解约。" };
-    if (s.listing?.playerId === playerId)
+    const isColdListing = s.listing?.playerId === playerId &&
+        (s.listing.coldMarket || !s.listing.offers?.length);
+    if (s.listing?.playerId === playerId && !isColdListing) {
         return { ok: false, message: "请先结束该球员当前的出售谈判。" };
+    }
     if (s.negotiation?.mode === "renew" && s.negotiation.playerId === playerId)
         return { ok: false, message: "请先结束该球员当前的续约谈判。" };
     const p = findPlayer(s, playerId);
@@ -18965,6 +19627,8 @@ function terminatePlayerContract(s, playerId) {
         return { ok: false, message: q.reason };
     if (usableCash(s) + 0.001 < q.fee)
         return { ok: false, message: `可用现金不足支付解约赔偿金 €${q.fee}M。` };
+    if (isColdListing)
+        s.listing = null;
     s.cash = round1(s.cash - q.fee);
     s.ffpMargin = round1(s.ffpMargin - q.fee);
     recordLedger(s, `协商解约·${p.name}`, -q.fee);
@@ -21523,6 +22187,127 @@ function recordFanRoast(s, p, fee) {
         s.fanRoasts.splice(0, s.fanRoasts.length - 12);
     pushFanComment(s, handle, msg, "roast", "质疑");
 }
+/* ---------- 经营风格标签演化与长线经营里程碑 ---------- */
+function clubIdentityTags(s) {
+    const tags = [];
+    const youthPromoted = (s.squad || []).filter((p) => p.origin === "youth").length;
+    const u23Cnt = (s.squad || []).filter((p) => (p.age || 25) <= 23).length;
+    const acLv = s.world?.level || 1;
+    const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+    const levers = typeof leversUsedCount === "function" ? leversUsedCount(s) : 0;
+    const op = !s.scenario && typeof clubOperations === "function" ? clubOperations(s) : null;
+    const stadLv = typeof facilityLevel === "function" ? facilityLevel(s, "stadium") : 0;
+    const overseasInf = (op?.campaigns || []).reduce((sum, c) => sum + (Number(c.influence) || 0), 0);
+    const rep = typeof effectiveClubRep === "function" ? effectiveClubRep(s) : 6500;
+    const target = s.board?.target_max_rank || 6;
+    if (acLv >= 3 && (youthPromoted >= 2 || u23Cnt >= 6)) {
+        tags.push({
+            id: "youth_factory",
+            label: "青训造血工厂",
+            tone: "emerald",
+            desc: "高阶青训与年轻化梯队带来更佳新星加盟意愿",
+        });
+    }
+    if ((s.ffpMargin || 0) >= 12 && wg.tier === 0 && levers === 0) {
+        tags.push({
+            id: "prudent_finance",
+            label: "财务稳健派",
+            tone: "royal",
+            desc: "FFP 与工资帽高度健康，董事会容忍度更稳健",
+        });
+    }
+    if (stadLv >= 2 || overseasInf >= 18 || s.fanMood === "fervent") {
+        tags.push({
+            id: "commercial_empire",
+            label: "商业帝国",
+            tone: "amber",
+            desc: "球场氛围或海外品牌强劲，带动商业与门票溢价",
+        });
+    }
+    if (s.rank && s.rank <= Math.max(1, target - 2) && rep < 7800) {
+        tags.push({
+            id: "smart_underdog",
+            label: "理性黑马",
+            tone: "violet",
+            desc: "以中游投入打出超额排名，深受球迷与媒体赞誉",
+        });
+    }
+    if ((s.career?.titles || 0) >= 1 || (rep >= 8100 && s.rank && s.rank <= 2)) {
+        tags.push({
+            id: "giant_dynasty",
+            label: "豪门王者",
+            tone: "amber",
+            desc: "具备顶级争冠底蕴与高声望球星号召力",
+        });
+    }
+    if (!tags.length) {
+        tags.push({
+            id: "building_club",
+            label: "蓄力成长期",
+            tone: "",
+            desc: "通过基建、青训、财务稳健或超额战绩塑造专属俱乐部标签",
+        });
+    }
+    return tags.slice(0, 3);
+}
+function clubMilestonesProgress(s) {
+    const hist = s.career?.director?.history || [];
+    let profitStreak = 0;
+    for (let i = hist.length - 1; i >= 0; i--) {
+        if ((Number(hist[i].netSpend) || 0) >= 0)
+            profitStreak++;
+        else
+            break;
+    }
+    const youthRoi = typeof youthRoiReport === "function" ? youthRoiReport(s) : { revenueM: 0 };
+    const totalFacLv = typeof facilityLevel === "function"
+        ? ["stadium", "training", "medical", "scout"].reduce((sum, k) => sum + facilityLevel(s, k), 0)
+        : 0;
+    const stadLv = typeof facilityLevel === "function" ? facilityLevel(s, "stadium") : 0;
+    const titles = Number(s.career?.titles || 0);
+    return [
+        {
+            id: "profit_3y",
+            label: "连续 3 季转会正收益",
+            current: profitStreak,
+            target: 3,
+            done: profitStreak >= 3,
+            text: `${Math.min(profitStreak, 3)} / 3 季`,
+        },
+        {
+            id: "youth_20m",
+            label: "青训累计变现破 €20M",
+            current: youthRoi.revenueM,
+            target: 20,
+            done: youthRoi.revenueM >= 20,
+            text: `€${youthRoi.revenueM}M / €20M`,
+        },
+        {
+            id: "infra_6",
+            label: "俱乐部基建总等级达 6 级",
+            current: totalFacLv,
+            target: 6,
+            done: totalFacLv >= 6,
+            text: `${totalFacLv} / 6 级`,
+        },
+        {
+            id: "stadium_max",
+            label: "球场扩建至满级（35,000 座）",
+            current: stadLv,
+            target: 3,
+            done: stadLv >= 3,
+            text: `Lv.${stadLv} / 3`,
+        },
+        {
+            id: "title_1",
+            label: "带队捧起联赛冠军奖杯",
+            current: titles,
+            target: 1,
+            done: titles >= 1,
+            text: titles >= 1 ? `已夺 ${titles} 冠` : "0 / 1 冠",
+        },
+    ];
+}
 function tickBoomerangComments(s, lw) {
     ensureAtmosphere(s);
     if (!lw || !Array.isArray(lw.results) || !lw.results.length)
@@ -21973,9 +22758,9 @@ const specialties = {
     finance: "金融杠杆大师",
 };
 const DIRECTOR_PERK_BRANCHES = [
-    { id: "trade", name: "黑店操盘流", color: "emerald", tagline: "慧眼挖宝 · 高溢价变现" },
-    { id: "press", name: "宫斗权谋流", color: "violet", tagline: "设伏控局 · 铁腕董事席" },
-    { id: "finance", name: "华尔街资本流", color: "amber", tagline: "分期腾挪 · 商业帝国" },
+    { id: "trade", name: "青训与球探流", color: "emerald", tagline: "慧眼挖宝 · 青训造血与资产升值" },
+    { id: "press", name: "治理与谈判流", color: "violet", tagline: "稳固更衣室 · 董事会与主帅博弈" },
+    { id: "finance", name: "商业与资本流", color: "amber", tagline: "理性财务 · 基建与商业扩张" },
 ];
 const DIRECTOR_PERKS = [
     // 黑店操盘流
@@ -22151,44 +22936,44 @@ function finishDirectorYear(s) {
 const SEASON_THEMES = [
     {
         id: "austerity",
-        name: "财政紧缩令",
+        name: "财政紧缩周期",
         badge: "紧缩年",
-        effectText: "高层紧盯预算纪律（更衣室 −2、警觉 +8）；达标终审信任额外 +4",
+        effectText: "联盟收紧财政监管（更衣室 −2、警觉 +8）；达标终审信任额外 +4",
         tone: "warn",
     },
     {
         id: "youth_boom",
-        name: "青训风暴年",
+        name: "青训爆发年",
         badge: "青训年",
-        effectText: "全队年轻球员士气高涨（更衣室 +4、球迷 +2），青训话语权提升",
+        effectText: "年轻球员成长热潮（更衣室 +4、球迷 +2），青训路线更受看台欢迎",
         tone: "good",
     },
     {
         id: "election_year",
-        name: "主席换届年",
+        name: "董事会换届年",
         badge: "换届年",
-        effectText: "高层更敏感（初始警觉 +15），但达标后声望额外 +4",
+        effectText: "高层考核趋严（初始警觉 +15），但完成目标后总监声望额外 +4",
         tone: "warn",
     },
     {
         id: "inflation",
-        name: "转会通胀年",
+        name: "转会市场通胀年",
         badge: "通胀年",
-        effectText: "市场热钱涌动（主帅要权欲望 +4、球迷关注度 +2）",
+        effectText: "市场溢价抬升（主帅引援诉求增强 +4、球迷关注度 +2）",
         tone: "info",
     },
     {
         id: "injury_crisis",
-        name: "密集赛程潮",
+        name: "密集赛程年",
         badge: "疲劳年",
-        effectText: "多线消耗加剧（季初更衣室 −5），轮换指令价值大增",
+        effectText: "多线消耗加剧（季初更衣室 −5），板凳厚度与医疗中心价值大增",
         tone: "warn",
     },
     {
         id: "golden_window",
-        name: "资本热潮年",
-        badge: "热潮年",
-        effectText: "商业热度高涨（球迷 +4），主帅话语权 +5",
+        name: "商业红利年",
+        badge: "红利年",
+        effectText: "转播与商业热度走高（球迷 +4、主帅话语权 +5），适合扩张品牌",
         tone: "good",
     },
 ];
@@ -22273,6 +23058,332 @@ function rollSeasonTheme(s, forceId) {
         addNews(s, "board", "赛季大势", `S${s.season} 大势：${pick.name}`, pick.effectText, pick.tone === "warn" ? "warn" : "info");
     }
     return pick;
+}
+const CLUB_PHILOSOPHIES = [
+    {
+        id: "youth_factory",
+        name: "青训造血",
+        badge: "青训派",
+        preferredTactics: ["高位逼抢", "传控支配"],
+        summary: "重用 U23 与青训梯队，追求低龄升值与自我造血。",
+        signingRule: "偏好 ≤24 岁新星；高价签 30+ 老将易引发哲学争议",
+        auditTarget: "队内拥有青训/U23 骨干且保持年轻化架构",
+    },
+    {
+        id: "possession_craft",
+        name: "传控主导",
+        badge: "技术派",
+        preferredTactics: ["传控支配", "边路传中"],
+        summary: "强调技术控制与阵地渗透，追求观赏性与体系契合。",
+        signingRule: "优先适配传控/技术型球员，忌与防反主帅长期错配",
+        auditTarget: "全队战术契合度 ≥72% 且保持技术风格延续",
+    },
+    {
+        id: "press_intensity",
+        name: "高位快反",
+        badge: "强度派",
+        preferredTactics: ["高位逼抢", "快速反击", "防守反击"],
+        summary: "讲究节奏强度、跑动覆盖与务实反击效率。",
+        signingRule: "看重当打/年轻跑动型球员（均龄 ≤27），注重轮换厚度",
+        auditTarget: "维持充沛轮换与战术执行，力拼排名超额达标",
+    },
+    {
+        id: "sustainable_finance",
+        name: "财务稳健",
+        badge: "理性派",
+        preferredTactics: ["传控支配", "快速反击", "高位逼抢", "防守反击", "边路传中"],
+        summary: "严守薪资帽与 FFP 纪律，拒绝盲目透支与高龄溢价长约。",
+        signingRule: "严控周薪帽占比与转会净支出，慎用财政杠杆",
+        auditTarget: "季末 FFP 为正、周薪不超帽且未滥用高风险杠杆",
+    },
+];
+function clubPhilosophyDef(id) {
+    return (CLUB_PHILOSOPHIES.find((p) => p.id === id) || CLUB_PHILOSOPHIES[3]);
+}
+function defaultClubPhilosophyId(s) {
+    const arch = s?.ownerArchetype || "";
+    if (s?.career?.path?.mode === "academy" || arch === "youth" || (s?.world?.level || 1) >= 4) {
+        return "youth_factory";
+    }
+    if (s?.career?.path?.mode === "rescue" || arch === "moneyball") {
+        return "sustainable_finance";
+    }
+    const tac = s?.coach?.tactic || "";
+    if (tac === "传控支配" || tac === "边路传中")
+        return "possession_craft";
+    if (tac === "高位逼抢" || tac === "快速反击" || tac === "防守反击") {
+        return "press_intensity";
+    }
+    return "sustainable_finance";
+}
+function ensureClubPhilosophy(s) {
+    ensureDirector(s);
+    if (!s.director.philosophy ||
+        !CLUB_PHILOSOPHIES.some((p) => p.id === s.director.philosophy)) {
+        s.director.philosophy = defaultClubPhilosophyId(s);
+    }
+    return clubPhilosophyDef(s.director.philosophy);
+}
+function evaluateCoachPhilosophyFit(s) {
+    const ph = ensureClubPhilosophy(s);
+    const coach = s.coach;
+    const squad = Array.isArray(s.squad) ? s.squad : [];
+    const avgAge = squad.length
+        ? round1(squad.reduce((sum, p) => sum + (Number(p.age) || 25), 0) / squad.length)
+        : 25;
+    const u23Count = squad.filter((p) => (p.age || 25) <= 23 || p.origin === "youth").length;
+    const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0, ratio: 0 };
+    if (!coach) {
+        return {
+            philosophy: ph,
+            aligned: true,
+            score: 70,
+            statusLabel: "待聘主帅",
+            tensionNote: `选帅时建议匹配「${ph.name}」哲学。`,
+            coachRequest: "帅位空缺，请物色契合俱乐部哲学的主帅。",
+        };
+    }
+    let score = 78;
+    const tensions = [];
+    const tacticMatches = ph.preferredTactics.includes(coach.tactic);
+    if (!tacticMatches) {
+        score -= 24;
+        tensions.push(`主帅主打「${coach.tactic}」，与「${ph.name}」路线存在体系分歧`);
+    }
+    else {
+        score += 8;
+    }
+    if (ph.id === "youth_factory") {
+        if ((coach.ambition || 65) >= 80 || (coach.power || 0) >= 60) {
+            score -= 18;
+            tensions.push(`${coach.name} 渴望成熟即战力出成绩，与「青训造血」节奏有冲突`);
+        }
+        if (u23Count < 4) {
+            score -= 10;
+            tensions.push(`一线队 U23/青训仅 ${u23Count} 人，尚未形成造血梯队`);
+        }
+    }
+    else if (ph.id === "sustainable_finance") {
+        if ((coach.ambition || 65) >= 82) {
+            score -= 14;
+            tensions.push(`${coach.name} 倾向重金引援，与「财务稳健」预算纪律存在拉锯`);
+        }
+        if (wg.tier > 0) {
+            score -= 16;
+            tensions.push("当前周薪已超帽，违背财务稳健红线");
+        }
+    }
+    else if (ph.id === "press_intensity") {
+        if (avgAge > 27.5) {
+            score -= 12;
+            tensions.push(`全队均龄 ${avgAge} 岁偏大，高强度逼抢体能压力大`);
+        }
+    }
+    else if (ph.id === "possession_craft") {
+        const fitPct = typeof tacticFit === "function" ? Math.round(tacticFit(s) * 100) : 70;
+        if (fitPct < 65) {
+            score -= 12;
+            tensions.push(`战术契合度仅 ${fitPct}%，技术班底仍需补强`);
+        }
+    }
+    score = clamp(Math.round(score), 15, 100);
+    const aligned = score >= 65;
+    const wish = typeof coachWishes === "function" ? coachWishes(s) : { weakPos: "中场", fitPct: 70 };
+    const coachRequest = ph.id === "youth_factory" && (coach.ambition || 65) >= 78
+        ? `主帅希望直接引进成熟「${wish.weakPos}」即战力，而俱乐部哲学要求优先培养年轻人`
+        : ph.id === "sustainable_finance" && (coach.ambition || 65) >= 78
+            ? `主帅呼吁加大「${wish.weakPos}」引援投入，但财务稳健路线要求严守周薪帽`
+            : `主帅希望补强「${wish.weakPos}」以匹配「${coach.tactic}」（当前契合 ${wish.fitPct}%）`;
+    return {
+        philosophy: ph,
+        aligned,
+        score,
+        statusLabel: score >= 80 ? "高度契合" : aligned ? "基本协同" : "路线分歧",
+        tensionNote: tensions[0] || `主帅「${coach.tactic}」与俱乐部「${ph.name}」哲学方向一致。`,
+        coachRequest,
+    };
+}
+function ensureSeasonPlan(s) {
+    ensureDirector(s);
+    const ph = ensureClubPhilosophy(s);
+    const wish = s.coach && typeof coachWishes === "function"
+        ? coachWishes(s)
+        : { weakPos: "中场", fitPct: 70 };
+    if (!s.director.seasonPlan || s.director.seasonPlan.season !== s.season) {
+        s.director.seasonPlan = {
+            season: s.season,
+            philosophyId: ph.id,
+            budgetFocus: "balanced",
+            gapPos: wish.weakPos || "中场",
+            confirmed: false,
+            confirmedRound: null,
+        };
+    }
+    return s.director.seasonPlan;
+}
+function setClubPhilosophy(s, philosophyId) {
+    if (!CLUB_PHILOSOPHIES.some((p) => p.id === philosophyId)) {
+        return { ok: false, message: "未知的俱乐部足球哲学。" };
+    }
+    ensureDirector(s);
+    s.director.philosophy = philosophyId;
+    const plan = ensureSeasonPlan(s);
+    plan.philosophyId = philosophyId;
+    const fit = evaluateCoachPhilosophyFit(s);
+    return {
+        ok: true,
+        philosophy: fit.philosophy,
+        fit,
+        message: `已选定俱乐部哲学「${fit.philosophy.name}」（主帅契合：${fit.statusLabel}）。`,
+    };
+}
+function confirmSeasonPlan(s, opts) {
+    if (s.gameOver)
+        return { ok: false, message: "本局已结束。" };
+    if (s.round > 2) {
+        return { ok: false, message: "赛季前规划仅可在 T01–T02 确认。" };
+    }
+    ensureDirector(s);
+    if (opts?.philosophyId && CLUB_PHILOSOPHIES.some((p) => p.id === opts.philosophyId)) {
+        s.director.philosophy = opts.philosophyId;
+    }
+    const plan = ensureSeasonPlan(s);
+    const wasConfirmed = !!plan.confirmed;
+    plan.philosophyId = ensureClubPhilosophy(s).id;
+    if (opts?.budgetFocus && ["squad", "balanced", "infra"].includes(opts.budgetFocus)) {
+        plan.budgetFocus = opts.budgetFocus;
+    }
+    const wish = s.coach && typeof coachWishes === "function"
+        ? coachWishes(s)
+        : { weakPos: "中场", fitPct: 70 };
+    plan.gapPos = wish.weakPos || "中场";
+    plan.confirmed = true;
+    plan.confirmedRound = s.round;
+    const fit = evaluateCoachPhilosophyFit(s);
+    if (!wasConfirmed) {
+        if (fit.aligned && s.coach) {
+            s.coach.relation = clamp((s.coach.relation ?? 60) + 3, 0, 100);
+        }
+        else if (!fit.aligned) {
+            if (s.coach)
+                s.coach.relation = clamp((s.coach.relation ?? 60) - 2, 0, 100);
+            s.trust = clamp((s.trust ?? 60) + 2, 0, 100);
+        }
+        const focusLabel = plan.budgetFocus === "squad"
+            ? "优先引援冲成绩"
+            : plan.budgetFocus === "infra"
+                ? "优先基建与青训建设"
+                : "战绩与长期建设均衡";
+        if (typeof addNews === "function") {
+            addNews(s, "board", "赛季前规划", `确立 S${s.season} 蓝图：${fit.philosophy.name} · ${focusLabel}`, `锁定首要补强「${plan.gapPos}」。${fit.tensionNote}`, fit.aligned ? "good" : "warn");
+        }
+    }
+    return {
+        ok: true,
+        plan,
+        fit,
+        message: `已确认 S${s.season} 赛季前规划：哲学「${fit.philosophy.name}」，重点补强「${plan.gapPos}」（${fit.statusLabel}）。`,
+    };
+}
+function philosophySigningFeedback(s, player, feeM = 0) {
+    const ph = ensureClubPhilosophy(s);
+    const age = Number(player?.age) || 25;
+    const tags = Array.isArray(player?.tactic_tags) ? player.tactic_tags : [];
+    let tone = "info";
+    let trustDelta = 0;
+    let note = "";
+    if (ph.id === "youth_factory") {
+        if (age <= 22) {
+            tone = "good";
+            trustDelta = 1;
+            note = `契合「青训造血」哲学（${age} 岁潜力学员，董事会 +1 信任）`;
+        }
+        else if (age >= 30 && feeM >= 10) {
+            tone = "warn";
+            trustDelta = -1;
+            note = `与「青训造血」哲学存在摩擦（高价签入 ${age} 岁老将，满足主帅短期诉求但背离年轻化）`;
+        }
+    }
+    else if (ph.id === "possession_craft") {
+        if (tags.some((t) => ph.preferredTactics.includes(t))) {
+            tone = "good";
+            note = `契合「传控主导」技术体系`;
+        }
+        else if (feeM >= 15) {
+            tone = "warn";
+            note = `非传控标签高价引援，与「传控主导」风格略有偏差`;
+        }
+    }
+    else if (ph.id === "press_intensity") {
+        if (age <= 26 && tags.some((t) => ph.preferredTactics.includes(t))) {
+            tone = "good";
+            note = `契合「高位快反」跑动强度要求`;
+        }
+        else if (age >= 31 && feeM >= 10) {
+            tone = "warn";
+            note = `高龄引援在「高位快反」体系下体能风险较高`;
+        }
+    }
+    else if (ph.id === "sustainable_finance") {
+        const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+        if (wg.tier > 0) {
+            tone = "warn";
+            trustDelta = -1;
+            note = `已突破周薪帽，偏离「财务稳健」纪律（董事会 −1 信任）`;
+        }
+        else if (feeM <= 12 && age <= 26) {
+            tone = "good";
+            note = `高性价比签约，符合「财务稳健」原则`;
+        }
+    }
+    return { philosophy: ph, tone, trustDelta, note };
+}
+function evaluatePhilosophySeason(s) {
+    const ph = ensureClubPhilosophy(s);
+    const squad = Array.isArray(s.squad) ? s.squad : [];
+    const u23Count = squad.filter((p) => (p.age || 25) <= 23 || p.origin === "youth").length;
+    const youthPromoted = squad.filter((p) => p.origin === "youth").length;
+    const avgAge = squad.length
+        ? round1(squad.reduce((sum, p) => sum + (Number(p.age) || 25), 0) / squad.length)
+        : 25;
+    const fitPct = typeof tacticFit === "function" ? Math.round(tacticFit(s) * 100) : 70;
+    const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+    const ffpOk = (s.ffpMargin || 0) >= 0;
+    const levers = typeof leversUsedCount === "function" ? leversUsedCount(s) : 0;
+    let honored = false;
+    let score = 60;
+    let summary = "";
+    if (ph.id === "youth_factory") {
+        honored = youthPromoted >= 1 && u23Count >= 5;
+        score = clamp(45 + youthPromoted * 15 + Math.min(30, u23Count * 5), 25, 100);
+        summary = honored
+            ? `一线队含 ${youthPromoted} 名青训与 ${u23Count} 名 U23，稳步践行「青训造血」`
+            : `青训/U23 梯队厚度偏薄（青训 ${youthPromoted} / U23 ${u23Count}），造血进度低于预期`;
+    }
+    else if (ph.id === "possession_craft") {
+        const coachFits = !s.coach || ph.preferredTactics.includes(s.coach.tactic);
+        honored = coachFits && fitPct >= 72;
+        score = clamp(Math.round(fitPct * 0.85 + (coachFits ? 18 : -10)), 25, 100);
+        summary = honored
+            ? `战术契合度 ${fitPct}%，完整延续「传控主导」技术风格`
+            : `契合度 ${fitPct}%${coachFits ? "" : `且主帅「${s.coach?.tactic}」偏离传控`}，哲学执行打折`;
+    }
+    else if (ph.id === "press_intensity") {
+        const coachFits = !s.coach || ph.preferredTactics.includes(s.coach.tactic);
+        honored = coachFits && avgAge <= 27.2;
+        score = clamp(Math.round(70 + (coachFits ? 15 : -12) + (avgAge <= 26.5 ? 12 : avgAge > 28 ? -15 : 0)), 25, 100);
+        summary = honored
+            ? `全队均龄 ${avgAge} 岁且战术契合，贯彻「高位快反」强度`
+            : `阵容均龄 ${avgAge} 岁${coachFits ? "" : "或战术路线不符"}，高位强度未完全落地`;
+    }
+    else {
+        honored = ffpOk && wg.tier === 0 && levers === 0;
+        score = clamp(85 + (ffpOk ? 10 : -30) - wg.tier * 18 - levers * 12, 20, 100);
+        summary = honored
+            ? "FFP 为正、周薪合规且零杠杆，堪称「财务稳健」标杆"
+            : `存在${!ffpOk ? " FFP 赤字" : ""}${wg.tier > 0 ? " 超薪资帽" : ""}${levers > 0 ? ` 动用 ${levers} 项杠杆` : ""}，偏离稳健路线`;
+    }
+    return { philosophy: ph, honored, score, summary };
 }
 const agencies = ["北岸体育", "绿茵联合", "环球经纪"];
 const agencyPerkThreshold = 2;
@@ -23057,6 +24168,15 @@ function signIncoming(s, mode, tierOverride) {
             message: "世界超巨、洲际球星与欧战主力不开放外租引进，仅支持永久转会报价。",
         };
     }
+    const sTier = target && typeof sellerProtectionTier === "function"
+        ? sellerProtectionTier(s, target)
+        : null;
+    if (sTier && !sTier.allowLoan) {
+        return {
+            ok: false,
+            message: `对方将 ${target.name} 视为【${sTier.label}】，拒绝外租，仅接受高额永久转会。`,
+        };
+    }
     if (!neg ||
         neg.mode !== "buy" ||
         !["club", "medical"].includes(neg.field) ||
@@ -23754,7 +24874,7 @@ function restoreTransferDesk(s, data, sameYear) {
 }
 // 只保存会跨季发生变化的队属和财务，不递归复制总监履历、战报或整份世界。
 function archiveClub(s) {
-    const { relations, ban, cap, pendingBuyouts, captain, transferred, budgets, impeachUsedSeason, crisisHearingSeason, probationSeason, delegation, rival, v35, v40, } = s.director;
+    const { relations, ban, cap, pendingBuyouts, captain, transferred, budgets, impeachUsedSeason, crisisHearingSeason, probationSeason, delegation, rival, v35, v40, philosophy, seasonPlan, wageAnchor, windowListedSales, staleListings, } = s.director;
     const { former, youth, level, hall, contracts } = s.world;
     return copy({
         season: s.season,
@@ -23773,6 +24893,11 @@ function archiveClub(s) {
         rival,
         v35,
         v40,
+        philosophy,
+        seasonPlan,
+        wageAnchor,
+        windowListedSales,
+        staleListings,
         former,
         youth,
         level,
@@ -23840,7 +24965,7 @@ function restoreClubObligations(s) {
     }
     // 直接接任旧档也只补离任后已结束的赛季，同季返聘保留外租和培养进度。
     advancePriorYouth(s, s.clubId, prior, (prior.seasonAtExit ?? prior.left) + elapsed + 1);
-    const { left, seasonAtExit, rosterYear, youthYear, tour, seasonDesk, transferDeskArchive, storyHistory, paidThrough, currentLedger, relations, ban, cap, pendingBuyouts, captain, transferred, budgets, impeachUsedSeason, crisisHearingSeason, probationSeason, delegation, rival, v35, v40, former, youth, level, hall, contracts, budgetNext, wageCapNext, ...club } = prior;
+    const { left, seasonAtExit, rosterYear, youthYear, tour, seasonDesk, transferDeskArchive, storyHistory, paidThrough, currentLedger, relations, ban, cap, pendingBuyouts, captain, transferred, budgets, impeachUsedSeason, crisisHearingSeason, probationSeason, delegation, rival, v35, v40, philosophy, seasonPlan, wageAnchor, windowListedSales, staleListings, former, youth, level, hall, contracts, budgetNext, wageCapNext, ...club } = prior;
     Object.assign(s, club);
     if (storyHistory)
         s.world.history = storyHistory;
@@ -23859,6 +24984,11 @@ function restoreClubObligations(s) {
         ...(rival ? { rival } : {}),
         ...(v35 ? { v35 } : {}),
         ...(v40 ? { v40 } : {}),
+        ...(philosophy ? { philosophy } : {}),
+        ...(seasonPlan ? { seasonPlan } : {}),
+        ...(wageAnchor ? { wageAnchor } : {}),
+        ...(windowListedSales ? { windowListedSales } : {}),
+        ...(staleListings ? { staleListings } : {}),
     });
     Object.assign(s.world, { former, youth, level, hall, contracts });
     const joiningRound = s.round;
@@ -27377,8 +28507,14 @@ function beginOperations(s) {
                 continue;
             ((op.completions ??= {})[key] ??= []).push(due);
             delete op.building[key];
+            if (key === "stadium")
+                op.stadiumDebutPending = worldSeason(s);
             if (operationsActive(s, id)) {
-                addNews(s, "finance", "工程投用", facilityRules[key].title + "竣工", facilityEffect(key, facilityLevel(s, key)), "good");
+                addNews(s, "finance", "工程投用", key === "stadium"
+                    ? "球场扩建竣工 · 新看台揭幕在即"
+                    : facilityRules[key].title + "竣工", key === "stadium"
+                    ? `${facilityEffect(key, facilityLevel(s, key))}；下场主场将迎来新看台揭幕战（上座与看台氛围加成）！`
+                    : facilityEffect(key, facilityLevel(s, key)), "good");
             }
         }
         for (const market of op.campaigns ?? []) {
@@ -27460,7 +28596,20 @@ function recordGate(s, league, rd, homeId, awayId) {
             return;
     }
     const option = club.operations?.ticket ?? 1;
-    const { price, attendance, revenue } = ticketForecast(s, homeId, awayId, option);
+    let { price, attendance, revenue } = ticketForecast(s, homeId, awayId, option);
+    // 球场扩建竣工后的首个主场：触发「新看台揭幕战」上座与看台热情加成（跨季补完同样有效）。
+    const isDebut = operationsActive(s, homeId) &&
+        Number(club.operations?.stadiumDebutPending) > 0 &&
+        club.operations.stadiumDebutPending <= year;
+    if (isDebut) {
+        const cap = 20000 + facilityLevel(s, "stadium", homeId) * facilityRules.stadium.step;
+        attendance = Math.min(cap, Math.round(attendance * 1.15));
+        const gateMult = typeof hasPerk === "function" && hasPerk(s, "fin_gate") ? 1.1 : 1;
+        revenue = round1(((attendance * price) / 1e6) * gateMult);
+        delete club.operations.stadiumDebutPending;
+        s.director.fans = clamp((s.director.fans ?? 60) + 4, 0, 100);
+        addNews(s, "finance", "新看台揭幕战", `新看台首秀迎客 ${attendance.toLocaleString("en-US")} 人！`, `扩建球场揭幕战球市火爆，本场票房 €${revenue}M，球迷支持度 +4。`, "good");
+    }
     const fans = ticketOptions[option].fans;
     const ids = (footballWorld(s).ticketIds ??= []);
     const away = ids.indexOf(awayId);
@@ -27477,6 +28626,66 @@ function recordGate(s, league, rd, homeId, awayId) {
         club.cash = round1(club.cash + revenue);
         club.ffpMargin = round1(club.ffpMargin + revenue);
     }
+}
+function facilityInsights(s) {
+    const op = s.scenario ? null : clubOperations(s);
+    const u24Count = (s.squad || []).filter((p) => (p.age || 25) <= 24).length;
+    const injuredCount = (s.squad || []).filter((p) => (p.injuredRounds || 0) > 0).length;
+    const squadValueM = round1((s.squad || []).reduce((sum, p) => sum + (Number(p.market_value_m) || 0), 0));
+    const sampleAway = (s.leagueTeams || []).find((t) => t.clubId && t.clubId !== s.clubId)?.clubId ||
+        s.clubId;
+    const tk = ticketForecast(s, s.clubId, sampleAway, op?.ticket ?? 1);
+    const occPct = Math.round((tk.attendance / Math.max(1, tk.capacity)) * 100);
+    return Object.keys(facilityRules).map((key) => {
+        const rule = facilityRules[key];
+        const level = facilityLevel(s, key);
+        const cost = facilityCost(s, key);
+        const due = op?.building?.[key] ?? null;
+        const maintenanceM = round1(level * 0.5);
+        let bottleneck = null;
+        let roiHint = "";
+        if (key === "stadium") {
+            if (occPct >= 92 && level < 3) {
+                bottleneck = `上座率触顶（${occPct}%），扩建可显著拉升比赛日年营收`;
+            }
+            roiHint =
+                level < 3
+                    ? `满载时预计每季多收 €2.5–4.5M（约 3–4 季回本，维护 +€0.5M/季）`
+                    : "已达最高容量，兼享新看台品牌溢价";
+        }
+        else if (key === "training") {
+            if (u24Count >= 7 && level < 3) {
+                bottleneck = `队内 ${u24Count} 名 U24 球员，升级训练基地成长 ROI 极高`;
+            }
+            roiHint = `全队正成长 +${level * 5}%${level < 3 ? ` → 升级后 +${(level + 1) * 5}%` : ""}，并延缓老将下滑`;
+        }
+        else if (key === "medical") {
+            if ((injuredCount >= 2 || squadValueM >= 350) && level < 3) {
+                bottleneck = `当前伤员 ${injuredCount} 人 / 阵容市值 €${squadValueM}M，建议升级护航出勤`;
+            }
+            roiHint = `加快康复并降低复发风险，保护核心身价与关键战出勤`;
+        }
+        else {
+            if (level < 2) {
+                bottleneck = "球探等级偏低，能力/潜力评估区间较宽，易错判高潜或合同年捡漏";
+            }
+            roiHint = `新报告误差 −${level}${level < 3 ? ` → 升级后 −${level + 1}` : ""}，提升低买高卖命中率`;
+        }
+        return {
+            key,
+            title: rule.title,
+            level,
+            maxLevel: 3,
+            cost,
+            due,
+            maintenanceM,
+            effect: facilityEffect(key, level),
+            nextEffect: level < 3 ? facilityEffect(key, level + 1) : null,
+            bottleneck,
+            roiHint,
+            occupancyPct: key === "stadium" ? occPct : null,
+        };
+    });
 }
 function selectTicket(s, option) {
     const reason = operationsBlock(s);
@@ -27556,7 +28765,21 @@ function settleOperations(s) {
     const clubs = footballWorld(s).clubs;
     for (const id in clubs) {
         const op = clubs[id].operations;
-        if (!op?.campaigns)
+        if (!op)
+            continue;
+        // 对玩家已扩建的四大核心基建按级收取温和年度维护费（每级 €0.5M/季），防止无脑全满。
+        if (operationsActive(s, id) &&
+            !s.scenario &&
+            op.maintPaidSeason !== worldSeason(s)) {
+            const maint = facilityMaintenanceCost(s, id);
+            if (maint > 0) {
+                op.maintPaidSeason = worldSeason(s);
+                s.cash = round1(s.cash - maint);
+                s.ffpMargin = round1(s.ffpMargin - maint);
+                recordLedger(s, "设施年度维护费", -maint);
+            }
+        }
+        if (!op.campaigns)
             continue;
         op.campaigns.forEach((campaign, index) => {
             if (campaign.year !== worldSeason(s) ||
@@ -29062,7 +30285,92 @@ function refuseBid(s, id) {
             : "已拒绝报价，双方仍在和解期",
     };
 }
-// 先按可用首付和工资（考虑离队薪资补贴）匹配买方，再在接受报价时复查。
+// 模拟经营卖人端需求评分（0–100）：位置缺口 × 层级能力匹配 × 年龄策略 × 周薪性价比 × 梦想/卫星加成。
+function evaluateBuyerDemand(s, clubId, p, effWage) {
+    const sim = footballWorld(s);
+    const clubState = sim.clubs[clubId];
+    const def = CLUB_BY_ID[clubId];
+    if (!def)
+        return { score: 0, eligible: false, veto: "未知俱乐部" };
+    const cap = clubState?.wageCap ?? def.finance.wage_cap_k;
+    const squad = worldRoster(s, clubId);
+    const active = squad.filter((x) => !x.retired);
+    const sortedByAb = active.slice().sort((a, b) => (b.ability || 60) - (a.ability || 60));
+    const xi = sortedByAb.slice(0, 11);
+    const avgXiAb = xi.length
+        ? xi.reduce((sum, x) => sum + (x.ability || 65), 0) / xi.length
+        : 68;
+    const avgXiWage = xi.length
+        ? Math.max(8, xi.reduce((sum, x) => sum + (x.wage_k || 15), 0) / xi.length)
+        : 25;
+    const top3MinAb = sortedByAb[Math.min(2, Math.max(0, sortedByAb.length - 1))]?.ability ?? avgXiAb + 3;
+    const ab = Number(p.ability || 65);
+    const pot = Number(p.potential || ab);
+    const age = Number(p.age || 25);
+    const diff = ab - avgXiAb;
+    // 能力远低于买方首发均值（>10）直接剔除
+    if (diff < -10)
+        return { score: 0, eligible: false, veto: "能力低于买方标准" };
+    // 周薪性价比防甩卖阀（顶级超巨级即战力不误杀）
+    const wageRatio = effWage / avgXiWage;
+    const capShare = effWage / Math.max(1, cap);
+    if (wageRatio > 1.4 && ab < top3MinAb) {
+        return { score: 0, eligible: false, veto: "周薪超出买方薪资结构" };
+    }
+    if (capShare > 0.12 && age >= 29 && !(ab >= top3MinAb && ab >= 82)) {
+        return { score: 0, eligible: false, veto: "高龄高薪占帽过高" };
+    }
+    let score = 45;
+    // 1. 位置缺口
+    const samePos = active
+        .filter((x) => x.position === p.position)
+        .sort((a, b) => (b.ability || 60) - (a.ability || 60));
+    const secondBest = samePos[1]?.ability ?? 0;
+    const clearlyBetterCnt = samePos.filter((x) => (x.ability || 60) >= ab + 3).length;
+    if (samePos.length < 2 || ab >= secondBest + 2)
+        score += 30;
+    else if (clearlyBetterCnt >= 2)
+        score -= 40;
+    // 2. 层级与能力匹配
+    if (diff >= -6 && diff <= 8)
+        score += 20;
+    else if (diff > 12)
+        score -= 12;
+    // 3. 年龄与建队策略
+    if (age <= 23 && pot > ab + 6)
+        score += 20;
+    else if (age >= 30 && ab <= avgXiAb + 1)
+        score -= 30;
+    // 4. 梦想/旧主或卫星队加成
+    const goal = p.profile?.goal;
+    const rel = s.director?.relations?.[def.display_name] || 0;
+    if ((goal?.kind === "dream" && goal.club === clubId && !goal.done) || rel >= 20) {
+        score += 15;
+    }
+    score = clamp(Math.round(score), 0, 100);
+    return { score, eligible: score >= 40, veto: score < 40 ? "综合需求不足" : "" };
+}
+function diagnoseNoOfferReasons(s, p, wageSubsidyPct = 0) {
+    const reasons = [];
+    const effWage = wageSubsidyPct > 0
+        ? round1(Math.max(2, p.wage_k * (1 - wageSubsidyPct / 100)))
+        : p.wage_k;
+    const fairWage = Math.max(15, (p.ability - 52) * 3.2);
+    if (effWage > fairWage * 1.35 || effWage >= 140) {
+        reasons.push("周薪超出同级买家承受上限（建议贴薪 25%–50% 重试）");
+    }
+    if ((p.age || 25) >= 30) {
+        reasons.push("30+ 高龄导致买方对折旧和转售价值持观望态度");
+    }
+    if ((p.ability || 65) < 72 && effWage >= 60) {
+        reasons.push("能力与当前薪资性价比倒挂，同位置需求饱和");
+    }
+    if (!reasons.length) {
+        reasons.push("当前窗口目标买家预算与位置需求暂未匹配（可尝试清仓降价、先租后卖或协商遣散）");
+    }
+    return reasons;
+}
+// 先按可用首付、周薪帽与真实需求匹配分（demandScore >= 40）筛选买方，再在接受报价时复查。
 function listingBuyers(s, p, down, wageSubsidyPct = 0) {
     const sim = footballWorld(s);
     const goal = p.profile?.goal;
@@ -29070,7 +30378,7 @@ function listingBuyers(s, p, down, wageSubsidyPct = 0) {
         ? round1(Math.max(2, p.wage_k * (1 - wageSubsidyPct / 100)))
         : p.wage_k;
     const windowKey = worldSeason(s) + (s.round <= 4 ? "-summer" : "-winter");
-    const options = [];
+    const scored = [];
     for (const c of worldClubList(s)) {
         const id = c.clubId;
         if (id === s.clubId || c.name === s.director.domino?.buyer)
@@ -29091,12 +30399,14 @@ function listingBuyers(s, p, down, wageSubsidyPct = 0) {
         if (squad.length >= 30 ||
             round1(backgroundWage(s, id, squad) + effWage) > cap)
             continue;
-        if (goal?.kind === "dream" && goal.club === id && !goal.done)
-            options.unshift(c.name);
-        else
-            options.push(c.name);
+        const dem = evaluateBuyerDemand(s, id, p, effWage);
+        if (!dem.eligible)
+            continue;
+        const isDream = !!(goal?.kind === "dream" && goal.club === id && !goal.done);
+        scored.push({ name: c.name, score: dem.score, isDream });
     }
-    return options;
+    scored.sort((a, b) => Number(b.isDream) - Number(a.isDream) || b.score - a.score);
+    return scored.map((x) => x.name);
 }
 function attachMember(s, p, t) {
     const from = currentSeller(s, t);
@@ -31751,12 +33061,31 @@ function moveDomainOf(move) {
     }
     return "finance";
 }
+function isHighConflictCoach(s) {
+    if (!s || !s.coach)
+        return false;
+    const r = ensureRival(s);
+    const isHard = s.difficulty === "困难";
+    const highPower = (s.coach.power || 0) >= 50;
+    const highHeat = (r.heat || 0) >= 35;
+    const badRel = (s.coach.relation ?? 65) < 50;
+    const lowTrust = (s.trust ?? 60) < 45;
+    const hasDirt = (r.dirt?.length || 0) > 0 ||
+        (typeof listLeverage === "function" &&
+            listLeverage(s).some((c) => c.kind === "dirt" && c.target === "coach"));
+    return isHard || highPower || highHeat || badRel || lowTrust || hasDirt;
+}
 function planNextCoachIntent(s) {
     if (!s.coach || s.gameOver || s.round < 2 || s.round >= 11 || footballWorld(s)?.unemployed)
         return null;
     const r = ensureRival(s);
     const curTurn = absTurn(s);
     if ((r.truceUntilTurn || 0) > curTurn || (r.frozenUntilTurn || 0) > curTurn) {
+        r.nextIntent = null;
+        return null;
+    }
+    // 模拟经营降噪：关系平稳且未进入高冲突阈值时，主帅专注带队，不常驻弹出阴谋征兆。
+    if (!isHighConflictCoach(s)) {
         r.nextIntent = null;
         return null;
     }
@@ -31924,6 +33253,21 @@ function tickRivalCoachRound(s, externalOverride) {
                 planNextCoachIntent(s);
             return r.lastMove;
         }
+    }
+    // 模拟经营降噪：未触发高冲突阈值且玩家未布设陷阱时，主帅默认专注竞技训练，不每回合强塞权谋反制。
+    if (!externalOverride && !r.armedTrap && !isHighConflictCoach(s)) {
+        r.lastMove = {
+            move: "quiet",
+            round: s.round,
+            season: s.season,
+            coachName: s.coach.name,
+            persona: coachPersonaOf(s.coach).id,
+            headline: "教练组专注备战",
+            detail: `${s.coach.name} 与管理层关系平稳，本回合专注于技战术演练与更衣室带队。`,
+            tone: "info",
+        };
+        r.nextIntent = null;
+        return r.lastMove;
     }
     const move = decideCoachMove(s, externalOverride);
     const trap = r.armedTrap;
@@ -32769,6 +34113,15 @@ function startImpeachHearing(s) {
     addNews(s, "board", "紧急董事会", `你主动申请召开董事会，弹劾 ${s.coach.name}！`, `5 席闭门听证开启（需天平 ≥ ${h.threshold} 分或 ≥4 票方可免职主帅；失败将遭信任 −20 反噬）。`, "warn");
     return { ok: true, hearing: h, message: "紧急董事会已召开，进入 5 席 3 轮弹劾听证！" };
 }
+function shouldTriggerAnnualInquiry(s) {
+    if (!s || s.gameOver)
+        return false;
+    const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+    const ffpDeficit = (s.ffpMargin || 0) < 0;
+    const lowTrust = (s.trust || 0) < 40;
+    const badMiss = !!(s.audit && !s.audit.met && (s.audit.missBy || 0) >= 3);
+    return ffpDeficit || wg.tier >= 2 || lowTrust || badMiss;
+}
 function initAnnualHearing(s) {
     ensureDirector(s);
     if (s.director.hearing?.season === s.season && s.director.hearing?.mode === "annual")
@@ -33444,6 +34797,37 @@ function ensurePoliticalProposals(s) {
                 feeHint: `估值 €${p.market_value_m}M`,
                 status: "open",
             });
+        }
+    }
+    // 为每份提案补充模拟经营 4 大标签（市场层级 / 周薪占帽率 / 年龄阶段 / 建议策略）
+    const capVal = Math.max(1, Number(s.wageCap) || 1000);
+    const slotMgmtMeta = {
+        coach_pick: { mgmtRole: "战力刚需", strategyTag: "即战补强" },
+        scout_gem: { mgmtRole: "高潜投资", strategyTag: "资产升值" },
+        owner_wish: { mgmtRole: "商业影响力引援", strategyTag: "品牌拉升" },
+        agent_bundle: { mgmtRole: "性价比捡漏", strategyTag: "短租/淘金" },
+        squad_cleanse: { mgmtRole: "队内资产优化", strategyTag: "续约或套现" },
+    };
+    for (const item of items) {
+        const mm = slotMgmtMeta[item.slot];
+        item.mgmtRole = mm.mgmtRole;
+        item.strategyTag = mm.strategyTag;
+        const ageNum = Number(item.age) || 25;
+        item.ageStage =
+            ageNum <= 22 ? "U22 潜力学员" : ageNum >= 30 ? "30+ 老将" : "当打黄金期";
+        if (item.kind === "buy" && item.targetId) {
+            const t = getTargetDef(s, item.targetId);
+            const st = t && typeof sellerProtectionTier === "function"
+                ? sellerProtectionTier(s, t)
+                : null;
+            item.marketTier = st ? st.label : "T2 · 常规主力";
+            const estWage = Number(t?.desired_wage_k || t?.wage_k || 30);
+            item.wageCapSharePct = round1((estWage / capVal) * 100);
+        }
+        else if (item.kind === "sell" && item.playerId) {
+            const p = findPlayer(s, item.playerId);
+            item.marketTier = hasContractYear(p) ? "合同年资产" : "队内高薪资产";
+            item.wageCapSharePct = round1(((Number(p?.wage_k) || 20) / capVal) * 100);
         }
     }
     s.director.proposals = { windowKey: wk, items };
@@ -36206,12 +37590,121 @@ function contractPricingLabel(s, t) {
         tags.push("卖方财政急售");
     return tags.join(" · ");
 }
+/* ---------- 卖方资产保护分层（T1 非卖核心 / T2 常规主力 / T3 可淘金窗口） ---------- */
+function sellerProtectionTier(s, t) {
+    if (!t || t.isFreeAgent) {
+        return {
+            tier: "T3",
+            label: "T3 · 自由身/可淘金",
+            tagCls: "emerald",
+            mult: 1,
+            maxPatience: 3,
+            allowLoan: false,
+            allowInstallments: true,
+            reason: "自由身免转会费窗口",
+        };
+    }
+    const isCatalogMarket = String(t.player_id || "").startsWith("mkt_");
+    const yearsLeft = Number(t.contract_years ?? 3);
+    const ab = Number(t.true_ability ?? t.ability ?? 70);
+    const pot = Number(t.potential ?? ab);
+    const age = Number(t.age ?? 25);
+    const isBargainReason = /合同年|清仓|挂牌|冗余|失宠|租/.test(String(t.marketReason || ""));
+    if (yearsLeft <= 1 ||
+        isWinterClearanceTarget(t) ||
+        isBargainReason ||
+        t.isTransferListed ||
+        t.marketCategory === "listed" ||
+        t.marketCategory === "loan") {
+        return {
+            tier: "T3",
+            label: t.marketCategory === "loan" ? "T3 · 可租/淘金" : "T3 · 可淘金窗口",
+            tagCls: "emerald",
+            // 合同年与冬窗清仓已在 contractAskingFactor / effectiveAskingFee 体现折价，此处不重复打折。
+            mult: 1,
+            maxPatience: 3,
+            allowLoan: true,
+            allowInstallments: !isReleaseClauseTarget(t),
+            reason: t.marketCategory === "loan"
+                ? "卖方开放外租练级，租借与买断条款友好"
+                : yearsLeft <= 1
+                    ? "进入合同年，卖方急于止损变现"
+                    : "卖方有放人意愿，具备淘金空间",
+        };
+    }
+    const sameWinMoved = typeof isWindowTransferred === "function" &&
+        typeof marketPerson === "function" &&
+        isWindowTransferred(s, marketPerson(t));
+    if (sameWinMoved) {
+        return {
+            tier: "T2",
+            label: "T2 · 同窗仅纯租",
+            tagCls: "royal",
+            mult: 1,
+            maxPatience: 3,
+            allowLoan: !isLoanBlockedStar(t),
+            allowInstallments: false,
+            reason: "本转会窗已完成永久转会，同窗仅允许非超巨纯租借",
+        };
+    }
+    const sellerId = typeof currentSeller === "function" ? currentSeller(s, t) : null;
+    if (!isCatalogMarket && sellerId && CLUB_BY_ID[sellerId]) {
+        const roster = worldRoster(s, sellerId).filter((x) => !x.retired);
+        const sorted = roster.slice().sort((a, b) => (b.ability || 60) - (a.ability || 60));
+        const top3Cut = sorted[Math.min(2, Math.max(0, sorted.length - 1))]?.ability ?? 80;
+        const avgAb = sorted.length
+            ? sorted.reduce((sum, x) => sum + (x.ability || 65), 0) / sorted.length
+            : 68;
+        const isTopCore = ab >= top3Cut && yearsLeft >= 2 && age < 32;
+        const isCrownYouth = age <= 21 && pot >= 84 && yearsLeft >= 2;
+        const recentlySigned = t.signedSeason != null && s && s.season - Number(t.signedSeason) <= 1 && age < 32;
+        if (isTopCore || isCrownYouth || recentlySigned) {
+            return {
+                tier: "T1",
+                label: "T1 · 非卖核心",
+                tagCls: "rose",
+                mult: isReleaseClauseTarget(t) ? 1 : 1.65,
+                maxPatience: 2,
+                allowLoan: false,
+                allowInstallments: false,
+                reason: isCrownYouth
+                    ? "母队重点非卖青训，拒绝分期与外租"
+                    : "母队前 3 核心且长约在身，需高溢价强挖且不支持分期/租借",
+            };
+        }
+        if (ab < avgAb - 3) {
+            return {
+                tier: "T3",
+                label: "T3 · 边缘可淘金",
+                tagCls: "emerald",
+                mult: 1,
+                maxPatience: 3,
+                allowLoan: true,
+                allowInstallments: !isReleaseClauseTarget(t),
+                reason: "在原队属边缘轮换，转会与租借门槛更友好",
+            };
+        }
+    }
+    return {
+        tier: "T2",
+        label: "T2 · 常规主力",
+        tagCls: "royal",
+        mult: 1,
+        maxPatience: 3,
+        allowLoan: !isLoanBlockedStar(t),
+        allowInstallments: !isReleaseClauseTarget(t),
+        reason: "常规主力/轮换资产，可正常拉锯谈分期、二转或互换",
+    };
+}
 function effectiveAskingFee(s, t) {
     if (!t)
         return 0;
     if (t.isFreeAgent)
         return 0;
     let fee = t.asking_fee_m;
+    const sTier = sellerProtectionTier(s, t);
+    if (sTier.mult !== 1)
+        fee = round1(fee * sTier.mult);
     const tapEntry = typeof tappedDiscountEntry === "function" ? tappedDiscountEntry(s, t) : null;
     const tapDisc = tapEntry ? clamp(Number(tapEntry.rate) || 0, 0, 0.3) : 0;
     const relation = s?.director?.relations[t.source_club_name] || 0;
@@ -36958,11 +38451,16 @@ function beginRound(s) {
     careerRound(s);
     playerCareerRound(s);
     if (s.round === 12) {
-        addNews(s, "board", "赛季审计", "赛季审计与财报核对开启", "董事会正在比对联赛最终排名、薪资帽与 FFP 财报。", "info");
+        addNews(s, "board", "赛季末评估", "赛季末五维评估与财报复盘开启", "董事会正在从竞技成绩、财务健康、青训产出、信任与球迷满意度全面复盘本季表现。", "info");
         if (!s.gameOver)
             settleSeasonTransferBets(s);
         runAudit(s);
-        initAnnualHearing(s);
+        if (shouldTriggerAnnualInquiry(s)) {
+            initAnnualHearing(s);
+        }
+        else if (!s.gameOver) {
+            resetSeasonLeverage(s);
+        }
         return;
     }
     const info = ROUND_INFO[s.round];
@@ -37106,7 +38604,10 @@ function evaluatePostMatch(s) {
         }
     }
     checkGrudgeMatch(s);
-    checkNemesisRound(s);
+    // 模拟经营降噪：宿敌炮轰降频为高怨恨（Lv.2+）或在 T04/T10 低频足坛彩蛋，避免每季频繁打断节奏。
+    const highHeatNem = ensureNemeses(s).some((n) => n.season < s.season && n.settledSeason !== s.season && n.heat >= 2);
+    if (highHeatNem || s.round === 10)
+        checkNemesisRound(s);
 }
 function checkFailures(s) {
     if (s.gameOver)
@@ -37821,6 +39322,19 @@ const Engine = {
     exportHighlightPoster,
     ftueStatus,
     dismissFtue,
+    ROUND_INFO,
+    SEASON_STAGES,
+    CLUB_PHILOSOPHIES,
+    clubPhilosophyDef,
+    ensureClubPhilosophy,
+    setClubPhilosophy,
+    evaluateCoachPhilosophyFit,
+    ensureSeasonPlan,
+    confirmSeasonPlan,
+    philosophySigningFeedback,
+    evaluatePhilosophySeason,
+    shouldTriggerAnnualInquiry,
+    isHighConflictCoach,
     DIRECTOR_PERK_BRANCHES,
     DIRECTOR_PERKS,
     ensurePerkState,
@@ -37835,6 +39349,13 @@ const Engine = {
     registerNemesis,
     listNemeses,
     checkNemesisRound,
+    evaluateBuyerDemand,
+    diagnoseNoOfferReasons,
+    sellerProtectionTier,
+    wageStructureAnchorInfo,
+    checkSellPlayerConsent,
+    severanceCost,
+    PAY_STRUCTURE_TIERS,
     negotiationMood,
     applyNegPreset,
     facilityRules,
@@ -37844,6 +39365,12 @@ const Engine = {
     facilityLevel,
     facilityCost,
     facilityEffect,
+    facilityMaintenanceCost,
+    financialStatementSummary,
+    facilityInsights,
+    youthRoiReport,
+    clubIdentityTags,
+    clubMilestonesProgress,
     operationDate,
     operationsBlock,
     startFacility,
@@ -42672,30 +44199,13 @@ function isClubCrisis(s) {
         !!s.director?.v35?.agentUltimatum?.active);
 }
 function seasonCashForecast(s) {
-    const annualWageM = round1(Engine.totalWage(s) * 0.052);
-    const wageBudgetM = round1((Number(s.wageCap) || 0) * 0.052);
-    const maxSavings = round1(wageBudgetM * 0.15);
-    const wageNetDelta = round1(Math.min(maxSavings, wageBudgetM - annualWageM));
-    const sponsorTail = s.sponsor && !s.sponsor.tailPaid && !s.sponsor.collapsed
-        ? Number(s.sponsor.tailAmount) || 0
-        : 0;
-    const nextReceivable = (s.receivables || [])
-        .filter((r) => r.dueSeason === s.season + 1)
-        .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-    const nextPayable = (s.payables || [])
-        .filter((p) => p.dueSeason === s.season + 1)
-        .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-    const projected = round1(Engine.usableCash(s) +
-        wageNetDelta +
-        sponsorTail +
-        nextReceivable -
-        nextPayable);
+    const f = Engine.financialStatementSummary(s).forecast;
     return {
-        projected,
-        wageNetDelta,
-        sponsorTail: round1(sponsorTail),
-        nextReceivable: round1(nextReceivable),
-        nextPayable: round1(nextPayable),
+        projected: f.projectedCash,
+        wageNetDelta: f.wageNetDelta,
+        sponsorTail: f.sponsorTail,
+        nextReceivable: f.nextReceivable,
+        nextPayable: f.nextPayable,
     };
 }
 function shortGoal(label) {
@@ -44648,6 +46158,24 @@ function bindEvents() {
             editNegotiation("releaseClauseTier", el.dataset.tier);
             return;
         }
+        if (act === "neg-pay-structure") {
+            const res = Engine.setNegotiationField(s, "payStructure", el.dataset.tier, true);
+            if (res.ok) {
+                GameStorage.save(s);
+                render();
+            }
+            else {
+                showToast(res.message || "无法切换薪酬结构");
+            }
+            return;
+        }
+        if (act === "sell-retry-subsidy") {
+            runAction(() => Engine.startListing(s, el.dataset.id, {
+                askingTier: "clearance",
+                wageSubsidyPct: 50,
+            }));
+            return;
+        }
         if (act === "neg-accept-counter") {
             runAction(() => Engine.acceptCounterOffer(s));
             return;
@@ -44987,6 +46515,25 @@ function bindEvents() {
         }
         if (act === "perk-unlock") {
             runAction(() => Engine.unlockDirectorPerk(s, el.dataset.id));
+            return;
+        }
+        if (act === "set-philosophy") {
+            runAction(() => Engine.setClubPhilosophy(s, el.dataset.id));
+            return;
+        }
+        if (act === "set-budget-focus") {
+            const plan = Engine.ensureSeasonPlan(s);
+            plan.budgetFocus = el.dataset.id || "balanced";
+            GameStorage.save(s);
+            render();
+            return;
+        }
+        if (act === "confirm-season-plan") {
+            const plan = Engine.ensureSeasonPlan(s);
+            runAction(() => Engine.confirmSeasonPlan(s, {
+                philosophyId: plan.philosophyId,
+                budgetFocus: plan.budgetFocus,
+            }));
             return;
         }
         if (act === "ops-facility") {
@@ -46361,8 +47908,42 @@ function renderAuditScreen(s) {
         ② 接受欧洲豪门挖角跳槽
         <small>声望 ≥ 75 或带队超额达标解锁 · 按声望档位最多收到 3 份邀约</small>
       </button>`;
+    const scCard = a.scorecard
+        ? `<section class="card emerald-top sp-card">
+        <div class="card-kicker">
+          <span>阶段 4 · 赛季末五维评估卡</span>
+          <span class="tag ${a.scorecard.overallScore >= 75 ? "emerald" : a.scorecard.overallScore >= 58 ? "royal" : "amber"} mono">综合 ${a.scorecard.overallScore} 分 · ${esc(a.grade)} 级</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+          ${a.scorecard.dimensions
+            .map((dim) => {
+            const cls = dim.score >= 75 ? "" : dim.score >= 55 ? "warn" : "bad";
+            return `<div class="sh-meter">
+                <div class="sh-meter-hd">
+                  <span><strong>${esc(dim.label)}</strong> <span class="small muted">${esc(dim.note)}</span></span>
+                  <strong class="mono">${dim.score} (${esc(dim.grade)})</strong>
+                </div>
+                <div class="bar-track"><div class="bar-fill ${cls}" style="width:${dim.score}%;"></div></div>
+              </div>`;
+        })
+            .join("")}
+        </div>
+        ${a.scorecard.philosophy
+            ? `<div class="dir-result-bar tone-${a.scorecard.philosophy.honored ? "good" : "warn"}" style="margin-top:8px;">
+                <strong>俱乐部哲学「${esc(a.scorecard.philosophy.name)}」：</strong>${esc(a.scorecard.philosophy.summary)}
+              </div>`
+            : ""}
+      </section>`
+        : "";
+    const calmAuditStrip = !hearingCard && !s.gameOver
+        ? `<div class="card emerald-top slim-strip">
+          <span>${icon("check", "ico-sm")} <strong>年度经营复盘通过</strong> · 财务与治理状态稳健，无需召开危机质询</span>
+          <span class="tag emerald">经营稳健</span>
+        </div>`
+        : "";
     return `
-    ${hearingCard}
+    ${scCard}
+    ${hearingCard || calmAuditStrip}
     ${scenarioBanner}
     ${leagueReport}
     ${renderCareerProgress(s)}
@@ -46469,6 +48050,46 @@ function renderInboxTab(s) {
       </div>`
         : "";
     let phaseCard = scenarioStrip;
+    if (s.round <= 2 && !s.gameOver) {
+        const plan = Engine.ensureSeasonPlan(s);
+        const fit = Engine.evaluateCoachPhilosophyFit(s);
+        const curPh = fit.philosophy;
+        const wageRm = Engine.wageRoom(s);
+        phaseCard += `
+      <div class="card ${plan.confirmed ? "emerald-top" : "royal-top"}" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-kicker">
+          <span>阶段 1 · 赛季前规划（${rd.code}）</span>
+          <span class="tag ${plan.confirmed ? "emerald" : "amber"}">${plan.confirmed ? "蓝图已确认" : "待定调"}</span>
+        </div>
+        <div class="kv-grid mono" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="kv-box"><span>董事会目标</span><strong>${esc(shortGoal(s.board.goal_label))}</strong></div>
+          <div class="kv-box"><span>预算 / 薪帽余</span><strong>€${Engine.usableCash(s)}M / ${wageRm >= 0 ? "+" : "−"}€${Math.abs(wageRm)}K</strong></div>
+          <div class="kv-box"><span>首要缺口</span><strong>${esc(plan.gapPos)}</strong></div>
+        </div>
+        <div>
+          <div class="small muted" style="margin-bottom:5px;">俱乐部足球哲学（影响引援评价、主帅协同与季末评估）：</div>
+          <div class="grid-2" style="gap:6px;">
+            ${Engine.CLUB_PHILOSOPHIES.map((ph) => `<button type="button" class="mini-btn ${curPh.id === ph.id ? "pri" : ""}" data-act="set-philosophy" data-id="${ph.id}" title="${esc(ph.summary)}">${esc(ph.name)} · ${esc(ph.badge)}</button>`).join("")}
+          </div>
+          <div class="small muted" style="margin-top:5px;">${esc(curPh.summary)}（${esc(curPh.signingRule)}）</div>
+        </div>
+        <div class="dir-result-bar tone-${fit.aligned ? "good" : "warn"}">
+          <strong>主帅需求 vs 俱乐部哲学（${esc(fit.statusLabel)} ${fit.score}%）：</strong>${esc(fit.coachRequest)}。${esc(fit.tensionNote)}
+        </div>
+        <div class="between" style="gap:6px;flex-wrap:wrap;">
+          <div class="seg" style="flex:1;min-width:200px;">
+            ${[
+            ["squad", "重引援"],
+            ["balanced", "均衡建队"],
+            ["infra", "重基建青训"],
+        ]
+            .map(([k, lbl]) => `<button type="button" class="seg-btn ${plan.budgetFocus === k ? "active" : ""}" data-act="set-budget-focus" data-id="${k}">${lbl}</button>`)
+            .join("")}
+          </div>
+          <button type="button" class="mini-btn ${plan.confirmed ? "" : "pri"}" data-act="confirm-season-plan">${plan.confirmed ? "更新本季规划" : "确认本季规划 (0 AP)"}</button>
+        </div>
+      </div>`;
+    }
     if (!s.sponsor && s.round === 1) {
         phaseCard += renderInlineSponsorCards(s, "原赞助已到期：请签署新赛季胸前赞助");
     }
@@ -46607,12 +48228,15 @@ function renderInboxTab(s) {
     const privateNews = recentNews
         .filter((n) => n.kind === "board" || n.tag === "内部密件")
         .slice(0, 5);
+    const curStage = rd.stage || (s.round <= 2 ? 1 : s.round <= 4 ? 2 : s.round <= 11 ? 3 : 4);
+    const stageStrip = Engine.SEASON_STAGES.map((st) => `<span class="tag ${st.id === curStage ? "emerald" : st.id < curStage ? "royal" : ""}" style="${st.id === curStage ? "font-weight:800;" : "opacity:0.75;"}">${st.id}.${esc(st.name.replace("赛季", ""))}</span>`).join("");
     const summaryCard = `
     <div class="card navy-top" style="padding:10px 12px;">
       <div class="card-kicker" style="margin-bottom:5px;">
         <span><strong>${rd.code}</strong> · ${esc(rd.title)}</span>
-        <span class="tag ${rd.window ? "amber" : ""}">${rd.window ? "转会窗开放" : esc(intensityMeta(s.eventIntensity || "normal").label)}</span>
+        <span class="tag ${rd.window ? "amber" : ""}">${rd.window ? "转会窗开放" : esc(rd.stageName || "赛季进行")}</span>
       </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">${stageStrip}</div>
       <div class="round-dots">${dots}</div>
     </div>`;
     const newsHtml = recentNews
@@ -46937,6 +48561,9 @@ function renderInboxTab(s) {
     const fm = Engine.fanMoodMeta(s);
     const stadiumLv = Engine.facilityLevel(s, "stadium");
     const stadiumSeats = (20000 + stadiumLv * Engine.facilityRules.stadium.step).toLocaleString("en-US");
+    const curOp = s.scenario ? null : Engine.clubOperations(s);
+    const buildingCnt = curOp?.building ? Object.keys(curOp.building).length : 0;
+    const phFit = Engine.evaluateCoachPhilosophyFit(s);
     const briefStrip = `
     <div class="ov-sec-head">
       <span class="ov-sec-title">本轮简报</span>
@@ -46953,15 +48580,15 @@ function renderInboxTab(s) {
         <span class="b-v">伤病 ${injuredCnt} · 合同年 ${contractYrCnt}</span>
         <span class="b-s">战力 ${Engine.teamPower(s)} · 契合 ${Math.round(Engine.tacticFit(s) * 100)}%</span>
       </button>
-      <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="biz">
-        <span class="b-k">球场与风向</span>
-        <span class="b-v">${esc(fm.label)}</span>
+      <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="${buildingCnt ? "infra" : "biz"}">
+        <span class="b-k">球场与工程</span>
+        <span class="b-v">${esc(fm.label)}${buildingCnt ? ` · ${buildingCnt} 项在建` : ""}</span>
         <span class="b-s">主场 ${stadiumSeats} 座 · 点击调运营</span>
       </button>
-      <button type="button" class="brief-card" data-act="open-modal" data-modal="health">
-        <span class="b-k">赛季进度</span>
-        <span class="b-v mono">${rd.code} / T12</span>
-        <span class="b-s">${esc(rd.title)} · 点看体检卡</span>
+      <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="plan">
+        <span class="b-k">哲学与主帅</span>
+        <span class="b-v">${esc(phFit.philosophy.name)} · ${esc(phFit.statusLabel)}</span>
+        <span class="b-s">${rd.code} ${esc(rd.stageName || "")} · 协同 ${phFit.score}%</span>
       </button>
     </div>`;
     const apDock = `
@@ -51023,9 +52650,15 @@ function renderTransferTab(s) {
                 return `<div class="proposal-card ${pr.status !== "open" ? "is-done" : ""}" title="${esc(pr.pitch)}">
                     <div class="lev-head">
                       <strong style="font-size:12.5px;">${esc(pr.playerName)} · ${esc(pr.position)} ${pr.age}岁</strong>
-                      <span class="tag ${pr.slot === "coach_pick" ? "amber" : pr.slot === "owner_wish" ? "royal" : pr.slot === "scout_gem" ? "emerald" : "royal"}">${esc(pr.badge)}</span>
+                      <span class="tag ${pr.slot === "coach_pick" ? "amber" : pr.slot === "owner_wish" ? "royal" : pr.slot === "scout_gem" ? "emerald" : "royal"}">${esc(pr.mgmtRole || pr.badge)}</span>
                     </div>
                     <div class="mono" style="font-size:11.5px;color:var(--navy);font-weight:700;">${esc(pr.sponsorLabel)} · 能力 ${esc(pr.abilityHint)} · ${esc(pr.feeHint)}</div>
+                    <div class="ef-pills" style="margin:3px 0;">
+                      ${pr.marketTier ? `<span class="ef-pill royal">${esc(pr.marketTier)}</span>` : ""}
+                      ${pr.wageCapSharePct != null ? `<span class="ef-pill">占帽 ${pr.wageCapSharePct}%</span>` : ""}
+                      ${pr.ageStage ? `<span class="ef-pill">${esc(pr.ageStage)}</span>` : ""}
+                      ${pr.strategyTag ? `<span class="ef-pill good">${esc(pr.strategyTag)}</span>` : ""}
+                    </div>
                     ${pr.status === "open"
                     ? `<div class="ef-pills">
                              <span class="ef-pill good">✓ ${esc(pr.approveStakes.replace(/^开启谈判\s*·\s*/, ""))}</span>
@@ -51194,6 +52827,24 @@ function renderTransferTab(s) {
                   </div>`
                 : ""}
             ${counterPanel}
+            ${l.coldMarket || !l.offers.length
+                ? (() => {
+                    const lp = Engine.findPlayer(s, l.playerId);
+                    const sev = lp ? Engine.severanceCost(s, lp) : 0;
+                    const reasons = Array.isArray(l.coldReasons) && l.coldReasons.length
+                        ? l.coldReasons
+                        : ["暂无俱乐部愿意按当前周薪与条件接盘"];
+                    return `<div class="feedback-box" style="border-left:3px solid var(--rose);">
+                      <div style="font-weight:700;color:var(--rose);margin-bottom:4px;">0 报价冷场诊断</div>
+                      <div style="font-size:11.5px;margin-bottom:7px;">${reasons.map((r) => `• ${esc(r)}`).join("<br/>")}</div>
+                      <div class="btn-row" style="margin-top:0;flex-wrap:wrap;">
+                        <button class="mini-btn pri" data-act="sell-retry-subsidy" data-id="${esc(l.playerId)}">贴薪 50% 清仓重试</button>
+                        ${lp && Engine.canLoanOut(s, lp).ok ? `<button class="mini-btn" data-act="open-loan-modal" data-id="${esc(l.playerId)}">转挂外租刷身价</button>` : ""}
+                        ${lp ? `<button class="mini-btn danger" data-act="terminate-player" data-id="${esc(l.playerId)}">协商遣散解约 (€${sev}M)</button>` : ""}
+                      </div>
+                    </div>`;
+                })()
+                : ""}
             ${l.offers
                 .map((o) => `
               <div class="row-item sub" style="${o.withdrawn ? "opacity:0.48;" : ""}">
@@ -51216,9 +52867,11 @@ function renderTransferTab(s) {
                 .join("")}
           </div>
           <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
-            ${canWar
-                ? `<button class="mini-btn warn" style="flex:1;" data-act="sell-bidding-war">发动竞价战（向低价买家施压加价）</button>`
-                : `<button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">${l.raised ? "本轮已抬价" : `全局抬价 15%（财务 Lv.${s.staff.cfo.level}）`}</button>`}
+            ${activeOffers.length === 0
+                ? ""
+                : canWar
+                    ? `<button class="mini-btn warn" style="flex:1;" data-act="sell-bidding-war">发动竞价战（向低价买家施压加价）</button>`
+                    : `<button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">${l.raised ? "本轮已抬价" : `全局抬价 15%（财务 Lv.${s.staff.cfo.level}）`}</button>`}
             <button class="mini-btn" data-act="sell-cancel">撤回退出</button>
           </div>
         </div>`;
@@ -51876,13 +53529,8 @@ function renderOpsTab(s) {
     const delOps = Engine.ensureDelegation(s).operations;
     let body = "";
     if (sub === "infra") {
-        const u24Count = s.squad.filter((p) => p.age <= 24).length;
-        const facTips = {
-            stadium: "扩容可显著提升比赛日票房与球迷氛围上限",
-            training: `队内 ${u24Count} 名 U24 球员，训练基地升级回报率高`,
-            medical: "缩短核心伤停时长，保护高身价球员出勤与估值",
-            scout: "收窄新球探报告误差，更早挖掘高潜与合同年新星",
-        };
+        const insights = Engine.facilityInsights(s);
+        const insightByKey = Object.fromEntries(insights.map((x) => [x.key, x]));
         const facIcons = {
             stadium: "stadium",
             training: "bolt",
@@ -51895,9 +53543,10 @@ function renderOpsTab(s) {
           ${Object.keys(Engine.facilityRules)
                 .map((k) => {
                 const rule = Engine.facilityRules[k];
-                const lv = Engine.facilityLevel(s, k);
-                const due = op?.building?.[k];
-                const cost = Engine.facilityCost(s, k);
+                const ins = insightByKey[k];
+                const lv = ins.level;
+                const due = ins.due;
+                const cost = ins.cost;
                 const dots = Array.from({ length: 3 }, (_, i) => `<span class="lv-dot ${i < lv ? "on" : ""}"></span>`).join("");
                 return `<button type="button" class="fac-card" data-act="open-facility-sheet" data-key="${k}">
                 <div class="fac-head">
@@ -51908,11 +53557,11 @@ function renderOpsTab(s) {
                       <div class="lv-dots">${dots}</div>
                     </div>
                   </div>
-                  <span class="tag ${due ? "amber" : "royal"} mono">${due ? "施工中" : `Lv.${lv}/3`}</span>
+                  <span class="tag ${due ? "amber" : ins.bottleneck ? "rose" : "royal"} mono">${due ? "施工中" : ins.bottleneck ? `Lv.${lv}/3 · 瓶颈` : `Lv.${lv}/3`}</span>
                 </div>
-                <div class="small muted">${esc(facTips[k])}</div>
+                <div class="small ${ins.bottleneck ? "" : "muted"}" style="${ins.bottleneck ? "color:var(--amber);" : ""}">${esc(ins.bottleneck || ins.roiHint)}</div>
                 <div class="fac-foot small">
-                  <span style="color:var(--emerald);font-weight:700;">${esc(Engine.facilityEffect(k, lv))}</span>
+                  <span style="color:var(--emerald);font-weight:700;">${esc(ins.effect)}${ins.maintenanceM > 0 ? ` · 维护 €${ins.maintenanceM}M/季` : ""}</span>
                   <span class="mono muted">${due ? esc(Engine.operationDate(due)) + " 投用" : cost == null ? "已满级" : `升级 €${cost}M →`}</span>
                 </div>
               </button>`;
@@ -51972,6 +53621,23 @@ function renderOpsTab(s) {
     else if (sub === "biz") {
         const curTicket = op?.ticket ?? 1;
         const canSpon = Engine.canChangeSponsor(s);
+        const fin = Engine.financialStatementSummary(s);
+        const finCard = `
+      <div class="card emerald-top" style="display:flex;flex-direction:column;gap:7px;">
+        <div class="between">
+          <strong style="color:var(--navy);">三柱营收与季末财报预测</strong>
+          <span class="tag ${fin.forecast.projectedCash >= 0 && fin.forecast.projectedFfp >= 0 ? "emerald" : "rose"} mono">预计结余 ${fmtEurSigned(fin.forecast.projectedCash)}</span>
+        </div>
+        <div class="kv-grid mono" style="grid-template-columns:1fr 1fr;">
+          <div class="kv-box"><span>比赛日 / 商业赞助</span><strong>€${fin.revenue.matchday}M / €${fin.revenue.commercial}M</strong></div>
+          <div class="kv-box"><span>赛事分红 / 转会进项</span><strong>€${fin.revenue.prize}M / €${fin.revenue.transfer}M</strong></div>
+          <div class="kv-box"><span>年化工资 / 设施维护</span><strong>€${fin.expense.wagesAnnual}M / €${fin.expense.maintenance}M</strong></div>
+          <div class="kv-box"><span>预计 FFP / 薪帽占比</span><strong>${fmtEurSigned(fin.forecast.projectedFfp)} / ${fin.forecast.wagePct}%</strong></div>
+        </div>
+        ${fin.warnings.length
+            ? `<div class="small" style="color:var(--rose);">${fin.warnings.map((w) => `• ${esc(w)}`).join("<br/>")}</div>`
+            : `<div class="small muted">当前收支结构健康，季末现金与 FFP 均在安全区间。</div>`}
+      </div>`;
         const ticketCard = s.scenario
             ? ""
             : `<div class="card" style="display:flex;flex-direction:column;gap:9px;">
@@ -52036,7 +53702,7 @@ function renderOpsTab(s) {
         <span class="small">设施与票价运营：<strong>${delOps ? "CFO 自动托管" : "总监手动微调"}</strong></span>
         <button type="button" class="mini-btn" data-act="toggle-delegation" data-key="operations">${delOps ? "切手动" : "恢复托管"}</button>
       </div>`;
-        body = `${ticketCard}${sponsorCard}${marketCard}${leverFold}${cfoBar}`;
+        body = `${finCard}${ticketCard}${sponsorCard}${marketCard}${leverFold}${cfoBar}`;
     }
     else {
         // 计划：三年发展计划 + 看台风向 + 流派天赋树
@@ -52119,7 +53785,29 @@ function renderOpsTab(s) {
           </div>
         </div>
       </details>`;
-        body = `${planCard}${fanCard}${perkFold}`;
+        const identityTags = Engine.clubIdentityTags(s);
+        const milestones = Engine.clubMilestonesProgress(s);
+        const phFit = Engine.evaluateCoachPhilosophyFit(s);
+        const identityCard = `
+      <div class="card royal-top" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="between">
+          <strong style="color:var(--navy);">俱乐部经营风格与哲学</strong>
+          <span class="tag ${phFit.aligned ? "emerald" : "amber"}">${esc(phFit.philosophy.name)} · ${esc(phFit.statusLabel)}</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          ${identityTags.map((t) => `<span class="tag ${t.tone}" title="${esc(t.desc)}">${esc(t.label)}</span>`).join("")}
+        </div>
+        <div class="small muted">${esc(phFit.tensionNote)}</div>
+        <details class="ui-fold">
+          <summary><span class="fold-left"><span>长线经营里程碑</span><span class="tag emerald mono">${milestones.filter((m) => m.done).length}/${milestones.length}</span></span></summary>
+          <div class="fold-body" style="display:flex;flex-direction:column;gap:5px;">
+            ${milestones
+            .map((m) => `<div class="kv-row"><span>${m.done ? "✓ " : ""}${esc(m.label)}</span><strong class="mono" style="color:${m.done ? "var(--emerald)" : "var(--muted)"};">${esc(m.text)}</strong></div>`)
+            .join("")}
+          </div>
+        </details>
+      </div>`;
+        body = `${identityCard}${planCard}${fanCard}${perkFold}`;
     }
     return switcher + body;
 }
@@ -52137,28 +53825,23 @@ function renderAcademyTab(s) {
     </div>`;
     let body = "";
     if (sub === "camp") {
-        const ledgerYouthSold = (s.ledger || [])
-            .filter((item) => item.amount > 0 && /青训/.test(String(item.label || "")))
-            .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-        const formerYouthSold = (s.world?.former || [])
-            .filter((p) => p.origin === "youth" && Number(p.soldFee) > 0)
-            .reduce((sum, p) => sum + Number(p.soldFee || 0), 0);
-        const pathYouthSold = s.career?.path?.mode === "academy" ? Number(s.career.path.sales || 0) : 0;
-        const youthSold = round1(Math.max(ledgerYouthSold, formerYouthSold, pathYouthSold));
-        const youthInvest = round1(Math.max(0, (s.world.level - 1) * 5) + s.world.youth.length * 0.4);
-        const youthNet = round1(youthSold - youthInvest);
+        const roi = Engine.youthRoiReport(s);
         const roiCard = `
       <div class="card">
         <div class="between">
           <div>
             <div class="small muted">青训造血概览（ROI 账本）</div>
-            <div class="ov-hero-rank mono" style="color:${youthNet >= 0 ? "var(--emerald)" : "var(--navy)"};">${fmtEurSigned(youthNet)}</div>
+            <div class="ov-hero-rank mono" style="color:${roi.netProfitM >= 0 ? "var(--emerald)" : "var(--navy)"};">${fmtEurSigned(roi.netProfitM)}</div>
           </div>
-          <span class="tag emerald mono">青训 Lv.${s.world.level}/5</span>
+          <span class="tag emerald mono">青训 Lv.${roi.facilityLevel}/5</span>
         </div>
-        <div class="ov-kpis mono" style="grid-template-columns:1fr 1fr;">
-          <div class="kpi-cell"><span>累计投入估算</span><strong>€${youthInvest}M</strong></div>
-          <div class="kpi-cell"><span>青训产出与出售</span><strong>€${youthSold}M</strong></div>
+        <div class="ov-kpis mono" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="kpi-cell"><span>投入估算</span><strong>€${roi.investedM}M</strong></div>
+          <div class="kpi-cell"><span>出售产出</span><strong>€${roi.revenueM}M</strong></div>
+          <div class="kpi-cell"><span>提拔 / 外租</span><strong>${roi.promotedCount} / ${roi.loanedCount}</strong></div>
+        </div>
+        <div class="small muted" style="margin-top:6px;">
+          培养路径分布：留队跟练 ${roi.pathCounts.stay} · 外租练级 ${roi.pathCounts.loan} · 适时套现 ${roi.pathCounts.cashout}
         </div>
       </div>`;
         body = `${roiCard}${academyPanel(s)}`;
@@ -52694,6 +54377,7 @@ function renderNegotiationModal(s) {
         ? `<div class="fm-inquiry-strip">
           <div class="fm-inq-tags">
             <span class="tag royal">${esc(inq.stance)}</span>
+            ${neg.sellerTier ? `<span class="tag ${neg.sellerTier.tagCls || "royal"}" title="${esc(neg.sellerTier.reason || "")}">${esc(neg.sellerTier.label)}</span>` : ""}
             ${inq.compare?.regTag ? `<span class="tag ${inq.compare.regTag.cls}">${esc(inq.compare.regTag.label)}</span>` : ""}
             ${inq.contractYears != null ? `<span class="tag ${inq.contractYears === 1 ? "amber" : ""}">合同剩 ${inq.contractYears} 年</span>` : ""}
             ${inq.prefersCash ? `<span class="tag emerald">卖方缺钱 · 全款额外认可 +6%</span>` : ""}
@@ -52986,6 +54670,22 @@ function renderNegotiationModal(s) {
           <div data-live="wagePenalty">${esc(wp.label)}${wp.tier > 0 ? ` · 超帽 €${wp.over}K（年薪约 €${wp.overAnnual}M）` : ` · 余量 €${round1(wp.cap - wp.total)}K`}</div>
         </div>
 
+        ${(() => {
+            const pTarget = neg.mode === "buy" ? Engine.getTargetDef(s, neg.targetId) : Engine.findPlayer(s, neg.playerId);
+            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage, neg.mode === "renew" ? pTarget : null);
+            const ageWarn = (Number(pTarget?.age) || 24) >= 29 && (neg.years || 3) >= 4;
+            return `${anchor.broken ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ ${esc(anchor.warning)}</div>` : ""}${ageWarn ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ 高龄长约折旧警示：${pTarget.age} 岁签 ${neg.years} 年合同，后期能力下滑将极难脱手。</div>` : ""}`;
+        })()}
+
+        <div class="slider-row">
+          <label><span>薪酬结构（3 档）</span><span style="font-size:10.5px;color:var(--muted);">${esc((Engine.PAY_STRUCTURE_TIERS[neg.payStructure || "standard"] || Engine.PAY_STRUCTURE_TIERS.standard).desc)}</span></label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            ${Object.values(Engine.PAY_STRUCTURE_TIERS)
+            .map((pt) => `<button class="choice-chip ${(neg.payStructure || "standard") === pt.id ? "active" : ""}" data-act="neg-pay-structure" data-tier="${pt.id}">${esc(pt.label)}</button>`)
+            .join("")}
+          </div>
+        </div>
+
         <div class="slider-row">
           <label><span>合同年限</span><strong class="mono" data-live="years">${neg.years} 年</strong></label>
           <div class="stepper-row">
@@ -53010,7 +54710,8 @@ function renderNegotiationModal(s) {
           <button class="sw-toggle ${neg.releaseClause ? "on" : ""}" data-act="neg-toggle" data-field="releaseClause" aria-label="解约金条款"></button>
         </div>
         ${neg.releaseClause
-            ? `<div class="role-grid" style="grid-template-columns:repeat(3,1fr);margin:4px 0 6px;">
+            ? `<div class="role-grid" style="grid-template-columns:repeat(2,1fr);margin:4px 0 6px;">
+                <button class="choice-chip ${rcTier === "stepping_stone" ? "active" : ""}" data-act="neg-clause-tier" data-tier="stepping_stone">跳板 1.2× · 薪−12%</button>
                 <button class="choice-chip ${rcTier === "standard" ? "active" : ""}" data-act="neg-clause-tier" data-tier="standard">标准 1.25× · 薪−8%</button>
                 <button class="choice-chip ${rcTier === "ucl" ? "active" : ""}" data-act="neg-clause-tier" data-tier="ucl">欧冠队 1.35× · 薪−6%</button>
                 <button class="choice-chip ${rcTier === "high" ? "active" : ""}" data-act="neg-clause-tier" data-tier="high">高额 1.65× · 薪−4%</button>
@@ -53914,7 +55615,8 @@ function renderPlayerSheet(s) {
       </div>
       <div class="btn-row">
         ${!isCap && !p.incoming ? `<button class="mini-btn" style="flex:1;" data-act="captain" data-id="${esc(p.player_id)}">任命为球队队长</button>` : ""}
-        <button class="mini-btn" style="flex:1;" data-act="close-modal">关闭</button>
+        ${!p.incoming && !lockedTrustee && s.squad.length > 4 ? `<button class="mini-btn danger" style="flex:1;" data-act="terminate-player" data-id="${esc(p.player_id)}">协商遣散 €${Engine.severanceCost(s, p)}M</button>` : ""}
+        <button class="mini-btn" style="flex:0.7;" data-act="close-modal">关闭</button>
       </div>
     </div>`;
 }
@@ -53929,6 +55631,7 @@ function renderFacilitySheet(s) {
     const cost = Engine.facilityCost(s, key);
     const blocked = cost == null ? "已达最高等级" : Engine.operationsBlock(s, cost);
     const nextLv = Math.min(3, lv + 1);
+    const insight = Engine.facilityInsights(s).find((x) => x.key === key);
     return `
     <div class="modal-head">
       <div class="modal-title">${esc(rule.title)} · Lv.${lv}/3</div>
@@ -53939,8 +55642,11 @@ function renderFacilitySheet(s) {
         <div class="kv-row"><span>当前收益</span><strong>${esc(Engine.facilityEffect(key, lv))}</strong></div>
         ${lv < 3 ? `<div class="kv-row"><span>升级后收益</span><strong style="color:var(--emerald);">${esc(Engine.facilityEffect(key, nextLv))}</strong></div>` : ""}
         <div class="kv-row"><span>升级费用</span><strong class="mono">${cost == null ? "已满级" : `€${cost}M`}</strong></div>
+        <div class="kv-row"><span>年度维护费</span><span class="mono">€${insight?.maintenanceM ?? round1(lv * 0.5)}M / 季${lv < 3 ? ` → €${round1((lv + 1) * 0.5)}M` : ""}</span></div>
         <div class="kv-row"><span>施工周期</span><span class="mono">${due ? `施工中 · ${esc(Engine.operationDate(due))} 投用` : `${rule.turns} 个回合`}</span></div>
       </div>
+      ${insight?.bottleneck ? `<div class="dir-result-bar tone-warn"><strong>瓶颈诊断：</strong>${esc(insight.bottleneck)}</div>` : ""}
+      ${insight?.roiHint ? `<p class="card-desc" style="margin:0;"><strong>回报预期：</strong>${esc(insight.roiHint)}</p>` : ""}
       <p class="card-desc" style="margin:0;">可用转会预算 <strong class="mono">€${Engine.usableCash(s)}M</strong>。设施竣工后将永久提升俱乐部长期经营与青训/战力效率。</p>
       <div class="grid-2">
         <button class="mini-btn block" data-act="close-modal">暂不升级</button>

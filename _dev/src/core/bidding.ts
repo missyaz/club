@@ -826,7 +826,95 @@ function refuseBid(s, id) {
   };
 }
 
-// 先按可用首付和工资（考虑离队薪资补贴）匹配买方，再在接受报价时复查。
+// 模拟经营卖人端需求评分（0–100）：位置缺口 × 层级能力匹配 × 年龄策略 × 周薪性价比 × 梦想/卫星加成。
+function evaluateBuyerDemand(s, clubId: string, p, effWage: number) {
+  const sim = footballWorld(s);
+  const clubState = sim.clubs[clubId];
+  const def = CLUB_BY_ID[clubId];
+  if (!def) return { score: 0, eligible: false, veto: "未知俱乐部" };
+  const cap = clubState?.wageCap ?? def.finance.wage_cap_k;
+  const squad = worldRoster(s, clubId);
+  const active = squad.filter((x) => !x.retired);
+  const sortedByAb = active.slice().sort((a, b) => (b.ability || 60) - (a.ability || 60));
+  const xi = sortedByAb.slice(0, 11);
+  const avgXiAb = xi.length
+    ? xi.reduce((sum, x) => sum + (x.ability || 65), 0) / xi.length
+    : 68;
+  const avgXiWage = xi.length
+    ? Math.max(8, xi.reduce((sum, x) => sum + (x.wage_k || 15), 0) / xi.length)
+    : 25;
+  const top3MinAb = sortedByAb[Math.min(2, Math.max(0, sortedByAb.length - 1))]?.ability ?? avgXiAb + 3;
+
+  const ab = Number(p.ability || 65);
+  const pot = Number(p.potential || ab);
+  const age = Number(p.age || 25);
+  const diff = ab - avgXiAb;
+
+  // 能力远低于买方首发均值（>10）直接剔除
+  if (diff < -10) return { score: 0, eligible: false, veto: "能力低于买方标准" };
+
+  // 周薪性价比防甩卖阀（顶级超巨级即战力不误杀）
+  const wageRatio = effWage / avgXiWage;
+  const capShare = effWage / Math.max(1, cap);
+  if (wageRatio > 1.4 && ab < top3MinAb) {
+    return { score: 0, eligible: false, veto: "周薪超出买方薪资结构" };
+  }
+  if (capShare > 0.12 && age >= 29 && !(ab >= top3MinAb && ab >= 82)) {
+    return { score: 0, eligible: false, veto: "高龄高薪占帽过高" };
+  }
+
+  let score = 45;
+  // 1. 位置缺口
+  const samePos = active
+    .filter((x) => x.position === p.position)
+    .sort((a, b) => (b.ability || 60) - (a.ability || 60));
+  const secondBest = samePos[1]?.ability ?? 0;
+  const clearlyBetterCnt = samePos.filter((x) => (x.ability || 60) >= ab + 3).length;
+  if (samePos.length < 2 || ab >= secondBest + 2) score += 30;
+  else if (clearlyBetterCnt >= 2) score -= 40;
+
+  // 2. 层级与能力匹配
+  if (diff >= -6 && diff <= 8) score += 20;
+  else if (diff > 12) score -= 12;
+
+  // 3. 年龄与建队策略
+  if (age <= 23 && pot > ab + 6) score += 20;
+  else if (age >= 30 && ab <= avgXiAb + 1) score -= 30;
+
+  // 4. 梦想/旧主或卫星队加成
+  const goal = p.profile?.goal;
+  const rel = s.director?.relations?.[def.display_name] || 0;
+  if ((goal?.kind === "dream" && goal.club === clubId && !goal.done) || rel >= 20) {
+    score += 15;
+  }
+
+  score = clamp(Math.round(score), 0, 100);
+  return { score, eligible: score >= 40, veto: score < 40 ? "综合需求不足" : "" };
+}
+
+function diagnoseNoOfferReasons(s, p, wageSubsidyPct = 0): string[] {
+  const reasons: string[] = [];
+  const effWage =
+    wageSubsidyPct > 0
+      ? round1(Math.max(2, p.wage_k * (1 - wageSubsidyPct / 100)))
+      : p.wage_k;
+  const fairWage = Math.max(15, (p.ability - 52) * 3.2);
+  if (effWage > fairWage * 1.35 || effWage >= 140) {
+    reasons.push("周薪超出同级买家承受上限（建议贴薪 25%–50% 重试）");
+  }
+  if ((p.age || 25) >= 30) {
+    reasons.push("30+ 高龄导致买方对折旧和转售价值持观望态度");
+  }
+  if ((p.ability || 65) < 72 && effWage >= 60) {
+    reasons.push("能力与当前薪资性价比倒挂，同位置需求饱和");
+  }
+  if (!reasons.length) {
+    reasons.push("当前窗口目标买家预算与位置需求暂未匹配（可尝试清仓降价、先租后卖或协商遣散）");
+  }
+  return reasons;
+}
+
+// 先按可用首付、周薪帽与真实需求匹配分（demandScore >= 40）筛选买方，再在接受报价时复查。
 function listingBuyers(s, p, down, wageSubsidyPct = 0) {
   const sim = footballWorld(s);
   const goal = p.profile?.goal;
@@ -835,7 +923,7 @@ function listingBuyers(s, p, down, wageSubsidyPct = 0) {
       ? round1(Math.max(2, p.wage_k * (1 - wageSubsidyPct / 100)))
       : p.wage_k;
   const windowKey = worldSeason(s) + (s.round <= 4 ? "-summer" : "-winter");
-  const options = [];
+  const scored: { name: string; score: number; isDream: boolean }[] = [];
   for (const c of worldClubList(s)) {
     const id = c.clubId;
     if (id === s.clubId || c.name === s.director.domino?.buyer) continue;
@@ -859,11 +947,15 @@ function listingBuyers(s, p, down, wageSubsidyPct = 0) {
       round1(backgroundWage(s, id, squad) + effWage) > cap
     )
       continue;
-    if (goal?.kind === "dream" && goal.club === id && !goal.done)
-      options.unshift(c.name);
-    else options.push(c.name);
+    const dem = evaluateBuyerDemand(s, id, p, effWage);
+    if (!dem.eligible) continue;
+    const isDream = !!(goal?.kind === "dream" && goal.club === id && !goal.done);
+    scored.push({ name: c.name, score: dem.score, isDream });
   }
-  return options;
+  scored.sort(
+    (a, b) => Number(b.isDream) - Number(a.isDream) || b.score - a.score,
+  );
+  return scored.map((x) => x.name);
 }
 
 function attachMember(s, p, t) {

@@ -361,3 +361,135 @@ function useFinancialLever(s, leverId) {
     message: `已启动「${lever.name}」：现金 +€${lever.cash}M，FFP +€${lever.ffp}M（${extraNote}）。`,
   };
 }
+
+/* ---------- 模拟经营：三柱营收拆分、维护费与季末现金流预测 ---------- */
+function leversUsedCount(s): number {
+  if (!s) return 0;
+  const staticCount = Object.values(s.leversUsed || {}).filter(Boolean).length;
+  const hasTvRights = Array.isArray(s.payables)
+    ? s.payables.some((p) => p?.source === "tv_rights")
+    : false;
+  return staticCount + (hasTvRights ? 1 : 0);
+}
+
+function facilityMaintenanceCost(s, id = s?.clubId): number {
+  if (!s || typeof facilityLevel !== "function") return 0;
+  const totalLv =
+    facilityLevel(s, "stadium", id) +
+    facilityLevel(s, "training", id) +
+    facilityLevel(s, "medical", id) +
+    facilityLevel(s, "scout", id);
+  return round1(totalLv * 0.5);
+}
+
+function financialStatementSummary(s) {
+  const curSeason = s.season || 1;
+  const entries = (s.ledger || []).filter((x) => (x.season || 1) === curSeason);
+  let matchday = 0;
+  let commercial = 0;
+  let prize = 0;
+  let transferIn = 0;
+  let leverIn = 0;
+  let transferOut = 0;
+  let opsCost = 0;
+  let maintenancePaid = 0;
+
+  for (const e of entries) {
+    const amt = Number(e.amount) || 0;
+    const lbl = String(e.label || "");
+    if (amt > 0) {
+      if (/杠杆/.test(lbl)) leverIn += amt;
+      else if (/票房|主场/.test(lbl)) matchday += amt;
+      else if (/赞助|商业|市场|球衣|巡回/.test(lbl)) commercial += amt;
+      else if (/奖金|分红|杯赛|升级|联赛/.test(lbl)) prize += amt;
+      else transferIn += amt;
+    } else if (amt < 0) {
+      const abs = -amt;
+      if (/维护费/.test(lbl)) maintenancePaid += abs;
+      else if (/签入|转会|分期|买断|解约|遣散|违约金/.test(lbl)) transferOut += abs;
+      else opsCost += abs;
+    }
+  }
+
+  const weeklyWage = totalWage(s);
+  const annualWageM = round1(weeklyWage * 0.052);
+  const wageBudgetM = round1((Number(s.wageCap) || 0) * 0.052);
+  const maxSavings = round1(wageBudgetM * 0.15);
+  const wageNetDelta = round1(Math.min(maxSavings, wageBudgetM - annualWageM));
+  const annualMaintenanceM = facilityMaintenanceCost(s);
+  // 只读路径不调用 clubOperations 避免在未初始化球队上隐式创建空对象。
+  const maintPaidSeason =
+    footballWorld(s)?.clubs?.[s.clubId]?.operations?.maintPaidSeason;
+  const unpaidMaintM =
+    !s.scenario && maintPaidSeason !== worldSeason(s) ? annualMaintenanceM : 0;
+  const sponsorTail =
+    s.sponsor && !s.sponsor.tailPaid && !s.sponsor.collapsed
+      ? round1(Number(s.sponsor.tailAmount) || 0)
+      : 0;
+  const nextReceivable = round1(
+    (s.receivables || [])
+      .filter((r) => r.dueSeason === curSeason + 1)
+      .reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+  );
+  const nextPayable = round1(
+    (s.payables || [])
+      .filter((p) => p.dueSeason === curSeason + 1)
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+  );
+  const projectedCash = round1(
+    usableCash(s) +
+      wageNetDelta +
+      sponsorTail +
+      nextReceivable -
+      nextPayable -
+      unpaidMaintM,
+  );
+  const projectedFfp = round1(
+    (Number(s.ffpMargin) || 0) +
+      round1(sponsorTail * 0.5) -
+      unpaidMaintM -
+      (wageOverInfo(s).ffpPenaltyM || 0),
+  );
+  const wagePct = Math.round((weeklyWage / Math.max(1, s.wageCap || 1)) * 100);
+  const warnings: string[] = [];
+  if (wagePct > 100) warnings.push(`周薪已超帽（${wagePct}%），季末将扣信任与 FFP`);
+  else if (wagePct >= 92) warnings.push(`周薪帽占用 ${wagePct}%，续约/引援空间紧张`);
+  if (projectedFfp < 0) warnings.push(`季末预计 FFP 缺口 €${Math.abs(projectedFfp)}M`);
+  if (projectedCash < 0) warnings.push(`季末预计现金流缺口 €${Math.abs(projectedCash)}M`);
+  if (nextPayable >= 15) warnings.push(`下季待付分期/杠杆合计 €${nextPayable}M`);
+
+  return {
+    revenue: {
+      matchday: round1(matchday),
+      commercial: round1(commercial),
+      prize: round1(prize),
+      transfer: round1(transferIn),
+      lever: round1(leverIn),
+      total: round1(matchday + commercial + prize + transferIn),
+    },
+    expense: {
+      wagesAnnual: annualWageM,
+      maintenance: round1(Math.max(maintenancePaid, annualMaintenanceM)),
+      transfer: round1(transferOut),
+      operations: round1(opsCost),
+      total: round1(
+        annualWageM +
+          Math.max(maintenancePaid, annualMaintenanceM) +
+          transferOut +
+          opsCost,
+      ),
+    },
+    forecast: {
+      usableCash: usableCash(s),
+      projectedCash,
+      projectedFfp,
+      wageNetDelta,
+      sponsorTail,
+      nextReceivable,
+      nextPayable,
+      annualMaintenanceM,
+      wagePct,
+    },
+    warnings,
+  };
+}

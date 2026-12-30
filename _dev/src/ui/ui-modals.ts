@@ -52,6 +52,7 @@ function renderNegotiationModal(s) {
       ? `<div class="fm-inquiry-strip">
           <div class="fm-inq-tags">
             <span class="tag royal">${esc(inq.stance)}</span>
+            ${neg.sellerTier ? `<span class="tag ${neg.sellerTier.tagCls || "royal"}" title="${esc(neg.sellerTier.reason || "")}">${esc(neg.sellerTier.label)}</span>` : ""}
             ${inq.compare?.regTag ? `<span class="tag ${inq.compare.regTag.cls}">${esc(inq.compare.regTag.label)}</span>` : ""}
             ${inq.contractYears != null ? `<span class="tag ${inq.contractYears === 1 ? "amber" : ""}">合同剩 ${inq.contractYears} 年</span>` : ""}
             ${inq.prefersCash ? `<span class="tag emerald">卖方缺钱 · 全款额外认可 +6%</span>` : ""}
@@ -350,6 +351,27 @@ function renderNegotiationModal(s) {
           <div data-live="wagePenalty">${esc(wp.label)}${wp.tier > 0 ? ` · 超帽 €${wp.over}K（年薪约 €${wp.overAnnual}M）` : ` · 余量 €${round1(wp.cap - wp.total)}K`}</div>
         </div>
 
+        ${
+          (() => {
+            const pTarget = neg.mode === "buy" ? Engine.getTargetDef(s, neg.targetId) : Engine.findPlayer(s, neg.playerId);
+            const anchor = Engine.wageStructureAnchorInfo(s, neg.wage, neg.mode === "renew" ? pTarget : null);
+            const ageWarn = (Number(pTarget?.age) || 24) >= 29 && (neg.years || 3) >= 4;
+            return `${anchor.broken ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ ${esc(anchor.warning)}</div>` : ""}${ageWarn ? `<div class="dir-result-bar tone-warn" style="margin:5px 0;">⚠ 高龄长约折旧警示：${pTarget.age} 岁签 ${neg.years} 年合同，后期能力下滑将极难脱手。</div>` : ""}`;
+          })()
+        }
+
+        <div class="slider-row">
+          <label><span>薪酬结构（3 档）</span><span style="font-size:10.5px;color:var(--muted);">${esc((Engine.PAY_STRUCTURE_TIERS[neg.payStructure || "standard"] || Engine.PAY_STRUCTURE_TIERS.standard).desc)}</span></label>
+          <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
+            ${Object.values(Engine.PAY_STRUCTURE_TIERS)
+              .map(
+                (pt: any) =>
+                  `<button class="choice-chip ${(neg.payStructure || "standard") === pt.id ? "active" : ""}" data-act="neg-pay-structure" data-tier="${pt.id}">${esc(pt.label)}</button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+
         <div class="slider-row">
           <label><span>合同年限</span><strong class="mono" data-live="years">${neg.years} 年</strong></label>
           <div class="stepper-row">
@@ -375,7 +397,8 @@ function renderNegotiationModal(s) {
         </div>
         ${
           neg.releaseClause
-            ? `<div class="role-grid" style="grid-template-columns:repeat(3,1fr);margin:4px 0 6px;">
+            ? `<div class="role-grid" style="grid-template-columns:repeat(2,1fr);margin:4px 0 6px;">
+                <button class="choice-chip ${rcTier === "stepping_stone" ? "active" : ""}" data-act="neg-clause-tier" data-tier="stepping_stone">跳板 1.2× · 薪−12%</button>
                 <button class="choice-chip ${rcTier === "standard" ? "active" : ""}" data-act="neg-clause-tier" data-tier="standard">标准 1.25× · 薪−8%</button>
                 <button class="choice-chip ${rcTier === "ucl" ? "active" : ""}" data-act="neg-clause-tier" data-tier="ucl">欧冠队 1.35× · 薪−6%</button>
                 <button class="choice-chip ${rcTier === "high" ? "active" : ""}" data-act="neg-clause-tier" data-tier="high">高额 1.65× · 薪−4%</button>
@@ -1343,7 +1366,8 @@ function renderPlayerSheet(s) {
       </div>
       <div class="btn-row">
         ${!isCap && !p.incoming ? `<button class="mini-btn" style="flex:1;" data-act="captain" data-id="${esc(p.player_id)}">任命为球队队长</button>` : ""}
-        <button class="mini-btn" style="flex:1;" data-act="close-modal">关闭</button>
+        ${!p.incoming && !lockedTrustee && s.squad.length > 4 ? `<button class="mini-btn danger" style="flex:1;" data-act="terminate-player" data-id="${esc(p.player_id)}">协商遣散 €${Engine.severanceCost(s, p)}M</button>` : ""}
+        <button class="mini-btn" style="flex:0.7;" data-act="close-modal">关闭</button>
       </div>
     </div>`;
 }
@@ -1358,6 +1382,7 @@ function renderFacilitySheet(s) {
   const cost = Engine.facilityCost(s, key);
   const blocked = cost == null ? "已达最高等级" : Engine.operationsBlock(s, cost);
   const nextLv = Math.min(3, lv + 1);
+  const insight = Engine.facilityInsights(s).find((x) => x.key === key);
   return `
     <div class="modal-head">
       <div class="modal-title">${esc(rule.title)} · Lv.${lv}/3</div>
@@ -1368,8 +1393,11 @@ function renderFacilitySheet(s) {
         <div class="kv-row"><span>当前收益</span><strong>${esc(Engine.facilityEffect(key, lv))}</strong></div>
         ${lv < 3 ? `<div class="kv-row"><span>升级后收益</span><strong style="color:var(--emerald);">${esc(Engine.facilityEffect(key, nextLv))}</strong></div>` : ""}
         <div class="kv-row"><span>升级费用</span><strong class="mono">${cost == null ? "已满级" : `€${cost}M`}</strong></div>
+        <div class="kv-row"><span>年度维护费</span><span class="mono">€${insight?.maintenanceM ?? round1(lv * 0.5)}M / 季${lv < 3 ? ` → €${round1((lv + 1) * 0.5)}M` : ""}</span></div>
         <div class="kv-row"><span>施工周期</span><span class="mono">${due ? `施工中 · ${esc(Engine.operationDate(due))} 投用` : `${rule.turns} 个回合`}</span></div>
       </div>
+      ${insight?.bottleneck ? `<div class="dir-result-bar tone-warn"><strong>瓶颈诊断：</strong>${esc(insight.bottleneck)}</div>` : ""}
+      ${insight?.roiHint ? `<p class="card-desc" style="margin:0;"><strong>回报预期：</strong>${esc(insight.roiHint)}</p>` : ""}
       <p class="card-desc" style="margin:0;">可用转会预算 <strong class="mono">€${Engine.usableCash(s)}M</strong>。设施竣工后将永久提升俱乐部长期经营与青训/战力效率。</p>
       <div class="grid-2">
         <button class="mini-btn block" data-act="close-modal">暂不升级</button>

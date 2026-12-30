@@ -19,9 +19,9 @@ const DIRECTOR_PERK_BRANCHES: {
   color: string;
   tagline: string;
 }[] = [
-  { id: "trade", name: "黑店操盘流", color: "emerald", tagline: "慧眼挖宝 · 高溢价变现" },
-  { id: "press", name: "宫斗权谋流", color: "violet", tagline: "设伏控局 · 铁腕董事席" },
-  { id: "finance", name: "华尔街资本流", color: "amber", tagline: "分期腾挪 · 商业帝国" },
+  { id: "trade", name: "青训与球探流", color: "emerald", tagline: "慧眼挖宝 · 青训造血与资产升值" },
+  { id: "press", name: "治理与谈判流", color: "violet", tagline: "稳固更衣室 · 董事会与主帅博弈" },
+  { id: "finance", name: "商业与资本流", color: "amber", tagline: "理性财务 · 基建与商业扩张" },
 ];
 
 const DIRECTOR_PERKS: DirectorPerkDef[] = [
@@ -229,44 +229,44 @@ interface SeasonThemeDef {
 const SEASON_THEMES: SeasonThemeDef[] = [
   {
     id: "austerity",
-    name: "财政紧缩令",
+    name: "财政紧缩周期",
     badge: "紧缩年",
-    effectText: "高层紧盯预算纪律（更衣室 −2、警觉 +8）；达标终审信任额外 +4",
+    effectText: "联盟收紧财政监管（更衣室 −2、警觉 +8）；达标终审信任额外 +4",
     tone: "warn",
   },
   {
     id: "youth_boom",
-    name: "青训风暴年",
+    name: "青训爆发年",
     badge: "青训年",
-    effectText: "全队年轻球员士气高涨（更衣室 +4、球迷 +2），青训话语权提升",
+    effectText: "年轻球员成长热潮（更衣室 +4、球迷 +2），青训路线更受看台欢迎",
     tone: "good",
   },
   {
     id: "election_year",
-    name: "主席换届年",
+    name: "董事会换届年",
     badge: "换届年",
-    effectText: "高层更敏感（初始警觉 +15），但达标后声望额外 +4",
+    effectText: "高层考核趋严（初始警觉 +15），但完成目标后总监声望额外 +4",
     tone: "warn",
   },
   {
     id: "inflation",
-    name: "转会通胀年",
+    name: "转会市场通胀年",
     badge: "通胀年",
-    effectText: "市场热钱涌动（主帅要权欲望 +4、球迷关注度 +2）",
+    effectText: "市场溢价抬升（主帅引援诉求增强 +4、球迷关注度 +2）",
     tone: "info",
   },
   {
     id: "injury_crisis",
-    name: "密集赛程潮",
+    name: "密集赛程年",
     badge: "疲劳年",
-    effectText: "多线消耗加剧（季初更衣室 −5），轮换指令价值大增",
+    effectText: "多线消耗加剧（季初更衣室 −5），板凳厚度与医疗中心价值大增",
     tone: "warn",
   },
   {
     id: "golden_window",
-    name: "资本热潮年",
-    badge: "热潮年",
-    effectText: "商业热度高涨（球迷 +4），主帅话语权 +5",
+    name: "商业红利年",
+    badge: "红利年",
+    effectText: "转播与商业热度走高（球迷 +4、主帅话语权 +5），适合扩张品牌",
     tone: "good",
   },
 ];
@@ -352,4 +352,373 @@ function rollSeasonTheme(s, forceId?: SeasonThemeDef["id"]): SeasonThemeDef {
     );
   }
   return pick;
+}
+
+/* ---------- 俱乐部足球哲学与赛季前规划（核心张力：主帅需求 vs 俱乐部哲学） ---------- */
+type ClubPhilosophyId =
+  | "youth_factory"
+  | "possession_craft"
+  | "press_intensity"
+  | "sustainable_finance";
+
+interface ClubPhilosophyDef {
+  id: ClubPhilosophyId;
+  name: string;
+  badge: string;
+  preferredTactics: string[];
+  summary: string;
+  signingRule: string;
+  auditTarget: string;
+}
+
+const CLUB_PHILOSOPHIES: ClubPhilosophyDef[] = [
+  {
+    id: "youth_factory",
+    name: "青训造血",
+    badge: "青训派",
+    preferredTactics: ["高位逼抢", "传控支配"],
+    summary: "重用 U23 与青训梯队，追求低龄升值与自我造血。",
+    signingRule: "偏好 ≤24 岁新星；高价签 30+ 老将易引发哲学争议",
+    auditTarget: "队内拥有青训/U23 骨干且保持年轻化架构",
+  },
+  {
+    id: "possession_craft",
+    name: "传控主导",
+    badge: "技术派",
+    preferredTactics: ["传控支配", "边路传中"],
+    summary: "强调技术控制与阵地渗透，追求观赏性与体系契合。",
+    signingRule: "优先适配传控/技术型球员，忌与防反主帅长期错配",
+    auditTarget: "全队战术契合度 ≥72% 且保持技术风格延续",
+  },
+  {
+    id: "press_intensity",
+    name: "高位快反",
+    badge: "强度派",
+    preferredTactics: ["高位逼抢", "快速反击", "防守反击"],
+    summary: "讲究节奏强度、跑动覆盖与务实反击效率。",
+    signingRule: "看重当打/年轻跑动型球员（均龄 ≤27），注重轮换厚度",
+    auditTarget: "维持充沛轮换与战术执行，力拼排名超额达标",
+  },
+  {
+    id: "sustainable_finance",
+    name: "财务稳健",
+    badge: "理性派",
+    preferredTactics: ["传控支配", "快速反击", "高位逼抢", "防守反击", "边路传中"],
+    summary: "严守薪资帽与 FFP 纪律，拒绝盲目透支与高龄溢价长约。",
+    signingRule: "严控周薪帽占比与转会净支出，慎用财政杠杆",
+    auditTarget: "季末 FFP 为正、周薪不超帽且未滥用高风险杠杆",
+  },
+];
+
+function clubPhilosophyDef(id: string): ClubPhilosophyDef {
+  return (
+    CLUB_PHILOSOPHIES.find((p) => p.id === id) || CLUB_PHILOSOPHIES[3]
+  );
+}
+
+function defaultClubPhilosophyId(s): ClubPhilosophyId {
+  const arch = s?.ownerArchetype || "";
+  if (s?.career?.path?.mode === "academy" || arch === "youth" || (s?.world?.level || 1) >= 4) {
+    return "youth_factory";
+  }
+  if (s?.career?.path?.mode === "rescue" || arch === "moneyball") {
+    return "sustainable_finance";
+  }
+  const tac = s?.coach?.tactic || "";
+  if (tac === "传控支配" || tac === "边路传中") return "possession_craft";
+  if (tac === "高位逼抢" || tac === "快速反击" || tac === "防守反击") {
+    return "press_intensity";
+  }
+  return "sustainable_finance";
+}
+
+function ensureClubPhilosophy(s): ClubPhilosophyDef {
+  ensureDirector(s);
+  if (
+    !s.director.philosophy ||
+    !CLUB_PHILOSOPHIES.some((p) => p.id === s.director.philosophy)
+  ) {
+    s.director.philosophy = defaultClubPhilosophyId(s);
+  }
+  return clubPhilosophyDef(s.director.philosophy);
+}
+
+function evaluateCoachPhilosophyFit(s) {
+  const ph = ensureClubPhilosophy(s);
+  const coach = s.coach;
+  const squad = Array.isArray(s.squad) ? s.squad : [];
+  const avgAge = squad.length
+    ? round1(squad.reduce((sum, p) => sum + (Number(p.age) || 25), 0) / squad.length)
+    : 25;
+  const u23Count = squad.filter((p) => (p.age || 25) <= 23 || p.origin === "youth").length;
+  const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0, ratio: 0 };
+
+  if (!coach) {
+    return {
+      philosophy: ph,
+      aligned: true,
+      score: 70,
+      statusLabel: "待聘主帅",
+      tensionNote: `选帅时建议匹配「${ph.name}」哲学。`,
+      coachRequest: "帅位空缺，请物色契合俱乐部哲学的主帅。",
+    };
+  }
+
+  let score = 78;
+  const tensions: string[] = [];
+  const tacticMatches = ph.preferredTactics.includes(coach.tactic);
+  if (!tacticMatches) {
+    score -= 24;
+    tensions.push(`主帅主打「${coach.tactic}」，与「${ph.name}」路线存在体系分歧`);
+  } else {
+    score += 8;
+  }
+  if (ph.id === "youth_factory") {
+    if ((coach.ambition || 65) >= 80 || (coach.power || 0) >= 60) {
+      score -= 18;
+      tensions.push(`${coach.name} 渴望成熟即战力出成绩，与「青训造血」节奏有冲突`);
+    }
+    if (u23Count < 4) {
+      score -= 10;
+      tensions.push(`一线队 U23/青训仅 ${u23Count} 人，尚未形成造血梯队`);
+    }
+  } else if (ph.id === "sustainable_finance") {
+    if ((coach.ambition || 65) >= 82) {
+      score -= 14;
+      tensions.push(`${coach.name} 倾向重金引援，与「财务稳健」预算纪律存在拉锯`);
+    }
+    if (wg.tier > 0) {
+      score -= 16;
+      tensions.push("当前周薪已超帽，违背财务稳健红线");
+    }
+  } else if (ph.id === "press_intensity") {
+    if (avgAge > 27.5) {
+      score -= 12;
+      tensions.push(`全队均龄 ${avgAge} 岁偏大，高强度逼抢体能压力大`);
+    }
+  } else if (ph.id === "possession_craft") {
+    const fitPct = typeof tacticFit === "function" ? Math.round(tacticFit(s) * 100) : 70;
+    if (fitPct < 65) {
+      score -= 12;
+      tensions.push(`战术契合度仅 ${fitPct}%，技术班底仍需补强`);
+    }
+  }
+
+  score = clamp(Math.round(score), 15, 100);
+  const aligned = score >= 65;
+  const wish = typeof coachWishes === "function" ? coachWishes(s) : { weakPos: "中场", fitPct: 70 };
+  const coachRequest =
+    ph.id === "youth_factory" && (coach.ambition || 65) >= 78
+      ? `主帅希望直接引进成熟「${wish.weakPos}」即战力，而俱乐部哲学要求优先培养年轻人`
+      : ph.id === "sustainable_finance" && (coach.ambition || 65) >= 78
+        ? `主帅呼吁加大「${wish.weakPos}」引援投入，但财务稳健路线要求严守周薪帽`
+        : `主帅希望补强「${wish.weakPos}」以匹配「${coach.tactic}」（当前契合 ${wish.fitPct}%）`;
+
+  return {
+    philosophy: ph,
+    aligned,
+    score,
+    statusLabel: score >= 80 ? "高度契合" : aligned ? "基本协同" : "路线分歧",
+    tensionNote: tensions[0] || `主帅「${coach.tactic}」与俱乐部「${ph.name}」哲学方向一致。`,
+    coachRequest,
+  };
+}
+
+function ensureSeasonPlan(s) {
+  ensureDirector(s);
+  const ph = ensureClubPhilosophy(s);
+  const wish =
+    s.coach && typeof coachWishes === "function"
+      ? coachWishes(s)
+      : { weakPos: "中场", fitPct: 70 };
+  if (!s.director.seasonPlan || s.director.seasonPlan.season !== s.season) {
+    s.director.seasonPlan = {
+      season: s.season,
+      philosophyId: ph.id,
+      budgetFocus: "balanced",
+      gapPos: wish.weakPos || "中场",
+      confirmed: false,
+      confirmedRound: null,
+    };
+  }
+  return s.director.seasonPlan;
+}
+
+function setClubPhilosophy(s, philosophyId: ClubPhilosophyId) {
+  if (!CLUB_PHILOSOPHIES.some((p) => p.id === philosophyId)) {
+    return { ok: false, message: "未知的俱乐部足球哲学。" };
+  }
+  ensureDirector(s);
+  s.director.philosophy = philosophyId;
+  const plan = ensureSeasonPlan(s);
+  plan.philosophyId = philosophyId;
+  const fit = evaluateCoachPhilosophyFit(s);
+  return {
+    ok: true,
+    philosophy: fit.philosophy,
+    fit,
+    message: `已选定俱乐部哲学「${fit.philosophy.name}」（主帅契合：${fit.statusLabel}）。`,
+  };
+}
+
+function confirmSeasonPlan(
+  s,
+  opts?: {
+    philosophyId?: ClubPhilosophyId;
+    budgetFocus?: "squad" | "balanced" | "infra";
+  },
+) {
+  if (s.gameOver) return { ok: false, message: "本局已结束。" };
+  if (s.round > 2) {
+    return { ok: false, message: "赛季前规划仅可在 T01–T02 确认。" };
+  }
+  ensureDirector(s);
+  if (opts?.philosophyId && CLUB_PHILOSOPHIES.some((p) => p.id === opts.philosophyId)) {
+    s.director.philosophy = opts.philosophyId;
+  }
+  const plan = ensureSeasonPlan(s);
+  const wasConfirmed = !!plan.confirmed;
+  plan.philosophyId = ensureClubPhilosophy(s).id;
+  if (opts?.budgetFocus && ["squad", "balanced", "infra"].includes(opts.budgetFocus)) {
+    plan.budgetFocus = opts.budgetFocus;
+  }
+  const wish =
+    s.coach && typeof coachWishes === "function"
+      ? coachWishes(s)
+      : { weakPos: "中场", fitPct: 70 };
+  plan.gapPos = wish.weakPos || "中场";
+  plan.confirmed = true;
+  plan.confirmedRound = s.round;
+  const fit = evaluateCoachPhilosophyFit(s);
+
+  if (!wasConfirmed) {
+    if (fit.aligned && s.coach) {
+      s.coach.relation = clamp((s.coach.relation ?? 60) + 3, 0, 100);
+    } else if (!fit.aligned) {
+      if (s.coach) s.coach.relation = clamp((s.coach.relation ?? 60) - 2, 0, 100);
+      s.trust = clamp((s.trust ?? 60) + 2, 0, 100);
+    }
+    const focusLabel =
+      plan.budgetFocus === "squad"
+        ? "优先引援冲成绩"
+        : plan.budgetFocus === "infra"
+          ? "优先基建与青训建设"
+          : "战绩与长期建设均衡";
+    if (typeof addNews === "function") {
+      addNews(
+        s,
+        "board",
+        "赛季前规划",
+        `确立 S${s.season} 蓝图：${fit.philosophy.name} · ${focusLabel}`,
+        `锁定首要补强「${plan.gapPos}」。${fit.tensionNote}`,
+        fit.aligned ? "good" : "warn",
+      );
+    }
+  }
+  return {
+    ok: true,
+    plan,
+    fit,
+    message: `已确认 S${s.season} 赛季前规划：哲学「${fit.philosophy.name}」，重点补强「${plan.gapPos}」（${fit.statusLabel}）。`,
+  };
+}
+
+function philosophySigningFeedback(
+  s,
+  player: { name?: string; age?: number; tactic_tags?: string[]; wage_k?: number },
+  feeM = 0,
+) {
+  const ph = ensureClubPhilosophy(s);
+  const age = Number(player?.age) || 25;
+  const tags = Array.isArray(player?.tactic_tags) ? player.tactic_tags : [];
+  let tone: "good" | "warn" | "info" = "info";
+  let trustDelta = 0;
+  let note = "";
+
+  if (ph.id === "youth_factory") {
+    if (age <= 22) {
+      tone = "good";
+      trustDelta = 1;
+      note = `契合「青训造血」哲学（${age} 岁潜力学员，董事会 +1 信任）`;
+    } else if (age >= 30 && feeM >= 10) {
+      tone = "warn";
+      trustDelta = -1;
+      note = `与「青训造血」哲学存在摩擦（高价签入 ${age} 岁老将，满足主帅短期诉求但背离年轻化）`;
+    }
+  } else if (ph.id === "possession_craft") {
+    if (tags.some((t) => ph.preferredTactics.includes(t))) {
+      tone = "good";
+      note = `契合「传控主导」技术体系`;
+    } else if (feeM >= 15) {
+      tone = "warn";
+      note = `非传控标签高价引援，与「传控主导」风格略有偏差`;
+    }
+  } else if (ph.id === "press_intensity") {
+    if (age <= 26 && tags.some((t) => ph.preferredTactics.includes(t))) {
+      tone = "good";
+      note = `契合「高位快反」跑动强度要求`;
+    } else if (age >= 31 && feeM >= 10) {
+      tone = "warn";
+      note = `高龄引援在「高位快反」体系下体能风险较高`;
+    }
+  } else if (ph.id === "sustainable_finance") {
+    const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+    if (wg.tier > 0) {
+      tone = "warn";
+      trustDelta = -1;
+      note = `已突破周薪帽，偏离「财务稳健」纪律（董事会 −1 信任）`;
+    } else if (feeM <= 12 && age <= 26) {
+      tone = "good";
+      note = `高性价比签约，符合「财务稳健」原则`;
+    }
+  }
+  return { philosophy: ph, tone, trustDelta, note };
+}
+
+function evaluatePhilosophySeason(s) {
+  const ph = ensureClubPhilosophy(s);
+  const squad = Array.isArray(s.squad) ? s.squad : [];
+  const u23Count = squad.filter((p) => (p.age || 25) <= 23 || p.origin === "youth").length;
+  const youthPromoted = squad.filter((p) => p.origin === "youth").length;
+  const avgAge = squad.length
+    ? round1(squad.reduce((sum, p) => sum + (Number(p.age) || 25), 0) / squad.length)
+    : 25;
+  const fitPct = typeof tacticFit === "function" ? Math.round(tacticFit(s) * 100) : 70;
+  const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+  const ffpOk = (s.ffpMargin || 0) >= 0;
+  const levers = typeof leversUsedCount === "function" ? leversUsedCount(s) : 0;
+
+  let honored = false;
+  let score = 60;
+  let summary = "";
+
+  if (ph.id === "youth_factory") {
+    honored = youthPromoted >= 1 && u23Count >= 5;
+    score = clamp(45 + youthPromoted * 15 + Math.min(30, u23Count * 5), 25, 100);
+    summary = honored
+      ? `一线队含 ${youthPromoted} 名青训与 ${u23Count} 名 U23，稳步践行「青训造血」`
+      : `青训/U23 梯队厚度偏薄（青训 ${youthPromoted} / U23 ${u23Count}），造血进度低于预期`;
+  } else if (ph.id === "possession_craft") {
+    const coachFits = !s.coach || ph.preferredTactics.includes(s.coach.tactic);
+    honored = coachFits && fitPct >= 72;
+    score = clamp(Math.round(fitPct * 0.85 + (coachFits ? 18 : -10)), 25, 100);
+    summary = honored
+      ? `战术契合度 ${fitPct}%，完整延续「传控主导」技术风格`
+      : `契合度 ${fitPct}%${coachFits ? "" : `且主帅「${s.coach?.tactic}」偏离传控`}，哲学执行打折`;
+  } else if (ph.id === "press_intensity") {
+    const coachFits = !s.coach || ph.preferredTactics.includes(s.coach.tactic);
+    honored = coachFits && avgAge <= 27.2;
+    score = clamp(Math.round(70 + (coachFits ? 15 : -12) + (avgAge <= 26.5 ? 12 : avgAge > 28 ? -15 : 0)), 25, 100);
+    summary = honored
+      ? `全队均龄 ${avgAge} 岁且战术契合，贯彻「高位快反」强度`
+      : `阵容均龄 ${avgAge} 岁${coachFits ? "" : "或战术路线不符"}，高位强度未完全落地`;
+  } else {
+    honored = ffpOk && wg.tier === 0 && levers === 0;
+    score = clamp(85 + (ffpOk ? 10 : -30) - wg.tier * 18 - levers * 12, 20, 100);
+    summary = honored
+      ? "FFP 为正、周薪合规且零杠杆，堪称「财务稳健」标杆"
+      : `存在${!ffpOk ? " FFP 赤字" : ""}${wg.tier > 0 ? " 超薪资帽" : ""}${levers > 0 ? ` 动用 ${levers} 项杠杆` : ""}，偏离稳健路线`;
+  }
+
+  return { philosophy: ph, honored, score, summary };
 }

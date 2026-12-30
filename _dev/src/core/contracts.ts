@@ -69,6 +69,16 @@ function signIncoming(s, mode: string, tierOverride?: string) {
       message: "世界超巨、洲际球星与欧战主力不开放外租引进，仅支持永久转会报价。",
     };
   }
+  const sTier =
+    target && typeof sellerProtectionTier === "function"
+      ? sellerProtectionTier(s, target)
+      : null;
+  if (sTier && !sTier.allowLoan) {
+    return {
+      ok: false,
+      message: `对方将 ${target.name} 视为【${sTier.label}】，拒绝外租，仅接受高额永久转会。`,
+    };
+  }
   if (
     !neg ||
     neg.mode !== "buy" ||

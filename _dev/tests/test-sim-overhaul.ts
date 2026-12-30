@@ -1,0 +1,322 @@
+// 模拟经营版核心玩法重构（Phase 0–3）与转会合同平衡规格全量回归测试
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+// 0. Phase 0: 微信小游戏双分包结构与 4 MiB 硬门禁验证
+{
+  const gameJson = JSON.parse(fs.readFileSync("wechat-dist/game.json", "utf8"));
+  const names = (gameJson.subpackages || []).map((x: any) => x.name);
+  assert.ok(names.includes("data") && names.includes("season"), "应包含 data 与 season 独立分包");
+  const limit = 4 * 1024 * 1024;
+  for (const rel of ["wechat-dist/game.js", "wechat-dist/data/clubs.js", "wechat-dist/season/play.js"]) {
+    const size = fs.statSync(rel).size;
+    assert.ok(size > 0 && size <= limit, `${rel} 超出 4 MiB 上限: ${size}`);
+  }
+}
+
+const html = fs.readFileSync("index.html", "utf8");
+const env = vm.createContext({ console });
+const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+vm.runInContext(
+  script.replace(
+    "const Engine = {",
+    "const Engine = { demandedWage, seniorTarget, recordGate, settleOperations, beginOperations, worldClub, worldRoster,",
+  ),
+  env,
+);
+const E = env.FD_ENGINE;
+
+function fresh(club = "eng_man_red") {
+  E.setRng(() => 0.25);
+  return E.newGame(club);
+}
+
+// 1. Phase 1: 赛季四段式映射 + 俱乐部足球哲学 + 主帅需求冲突 + T01 规划确认
+{
+  const s = fresh();
+  assert.equal(E.SEASON_STAGES.length, 4);
+  assert.equal(E.ROUND_INFO[1].stage, 1);
+  assert.equal(E.ROUND_INFO[2].stage, 1);
+  assert.equal(E.ROUND_INFO[3].stage, 2);
+  assert.equal(E.ROUND_INFO[4].stage, 2);
+  assert.equal(E.ROUND_INFO[8].stage, 3);
+  assert.equal(E.ROUND_INFO[12].stage, 4);
+
+  // 选定「青训造血」哲学，搭配高野心主帅应呈现路线张力
+  s.coach.ambition = 88;
+  s.coach.tactic = "防守反击";
+  const setPh = E.setClubPhilosophy(s, "youth_factory");
+  assert.equal(setPh.ok, true);
+  const fit = E.evaluateCoachPhilosophyFit(s);
+  assert.equal(fit.philosophy.id, "youth_factory");
+  assert.equal(fit.aligned, false, "防反高野心主帅应与青训造血哲学存在路线分歧");
+  assert.ok(fit.tensionNote.length > 0 && fit.coachRequest.length > 0);
+
+  // 确认 T01 赛季前规划
+  const trustBefore = s.trust;
+  const relBefore = s.coach.relation;
+  const conf = E.confirmSeasonPlan(s, {
+    philosophyId: "youth_factory",
+    budgetFocus: "infra",
+  });
+  assert.equal(conf.ok, true);
+  assert.equal(conf.plan.confirmed, true);
+  assert.equal(conf.plan.budgetFocus, "infra");
+  assert.equal(s.trust, Math.min(100, trustBefore + 2));
+  assert.equal(s.coach.relation, Math.max(0, relBefore - 2));
+}
+
+// 2. Phase 1: 权谋降噪（平稳经营不常驻阴谋/假征兆；T12 健康达标免质询 + 五维评分卡）
+{
+  const s = fresh();
+  s.difficulty = "标准";
+  s.round = 5;
+  s.coach.power = 28;
+  s.coach.relation = 72;
+  s.trust = 74;
+  const rv = E.ensureRival(s);
+  rv.heat = 5;
+  rv.dirt = [];
+  assert.equal(E.isHighConflictCoach(s), false);
+  assert.equal(E.planNextCoachIntent(s), null, "平稳管理期不应常驻弹出阴谋征兆");
+  const mv = E.tickRivalCoachRound(s);
+  assert.equal(mv.move, "quiet");
+  assert.match(mv.headline, /专注备战/);
+
+  // T12 达标健康俱乐部：生成五维评分卡且不触发对抗质询
+  s.round = 12;
+  s.ffpMargin = 25;
+  s.wageCap = 9999;
+  s.table.player.pts = 92;
+  E.runAudit(s);
+  assert.ok(s.audit.scorecard && s.audit.scorecard.dimensions.length === 5);
+  assert.deepEqual(
+    Array.from(s.audit.scorecard.dimensions.map((d: any) => d.key)),
+    ["sporting", "finance", "youth", "board", "fans"],
+  );
+  assert.equal(E.shouldTriggerAnnualInquiry(s), false, "达标且财务健康不应升级为危机质询");
+
+  // 财务赤字时应触发年度质询
+  s.ffpMargin = -12;
+  assert.equal(E.shouldTriggerAnnualInquiry(s), true);
+}
+
+// 3. Phase 2: 三柱财报预测、设施瓶颈与揭幕战、维护费、青训 ROI 与经营风格标签
+{
+  const s = fresh();
+  const fin = E.financialStatementSummary(s);
+  assert.ok(fin.revenue && fin.expense && fin.forecast);
+  assert.ok(typeof fin.forecast.projectedCash === "number");
+
+  const insights = E.facilityInsights(s);
+  assert.equal(insights.length, 4);
+  assert.ok(insights.every((x: any) => x.roiHint && typeof x.maintenanceM === "number"));
+
+  // 扩建球场竣工触发新看台揭幕战并产生温和维护费
+  s.cash = 100;
+  assert.ok(E.startFacility(s, "stadium").ok);
+  s.round = 3;
+  s.career.sim.turn = 3;
+  E.beginOperations(s);
+  assert.equal(E.facilityLevel(s, "stadium"), 1);
+  assert.equal(E.clubOperations(s).stadiumDebutPending, 1);
+  assert.equal(E.facilityMaintenanceCost(s), 0.5);
+  const fansBefore = s.director.fans ?? 60;
+  E.recordGate(s, s.league, 1, s.clubId, "eng_south_gulls");
+  assert.equal(E.clubOperations(s).stadiumDebutPending, undefined);
+  assert.ok((s.director.fans ?? 60) >= Math.min(100, fansBefore + 4));
+
+  const cashBeforeMaint = s.cash;
+  E.settleOperations(s);
+  assert.equal(s.cash, Number((cashBeforeMaint - 0.5).toFixed(1)));
+  // 同季幂等不重复收维护费
+  E.settleOperations(s);
+  assert.equal(s.cash, Number((cashBeforeMaint - 0.5).toFixed(1)));
+
+  const yRoi = E.youthRoiReport(s);
+  assert.ok(typeof yRoi.netProfitM === "number" && yRoi.pathCounts);
+  const tags = E.clubIdentityTags(s);
+  assert.ok(tags.length >= 1);
+  const ms = E.clubMilestonesProgress(s);
+  assert.equal(ms.length, 5);
+}
+
+// 4. Phase 3-1: 卖方冷场测试（32 岁高薪低能冗余挂牌 -> 0 报价与诊断提示）
+{
+  const s = fresh();
+  s.round = 3;
+  const deadwood = s.squad[s.squad.length - 1];
+  deadwood.age = 32;
+  deadwood.ability = 62;
+  deadwood.potential = 62;
+  deadwood.wage_k = 280;
+  deadwood.market_value_m = 25;
+  deadwood.contract_years = 3;
+  delete deadwood.releasePrice;
+  const res = E.startListing(s, deadwood.player_id);
+  assert.equal(res.ok, true);
+  assert.equal(res.coldMarket, true, "32 岁高薪低能冗余应触发 0 报价冷场");
+  assert.equal(s.listing.offers.length, 0);
+  assert.ok(Array.isArray(s.listing.coldReasons) && s.listing.coldReasons.length >= 1);
+  // 0 报价冷场不允许全局抬价
+  assert.equal(E.raiseListing(s).ok, false);
+  // 现金不足解约时不应误清空冷场挂牌面板
+  s.cash = 0;
+  assert.equal(E.terminatePlayerContract(s, deadwood.player_id).ok, false);
+  assert.ok(s.listing && s.listing.playerId === deadwood.player_id);
+}
+
+// 5. Phase 3-2: 卖方资产分层（T1 非卖核心 vs T3 合同年边缘人，T1 溢价更高且拒纯租/分期）
+{
+  const s = fresh("eng_man_red");
+  s.round = 3;
+  s.cash = 500;
+  s.wageCap = 20000;
+  const realMadridId = "esp_mad_white";
+  const roster = E.worldRoster(s, realMadridId).slice().sort((a: any, b: any) => b.ability - a.ability);
+  const topStar = { ...roster[0], contract_years: 4 };
+  const fringe = { ...roster[roster.length - 1], contract_years: 1 };
+  const t1 = E.seniorTarget(s, topStar, realMadridId);
+  const t3 = E.seniorTarget(s, fringe, realMadridId);
+  t1.contract_years = 4;
+  t3.contract_years = 1;
+  // 统一起始要价以直接验证分层倍率
+  t1.asking_fee_m = 40;
+  t3.asking_fee_m = 40;
+  const tier1 = E.sellerProtectionTier(s, t1);
+  const tier3 = E.sellerProtectionTier(s, t3);
+  assert.equal(tier1.tier, "T1");
+  assert.equal(tier3.tier, "T3");
+  assert.ok(E.effectiveAskingFee(s, t1) > E.effectiveAskingFee(s, t3), "T1 要价必须高于 T3");
+  assert.equal(tier1.allowLoan, false);
+  assert.equal(tier1.allowInstallments, false);
+
+  // T1 注册进动态目标并验证谈判中禁止分期与外租
+  t1.renown = 6200; // 避免被声望落差拦在谈判外
+  t1.desired_wage_k = 100;
+  s.dynamicTargets.push(t1);
+  s.market[t1.player_id] = { clubPatience: 3, agentPatience: 3, blacklistWindow: null, signed: false, gone: false };
+  const start = E.startNegotiation(s, t1.player_id);
+  assert.equal(start.ok, true);
+  assert.equal(s.negotiation.clubPatience, 2, "T1 卖方初始耐心应为 2");
+  assert.equal(E.setNegotiationField(s, "installmentYears", 2).ok, false, "T1 必须拒绝分期");
+  assert.equal(E.applyNegPreset(s, "installment").ok, false, "T1 必须拒绝分期预设");
+  assert.equal(E.signIncoming(s, "simple").ok, false, "T1 必须拒绝纯租借");
+  E.cancelNegotiation(s);
+}
+
+// 6. Phase 3-3: 球员拒走权测试（当打主力拒绝被强推至声望落差 > 1200 的低级联赛）
+{
+  const s = fresh("eng_man_red");
+  const starter = s.squad.find((p: any) => p.age < 30 && p.role_promise === "常规主力") || s.squad[2];
+  starter.age = 26;
+  starter.role_promise = "常规主力";
+  starter.contract_years = 3;
+  delete starter.exitRequest;
+  const lowClub = E.CLUBS_DB.clubs.find((c: any) => c.reputation < 5000);
+  const consentNoSub = E.checkSellPlayerConsent(s, starter, {
+    id: "cash",
+    buyer: lowClub.display_name,
+    clubId: lowClub.club_id,
+    wageSubsidyPct: 0,
+  });
+  assert.equal(consentNoSub.allowed, false, "当打主力应拒绝大幅降级转会");
+  // 若球员处于合同年并主动求离队，则同意离队
+  starter.contract_years = 1;
+  const consentContractYr = E.checkSellPlayerConsent(s, starter, {
+    id: "cash",
+    buyer: lowClub.display_name,
+    clubId: lowClub.club_id,
+    wageSubsidyPct: 25,
+  });
+  assert.equal(consentContractYr.allowed, true);
+}
+
+// 7. Phase 3-4: 遣散解约费用、FFP、周薪与名额释放测试
+{
+  const s = fresh();
+  s.cash = 100;
+  s.ffpMargin = 50;
+  const victim = s.squad[s.squad.length - 1];
+  victim.wage_k = 100;
+  victim.contract_years = 2;
+  const expectedCost = E.severanceCost(s, victim);
+  assert.ok(expectedCost > 0);
+  const countBefore = s.squad.length;
+  const wageBefore = E.totalWage(s);
+  const res = E.terminatePlayerContract(s, victim.player_id);
+  assert.equal(res.ok, true);
+  assert.equal(s.squad.length, countBefore - 1);
+  assert.equal(s.cash, Number((100 - expectedCost).toFixed(1)));
+  assert.equal(s.ffpMargin, Number((50 - expectedCost).toFixed(1)));
+  assert.equal(E.totalWage(s), Number((wageBefore - 100).toFixed(1)));
+  assert.ok(s.ledger.some((x: any) => x.label.includes("协商解约") && x.amount === -expectedCost));
+}
+
+// 8. Phase 3-5: 队内薪资结构锚定（超前 3 均薪 1.25× 推高核心续约索薪）+ 3 档薪酬结构 & 跳板解约金
+{
+  const s = fresh();
+  s.round = 3;
+  s.cash = 500;
+  s.wageCap = 20000;
+  const star = s.squad[1];
+  assert.ok(E.startRenewal(s, star.player_id).ok);
+  const baseRenewDemand = E.demandedWage(s, s.negotiation);
+  // 切换为「绩效激励」档应降低固定周薪底线
+  E.setNegotiationField(s, "payStructure", "incentive", false);
+  const incDemand = E.demandedWage(s, s.negotiation);
+  assert.ok(incDemand < baseRenewDemand, "绩效激励档应降低固定周薪底线");
+  E.setNegotiationField(s, "payStructure", "standard", false);
+  // 跳板解约金（1.2×）应比无解约金更压低周薪底线
+  E.setNegotiationField(s, "releaseClauseTier", "stepping_stone", false);
+  const stepDemand = E.demandedWage(s, s.negotiation);
+  assert.ok(stepDemand < baseRenewDemand, "跳板解约金应压低周薪底线");
+  E.cancelNegotiation(s);
+
+  // 砸出打破前 3 均薪 1.25× 的顶薪合同 -> 触发薪资锚定
+  const top3 = s.squad.map((p: any) => p.wage_k).sort((a: number, b: number) => b - a).slice(0, 3);
+  const top3Avg = top3.reduce((a: number, b: number) => a + b, 0) / 3;
+  const breakerWage = Math.ceil(top3Avg * 1.45);
+  const anc = E.wageStructureAnchorInfo(s, breakerWage);
+  assert.equal(anc.broken, true);
+  assert.ok(anc.surchargePct >= 10 && anc.surchargePct <= 20);
+
+  // 用最高薪续约落笔触发锚定，随后其他核心续约索薪基准显著上浮
+  const topper = s.squad[0];
+  assert.ok(E.startRenewal(s, topper.player_id).ok);
+  E.setNegotiationField(s, "wage", breakerWage);
+  const fin = E.submitContractOffer(s);
+  assert.equal(fin.ok, true);
+  assert.ok(s.director.wageAnchor && s.director.wageAnchor.surchargePct >= 10);
+
+  assert.ok(E.startRenewal(s, star.player_id).ok);
+  const anchoredDemand = E.demandedWage(s, s.negotiation);
+  assert.ok(
+    anchoredDemand > baseRenewDemand * 1.08,
+    `打破薪资结构后核心续约索薪应上浮（原 ${baseRenewDemand} -> 现 ${anchoredDemand}）`,
+  );
+  E.cancelNegotiation(s);
+}
+
+// 9. Phase 3-6: 5 份转会提案具备模拟经营 4 大标签
+{
+  const s = fresh();
+  s.round = 3;
+  const props = E.ensurePoliticalProposals(s);
+  assert.equal(props.length, 5);
+  for (const pr of props) {
+    assert.ok(pr.mgmtRole && pr.marketTier && pr.ageStage && pr.strategyTag);
+    assert.ok(typeof pr.wageCapSharePct === "number");
+  }
+  // 动用杠杆（对象结构与 tv_rights 应付）必须被「财务稳健」哲学准确扣分
+  const sLev = fresh();
+  sLev.ffpMargin = 25;
+  sLev.wageCap = 9999;
+  E.setClubPhilosophy(sLev, "sustainable_finance");
+  assert.equal(E.evaluatePhilosophySeason(sLev).honored, true);
+  assert.equal(E.useFinancialLever(sLev, "naming_rights").ok, true);
+  assert.equal(E.evaluatePhilosophySeason(sLev).honored, false, "动用球场冠名权杠杆后应识别偏离财务稳健");
+}
+
+console.log("✓ 模拟经营核心玩法重构（Phase 0–3）全量回归测试通过！");

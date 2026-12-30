@@ -904,9 +904,15 @@ function renderTransferTab(s) {
                   return `<div class="proposal-card ${pr.status !== "open" ? "is-done" : ""}" title="${esc(pr.pitch)}">
                     <div class="lev-head">
                       <strong style="font-size:12.5px;">${esc(pr.playerName)} · ${esc(pr.position)} ${pr.age}岁</strong>
-                      <span class="tag ${pr.slot === "coach_pick" ? "amber" : pr.slot === "owner_wish" ? "royal" : pr.slot === "scout_gem" ? "emerald" : "royal"}">${esc(pr.badge)}</span>
+                      <span class="tag ${pr.slot === "coach_pick" ? "amber" : pr.slot === "owner_wish" ? "royal" : pr.slot === "scout_gem" ? "emerald" : "royal"}">${esc(pr.mgmtRole || pr.badge)}</span>
                     </div>
                     <div class="mono" style="font-size:11.5px;color:var(--navy);font-weight:700;">${esc(pr.sponsorLabel)} · 能力 ${esc(pr.abilityHint)} · ${esc(pr.feeHint)}</div>
+                    <div class="ef-pills" style="margin:3px 0;">
+                      ${pr.marketTier ? `<span class="ef-pill royal">${esc(pr.marketTier)}</span>` : ""}
+                      ${pr.wageCapSharePct != null ? `<span class="ef-pill">占帽 ${pr.wageCapSharePct}%</span>` : ""}
+                      ${pr.ageStage ? `<span class="ef-pill">${esc(pr.ageStage)}</span>` : ""}
+                      ${pr.strategyTag ? `<span class="ef-pill good">${esc(pr.strategyTag)}</span>` : ""}
+                    </div>
                     ${
                       pr.status === "open"
                         ? `<div class="ef-pills">
@@ -1095,6 +1101,26 @@ function renderTransferTab(s) {
                 : ""
             }
             ${counterPanel}
+            ${
+              l.coldMarket || !l.offers.length
+                ? (() => {
+                    const lp = Engine.findPlayer(s, l.playerId);
+                    const sev = lp ? Engine.severanceCost(s, lp) : 0;
+                    const reasons = Array.isArray(l.coldReasons) && l.coldReasons.length
+                      ? l.coldReasons
+                      : ["暂无俱乐部愿意按当前周薪与条件接盘"];
+                    return `<div class="feedback-box" style="border-left:3px solid var(--rose);">
+                      <div style="font-weight:700;color:var(--rose);margin-bottom:4px;">0 报价冷场诊断</div>
+                      <div style="font-size:11.5px;margin-bottom:7px;">${reasons.map((r) => `• ${esc(r)}`).join("<br/>")}</div>
+                      <div class="btn-row" style="margin-top:0;flex-wrap:wrap;">
+                        <button class="mini-btn pri" data-act="sell-retry-subsidy" data-id="${esc(l.playerId)}">贴薪 50% 清仓重试</button>
+                        ${lp && Engine.canLoanOut(s, lp).ok ? `<button class="mini-btn" data-act="open-loan-modal" data-id="${esc(l.playerId)}">转挂外租刷身价</button>` : ""}
+                        ${lp ? `<button class="mini-btn danger" data-act="terminate-player" data-id="${esc(l.playerId)}">协商遣散解约 (€${sev}M)</button>` : ""}
+                      </div>
+                    </div>`;
+                  })()
+                : ""
+            }
             ${l.offers
               .map(
                 (o) => `
@@ -1122,9 +1148,11 @@ function renderTransferTab(s) {
           </div>
           <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
             ${
-              canWar
-                ? `<button class="mini-btn warn" style="flex:1;" data-act="sell-bidding-war">发动竞价战（向低价买家施压加价）</button>`
-                : `<button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">${l.raised ? "本轮已抬价" : `全局抬价 15%（财务 Lv.${s.staff.cfo.level}）`}</button>`
+              activeOffers.length === 0
+                ? ""
+                : canWar
+                  ? `<button class="mini-btn warn" style="flex:1;" data-act="sell-bidding-war">发动竞价战（向低价买家施压加价）</button>`
+                  : `<button class="mini-btn warn" style="flex:1;" ${l.raised ? "disabled" : ""} data-act="sell-raise">${l.raised ? "本轮已抬价" : `全局抬价 15%（财务 Lv.${s.staff.cfo.level}）`}</button>`
             }
             <button class="mini-btn" data-act="sell-cancel">撤回退出</button>
           </div>
@@ -1862,13 +1890,8 @@ function renderOpsTab(s) {
   let body = "";
 
   if (sub === "infra") {
-    const u24Count = s.squad.filter((p) => p.age <= 24).length;
-    const facTips: Record<FacilityId, string> = {
-      stadium: "扩容可显著提升比赛日票房与球迷氛围上限",
-      training: `队内 ${u24Count} 名 U24 球员，训练基地升级回报率高`,
-      medical: "缩短核心伤停时长，保护高身价球员出勤与估值",
-      scout: "收窄新球探报告误差，更早挖掘高潜与合同年新星",
-    };
+    const insights = Engine.facilityInsights(s);
+    const insightByKey = Object.fromEntries(insights.map((x) => [x.key, x]));
     const facIcons: Record<FacilityId, string> = {
       stadium: "stadium",
       training: "bolt",
@@ -1881,9 +1904,10 @@ function renderOpsTab(s) {
           ${(Object.keys(Engine.facilityRules) as FacilityId[])
             .map((k) => {
               const rule = Engine.facilityRules[k];
-              const lv = Engine.facilityLevel(s, k);
-              const due = op?.building?.[k];
-              const cost = Engine.facilityCost(s, k);
+              const ins = insightByKey[k];
+              const lv = ins.level;
+              const due = ins.due;
+              const cost = ins.cost;
               const dots = Array.from(
                 { length: 3 },
                 (_, i) => `<span class="lv-dot ${i < lv ? "on" : ""}"></span>`,
@@ -1897,11 +1921,11 @@ function renderOpsTab(s) {
                       <div class="lv-dots">${dots}</div>
                     </div>
                   </div>
-                  <span class="tag ${due ? "amber" : "royal"} mono">${due ? "施工中" : `Lv.${lv}/3`}</span>
+                  <span class="tag ${due ? "amber" : ins.bottleneck ? "rose" : "royal"} mono">${due ? "施工中" : ins.bottleneck ? `Lv.${lv}/3 · 瓶颈` : `Lv.${lv}/3`}</span>
                 </div>
-                <div class="small muted">${esc(facTips[k])}</div>
+                <div class="small ${ins.bottleneck ? "" : "muted"}" style="${ins.bottleneck ? "color:var(--amber);" : ""}">${esc(ins.bottleneck || ins.roiHint)}</div>
                 <div class="fac-foot small">
-                  <span style="color:var(--emerald);font-weight:700;">${esc(Engine.facilityEffect(k, lv))}</span>
+                  <span style="color:var(--emerald);font-weight:700;">${esc(ins.effect)}${ins.maintenanceM > 0 ? ` · 维护 €${ins.maintenanceM}M/季` : ""}</span>
                   <span class="mono muted">${due ? esc(Engine.operationDate(due)) + " 投用" : cost == null ? "已满级" : `升级 €${cost}M →`}</span>
                 </div>
               </button>`;
@@ -1965,6 +1989,25 @@ function renderOpsTab(s) {
   } else if (sub === "biz") {
     const curTicket = op?.ticket ?? 1;
     const canSpon = Engine.canChangeSponsor(s);
+    const fin = Engine.financialStatementSummary(s);
+    const finCard = `
+      <div class="card emerald-top" style="display:flex;flex-direction:column;gap:7px;">
+        <div class="between">
+          <strong style="color:var(--navy);">三柱营收与季末财报预测</strong>
+          <span class="tag ${fin.forecast.projectedCash >= 0 && fin.forecast.projectedFfp >= 0 ? "emerald" : "rose"} mono">预计结余 ${fmtEurSigned(fin.forecast.projectedCash)}</span>
+        </div>
+        <div class="kv-grid mono" style="grid-template-columns:1fr 1fr;">
+          <div class="kv-box"><span>比赛日 / 商业赞助</span><strong>€${fin.revenue.matchday}M / €${fin.revenue.commercial}M</strong></div>
+          <div class="kv-box"><span>赛事分红 / 转会进项</span><strong>€${fin.revenue.prize}M / €${fin.revenue.transfer}M</strong></div>
+          <div class="kv-box"><span>年化工资 / 设施维护</span><strong>€${fin.expense.wagesAnnual}M / €${fin.expense.maintenance}M</strong></div>
+          <div class="kv-box"><span>预计 FFP / 薪帽占比</span><strong>${fmtEurSigned(fin.forecast.projectedFfp)} / ${fin.forecast.wagePct}%</strong></div>
+        </div>
+        ${
+          fin.warnings.length
+            ? `<div class="small" style="color:var(--rose);">${fin.warnings.map((w) => `• ${esc(w)}`).join("<br/>")}</div>`
+            : `<div class="small muted">当前收支结构健康，季末现金与 FFP 均在安全区间。</div>`
+        }
+      </div>`;
     const ticketCard = s.scenario
       ? ""
       : `<div class="card" style="display:flex;flex-direction:column;gap:9px;">
@@ -2037,7 +2080,7 @@ function renderOpsTab(s) {
         <button type="button" class="mini-btn" data-act="toggle-delegation" data-key="operations">${delOps ? "切手动" : "恢复托管"}</button>
       </div>`;
 
-    body = `${ticketCard}${sponsorCard}${marketCard}${leverFold}${cfoBar}`;
+    body = `${finCard}${ticketCard}${sponsorCard}${marketCard}${leverFold}${cfoBar}`;
   } else {
     // 计划：三年发展计划 + 看台风向 + 流派天赋树
     const curPlan = op ? Engine.currentPlan(s, op) : null;
@@ -2135,7 +2178,32 @@ function renderOpsTab(s) {
         </div>
       </details>`;
 
-    body = `${planCard}${fanCard}${perkFold}`;
+    const identityTags = Engine.clubIdentityTags(s);
+    const milestones = Engine.clubMilestonesProgress(s);
+    const phFit = Engine.evaluateCoachPhilosophyFit(s);
+    const identityCard = `
+      <div class="card royal-top" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="between">
+          <strong style="color:var(--navy);">俱乐部经营风格与哲学</strong>
+          <span class="tag ${phFit.aligned ? "emerald" : "amber"}">${esc(phFit.philosophy.name)} · ${esc(phFit.statusLabel)}</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          ${identityTags.map((t) => `<span class="tag ${t.tone}" title="${esc(t.desc)}">${esc(t.label)}</span>`).join("")}
+        </div>
+        <div class="small muted">${esc(phFit.tensionNote)}</div>
+        <details class="ui-fold">
+          <summary><span class="fold-left"><span>长线经营里程碑</span><span class="tag emerald mono">${milestones.filter((m) => m.done).length}/${milestones.length}</span></span></summary>
+          <div class="fold-body" style="display:flex;flex-direction:column;gap:5px;">
+            ${milestones
+              .map(
+                (m) => `<div class="kv-row"><span>${m.done ? "✓ " : ""}${esc(m.label)}</span><strong class="mono" style="color:${m.done ? "var(--emerald)" : "var(--muted)"};">${esc(m.text)}</strong></div>`,
+              )
+              .join("")}
+          </div>
+        </details>
+      </div>`;
+
+    body = `${identityCard}${planCard}${fanCard}${perkFold}`;
   }
 
   return switcher + body;
@@ -2156,33 +2224,23 @@ function renderAcademyTab(s) {
 
   let body = "";
   if (sub === "camp") {
-    const ledgerYouthSold = (s.ledger || [])
-      .filter((item) => item.amount > 0 && /青训/.test(String(item.label || "")))
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const formerYouthSold = (s.world?.former || [])
-      .filter((p) => p.origin === "youth" && Number(p.soldFee) > 0)
-      .reduce((sum, p) => sum + Number(p.soldFee || 0), 0);
-    const pathYouthSold =
-      s.career?.path?.mode === "academy" ? Number(s.career.path.sales || 0) : 0;
-    const youthSold = round1(
-      Math.max(ledgerYouthSold, formerYouthSold, pathYouthSold),
-    );
-    const youthInvest = round1(
-      Math.max(0, (s.world.level - 1) * 5) + s.world.youth.length * 0.4,
-    );
-    const youthNet = round1(youthSold - youthInvest);
+    const roi = Engine.youthRoiReport(s);
     const roiCard = `
       <div class="card">
         <div class="between">
           <div>
             <div class="small muted">青训造血概览（ROI 账本）</div>
-            <div class="ov-hero-rank mono" style="color:${youthNet >= 0 ? "var(--emerald)" : "var(--navy)"};">${fmtEurSigned(youthNet)}</div>
+            <div class="ov-hero-rank mono" style="color:${roi.netProfitM >= 0 ? "var(--emerald)" : "var(--navy)"};">${fmtEurSigned(roi.netProfitM)}</div>
           </div>
-          <span class="tag emerald mono">青训 Lv.${s.world.level}/5</span>
+          <span class="tag emerald mono">青训 Lv.${roi.facilityLevel}/5</span>
         </div>
-        <div class="ov-kpis mono" style="grid-template-columns:1fr 1fr;">
-          <div class="kpi-cell"><span>累计投入估算</span><strong>€${youthInvest}M</strong></div>
-          <div class="kpi-cell"><span>青训产出与出售</span><strong>€${youthSold}M</strong></div>
+        <div class="ov-kpis mono" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="kpi-cell"><span>投入估算</span><strong>€${roi.investedM}M</strong></div>
+          <div class="kpi-cell"><span>出售产出</span><strong>€${roi.revenueM}M</strong></div>
+          <div class="kpi-cell"><span>提拔 / 外租</span><strong>${roi.promotedCount} / ${roi.loanedCount}</strong></div>
+        </div>
+        <div class="small muted" style="margin-top:6px;">
+          培养路径分布：留队跟练 ${roi.pathCounts.stay} · 外租练级 ${roi.pathCounts.loan} · 适时套现 ${roi.pathCounts.cashout}
         </div>
       </div>`;
 

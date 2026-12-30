@@ -32,6 +32,11 @@ interface PoliticalProposal {
   age: number;
   abilityHint: string;
   feeHint: string;
+  mgmtRole?: string;
+  marketTier?: string;
+  wageCapSharePct?: number;
+  ageStage?: string;
+  strategyTag?: string;
   agencyIndex?: number;
   hasKickbackLead?: boolean;
   investigated?: boolean;
@@ -458,6 +463,38 @@ function ensurePoliticalProposals(s): PoliticalProposal[] {
         feeHint: `估值 €${p.market_value_m}M`,
         status: "open",
       });
+    }
+  }
+
+  // 为每份提案补充模拟经营 4 大标签（市场层级 / 周薪占帽率 / 年龄阶段 / 建议策略）
+  const capVal = Math.max(1, Number(s.wageCap) || 1000);
+  const slotMgmtMeta: Record<ProposalSlot, { mgmtRole: string; strategyTag: string }> = {
+    coach_pick: { mgmtRole: "战力刚需", strategyTag: "即战补强" },
+    scout_gem: { mgmtRole: "高潜投资", strategyTag: "资产升值" },
+    owner_wish: { mgmtRole: "商业影响力引援", strategyTag: "品牌拉升" },
+    agent_bundle: { mgmtRole: "性价比捡漏", strategyTag: "短租/淘金" },
+    squad_cleanse: { mgmtRole: "队内资产优化", strategyTag: "续约或套现" },
+  };
+  for (const item of items) {
+    const mm = slotMgmtMeta[item.slot];
+    item.mgmtRole = mm.mgmtRole;
+    item.strategyTag = mm.strategyTag;
+    const ageNum = Number(item.age) || 25;
+    item.ageStage =
+      ageNum <= 22 ? "U22 潜力学员" : ageNum >= 30 ? "30+ 老将" : "当打黄金期";
+    if (item.kind === "buy" && item.targetId) {
+      const t = getTargetDef(s, item.targetId);
+      const st =
+        t && typeof sellerProtectionTier === "function"
+          ? sellerProtectionTier(s, t)
+          : null;
+      item.marketTier = st ? st.label : "T2 · 常规主力";
+      const estWage = Number(t?.desired_wage_k || t?.wage_k || 30);
+      item.wageCapSharePct = round1((estWage / capVal) * 100);
+    } else if (item.kind === "sell" && item.playerId) {
+      const p = findPlayer(s, item.playerId);
+      item.marketTier = hasContractYear(p) ? "合同年资产" : "队内高薪资产";
+      item.wageCapSharePct = round1(((Number(p?.wage_k) || 20) / capVal) * 100);
     }
   }
 

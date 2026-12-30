@@ -284,33 +284,13 @@ function isClubCrisis(s) {
   );
 }
 function seasonCashForecast(s) {
-  const annualWageM = round1(Engine.totalWage(s) * 0.052);
-  const wageBudgetM = round1((Number(s.wageCap) || 0) * 0.052);
-  const maxSavings = round1(wageBudgetM * 0.15);
-  const wageNetDelta = round1(Math.min(maxSavings, wageBudgetM - annualWageM));
-  const sponsorTail =
-    s.sponsor && !s.sponsor.tailPaid && !s.sponsor.collapsed
-      ? Number(s.sponsor.tailAmount) || 0
-      : 0;
-  const nextReceivable = (s.receivables || [])
-    .filter((r) => r.dueSeason === s.season + 1)
-    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-  const nextPayable = (s.payables || [])
-    .filter((p) => p.dueSeason === s.season + 1)
-    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-  const projected = round1(
-    Engine.usableCash(s) +
-      wageNetDelta +
-      sponsorTail +
-      nextReceivable -
-      nextPayable,
-  );
+  const f = Engine.financialStatementSummary(s).forecast;
   return {
-    projected,
-    wageNetDelta,
-    sponsorTail: round1(sponsorTail),
-    nextReceivable: round1(nextReceivable),
-    nextPayable: round1(nextPayable),
+    projected: f.projectedCash,
+    wageNetDelta: f.wageNetDelta,
+    sponsorTail: f.sponsorTail,
+    nextReceivable: f.nextReceivable,
+    nextPayable: f.nextPayable,
   };
 }
 function shortGoal(label) {
@@ -2451,6 +2431,25 @@ function bindEvents() {
       editNegotiation("releaseClauseTier", el.dataset.tier);
       return;
     }
+    if (act === "neg-pay-structure") {
+      const res = Engine.setNegotiationField(s, "payStructure", el.dataset.tier, true);
+      if (res.ok) {
+        GameStorage.save(s);
+        render();
+      } else {
+        showToast(res.message || "无法切换薪酬结构");
+      }
+      return;
+    }
+    if (act === "sell-retry-subsidy") {
+      runAction(() =>
+        Engine.startListing(s, el.dataset.id, {
+          askingTier: "clearance",
+          wageSubsidyPct: 50,
+        }),
+      );
+      return;
+    }
     if (act === "neg-accept-counter") {
       runAction(() => Engine.acceptCounterOffer(s));
       return;
@@ -2832,6 +2831,27 @@ function bindEvents() {
     }
     if (act === "perk-unlock") {
       runAction(() => Engine.unlockDirectorPerk(s, el.dataset.id));
+      return;
+    }
+    if (act === "set-philosophy") {
+      runAction(() => Engine.setClubPhilosophy(s, el.dataset.id as any));
+      return;
+    }
+    if (act === "set-budget-focus") {
+      const plan = Engine.ensureSeasonPlan(s);
+      plan.budgetFocus = el.dataset.id || "balanced";
+      GameStorage.save(s);
+      render();
+      return;
+    }
+    if (act === "confirm-season-plan") {
+      const plan = Engine.ensureSeasonPlan(s);
+      runAction(() =>
+        Engine.confirmSeasonPlan(s, {
+          philosophyId: plan.philosophyId,
+          budgetFocus: plan.budgetFocus,
+        }),
+      );
       return;
     }
     if (act === "ops-facility") {

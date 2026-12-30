@@ -645,6 +645,15 @@ function startImpeachHearing(s) {
   return { ok: true, hearing: h, message: "紧急董事会已召开，进入 5 席 3 轮弹劾听证！" };
 }
 
+function shouldTriggerAnnualInquiry(s): boolean {
+  if (!s || s.gameOver) return false;
+  const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+  const ffpDeficit = (s.ffpMargin || 0) < 0;
+  const lowTrust = (s.trust || 0) < 40;
+  const badMiss = !!(s.audit && !s.audit.met && (s.audit.missBy || 0) >= 3);
+  return ffpDeficit || wg.tier >= 2 || lowTrust || badMiss;
+}
+
 function initAnnualHearing(s) {
   ensureDirector(s);
   if (s.director.hearing?.season === s.season && s.director.hearing?.mode === "annual")

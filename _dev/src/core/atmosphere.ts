@@ -118,6 +118,135 @@ function recordFanRoast(s, p, fee) {
   pushFanComment(s, handle, msg, "roast", "质疑");
 }
 
+/* ---------- 经营风格标签演化与长线经营里程碑 ---------- */
+function clubIdentityTags(s) {
+  const tags: { id: string; label: string; tone: string; desc: string }[] = [];
+  const youthPromoted = (s.squad || []).filter((p) => p.origin === "youth").length;
+  const u23Cnt = (s.squad || []).filter((p) => (p.age || 25) <= 23).length;
+  const acLv = s.world?.level || 1;
+  const wg = typeof wageOverInfo === "function" ? wageOverInfo(s) : { tier: 0 };
+  const levers = typeof leversUsedCount === "function" ? leversUsedCount(s) : 0;
+  const op = !s.scenario && typeof clubOperations === "function" ? clubOperations(s) : null;
+  const stadLv = typeof facilityLevel === "function" ? facilityLevel(s, "stadium") : 0;
+  const overseasInf = (op?.campaigns || []).reduce(
+    (sum, c) => sum + (Number(c.influence) || 0),
+    0,
+  );
+  const rep = typeof effectiveClubRep === "function" ? effectiveClubRep(s) : 6500;
+  const target = s.board?.target_max_rank || 6;
+
+  if (acLv >= 3 && (youthPromoted >= 2 || u23Cnt >= 6)) {
+    tags.push({
+      id: "youth_factory",
+      label: "青训造血工厂",
+      tone: "emerald",
+      desc: "高阶青训与年轻化梯队带来更佳新星加盟意愿",
+    });
+  }
+  if ((s.ffpMargin || 0) >= 12 && wg.tier === 0 && levers === 0) {
+    tags.push({
+      id: "prudent_finance",
+      label: "财务稳健派",
+      tone: "royal",
+      desc: "FFP 与工资帽高度健康，董事会容忍度更稳健",
+    });
+  }
+  if (stadLv >= 2 || overseasInf >= 18 || s.fanMood === "fervent") {
+    tags.push({
+      id: "commercial_empire",
+      label: "商业帝国",
+      tone: "amber",
+      desc: "球场氛围或海外品牌强劲，带动商业与门票溢价",
+    });
+  }
+  if (s.rank && s.rank <= Math.max(1, target - 2) && rep < 7800) {
+    tags.push({
+      id: "smart_underdog",
+      label: "理性黑马",
+      tone: "violet",
+      desc: "以中游投入打出超额排名，深受球迷与媒体赞誉",
+    });
+  }
+  if ((s.career?.titles || 0) >= 1 || (rep >= 8100 && s.rank && s.rank <= 2)) {
+    tags.push({
+      id: "giant_dynasty",
+      label: "豪门王者",
+      tone: "amber",
+      desc: "具备顶级争冠底蕴与高声望球星号召力",
+    });
+  }
+  if (!tags.length) {
+    tags.push({
+      id: "building_club",
+      label: "蓄力成长期",
+      tone: "",
+      desc: "通过基建、青训、财务稳健或超额战绩塑造专属俱乐部标签",
+    });
+  }
+  return tags.slice(0, 3);
+}
+
+function clubMilestonesProgress(s) {
+  const hist = s.career?.director?.history || [];
+  let profitStreak = 0;
+  for (let i = hist.length - 1; i >= 0; i--) {
+    if ((Number(hist[i].netSpend) || 0) >= 0) profitStreak++;
+    else break;
+  }
+  const youthRoi = typeof youthRoiReport === "function" ? youthRoiReport(s) : { revenueM: 0 };
+  const totalFacLv =
+    typeof facilityLevel === "function"
+      ? (["stadium", "training", "medical", "scout"] as const).reduce(
+          (sum, k) => sum + facilityLevel(s, k),
+          0,
+        )
+      : 0;
+  const stadLv = typeof facilityLevel === "function" ? facilityLevel(s, "stadium") : 0;
+  const titles = Number(s.career?.titles || 0);
+  return [
+    {
+      id: "profit_3y",
+      label: "连续 3 季转会正收益",
+      current: profitStreak,
+      target: 3,
+      done: profitStreak >= 3,
+      text: `${Math.min(profitStreak, 3)} / 3 季`,
+    },
+    {
+      id: "youth_20m",
+      label: "青训累计变现破 €20M",
+      current: youthRoi.revenueM,
+      target: 20,
+      done: youthRoi.revenueM >= 20,
+      text: `€${youthRoi.revenueM}M / €20M`,
+    },
+    {
+      id: "infra_6",
+      label: "俱乐部基建总等级达 6 级",
+      current: totalFacLv,
+      target: 6,
+      done: totalFacLv >= 6,
+      text: `${totalFacLv} / 6 级`,
+    },
+    {
+      id: "stadium_max",
+      label: "球场扩建至满级（35,000 座）",
+      current: stadLv,
+      target: 3,
+      done: stadLv >= 3,
+      text: `Lv.${stadLv} / 3`,
+    },
+    {
+      id: "title_1",
+      label: "带队捧起联赛冠军奖杯",
+      current: titles,
+      target: 1,
+      done: titles >= 1,
+      text: titles >= 1 ? `已夺 ${titles} 冠` : "0 / 1 冠",
+    },
+  ];
+}
+
 function tickBoomerangComments(s, lw) {
   ensureAtmosphere(s);
   if (!lw || !Array.isArray(lw.results) || !lw.results.length) return;

@@ -91,6 +91,11 @@ function archiveClub(s) {
     rival,
     v35,
     v40,
+    philosophy,
+    seasonPlan,
+    wageAnchor,
+    windowListedSales,
+    staleListings,
   } = s.director;
   const { former, youth, level, hall, contracts } = s.world;
   return copy({
@@ -110,6 +115,11 @@ function archiveClub(s) {
     rival,
     v35,
     v40,
+    philosophy,
+    seasonPlan,
+    wageAnchor,
+    windowListedSales,
+    staleListings,
     former,
     youth,
     level,
@@ -213,6 +223,11 @@ function restoreClubObligations(s) {
     rival,
     v35,
     v40,
+    philosophy,
+    seasonPlan,
+    wageAnchor,
+    windowListedSales,
+    staleListings,
     former,
     youth,
     level,
@@ -239,6 +254,11 @@ function restoreClubObligations(s) {
     ...(rival ? { rival } : {}),
     ...(v35 ? { v35 } : {}),
     ...(v40 ? { v40 } : {}),
+    ...(philosophy ? { philosophy } : {}),
+    ...(seasonPlan ? { seasonPlan } : {}),
+    ...(wageAnchor ? { wageAnchor } : {}),
+    ...(windowListedSales ? { windowListedSales } : {}),
+    ...(staleListings ? { staleListings } : {}),
   });
   Object.assign(s.world, { former, youth, level, hall, contracts });
   const joiningRound = s.round;

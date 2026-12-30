@@ -28,6 +28,8 @@ interface ClubPlan {
 interface ClubOperations {
   building?: Partial<Record<FacilityId, number>>;
   completions?: Partial<Record<FacilityId, number[]>>;
+  stadiumDebutPending?: number;
+  maintPaidSeason?: number;
   ticket?: number;
   campaigns?: {
     year: number;
@@ -139,13 +141,18 @@ function beginOperations(s) {
       if (due > worldTurn(s)) continue;
       ((op.completions ??= {})[key] ??= []).push(due);
       delete op.building[key];
+      if (key === "stadium") op.stadiumDebutPending = worldSeason(s);
       if (operationsActive(s, id)) {
         addNews(
           s,
           "finance",
           "工程投用",
-          facilityRules[key].title + "竣工",
-          facilityEffect(key, facilityLevel(s, key)),
+          key === "stadium"
+            ? "球场扩建竣工 · 新看台揭幕在即"
+            : facilityRules[key].title + "竣工",
+          key === "stadium"
+            ? `${facilityEffect(key, facilityLevel(s, key))}；下场主场将迎来新看台揭幕战（上座与看台氛围加成）！`
+            : facilityEffect(key, facilityLevel(s, key)),
           "good",
         );
       }
@@ -244,12 +251,35 @@ function recordGate(
     if (Math.floor((book.slips.charCodeAt(i) - 256) / 100) === rd) return;
   }
   const option = club.operations?.ticket ?? 1;
-  const { price, attendance, revenue } = ticketForecast(
+  let { price, attendance, revenue } = ticketForecast(
     s,
     homeId,
     awayId,
     option,
   );
+  // 球场扩建竣工后的首个主场：触发「新看台揭幕战」上座与看台热情加成（跨季补完同样有效）。
+  const isDebut =
+    operationsActive(s, homeId) &&
+    Number(club.operations?.stadiumDebutPending) > 0 &&
+    club.operations.stadiumDebutPending <= year;
+  if (isDebut) {
+    const cap =
+      20000 + facilityLevel(s, "stadium", homeId) * facilityRules.stadium.step;
+    attendance = Math.min(cap, Math.round(attendance * 1.15));
+    const gateMult =
+      typeof hasPerk === "function" && hasPerk(s, "fin_gate") ? 1.1 : 1;
+    revenue = round1(((attendance * price) / 1e6) * gateMult);
+    delete club.operations.stadiumDebutPending;
+    s.director.fans = clamp((s.director.fans ?? 60) + 4, 0, 100);
+    addNews(
+      s,
+      "finance",
+      "新看台揭幕战",
+      `新看台首秀迎客 ${attendance.toLocaleString("en-US")} 人！`,
+      `扩建球场揭幕战球市火爆，本场票房 €${revenue}M，球迷支持度 +4。`,
+      "good",
+    );
+  }
   const fans = ticketOptions[option].fans;
   const ids = (footballWorld(s).ticketIds ??= []);
   const away = ids.indexOf(awayId);
@@ -273,6 +303,70 @@ function recordGate(
     club.ffpMargin = round1(club.ffpMargin + revenue);
   }
 }
+function facilityInsights(s) {
+  const op = s.scenario ? null : clubOperations(s);
+  const u24Count = (s.squad || []).filter((p) => (p.age || 25) <= 24).length;
+  const injuredCount = (s.squad || []).filter((p) => (p.injuredRounds || 0) > 0).length;
+  const squadValueM = round1(
+    (s.squad || []).reduce((sum, p) => sum + (Number(p.market_value_m) || 0), 0),
+  );
+  const sampleAway =
+    (s.leagueTeams || []).find((t) => t.clubId && t.clubId !== s.clubId)?.clubId ||
+    s.clubId;
+  const tk = ticketForecast(s, s.clubId, sampleAway, op?.ticket ?? 1);
+  const occPct = Math.round((tk.attendance / Math.max(1, tk.capacity)) * 100);
+
+  return (Object.keys(facilityRules) as FacilityId[]).map((key) => {
+    const rule = facilityRules[key];
+    const level = facilityLevel(s, key);
+    const cost = facilityCost(s, key);
+    const due = op?.building?.[key] ?? null;
+    const maintenanceM = round1(level * 0.5);
+    let bottleneck: string | null = null;
+    let roiHint = "";
+
+    if (key === "stadium") {
+      if (occPct >= 92 && level < 3) {
+        bottleneck = `上座率触顶（${occPct}%），扩建可显著拉升比赛日年营收`;
+      }
+      roiHint =
+        level < 3
+          ? `满载时预计每季多收 €2.5–4.5M（约 3–4 季回本，维护 +€0.5M/季）`
+          : "已达最高容量，兼享新看台品牌溢价";
+    } else if (key === "training") {
+      if (u24Count >= 7 && level < 3) {
+        bottleneck = `队内 ${u24Count} 名 U24 球员，升级训练基地成长 ROI 极高`;
+      }
+      roiHint = `全队正成长 +${level * 5}%${level < 3 ? ` → 升级后 +${(level + 1) * 5}%` : ""}，并延缓老将下滑`;
+    } else if (key === "medical") {
+      if ((injuredCount >= 2 || squadValueM >= 350) && level < 3) {
+        bottleneck = `当前伤员 ${injuredCount} 人 / 阵容市值 €${squadValueM}M，建议升级护航出勤`;
+      }
+      roiHint = `加快康复并降低复发风险，保护核心身价与关键战出勤`;
+    } else {
+      if (level < 2) {
+        bottleneck = "球探等级偏低，能力/潜力评估区间较宽，易错判高潜或合同年捡漏";
+      }
+      roiHint = `新报告误差 −${level}${level < 3 ? ` → 升级后 −${level + 1}` : ""}，提升低买高卖命中率`;
+    }
+
+    return {
+      key,
+      title: rule.title,
+      level,
+      maxLevel: 3,
+      cost,
+      due,
+      maintenanceM,
+      effect: facilityEffect(key, level),
+      nextEffect: level < 3 ? facilityEffect(key, level + 1) : null,
+      bottleneck,
+      roiHint,
+      occupancyPct: key === "stadium" ? occPct : null,
+    };
+  });
+}
+
 function selectTicket(s, option: number) {
   const reason = operationsBlock(s);
   if (reason) return { ok: false, message: reason };
@@ -348,7 +442,22 @@ function settleOperations(s) {
   const clubs = footballWorld(s).clubs;
   for (const id in clubs) {
     const op: ClubOperations = clubs[id].operations;
-    if (!op?.campaigns) continue;
+    if (!op) continue;
+    // 对玩家已扩建的四大核心基建按级收取温和年度维护费（每级 €0.5M/季），防止无脑全满。
+    if (
+      operationsActive(s, id) &&
+      !s.scenario &&
+      op.maintPaidSeason !== worldSeason(s)
+    ) {
+      const maint = facilityMaintenanceCost(s, id);
+      if (maint > 0) {
+        op.maintPaidSeason = worldSeason(s);
+        s.cash = round1(s.cash - maint);
+        s.ffpMargin = round1(s.ffpMargin - maint);
+        recordLedger(s, "设施年度维护费", -maint);
+      }
+    }
+    if (!op.campaigns) continue;
     op.campaigns.forEach((campaign, index) => {
       if (
         campaign.year !== worldSeason(s) ||

@@ -840,12 +840,32 @@ function moveDomainOf(move: CoachMoveResult): TrapDomain | null {
   return "finance";
 }
 
+function isHighConflictCoach(s): boolean {
+  if (!s || !s.coach) return false;
+  const r = ensureRival(s);
+  const isHard = s.difficulty === "困难";
+  const highPower = (s.coach.power || 0) >= 50;
+  const highHeat = (r.heat || 0) >= 35;
+  const badRel = (s.coach.relation ?? 65) < 50;
+  const lowTrust = (s.trust ?? 60) < 45;
+  const hasDirt =
+    (r.dirt?.length || 0) > 0 ||
+    (typeof listLeverage === "function" &&
+      listLeverage(s).some((c) => c.kind === "dirt" && c.target === "coach"));
+  return isHard || highPower || highHeat || badRel || lowTrust || hasDirt;
+}
+
 function planNextCoachIntent(s): CoachIntentClue | null {
   if (!s.coach || s.gameOver || s.round < 2 || s.round >= 11 || footballWorld(s)?.unemployed)
     return null;
   const r = ensureRival(s);
   const curTurn = absTurn(s);
   if ((r.truceUntilTurn || 0) > curTurn || (r.frozenUntilTurn || 0) > curTurn) {
+    r.nextIntent = null;
+    return null;
+  }
+  // 模拟经营降噪：关系平稳且未进入高冲突阈值时，主帅专注带队，不常驻弹出阴谋征兆。
+  if (!isHighConflictCoach(s)) {
     r.nextIntent = null;
     return null;
   }
@@ -1018,6 +1038,22 @@ function tickRivalCoachRound(s, externalOverride?: Partial<CoachMoveResult> | nu
       if ((r.frozenUntilTurn || 0) === curTurn) planNextCoachIntent(s);
       return r.lastMove;
     }
+  }
+
+  // 模拟经营降噪：未触发高冲突阈值且玩家未布设陷阱时，主帅默认专注竞技训练，不每回合强塞权谋反制。
+  if (!externalOverride && !r.armedTrap && !isHighConflictCoach(s)) {
+    r.lastMove = {
+      move: "quiet",
+      round: s.round,
+      season: s.season,
+      coachName: s.coach.name,
+      persona: coachPersonaOf(s.coach).id,
+      headline: "教练组专注备战",
+      detail: `${s.coach.name} 与管理层关系平稳，本回合专注于技战术演练与更衣室带队。`,
+      tone: "info",
+    };
+    r.nextIntent = null;
+    return r.lastMove;
   }
 
   const move = decideCoachMove(s, externalOverride);

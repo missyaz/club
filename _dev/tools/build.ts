@@ -364,13 +364,13 @@ const uiJs = [
 
 // 安全转义 </script> 防止内联脚本截断
 // 浏览器只接收编译后的 JavaScript；TypeScript 类型在打包时移除。
-const safeScript = (src: string): string =>
+const safeScript = (src: string, removeComments = false): string =>
   ts
     .transpileModule(src, {
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,
         module: ts.ModuleKind.ESNext,
-        removeComments: false,
+        removeComments,
       },
     })
     .outputText.replace(/<\/script>/gi, "<\\/script>");
@@ -419,37 +419,89 @@ ${safeScript(uiJs)}
 
 const outPath = path.join(ROOT, "index.html");
 fs.writeFileSync(outPath, html, "utf8");
-// 主包仅加载分包。微信端与 H5 复用相同的数据、事件与规则代码。
+// 微信小游戏分包策略：
+// 1. data 分包承载全量底库 JSON（~1.7 MB），与逻辑解耦；
+// 2. season 分包只含核心引擎 + 事件 + 离线模拟/校验 + wechat.ts（AI 技能文档置空），剔除 H5 DOM UI 并移除注释；
+// 3. 每个分包与主包均严格执行 <= 4 MiB 构建门禁（>= 3.5 MiB 输出告警）。
 const gameDir = path.join(ROOT, "wechat-dist");
+fs.mkdirSync(path.join(gameDir, "data"), { recursive: true });
 fs.mkdirSync(path.join(gameDir, "season"), { recursive: true });
-const bundles = {
+
+const wechatDataBaseJs = read("_dev/src/core/data-base.ts")
+  .replace("/*__CLUBS_DB__*/ null", "(globalThis.__FD_WECHAT_DATA__?.clubs ?? null)")
+  .replace("/*__LOGO_SPRITE__*/ null", "null")
+  .replace("/*__EN_NAMES__*/ null", "(globalThis.__FD_WECHAT_DATA__?.enNames ?? null)")
+  .replace("/*__POS_PROF__*/ null", "(globalThis.__FD_WECHAT_DATA__?.posProf ?? null)");
+
+const wechatAiJs = ["harness", "simulation", "advisors", "ai"]
+  .map((n) => read("_dev/src/ai/" + n + ".ts"))
+  .join("\n")
+  .replace("/*__SKILLS__*/ null", '({global:"",skills:{},routes:{}})');
+const wechatJournalJs = read("_dev/src/storage/journal.ts");
+const wechatEntryJs = read("_dev/src/wechat.ts");
+
+const wechatPlayJs = `(function () {
+  'use strict';
+${safeScript(wechatDataBaseJs, true)}
+${safeScript(newgenJs, true)}
+${safeScript(eventsJs, true)}
+${safeScript(engineJs, true)}
+${safeScript(wechatAiJs, true)}
+${safeScript(wechatJournalJs, true)}
+${safeScript(wechatEntryJs, true)}
+})();\n`;
+
+const wechatDataBundleJs = `(typeof globalThis !== "undefined" ? globalThis : this).__FD_WECHAT_DATA__ = {clubs:${clubsJson},enNames:${enNamesJson},posProf:${posProfJson}};\n`;
+
+const bundles: Record<string, string> = {
   "game.js":
-    'wx.loadSubpackage({name:"season",success(){require("./season/play.js")},fail(e){wx.showToast({title:e.errMsg,icon:"none"})}});',
+    'wx.loadSubpackage({name:"data",success(){require("./data/clubs.js");wx.loadSubpackage({name:"season",success(){require("./season/play.js")},fail(e){wx.showToast({title:e.errMsg,icon:"none"})}})},fail(e){wx.showToast({title:e.errMsg,icon:"none"})}});',
   "game.json": JSON.stringify({
     deviceOrientation: "portrait",
-    subpackages: [{ name: "season", root: "season/" }],
+    subpackages: [
+      { name: "data", root: "data/" },
+      { name: "season", root: "season/" },
+    ],
   }),
   "project.config.json": JSON.stringify({
     compileType: "game",
     appid: "touristappid",
     projectname: "director",
   }),
-  "season/play.js":
-    html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("})();")) +
-    safeScript(read("_dev/src/wechat.ts")) +
-    "\n})();",
+  "data/clubs.js": wechatDataBundleJs,
+  "season/play.js": wechatPlayJs,
 };
-let mainBytes = 0,
-  totalBytes = 0;
+const SUBPKG_LIMIT = 4 * 1024 * 1024;
+const SUBPKG_WARN = Math.floor(3.5 * 1024 * 1024);
+const bucketBytes: Record<string, number> = { main: 0, data: 0, season: 0 };
+let totalBytes = 0;
 for (const [file, body] of Object.entries(bundles)) {
-  const bytes = Buffer.byteLength(body);
+  const bytes = Buffer.byteLength(body, "utf8");
   totalBytes += bytes;
-  if (!file.startsWith("season/")) mainBytes += bytes;
-  fs.writeFileSync(path.join(gameDir, file), body);
+  const bucket = file.startsWith("data/")
+    ? "data"
+    : file.startsWith("season/")
+      ? "season"
+      : "main";
+  bucketBytes[bucket] += bytes;
+  fs.writeFileSync(path.join(gameDir, file), body, "utf8");
 }
-if (mainBytes > 4 * 1024 ** 2 || totalBytes > 30 * 1024 ** 2)
-  throw Error("微信包超出体积上限");
-console.log("微信主包 / 总包（字节）", mainBytes, totalBytes);
+for (const [bucket, bytes] of Object.entries(bucketBytes)) {
+  if (bytes > SUBPKG_LIMIT) {
+    throw Error(
+      `微信分包 [${bucket}] 超出 4 MiB 上限：${(bytes / 1024).toFixed(1)} KB > 4096 KB`,
+    );
+  }
+  if (bytes >= SUBPKG_WARN) {
+    console.warn(
+      `[build][warn] 微信分包 [${bucket}] 接近 4 MiB 红线：${(bytes / 1024).toFixed(1)} KB`,
+    );
+  }
+}
+if (totalBytes > 30 * 1024 ** 2) throw Error("微信总包超出 30 MiB 上限");
+console.log(
+  `微信包体积（KB） main=${(bucketBytes.main / 1024).toFixed(1)} | data=${(bucketBytes.data / 1024).toFixed(1)} | season=${(bucketBytes.season / 1024).toFixed(1)} | total=${(totalBytes / 1024).toFixed(1)}`,
+);
 console.log(
   `[build] Generated ${outPath} (${(Buffer.byteLength(html, "utf8") / 1024).toFixed(1)} KB)`,
 );

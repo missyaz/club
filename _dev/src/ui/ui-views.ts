@@ -1072,8 +1072,46 @@ function renderAuditScreen(s) {
         <small>声望 ≥ 75 或带队超额达标解锁 · 按声望档位最多收到 3 份邀约</small>
       </button>`;
 
+  const scCard = a.scorecard
+    ? `<section class="card emerald-top sp-card">
+        <div class="card-kicker">
+          <span>阶段 4 · 赛季末五维评估卡</span>
+          <span class="tag ${a.scorecard.overallScore >= 75 ? "emerald" : a.scorecard.overallScore >= 58 ? "royal" : "amber"} mono">综合 ${a.scorecard.overallScore} 分 · ${esc(a.grade)} 级</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+          ${a.scorecard.dimensions
+            .map((dim) => {
+              const cls = dim.score >= 75 ? "" : dim.score >= 55 ? "warn" : "bad";
+              return `<div class="sh-meter">
+                <div class="sh-meter-hd">
+                  <span><strong>${esc(dim.label)}</strong> <span class="small muted">${esc(dim.note)}</span></span>
+                  <strong class="mono">${dim.score} (${esc(dim.grade)})</strong>
+                </div>
+                <div class="bar-track"><div class="bar-fill ${cls}" style="width:${dim.score}%;"></div></div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+        ${
+          a.scorecard.philosophy
+            ? `<div class="dir-result-bar tone-${a.scorecard.philosophy.honored ? "good" : "warn"}" style="margin-top:8px;">
+                <strong>俱乐部哲学「${esc(a.scorecard.philosophy.name)}」：</strong>${esc(a.scorecard.philosophy.summary)}
+              </div>`
+            : ""
+        }
+      </section>`
+    : "";
+  const calmAuditStrip =
+    !hearingCard && !s.gameOver
+      ? `<div class="card emerald-top slim-strip">
+          <span>${icon("check", "ico-sm")} <strong>年度经营复盘通过</strong> · 财务与治理状态稳健，无需召开危机质询</span>
+          <span class="tag emerald">经营稳健</span>
+        </div>`
+      : "";
+
   return `
-    ${hearingCard}
+    ${scCard}
+    ${hearingCard || calmAuditStrip}
     ${scenarioBanner}
     ${leagueReport}
     ${renderCareerProgress(s)}
@@ -1186,6 +1224,51 @@ function renderInboxTab(s) {
       </div>`
     : "";
   let phaseCard = scenarioStrip;
+  if (s.round <= 2 && !s.gameOver) {
+    const plan = Engine.ensureSeasonPlan(s);
+    const fit = Engine.evaluateCoachPhilosophyFit(s);
+    const curPh = fit.philosophy;
+    const wageRm = Engine.wageRoom(s);
+    phaseCard += `
+      <div class="card ${plan.confirmed ? "emerald-top" : "royal-top"}" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-kicker">
+          <span>阶段 1 · 赛季前规划（${rd.code}）</span>
+          <span class="tag ${plan.confirmed ? "emerald" : "amber"}">${plan.confirmed ? "蓝图已确认" : "待定调"}</span>
+        </div>
+        <div class="kv-grid mono" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="kv-box"><span>董事会目标</span><strong>${esc(shortGoal(s.board.goal_label))}</strong></div>
+          <div class="kv-box"><span>预算 / 薪帽余</span><strong>€${Engine.usableCash(s)}M / ${wageRm >= 0 ? "+" : "−"}€${Math.abs(wageRm)}K</strong></div>
+          <div class="kv-box"><span>首要缺口</span><strong>${esc(plan.gapPos)}</strong></div>
+        </div>
+        <div>
+          <div class="small muted" style="margin-bottom:5px;">俱乐部足球哲学（影响引援评价、主帅协同与季末评估）：</div>
+          <div class="grid-2" style="gap:6px;">
+            ${Engine.CLUB_PHILOSOPHIES.map(
+              (ph) => `<button type="button" class="mini-btn ${curPh.id === ph.id ? "pri" : ""}" data-act="set-philosophy" data-id="${ph.id}" title="${esc(ph.summary)}">${esc(ph.name)} · ${esc(ph.badge)}</button>`,
+            ).join("")}
+          </div>
+          <div class="small muted" style="margin-top:5px;">${esc(curPh.summary)}（${esc(curPh.signingRule)}）</div>
+        </div>
+        <div class="dir-result-bar tone-${fit.aligned ? "good" : "warn"}">
+          <strong>主帅需求 vs 俱乐部哲学（${esc(fit.statusLabel)} ${fit.score}%）：</strong>${esc(fit.coachRequest)}。${esc(fit.tensionNote)}
+        </div>
+        <div class="between" style="gap:6px;flex-wrap:wrap;">
+          <div class="seg" style="flex:1;min-width:200px;">
+            ${[
+              ["squad", "重引援"],
+              ["balanced", "均衡建队"],
+              ["infra", "重基建青训"],
+            ]
+              .map(
+                ([k, lbl]) =>
+                  `<button type="button" class="seg-btn ${plan.budgetFocus === k ? "active" : ""}" data-act="set-budget-focus" data-id="${k}">${lbl}</button>`,
+              )
+              .join("")}
+          </div>
+          <button type="button" class="mini-btn ${plan.confirmed ? "" : "pri"}" data-act="confirm-season-plan">${plan.confirmed ? "更新本季规划" : "确认本季规划 (0 AP)"}</button>
+        </div>
+      </div>`;
+  }
   if (!s.sponsor && s.round === 1) {
     phaseCard += renderInlineSponsorCards(
       s,
@@ -1340,12 +1423,18 @@ function renderInboxTab(s) {
   const privateNews = recentNews
     .filter((n) => n.kind === "board" || n.tag === "内部密件")
     .slice(0, 5);
+  const curStage = rd.stage || (s.round <= 2 ? 1 : s.round <= 4 ? 2 : s.round <= 11 ? 3 : 4);
+  const stageStrip = Engine.SEASON_STAGES.map(
+    (st) =>
+      `<span class="tag ${st.id === curStage ? "emerald" : st.id < curStage ? "royal" : ""}" style="${st.id === curStage ? "font-weight:800;" : "opacity:0.75;"}">${st.id}.${esc(st.name.replace("赛季", ""))}</span>`,
+  ).join("");
   const summaryCard = `
     <div class="card navy-top" style="padding:10px 12px;">
       <div class="card-kicker" style="margin-bottom:5px;">
         <span><strong>${rd.code}</strong> · ${esc(rd.title)}</span>
-        <span class="tag ${rd.window ? "amber" : ""}">${rd.window ? "转会窗开放" : esc(intensityMeta(s.eventIntensity || "normal").label)}</span>
+        <span class="tag ${rd.window ? "amber" : ""}">${rd.window ? "转会窗开放" : esc(rd.stageName || "赛季进行")}</span>
       </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">${stageStrip}</div>
       <div class="round-dots">${dots}</div>
     </div>`;
 
@@ -1732,6 +1821,9 @@ function renderInboxTab(s) {
   const fm = Engine.fanMoodMeta(s);
   const stadiumLv = Engine.facilityLevel(s, "stadium");
   const stadiumSeats = (20000 + stadiumLv * Engine.facilityRules.stadium.step).toLocaleString("en-US");
+  const curOp = s.scenario ? null : Engine.clubOperations(s);
+  const buildingCnt = curOp?.building ? Object.keys(curOp.building).length : 0;
+  const phFit = Engine.evaluateCoachPhilosophyFit(s);
   const briefStrip = `
     <div class="ov-sec-head">
       <span class="ov-sec-title">本轮简报</span>
@@ -1748,15 +1840,15 @@ function renderInboxTab(s) {
         <span class="b-v">伤病 ${injuredCnt} · 合同年 ${contractYrCnt}</span>
         <span class="b-s">战力 ${Engine.teamPower(s)} · 契合 ${Math.round(Engine.tacticFit(s) * 100)}%</span>
       </button>
-      <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="biz">
-        <span class="b-k">球场与风向</span>
-        <span class="b-v">${esc(fm.label)}</span>
+      <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="${buildingCnt ? "infra" : "biz"}">
+        <span class="b-k">球场与工程</span>
+        <span class="b-v">${esc(fm.label)}${buildingCnt ? ` · ${buildingCnt} 项在建` : ""}</span>
         <span class="b-s">主场 ${stadiumSeats} 座 · 点击调运营</span>
       </button>
-      <button type="button" class="brief-card" data-act="open-modal" data-modal="health">
-        <span class="b-k">赛季进度</span>
-        <span class="b-v mono">${rd.code} / T12</span>
-        <span class="b-s">${esc(rd.title)} · 点看体检卡</span>
+      <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="plan">
+        <span class="b-k">哲学与主帅</span>
+        <span class="b-v">${esc(phFit.philosophy.name)} · ${esc(phFit.statusLabel)}</span>
+        <span class="b-s">${rd.code} ${esc(rd.stageName || "")} · 协同 ${phFit.score}%</span>
       </button>
     </div>`;
 
