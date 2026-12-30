@@ -378,6 +378,14 @@ function fireCoach(s) {
       peers[Math.floor(seasonRandom(s, "coach-" + nm)() * peers.length)];
     s.director.formerCoach = { name: nm, club: next.name };
   }
+  if (typeof registerNemesis === "function") {
+    registerNemesis(s, {
+      kind: "coach",
+      name: nm,
+      reason: s.coach.power >= 50 ? "遭夺权解雇" : "中途被炒下课",
+      heat: s.coach.power >= 60 ? 2 : 1,
+    });
+  }
   s.director.priorSystem = tacticalFamily(s.coach.tactic);
   s.cash = round1(s.cash - cost);
   s.coach = null;

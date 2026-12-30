@@ -210,3 +210,146 @@ function finishDirectorYear(s) {
     if (earned && !s.career.achievements.includes(name))
       s.career.achievements.push(name);
 }
+
+/* ---------- 流派对称戒心 & 每季随机大势词条（打破 S2+ 稳赢公式） ---------- */
+interface SeasonThemeDef {
+  id:
+    | "austerity"
+    | "youth_boom"
+    | "election_year"
+    | "inflation"
+    | "injury_crisis"
+    | "golden_window";
+  name: string;
+  badge: string;
+  effectText: string;
+  tone: "warn" | "good" | "info";
+}
+
+const SEASON_THEMES: SeasonThemeDef[] = [
+  {
+    id: "austerity",
+    name: "财政紧缩令",
+    badge: "紧缩年",
+    effectText: "高层紧盯预算纪律（更衣室 −2、警觉 +8）；达标终审信任额外 +4",
+    tone: "warn",
+  },
+  {
+    id: "youth_boom",
+    name: "青训风暴年",
+    badge: "青训年",
+    effectText: "全队年轻球员士气高涨（更衣室 +4、球迷 +2），青训话语权提升",
+    tone: "good",
+  },
+  {
+    id: "election_year",
+    name: "主席换届年",
+    badge: "换届年",
+    effectText: "高层更敏感（初始警觉 +15），但达标后声望额外 +4",
+    tone: "warn",
+  },
+  {
+    id: "inflation",
+    name: "转会通胀年",
+    badge: "通胀年",
+    effectText: "市场热钱涌动（主帅要权欲望 +4、球迷关注度 +2）",
+    tone: "info",
+  },
+  {
+    id: "injury_crisis",
+    name: "密集赛程潮",
+    badge: "疲劳年",
+    effectText: "多线消耗加剧（季初更衣室 −5），轮换指令价值大增",
+    tone: "warn",
+  },
+  {
+    id: "golden_window",
+    name: "资本热潮年",
+    badge: "热潮年",
+    effectText: "商业热度高涨（球迷 +4），主帅话语权 +5",
+    tone: "good",
+  },
+];
+
+function perkCounterPressure(s) {
+  const owned: string[] = Array.isArray(s?.career?.director?.perks)
+    ? s.career.director.perks
+    : [];
+  let pressCount = 0;
+  let tradeCount = 0;
+  let finCount = 0;
+  for (const id of owned) {
+    if (id.startsWith("press_")) pressCount++;
+    else if (id.startsWith("trade_")) tradeCount++;
+    else if (id.startsWith("fin_")) finCount++;
+  }
+  const heatMult = Number((1 + Math.min(0.45, pressCount * 0.15)).toFixed(2));
+  const auditExtraPenalty = Math.min(2, finCount);
+  const tradeCautionPct = Math.min(12, tradeCount * 4);
+  const notes: string[] = [];
+  if (pressCount > 0)
+    notes.push(`权谋戒心：对手警觉增速 ×${heatMult}`);
+  if (tradeCount > 0)
+    notes.push(`黑店防备：卖方议价戒心 +${tradeCautionPct}%`);
+  if (finCount > 0)
+    notes.push(`资本审查：超帽/违规信任罚额 +${auditExtraPenalty}`);
+  return {
+    pressCount,
+    tradeCount,
+    finCount,
+    heatMult,
+    auditExtraPenalty,
+    tradeCautionPct,
+    notes,
+  };
+}
+
+function currentSeasonTheme(s): SeasonThemeDef | null {
+  const t = s?.director?.seasonTheme;
+  if (!t || !t.id) return null;
+  return SEASON_THEMES.find((x) => x.id === t.id) || null;
+}
+
+function rollSeasonTheme(s, forceId?: SeasonThemeDef["id"]): SeasonThemeDef {
+  ensureDirector(s);
+  const pick = forceId
+    ? SEASON_THEMES.find((x) => x.id === forceId) || SEASON_THEMES[0]
+    : SEASON_THEMES[
+        Math.floor(seasonRandom(s, "season-theme")() * SEASON_THEMES.length)
+      ];
+  s.director.seasonTheme = { id: pick.id, season: s.season, name: pick.name };
+  if (pick.id === "austerity") {
+    s.lockerRoom = clamp((s.lockerRoom || 70) - 2, 0, 100);
+    if (typeof ensureRival === "function" && s.coach) {
+      const rv = ensureRival(s);
+      rv.heat = clamp((rv.heat || 0) + 8, 0, 100);
+    }
+  } else if (pick.id === "youth_boom") {
+    s.lockerRoom = clamp((s.lockerRoom || 70) + 4, 0, 100);
+    s.director.fans = clamp((s.director.fans ?? 60) + 2, 0, 100);
+  } else if (pick.id === "election_year") {
+    if (typeof ensureRival === "function" && s.coach) {
+      const rv = ensureRival(s);
+      rv.heat = clamp((rv.heat || 0) + 15, 0, 100);
+    }
+  } else if (pick.id === "inflation") {
+    if (s.coach) s.coach.power = clamp((s.coach.power || 0) + 4, 0, 100);
+    s.director.fans = clamp((s.director.fans ?? 60) + 2, 0, 100);
+  } else if (pick.id === "injury_crisis") {
+    s.lockerRoom = clamp((s.lockerRoom || 70) - 5, 0, 100);
+  } else if (pick.id === "golden_window") {
+    s.director.fans = clamp((s.director.fans ?? 60) + 4, 0, 100);
+    if (s.coach) s.coach.power = clamp((s.coach.power || 0) + 5, 0, 100);
+  }
+  if (typeof addNews === "function") {
+    addNews(
+      s,
+      "board",
+      "赛季大势",
+      `S${s.season} 大势：${pick.name}`,
+      pick.effectText,
+      pick.tone === "warn" ? "warn" : "info",
+    );
+  }
+  return pick;
+}

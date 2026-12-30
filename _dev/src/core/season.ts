@@ -112,9 +112,13 @@ function runAudit(s) {
   const wgInfo = wageOverInfo(s);
   const wgOver = wgInfo.tier > 0;
   if (wgOver) {
-    trustDelta -= wgInfo.trustPenalty;
+    const finExtra =
+      typeof perkCounterPressure === "function"
+        ? perkCounterPressure(s).auditExtraPenalty
+        : 0;
+    trustDelta -= wgInfo.trustPenalty + finExtra;
     notes.push(
-      `周薪超出薪资帽（€${wgInfo.total}K / €${wgInfo.cap}K，超 ${(wgInfo.ratio * 100).toFixed(1)}%）：信任 −${wgInfo.trustPenalty}${wgInfo.ffpPenaltyM > 0 ? `、FFP −€${wgInfo.ffpPenaltyM}M` : ""}${wgInfo.tier === 3 ? "、下季引援预算 ×0.8" : ""}`,
+      `周薪超出薪资帽（€${wgInfo.total}K / €${wgInfo.cap}K，超 ${(wgInfo.ratio * 100).toFixed(1)}%）：信任 −${wgInfo.trustPenalty + finExtra}${finExtra ? `（含资本流审查 −${finExtra}）` : ""}${wgInfo.ffpPenaltyM > 0 ? `、FFP −€${wgInfo.ffpPenaltyM}M` : ""}${wgInfo.tier === 3 ? "、下季引援预算 ×0.8" : ""}`,
     );
     if (wgInfo.ffpPenaltyM > 0) {
       s.ffpMargin = round1(s.ffpMargin - wgInfo.ffpPenaltyM);
@@ -152,10 +156,16 @@ function runAudit(s) {
   const met = finalRank <= target;
   if (met) {
     const extra = finalRank === 1 ? 10 : finalRank < target ? 4 : 0;
-    trustDelta += 12 + extra;
+    const theme = typeof currentSeasonTheme === "function" ? currentSeasonTheme(s) : null;
+    const austerityBonus = theme?.id === "austerity" ? 4 : 0;
+    trustDelta += 12 + extra + austerityBonus;
     notes.push(
-      `达成目标「${s.board.goal_label}」（第 ${finalRank} 名）：信任 +${12 + extra}`,
+      `达成目标「${s.board.goal_label}」（第 ${finalRank} 名）：信任 +${12 + extra + austerityBonus}${austerityBonus ? "（含紧缩年达标奖 +4）" : ""}`,
     );
+    if (theme?.id === "election_year" && s.career) {
+      s.career.reputation = clamp((s.career.reputation || 60) + 4, 0, 100);
+      notes.push("换届年达标：董事会盛赞，个人声望额外 +4");
+    }
   } else {
     const d = Math.min(38, 8 + (finalRank - target) * 2);
     trustDelta -= d;
@@ -503,6 +513,7 @@ function nextSeason(s) {
   resetRivalForNewSeason(s);
   rolloverV35ForNewSeason(s);
   resetV40ForNewSeason(s);
+  if (typeof rollSeasonTheme === "function") rollSeasonTheme(s);
   s.round = 1;
   s.cash = settlement.cashAfter;
   s.ffpMargin = round1(

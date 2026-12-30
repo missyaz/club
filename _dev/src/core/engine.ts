@@ -1447,6 +1447,7 @@ function evaluatePostMatch(s) {
     }
   }
   checkGrudgeMatch(s);
+  checkNemesisRound(s);
 }
 
 function checkFailures(s) {
@@ -2210,6 +2211,14 @@ const Engine = {
   hasPerk,
   perkTreeOverview,
   unlockDirectorPerk,
+  SEASON_THEMES,
+  perkCounterPressure,
+  currentSeasonTheme,
+  rollSeasonTheme,
+  ensureNemeses,
+  registerNemesis,
+  listNemeses,
+  checkNemesisRound,
   negotiationMood,
   applyNegPreset,
   facilityRules,

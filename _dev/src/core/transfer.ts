@@ -2572,6 +2572,18 @@ function acceptListing(s, offerId) {
   }
   recordSigningSale(s, p, netFfp);
   const saleProfit = round1(netFfp - (p.cost || 0));
+  if (
+    typeof registerNemesis === "function" &&
+    (p.cost || 0) >= 10 &&
+    netFfp < (p.cost || 0) * 0.8
+  ) {
+    registerNemesis(s, {
+      kind: "player",
+      name: p.name,
+      reason: "被低价甩卖离队",
+      heat: netFfp < (p.cost || 0) * 0.6 ? 2 : 1,
+    });
+  }
   if (typeof hasPerk === "function" && hasPerk(s, "trade_midas") && saleProfit >= 15) {
     s.trust = clamp(s.trust + 4, 0, 100);
     if (s.career) s.career.reputation = clamp((s.career.reputation || 60) + 2, 0, 100);

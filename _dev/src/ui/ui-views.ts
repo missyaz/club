@@ -1041,15 +1041,17 @@ function renderPowerOpsCard(s) {
   const truceOn = (rv.truceUntilTurn || 0) >= Engine.absTurn(s);
   const frozenOn = (rv.frozenUntilTurn || 0) >= Engine.absTurn(s);
 
+  const feintAlert =
+    !truceOn && !frozenOn && (rv.heat >= 55 || (rv.trapIntercepts || 0) >= 1);
   const trapBlock = s.coach
     ? `<div class="card violet-top">
         <div class="card-kicker" style="margin-bottom:5px;">
           <span>${icon("compass", "ico-sm")} 读心设伏 · 预判截杀（1 AP）</span>
-          <span class="tag ${armed ? "emerald" : truceOn || frozenOn ? "royal" : "violet"}">${armed ? `已布：${esc(armed.label)}` : truceOn ? "密约休战中" : frozenOn ? "把柄禁言中" : "命中100%缴3★牌"}</span>
+          <span class="tag ${armed ? "emerald" : truceOn || frozenOn ? "royal" : feintAlert ? "amber" : "violet"}">${armed ? `已布：${esc(armed.label)}` : truceOn ? "密约休战中" : frozenOn ? "把柄禁言中" : feintAlert ? "警惕假征兆" : "命中100%缴3★牌"}</span>
         </div>
         <div class="intent-clue-bar">
           <strong>下轮征兆：</strong>
-          <span>${truceOn ? "双方休战中，主帅暂不发动反制" : frozenOn ? "主帅遭把柄震慑，暂不敢轻举妄动" : intent ? esc(intent.clue) : "暂无明显异动（按人格规律预判）"}</span>
+          <span>${truceOn ? "双方休战中，主帅暂不发动反制" : frozenOn ? "主帅遭把柄震慑，暂不敢轻举妄动" : intent ? esc(intent.clue) + (feintAlert ? "（对手已戒备，小心烟雾弹）" : "") : "暂无明显异动（按人格规律预判）"}</span>
         </div>
         <div class="trap-grid">
           ${(Object.entries(Engine.TRAP_DOMAINS) as [string, any][])
@@ -1066,8 +1068,23 @@ function renderPowerOpsCard(s) {
       </div>`
     : "";
 
+  const seasonTheme =
+    typeof Engine.currentSeasonTheme === "function"
+      ? Engine.currentSeasonTheme(s)
+      : null;
+  const nemeses =
+    typeof Engine.listNemeses === "function" ? Engine.listNemeses(s) : [];
+  const metaStrip =
+    seasonTheme || nemeses.length
+      ? `<div class="card" style="margin-top:8px;padding:8px 10px;">
+          ${seasonTheme ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:${nemeses.length ? "6px" : "0"};"><span class="tag ${seasonTheme.tone === "warn" ? "amber" : seasonTheme.tone === "good" ? "emerald" : "royal"}">${esc(seasonTheme.badge)}</span><strong style="font-size:12px;">${esc(seasonTheme.name)}</strong><span class="muted" style="font-size:11.5px;">${esc(seasonTheme.effectText)}</span></div>` : ""}
+          ${nemeses.length ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="tag rose">宿敌 ${nemeses.length}</span>${nemeses.slice(0, 3).map((n) => `<span class="tag mono" title="${esc(`S${n.season} ${n.originClubName} · ${n.reason}`)}">${esc(n.name)} · Lv.${n.heat}</span>`).join("")}</div>` : ""}
+        </div>`
+      : "";
+
   return `
     ${renderBoardCouncilStrip(s)}
+    ${metaStrip}
     ${trapBlock}
     <div class="card amber-top">
       <div class="card-kicker" style="margin-bottom:5px;">

@@ -1809,11 +1809,16 @@ function renderClubTab(s) {
 
     const perkTreeCard = (() => {
       const ov = Engine.perkTreeOverview(s);
+      const pressure =
+        typeof Engine.perkCounterPressure === "function"
+          ? Engine.perkCounterPressure(s)
+          : { notes: [] };
       return `<div class="card emerald-top" style="margin-bottom:8px;">
         <div class="card-kicker" style="margin-bottom:6px;">
           <span>${icon("sparkle", "ico-sm")} <strong>总监三系流派天赋树</strong>（每层 2 选 1 构筑专属打法）</span>
           <span class="tag ${ov.points > 0 ? "amber" : "emerald"} mono">${ov.points > 0 ? `可点 ${ov.points} 点` : `已习得 ${ov.owned.length} 项`}</span>
         </div>
+        ${pressure.notes.length ? `<div class="muted" style="font-size:11.5px;margin-bottom:6px;">对称戒心：${esc(pressure.notes.join(" · "))}</div>` : ""}
         <div class="perk-tree-grid">
           ${ov.branches
             .map(

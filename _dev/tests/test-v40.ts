@@ -390,4 +390,84 @@ function fresh() {
   assert.ok(regKeys.length > 0);
 }
 
+// 14. 读心设伏心理战：高警觉下烟雾弹假征兆（扑空反噬 vs 识破反杀）
+{
+  const s = fresh();
+  s.round = 4;
+  s.ap = 2;
+  s.coach.power = 65;
+  const rv = E.ensureRival(s);
+  rv.heat = 65;
+  rv.trapIntercepts = 1;
+  E.setRng(() => 0.1);
+  const clue = E.planNextCoachIntent(s);
+  assert.ok(clue && clue.isFeint === true && clue.trueDomain && clue.trueDomain !== clue.domain);
+
+  // 轻信假征兆 -> 扑空且警觉上升
+  E.apSetCounterTrap(s, clue.domain);
+  s.round = 5;
+  const heatBefore = rv.heat;
+  E.tickRivalCoachRound(s);
+  assert.ok(rv.heat >= heatBefore);
+
+  // 识破假征兆 -> 击中 trueDomain 额外压权 −4（共 −14）
+  rv.heat = 65;
+  rv.trapIntercepts = 1;
+  s.round = 6;
+  s.ap = 2;
+  s.coach.power = 65;
+  E.setRng(() => 0.1);
+  const clue2 = E.planNextCoachIntent(s);
+  assert.ok(clue2 && clue2.isFeint && clue2.trueDomain);
+  E.apSetCounterTrap(s, clue2.trueDomain);
+  s.round = 7;
+  const pwrBefore = s.coach.power;
+  const hit = E.tickRivalCoachRound(s);
+  assert.ok(hit && hit.headline.includes("设伏大捷"));
+  assert.equal(s.coach.power, pwrBefore - 14);
+}
+
+// 15. 流派对称戒心 & 赛季大势词条
+{
+  const s = fresh();
+  const basePressure = E.perkCounterPressure(s);
+  assert.equal(basePressure.heatMult, 1);
+  assert.equal(basePressure.auditExtraPenalty, 0);
+
+  s.career.director.perkPoints = 2;
+  assert.equal(E.unlockDirectorPerk(s, "press_mole").ok, true);
+  assert.equal(E.unlockDirectorPerk(s, "fin_gate").ok, true);
+  const p = E.perkCounterPressure(s);
+  assert.ok(p.heatMult > 1);
+  assert.equal(p.auditExtraPenalty, 1);
+  assert.ok(p.notes.length >= 2);
+
+  const lockerBefore = s.lockerRoom;
+  const heatBefore = E.ensureRival(s).heat;
+  const theme = E.rollSeasonTheme(s, "austerity");
+  assert.equal(theme.id, "austerity");
+  assert.equal(E.currentSeasonTheme(s).id, "austerity");
+  assert.ok(s.lockerRoom <= lockerBefore);
+  assert.ok(E.ensureRival(s).heat >= heatBefore + 8);
+}
+
+// 16. 跨季宿敌网：解雇主帅登记 -> 跨季 T04 触发回旋镖
+{
+  const s = fresh();
+  s.cash = 100;
+  const oldCoachName = s.coach.name;
+  assert.equal(E.fireCoach(s).ok, true);
+  const nems = E.listNemeses(s);
+  assert.ok(nems.some((n) => n.kind === "coach" && n.name === oldCoachName));
+
+  s.season += 1;
+  s.round = 4;
+  const trustBefore = s.trust;
+  const boom = E.checkNemesisRound(s);
+  assert.ok(boom && boom.title.includes(oldCoachName));
+  assert.ok(s.trust < trustBefore);
+  // 同季不重复触发
+  assert.equal(E.checkNemesisRound(s), null);
+}
+
 console.log("✓ v4.0 + P0-P1 产品与玩法重构全套测试全部通过！");

@@ -20,6 +20,8 @@ interface CoachIntentClue {
   clue: string;
   plannedMove: CoachMoveResult["move"];
   forRound: number;
+  isFeint?: boolean;
+  trueDomain?: TrapDomain;
 }
 
 interface ArmedCounterTrap {
@@ -124,6 +126,8 @@ interface RivalState {
   sabotagedPid?: string;
   nextIntent?: CoachIntentClue | null;
   armedTrap?: ArmedCounterTrap | null;
+  trapIntercepts?: number;
+  lastTrapDomain?: TrapDomain;
   frozenUntilTurn?: number;
   truceUntilTurn?: number;
   truceUsedSeason?: number;
@@ -246,7 +250,12 @@ function addCoachHeat(s, delta: number) {
   // 队内存在未抓获的内鬼时，主帅警觉度增长加剧（但不向 UI 明牌解释原因）。
   const moleBoost =
     delta > 0 && s.espionage?.moleRole && !s.espionage?.caughtRole ? 1.5 : 1;
-  r.heat = clamp(Math.round(r.heat + delta * moleBoost), 0, 100);
+  // 宫斗权谋流天赋的对称戒心：对手越提防“老狐狸”，警觉升温越快。
+  const perkMult =
+    delta > 0 && typeof perkCounterPressure === "function"
+      ? perkCounterPressure(s).heatMult
+      : 1;
+  r.heat = clamp(Math.round(r.heat + delta * moleBoost * perkMult), 0, 100);
   return r.heat;
 }
 
@@ -867,11 +876,37 @@ function planNextCoachIntent(s): CoachIntentClue | null {
     plannedMove = r.heat >= 30 ? "wash_dirt" : "collect_dirt";
   }
 
+  // 心理战适应性：高警觉或已被截杀后，主帅有概率释放假征兆（烟雾弹）诱使玩家布错防。
+  const intercepts = r.trapIntercepts || 0;
+  const allDomains: TrapDomain[] = ["media", "finance", "locker", "wash"];
+  let shownDomain: TrapDomain = domain;
+  let trueDomain: TrapDomain | undefined;
+  let isFeint = false;
+  if (r.heat >= 55 || intercepts >= 1) {
+    const feintChance = clamp(
+      0.32 + (intercepts >= 2 ? 0.16 : intercepts * 0.08) + (r.heat >= 70 ? 0.08 : 0),
+      0.3,
+      0.56,
+    );
+    if (rng() < feintChance) {
+      const decoys = allDomains.filter((d) => d !== domain);
+      shownDomain = decoys[Math.floor(rng() * decoys.length)] || decoys[0];
+      trueDomain = domain;
+      isFeint = true;
+    } else if (r.lastTrapDomain && domain === r.lastTrapDomain) {
+      // 未放假消息时也会主动换招避开上次被拦截的领域。
+      const alts = allDomains.filter((d) => d !== r.lastTrapDomain);
+      domain = alts[Math.floor(rng() * alts.length)] || alts[0];
+      shownDomain = domain;
+    }
+  }
+
   r.nextIntent = {
-    domain,
-    clue: TRAP_DOMAINS[domain].clueText,
+    domain: shownDomain,
+    clue: TRAP_DOMAINS[shownDomain].clueText,
     plannedMove,
     forRound: s.round + 1,
+    ...(isFeint ? { isFeint: true, trueDomain } : {}),
   };
   return r.nextIntent;
 }
@@ -989,13 +1024,38 @@ function tickRivalCoachRound(s, externalOverride?: Partial<CoachMoveResult> | nu
   const trap = r.armedTrap;
   r.armedTrap = null;
 
-  // 设伏反制结算：若玩家精准预判主帅动作领域，当场打断并缴获筹码！
+  // 设伏反制结算：支持识破烟雾弹假动作；被假征兆骗空则警觉反升。
   const domain = moveDomainOf(move);
-  if (trap && domain && (trap.domain === domain || (r.nextIntent?.forRound === s.round && r.nextIntent.domain === trap.domain))) {
+  const intentThisRound = r.nextIntent?.forRound === s.round ? r.nextIntent : null;
+  const isFeintHit = !!(
+    trap &&
+    intentThisRound?.isFeint &&
+    intentThisRound.trueDomain &&
+    trap.domain === intentThisRound.trueDomain
+  );
+  const isFeintBaited = !!(
+    trap &&
+    intentThisRound?.isFeint &&
+    intentThisRound.trueDomain &&
+    trap.domain === intentThisRound.domain &&
+    trap.domain !== intentThisRound.trueDomain
+  );
+  const normalHit = !!(
+    trap &&
+    !intentThisRound?.isFeint &&
+    domain &&
+    (trap.domain === domain ||
+      (intentThisRound && intentThisRound.domain === trap.domain))
+  );
+  if (trap && (isFeintHit || normalHit)) {
     const tMeta = TRAP_DOMAINS[trap.domain];
-    const extraDrop = typeof hasPerk === "function" && hasPerk(s, "press_mole") ? 4 : 0;
+    const extraDrop =
+      (typeof hasPerk === "function" && hasPerk(s, "press_mole") ? 4 : 0) +
+      (isFeintHit ? 4 : 0);
     s.coach.power = clamp(s.coach.power - (10 + extraDrop), 0, 100);
     r.heat = clamp(r.heat - 8, 0, 100);
+    r.trapIntercepts = (r.trapIntercepts || 0) + 1;
+    r.lastTrapDomain = trap.domain;
     let burnedNote = "";
     if (typeof hasPerk === "function" && hasPerk(s, "press_burn_dirt") && r.dirt.length > 0) {
       const burned = r.dirt.shift();
@@ -1053,7 +1113,22 @@ function tickRivalCoachRound(s, externalOverride?: Partial<CoachMoveResult> | nu
   }
 
   const executed = executeCoachMove(s, move);
-  if (trap && move.move !== "quiet") {
+  if (trap && isFeintBaited) {
+    r.heat = clamp(r.heat + 8, 0, 100);
+    const baitMsg = `虚晃一枪！${s.coach.name} 故意放出假征兆骗你把防线押在「${trap.label}」，趁机避开布控反手出招（警觉 +8）！`;
+    addNews(s, "coach", "心理博弈", `中计：${s.coach.name} 烟雾弹得手`, baitMsg, "warn");
+    pushTurnRecap(s, `设伏中计！${s.coach.name} 释放假征兆避开「${trap.label}」（警觉 +8）`);
+    if (typeof recordCausalEcho === "function") {
+      recordCausalEcho(s, {
+        originSeason: s.season,
+        originRound: trap.setRound,
+        originLabel: `轻信征兆布控【${trap.label}】`,
+        outcomeTitle: `${s.coach.name} 假动作虚晃成功`,
+        impactText: `防线扑空 · 主帅警觉 +8`,
+        tone: "warn",
+      });
+    }
+  } else if (trap && move.move !== "quiet") {
     r.heat = clamp(r.heat - 5, 0, 100);
     pushTurnRecap(s, `「${trap.label}」未撞上对手主攻方向（警觉略降 −5）`);
   }
@@ -1260,4 +1335,121 @@ function checkGrudgeMatch(s) {
   const text = `复仇德比握手言和（${hit.gf}–${hit.ga} 战平旧主 ${grudge.clubName}），恩怨留待下次交锋再算！`;
   addNews(s, "board", "旧主恩怨", `战平旧主 ${grudge.clubName}`, text, "info");
   return { result: "D", text };
+}
+
+/* ---------- 跨季宿敌网（Nemesis）：旧帅 / 贱卖旧将 / 决裂经纪人跨季回旋镖 ---------- */
+interface NemesisEntry {
+  id: string;
+  kind: "coach" | "player" | "agent";
+  name: string;
+  reason: string;
+  originClubId: string;
+  originClubName: string;
+  season: number;
+  heat: 1 | 2 | 3;
+  settledSeason?: number;
+}
+
+const NEMESIS_CAP = 6;
+
+function ensureNemeses(s): NemesisEntry[] {
+  const d = s?.career?.director;
+  if (!d) return [];
+  if (!Array.isArray(d.nemeses)) d.nemeses = [];
+  return d.nemeses;
+}
+
+function registerNemesis(
+  s,
+  entry: {
+    kind: NemesisEntry["kind"];
+    name: string;
+    reason: string;
+    heat?: 1 | 2 | 3;
+  },
+): NemesisEntry | null {
+  if (!entry?.name || !s?.career?.director) return null;
+  const list = ensureNemeses(s);
+  const dup = list.find((n) => n.kind === entry.kind && n.name === entry.name);
+  if (dup) {
+    dup.heat = Math.min(3, dup.heat + 1) as 1 | 2 | 3;
+    dup.reason = entry.reason;
+    dup.season = s.season;
+    dup.originClubId = s.clubId;
+    dup.originClubName = s.clubName;
+    delete dup.settledSeason;
+    return dup;
+  }
+  const item: NemesisEntry = {
+    id: `nem_${entry.kind}_s${s.season}_${list.length + 1}`,
+    kind: entry.kind,
+    name: entry.name,
+    reason: entry.reason,
+    originClubId: s.clubId,
+    originClubName: s.clubName,
+    season: s.season,
+    heat: entry.heat || 1,
+  };
+  list.push(item);
+  if (list.length > NEMESIS_CAP) {
+    list.sort((a, b) => a.heat - b.heat || a.season - b.season);
+    list.shift();
+  }
+  return item;
+}
+
+function listNemeses(s): NemesisEntry[] {
+  return [...ensureNemeses(s)].sort(
+    (a, b) => b.heat - a.heat || b.season - a.season,
+  );
+}
+
+function checkNemesisRound(s) {
+  if (s.gameOver || s.round < 3 || s.round > 11 || footballWorld(s)?.unemployed)
+    return null;
+  const list = ensureNemeses(s);
+  const candidate = list.find(
+    (n) => n.season < s.season && n.settledSeason !== s.season,
+  );
+  if (!candidate) return null;
+  // 按确定性节奏分散触发，避免同回合多条宿敌轰炸。
+  if (s.round !== 4 && s.round !== 7 && s.round !== 10) return null;
+  candidate.settledSeason = s.season;
+
+  let title = "";
+  let text = "";
+  if (candidate.kind === "coach") {
+    title = `宿敌旧帅隔空炮轰：${candidate.name}`;
+    text = `曾在 ${candidate.originClubName} 与你决裂的主帅 ${candidate.name}（${candidate.reason}）公开质疑你的用人与更衣室掌控，看板信任小幅承压（信任 −${candidate.heat >= 2 ? 2 : 1}）。`;
+    s.trust = clamp(s.trust - (candidate.heat >= 2 ? 2 : 1), 0, 100);
+  } else if (candidate.kind === "player") {
+    title = `旧将隔空开炮：${candidate.name}`;
+    text = `当年被你送走的 ${candidate.name}（${candidate.reason}）在采访中暗讽老东家目光短浅，引发北看台议论（更衣室 −2）。`;
+    s.lockerRoom = clamp(s.lockerRoom - 2, 0, 100);
+  } else {
+    title = `宿敌经纪人放风阻击：${candidate.name}`;
+    text = `曾与你结怨的经纪人 ${candidate.name}（${candidate.reason}）向媒体散布对你不利的谈判风声，对手警觉度略有上升。`;
+    addCoachHeat(s, 6);
+  }
+  addNews(s, "board", "跨季宿敌", title, text, "warn");
+  if (typeof pushFanComment === "function") {
+    pushFanComment(
+      s,
+      "@足坛观察者",
+      `恩怨真是轮回：当年 S${candidate.season} 的「${candidate.name} · ${candidate.reason}」，这赛季又被翻出来了。`,
+      "boomerang",
+      "宿敌回响",
+    );
+  }
+  if (typeof recordCausalEcho === "function") {
+    recordCausalEcho(s, {
+      originSeason: candidate.season,
+      originRound: 1,
+      originLabel: `S${candidate.season} ${candidate.originClubName} · ${candidate.reason}`,
+      outcomeTitle: title,
+      impactText: `跨季宿敌回旋镖（怨恨 Lv.${candidate.heat}）`,
+      tone: "warn",
+    });
+  }
+  return { nemesis: candidate, title, text };
 }
