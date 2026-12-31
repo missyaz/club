@@ -22,6 +22,8 @@ vm.runInContext(
   script.replace(
     "const Engine = {",
     "const Engine = { matchSide, freshClubForm, momentumRate, fixtureLoad, strainRisk, selectionWeights, " +
+      "expectedGoals, incidentRates, neutralIncidentSide, playFixture, backgroundPreparation, " +
+      "tourPreparation, offseasonLocker, recruitmentNeeds, buildWorldBriefing, worldPersonKey, manageRival, " +
       "demandedWage, seniorTarget, recordGate, settleOperations, beginOperations, worldClub, worldRoster, autonomousMarket, openAuction, activeAuction, marketPerson,",
   ),
   env,
@@ -468,12 +470,13 @@ function fresh(club = "eng_man_red") {
     ...side, locker: 100, fit: 1, support: 100, form: { ...form, wins: 9, shock: 0.018 },
   }, { home: true, motivation: 1, points: 100 });
   assert.equal(high.softRate, 0.08);
-  assert.equal(high.points, 4);
+  assert.equal(high.points, 2.5);
   assert(high.nearLimit);
   const low = E.computeSidePower({
     ...side, locker: 0, fit: 0, support: 0, wear: 0.5, posPenalty: -20,
     form: { ...form, losses: 9, shock: -0.022 }, resilience: 1.35,
   }, { home: true, motivation: -1, points: -100 });
+  assert.equal(low.points, -2.5);
   assert.equal(low.softRate, -0.1);
   assert.equal(low.momentum, -0.045);
   assert.equal(low.posPenalty, -10);
@@ -487,21 +490,192 @@ function fresh(club = "eng_man_red") {
   assert.equal(E.momentumRate({ ...form, losses: 3 }, 0.5), -0.0125);
 }
 
-// 真实比分采样，用同一条稳定随机流同时检查冷门与红牌频率。
+// 不写死胜率。交换实力差后两端期望应互换，进球长尾不能在六球被截断。
 {
-  const random = E.NEWGEN.stream("plus15");
-  const counts = [0, 0, 0];
-  let reds = 0;
-  for (let i = 0; i < 100000; i++) {
-    const { hg, ag, notes } = E.simulateScore(15, random);
-    counts[1 + Math.sign(ag - hg)]++;
-    if (notes.some((text) => text.includes("红牌"))) reds++;
+  const random = E.NEWGEN.stream("multiplicative");
+  for (const gap of [0, 5, 10, 20, 30, 60]) {
+    const [left, right] = E.expectedGoals(gap);
+    const [reverse, opposite] = E.expectedGoals(-gap);
+    assert(Math.abs(left - 1.32 * Math.exp(0.032 * gap)) < 1e-10);
+    assert(Math.abs(right - reverse) < 1e-10 && Math.abs(left - opposite) < 1e-10);
+    assert(right > 0 && Math.abs(left * right - 1.32 ** 2) < 1e-10);
+    assert(Math.abs(E.expectedGoals(gap, 0.85)[0] - left * 0.85) < 1e-10);
+    assert(Math.abs(E.expectedGoals(gap, 0.85)[1] - right * 0.85) < 1e-10);
   }
-  const [wins, draws, losses] = counts;
-  assert(wins >= 65000 && wins <= 72000);
-  assert(draws >= 18000 && draws <= 22000);
-  assert(losses >= 10000 && losses <= 14000);
-  assert(reds >= 8000 && reds <= 10000);
+  assert(E.expectedGoals(60)[1] < 0.22);
+  let goals = 0;
+  let high = 0;
+  let reds = 0;
+  for (let i = 0; i < 30000; i++) {
+    const { hg, ag, notes } = E.simulateScore(0, random);
+    goals += hg + ag;
+    high = Math.max(high, hg, ag);
+    if (notes.some(text => text.includes("红牌"))) reds++;
+  }
+  assert(goals / 30000 > 2.55 && goals / 30000 < 2.75);
+  assert(high > 6 && reds > 2400 && reds < 3000);
+}
+
+// 每次只改变一项真实特征，核对红牌、失误、神扑和临门表现的方向。
+{
+  const neutral = E.neutralIncidentSide;
+  const rates = (changes, intensity = 1) => E.incidentRates({ ...neutral, ...changes }, intensity);
+  const base = rates({});
+  for (const risk of [rates({ wear: 0.09 }), rates({ locker: 30 }),
+    rates({ resilience: 1.35 }), rates({}, 1.16)]) {
+    assert(risk.red > base.red && risk.mistake > base.mistake);
+  }
+  assert.equal(rates({ gkAbility: 0 }).keeper, 0);
+  assert(rates({ gkAbility: 90 }).keeper > rates({ gkAbility: 60 }).keeper);
+  assert(rates({ sharpness: 40 }).misfire > base.misfire);
+  assert(rates({ wear: 0.1 }).misfire > base.misfire);
+  assert(rates({ resilience: 0.5 }).composure > base.composure);
+  const saves = (gkAbility: number) => E.simulateScore(0, () => 0.11, false, true, true,
+    { ...neutral, gkAbility }, neutral).notes.some(note => note.includes("主队门将"));
+  assert(saves(90) && !saves(60));
+  const empty = E.simulateScore(0, () => 0, true, false, false);
+  assert.equal(empty.hg + empty.ag, 0);
+  assert(!empty.notes.some(note => note.includes("绝杀")));
+}
+
+// 备战、战术和季末回归共用规则，主帅决定的阵型影响引援顺序。
+{
+  const s = fresh();
+  s.director.tour = { prep: 10 };
+  assert.equal(E.tourPreparation(s), 2);
+  s.round = 8;
+  assert.equal(E.tourPreparation(s), 0);
+  assert.equal(E.offseasonLocker(88, 5, false), 81);
+  assert.equal(E.offseasonLocker(48, 1, true), 59);
+  const side = E.matchSide(s, s.clubId, s.league, false);
+  const keeper = side.sel.slots.find(slot => slot.key === "GK");
+  assert.equal(side.gkAbility, keeper.effectiveAbility);
+  const tactics = ["传控渗透", "铁桶防反", "边路冲击", "高位逼抢", "铁桶防反"];
+  for (let i = 1; i < tactics.length; i++) {
+    const edge = (tactic, opponentTactic) =>
+      E.computeSidePower({ ...side, fit: 0.5, tactic }, { opponentTactic }).tactics;
+    assert.equal(edge(tactics[i], tactics[i - 1]), 0.025);
+    assert.equal(edge(tactics[i - 1], tactics[i]), -0.025);
+  }
+  const missingKeeper = s.squad.filter(p => p.position !== "门将");
+  assert.equal(E.recruitmentNeeds(missingKeeper, s)[0].position, "门将");
+}
+
+// 到期选帅同时考虑成绩、声望和现金。达标留任，未达标但没有合格候选人时续短约。
+{
+  const s = fresh();
+  const id = "esp_mad_white";
+  const club = E.worldClub(s, id);
+  const original = club.coach.coach_id;
+  club.coach.contract_years = 0;
+  club.cash = 40;
+  E.manageRival(s, id, 1, new Set(), false);
+  assert.equal(club.coach.coach_id, original);
+  assert.equal(club.coach.contract_years, 1);
+  const occupied = new Set(E.CLUBS_DB.free_agent_coaches.map(c => c.coach_id));
+  club.coach.contract_years = 0;
+  E.manageRival(s, id, 2, occupied, false);
+  assert.equal(club.coach.coach_id, original);
+  assert.equal(club.cash, 40);
+  club.coach.contract_years = 0;
+  E.manageRival(s, id, 2, new Set(), false);
+  assert.notEqual(club.coach.coach_id, original);
+  assert(club.coach.ability >= 83);
+  assert.equal(club.cash, 37);
+}
+
+// 同回合联赛后接杯赛，AI 继承个人负荷。补算签表只读，正式结算后再产生重点新闻。
+{
+  const s = fresh();
+  s.round = 7;
+  const ids = E.CLUBS_DB.clubs.filter(c => c.league === "西甲")
+    .sort((a, b) => b.reputation - a.reputation).slice(0, 2).map(c => c.club_id);
+  const prepare = (cup: boolean) => ids.map(id => {
+    E.worldClub(s, id);
+    return E.matchSide(s, id, "西甲", cup);
+  });
+  const [home, away] = prepare(false);
+  assert(E.backgroundPreparation(s, home, true) <= 1.5);
+  const match = E.playFixture(s, home, away, () => 0.08);
+  assert(!home.form.highlight);
+  match.finish();
+  assert(home.form.highlight || away.form.highlight);
+  const [host, guest] = prepare(true);
+  assert(host.players.some(p => p.startsInRow === 1));
+  const cup = E.playFixture(s, host, guest, () => 0.5, { kind: "ucl", rounds: [[], []] });
+  cup.finish();
+  const [next] = prepare(false);
+  assert(next.roster.some(p => p.startsInRow === 2 && p.fitness < 100));
+  assert(next.roster.some(p => p.idleGames >= 2 && p.sharpness < 100));
+  assert(E.backgroundPreparation(s, next, false) >= -1);
+  E.buildWorldBriefing(s);
+  const brief = s.director.worldBrief.items.find(item => item.detail.includes("神扑"));
+  assert(brief && s.world.facts.some(fact => fact.text.includes(brief.detail)));
+  const count = s.world.facts.length;
+  E.buildWorldBriefing(s);
+  assert.equal(s.world.facts.length, count);
+}
+
+// 固定抽样次序，验证弱旅主场收缩时只放慢节奏，爆冷和支持度在终场入账。
+{
+  const s = fresh();
+  s.round = 6;
+  const opposition = E.CLUBS_DB.clubs.find(c => c.league === "英冠");
+  E.worldClub(s, opposition.club_id);
+  const home = E.matchSide(s, opposition.club_id, "英冠", true);
+  const away = E.matchSide(s, s.clubId, s.league, true);
+  home.club.fans = 60;
+  home.form.wins = 2;
+  home.xiBase = 55;
+  home.coachAbility = 55;
+  home.power = E.computeSidePower(home).power;
+  const draws = [0.1, 0.9, 0.99999, 0];
+  const match = E.playFixture(s, home, away, () => draws.shift() ?? 0.5, {
+    kind: "domestic_cup", rounds: [],
+  });
+  const gap = match.left.power.power - match.right.power.power;
+  assert(gap < -12 && match.hg - match.ag >= 3);
+  assert.deepEqual(match.xg, E.expectedGoals(gap, 0.85));
+  assert(match.notes.some(note => note.includes("爆冷")));
+  assert.equal(home.form.upsetTurn, undefined);
+  assert.equal(home.club.fans, 60);
+  match.finish();
+  assert.equal(home.form.upsetTurn, 6);
+  assert.equal(home.club.fans, 63);
+}
+
+// 同赛段再赛、读档和下一赛段均不能把受伤日期顺延。
+{
+  const s = fresh();
+  s.round = 9;
+  const id = "esp_mad_white";
+  const club = E.worldClub(s, id);
+  const opponent = () => E.matchSide(s, s.clubId, s.league, true);
+  const side = () => E.matchSide(s, id, "西甲", true);
+  const first = side();
+  const key = E.worldPersonKey(first.players[0]);
+  const stage = { kind: "ucl", rounds: [[], []] };
+  // 只让该队第一名出场球员触发伤病。
+  const start = first.roster.findIndex(p => E.worldPersonKey(p) === key);
+  const draws = Array(start).fill(0.5);
+  let finished = false;
+  draws.push(0);
+  const injury = E.playFixture(s, first, opponent(), () => finished ? draws.shift() ?? 0.5 : 0.5, stage);
+  finished = true;
+  injury.finish();
+  const deadline = club.loads[key][4];
+  assert(deadline > s.round);
+  const second = side();
+  assert(!second.lineup.includes(key));
+  E.playFixture(s, second, opponent(), () => 0.5, stage).finish();
+  assert.equal(club.loads[key][4], deadline);
+  const saved = JSON.parse(JSON.stringify(s));
+  const remaining = () => E.matchSide(saved, id, "西甲", true).roster
+    .find(p => E.worldPersonKey(p) === key).injuredRounds ?? 0;
+  saved.round = deadline;
+  assert.equal(remaining(), 1);
+  saved.round++;
+  assert.equal(remaining(), 0);
 }
 
 // 总监只控制战略。主帅关系决定执行权重，替补与连续首发分别影响脚感和健康。

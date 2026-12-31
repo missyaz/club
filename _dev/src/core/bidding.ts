@@ -554,8 +554,7 @@ function preparePurchase(s, t, neg, fee, down, swap, allowLastCall = false) {
         " 以更合适的费用和个人待遇签下 " +
         t.name +
         "，本队未扣款";
-      addNews(
-        s,
+      recordClubNews(s, "转会",
         "transfer",
         "遭遇截胡",
         t.name + " 选择其他球队",

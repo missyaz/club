@@ -507,20 +507,31 @@ function validateEvent(s, event) {
     id: "original:" + actions.join(","),
     no: 0,
     tag: "原创",
-    cooldown: 6,
+    cooldown: 12,
     fingerprint: choices
       .map((o) => o.types.slice().sort().join(","))
       .sort()
       .join("|"),
   };
-  if (!eligibleStory(s, family, p.player_id)) return null;
-  return { p, family, choices };
+  // 标题去掉球员名和标点后独立计时，换动作不能重发同一故事。
+  const normalize = (value: string) => value.normalize("NFKC").toLowerCase()
+    .replace(/[\s\p{P}\p{S}]/gu, "");
+  const title = normalize(event.title).replaceAll(normalize(p.name), "");
+  const titleKey = "originalTitle:" + title;
+  const actorKey = "originalPerson:" + personKey(p);
+  const history = s.world.history;
+  const turn = absTurn(s);
+  if ((title && turn - history[titleKey] < 12) || turn - history[actorKey] < 6 ||
+      !eligibleStory(s, family, p.player_id)) return null;
+  return { p, family, choices, titleKey, actorKey };
 }
 // 原创卡与固定卡共用调度和冷却记录。
 function attachEvent(s, event, manual = false) {
   const valid = validateEvent(s, event);
   if (!valid) return false;
-  const { family, p, choices } = valid;
+  const { family, p, choices, titleKey, actorKey } = valid;
+  // 只在发卡时登记，候选预检不消耗名额。
+  s.world.history[titleKey] = s.world.history[actorKey] = absTurn(s);
   pushEventInstance(
     s,
     { ...family, options: choices },
@@ -624,6 +635,12 @@ function deliverBusiness(s, p, q) {
     s.inboxEvents.some((c) => c.args.type === q.type)
   )
     return null;
+  // 业务邀约按对象计时，不阻塞其他球员。
+  const business = {
+    id: "__business__:" + q.type + (sponsor ? "" : ":" + personKey(p)),
+    tag: sponsor ? "财政" : "转会",
+  };
+  if (absTurn(s) - s.world.history[business.id] < 6) return null;
   const terms = sponsor
     ? SPONSOR_TIERS.map((t) => ({
         label: t.name,
@@ -643,6 +660,7 @@ function deliverBusiness(s, p, q) {
             loanDestination(s, p.player_id) + " · 本队承担 50% 周薪 · 可召回",
         },
       ];
+  noteStory(s, business, { pid: sponsor ? null : p.player_id });
   const title = sponsor ? "胸前赞助洽谈" : p.name + " · 外租邀约";
   s.inboxEvents.push({
     uid: "business_" + q.key,

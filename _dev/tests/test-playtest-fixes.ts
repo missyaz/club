@@ -23,7 +23,11 @@ function makeContext(extra: Record<string, any> = {}) {
   vm.createContext(ctx);
   const patched = script.replace(
     "function boot() {",
-    "globalThis.__TEST__ = { bootStorage, flushJournal, GameStorage, App, careers, snapshot, journalState, hasPersistentStorage, journalStatus, CLUB_STYLE, domesticGoals, removePlayer, tickAtmosphereAfterMatch, renderNegotiationModal, renderHireModal, renderStaffTab, renderTopHeader, renderTransferTab, renderFinanceTab, renderAuditScreen, renderGame, renderLobbySettingsModal, readableMemorySummary }; function boot() {",
+    "globalThis.__TEST__ = { remember, decodeBundle, collectMemory, bootStorage, flushJournal, " +
+      "GameStorage, App, careers, snapshot, journalState, hasPersistentStorage, journalStatus, " +
+      "CLUB_STYLE, domesticGoals, removePlayer, tickAtmosphereAfterMatch, renderNegotiationModal, " +
+      "renderHireModal, renderStaffTab, renderTopHeader, renderTransferTab, renderFinanceTab, " +
+      "renderAuditScreen, renderGame, renderLobbySettingsModal, readableMemorySummary }; function boot() {",
   );
   vm.runInContext(patched, ctx);
   return { ctx, E: ctx.FD_ENGINE, T: ctx.__TEST__, storage };
@@ -184,6 +188,26 @@ async function run() {
     assert.equal(reload.GameStorage.load().cash, 88);
     await reload.GameStorage.clear();
     assert(values.has(key), "删除 IDB 档不能影响原 localStorage 档");
+    // 模拟只够写入精简副本的浏览器，原文仍应可完整导出，旧里程碑不能丢。
+    const milestone = T.remember(restored, "往季夺冠", null, "比赛", undefined, true);
+    const early = T.remember(restored, "早期赛段", null, "比赛");
+    for (let i = 0; i < 3000; i++) {
+      T.remember(restored, "普通战报 " + i, null, "比赛");
+    }
+    const write = ls.setItem;
+    ls.setItem = (name, data) => {
+      if (data.includes(early.text)) {
+        throw Object.assign(Error("full"), { name: "QuotaExceededError" });
+      }
+      return write(name, data);
+    };
+    await T.flushJournal(restored);
+    const limited = T.decodeBundle(JSON.parse(values.get(key)));
+    const saved = T.collectMemory(limited).memory;
+    assert(saved.some(f => f.id === milestone.id));
+    assert(!saved.some(f => f.id === early.id));
+    assert.equal(saved.filter(f => f.text.startsWith("普通战报 ")).length, 3000);
+    assert(T.snapshot(restored).files["memory.md"].includes(early.text));
     // 配额已满仍要恢复旧档，写入失败保留上次成功的快照。
     ls.setItem = () => {
       throw Object.assign(Error("full"), { name: "QuotaExceededError" });

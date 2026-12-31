@@ -8,6 +8,8 @@ const coventry = E.CLUBS_DB.clubs.find((c) => c.display_name === "考文垂");
 
 // 相邻对手相差两分，玩家插入指定名次，保留审计扣分重新排名的路径。
 function finish(s, rank: number, seed = 1) {
+  // 完整世界和旧档的附加赛分别读取世界种子和赛季种子。
+  s.career.sim.seed = seed;
   s.newgenSeed = seed;
   s.round = 12;
   s.trust = 100;
@@ -75,7 +77,7 @@ for (const rank of [18, 1, 17, 20, 24, 2]) {
 // 四个名次各有一个附加赛席位，胜负由种子与战力决定，不能直接按第三名升级。
 for (const rank of [3, 4, 5, 6, 7]) {
   const s = E.newGame(coventry.club_id);
-  const outcome = finish(s, rank, 3);
+  const outcome = finish(s, rank, 6);
   assert.equal(outcome.playoffs.length, 3);
   assert.equal(outcome.promoted.length, 3);
   assert.equal(outcome.relegated.length, 3);

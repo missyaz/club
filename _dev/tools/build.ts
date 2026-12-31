@@ -163,7 +163,7 @@ if (fs.existsSync(spritePngPath) && fs.existsSync(spriteMapPath)) {
 
 const css =
   logoSpriteCss +
-  ["styles", "network", "senior", "office"]
+  ["styles", "network", "senior", "office", "broadcast"]
     .map((name) => read("_dev/src/ui/" + name + ".css"))
     .join("\n");
 const dataJs = read("_dev/src/core/data-base.ts")
@@ -191,6 +191,7 @@ const engineJs = [
   "prestige",
   "match",
   "match-model",
+  "broadcast",
   "rotation",
   "club-cycle",
   "loan",
@@ -358,6 +359,8 @@ const uiJs = [
   "ui/opening",
   "ui/ui",
   "ui/ui-views",
+  "ui/pitch-renderer",
+  "ui/broadcast",
   "ui/office",
   "ui/senior",
   "ui/ui-tabs",
@@ -442,7 +445,10 @@ const wechatAiJs = ["harness", "simulation", "advisors", "editorial", "ai"]
   .join("\n")
   .replace("/*__SKILLS__*/ null", '({global:"",skills:{},routes:{}})');
 const wechatJournalJs = read("_dev/src/storage/journal.ts");
-const wechatEntryJs = read("_dev/src/wechat.ts");
+const wechatEntryJs = [
+  read("_dev/src/ui/pitch-renderer.ts"),
+  read("_dev/src/wechat.ts"),
+].join("\n");
 
 const wechatPlayJs = `(function () {
   'use strict';

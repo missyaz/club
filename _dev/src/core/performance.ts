@@ -26,7 +26,7 @@ function fitsSystem(p, tactic) {
 }
 
 // 按每场实际入选阵容计数，进球归属使用独立随机流，不改变比分。
-function recordFixture(s, rd: number | string, goals: number, selection?, substitutes = []) {
+function recordFixture(s, rd: number | string, goals: number, selection?, substitutes = [], planned?) {
   const league = typeof rd === "number";
   const xi = selection?.xi ?? selectBestXI(s, league).xi;
   // 联赛轮次是数字，杯赛使用独立的字符串标识。
@@ -39,8 +39,9 @@ function recordFixture(s, rd: number | string, goals: number, selection?, substi
     p.stats.available = (p.stats.available ?? 0) + 1;
     if (p.terms) p.terms.available++;
   }
-  const outfield = xi.filter((p) => p.position !== "门将");
-  const shots = outfield.length ? outfield : xi;
+  const participants = planned ? [...xi, ...substitutes] : xi;
+  const outfield = participants.filter(p => p.position !== "门将");
+  const shots = outfield.length ? outfield : participants;
   const scorers = [];
   for (const p of [...xi, ...substitutes]) {
     p.stats.games++;
@@ -56,10 +57,13 @@ function recordFixture(s, rd: number | string, goals: number, selection?, substi
     }
   }
   for (let i = 0; i < goals && shots.length; i++) {
-    const scorer = shots[Math.floor(rng() * shots.length)];
+    // 射手由时间轴指定，旧档和独立统计调用仍可按赛季种子分配。
+    const scorer = planned ? participants.find(p => p.player_id === planned[i].goal)
+      : shots[Math.floor(rng() * shots.length)];
     scorer.stats.goals++;
-    const teammates = shots.filter((p) => p !== scorer);
-    const passer = teammates[Math.floor(rng() * teammates.length)];
+    const teammates = shots.filter(p => p !== scorer);
+    const passer = planned ? teammates.find(p => p.player_id === planned[i].assist)
+      : teammates[Math.floor(rng() * teammates.length)];
     if (passer) passer.stats.assists++;
     scorers.push({ goal: scorer.player_id, assist: passer?.player_id });
   }

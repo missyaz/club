@@ -1621,6 +1621,13 @@ function finalizeSigning(s, feeOverride?: number, allowLastCall = false) {
   ]
     .filter(Boolean)
     .join("，");
+  // 记录实际成交条款，不采用谈判初始报价。
+  const seller = t.source_club_name || (t.isFreeAgent ? "自由市场" : "");
+  remember(s, (t.isFreeAgent ? "免签" : "转入") + (seller ? " · " + seller : "") +
+    " · 总价 €" + fee + "M，首付 €" + down + "M，分期 €" + deferred +
+    "M，周薪 €" + p.wage_k + "K，合同 " + p.contract_years + " 年" +
+    (swapP ? "，互换送出 " + swapP.name : ""), p, "转会", undefined, fee >= 30);
+  if (swapP) remember(s, "互换转出 · 换入 " + p.name, swapP, "转会");
   addNews(
     s,
     "transfer",
@@ -2744,8 +2751,7 @@ function raiseListing(s) {
     nm = l.playerName;
   s.saleBlocked[pid] = true;
   s.listing = null;
-  addNews(
-    s,
+  recordClubNews(s, "转会",
     "transfer",
     "卖人谈崩",
     `${nm} 抬价过猛导致交易告吹`,
@@ -3035,6 +3041,10 @@ function acceptListing(s, offerId) {
     s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
   if (isBelovedPlayer(p)) shiftFanMood(s, -1, `出售标志球员 ${p.name}`);
   const ownerNote = ownerSaleHook(s, p, netFfp);
+  remember(s, "转出至" + o.buyer + " · 总价 €" + o.total + "M，首付 €" +
+    o.immediate + "M，分期 €" + round1(o.total - o.immediate) + "M，二转支出 €" +
+    clawback + "M，原周薪 €" + p.wage_k + "K，原合同剩余 " + p.contract_years +
+    " 年", p, "转会", undefined, o.total >= 30);
   addNews(
     s,
     "transfer",
@@ -3128,8 +3138,7 @@ function terminatePlayerContract(s, playerId: string) {
     }
   }
   if (isBelovedPlayer(p)) shiftFanMood(s, -1, `解约标志球员 ${p.name}`);
-  addNews(
-    s,
+  recordClubNews(s, "转会",
     "transfer",
     "协商解约",
     `${p.name} 提前解约离队`,
@@ -3168,8 +3177,7 @@ function cashoutSellOnClause(s, formerId: string) {
   delete p.resale;
   tourRevenue(s, payout, `提前买断二转条款·${p.name}`);
   s.seasonStats.sold = round1((s.seasonStats.sold || 0) + payout);
-  addNews(
-    s,
+  recordClubNews(s, "财政",
     "finance",
     "二转套现",
     `提前变现 ${p.name} 二转条款 +€${payout}M`,

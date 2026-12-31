@@ -79,11 +79,13 @@ function settingsAI(cfg) {
   </div></details>
   <button class="mini-btn pri block" data-act="ai-cfg-save">保存模式和连接</button></div>`;
 }
-function readableMemorySummary(s) {
-  const j = collectMemory(s);
-  const lines = j.memory
-    .slice(-40)
-    .reverse()
+// 只渲染当前页，翻页从完整档案读取，不受运行时保留季数限制。
+const memoryPageSize = 30;
+function readableMemorySummary(s, topic = "全部", page = 0, panel = "memory") {
+  const memory = collectMemory(s).memory;
+  const rows = topic === "全部" ? memory : memory.filter(f => memoryTopic(f.kind) === topic);
+  const end = rows.length - page * memoryPageSize;
+  const lines = rows.slice(Math.max(0, end - memoryPageSize), end).reverse()
     .map(
       (f) =>
         `S${f.season || s.season} T${String(((f.turn || 1) - 1) % 12 + 1).padStart(2, "0")} · [${f.kind || f.section || "记录"}] ${String(f.text || "").replace(/[\r\n]+/g, " ")}`,
@@ -92,14 +94,28 @@ function readableMemorySummary(s) {
     (q) => q.status === "进行中",
   ).length;
   const openEvents = (s.inboxEvents || []).length;
-  const header = `已归档事实 ${j.memory.length} 条${openPromises ? ` · 进行中承诺 ${openPromises} 项` : ""}${openEvents ? ` · 当前待办 ${openEvents} 项` : ""}`;
-  return lines.length ? header + "\n" + lines.join("\n") : header + "\n暂无历史记录。";
+  const total = Math.max(1, Math.ceil(rows.length / memoryPageSize));
+  const header = `共 ${rows.length} 条 · 第 ${page + 1}/${total} 页${openPromises ? ` · 进行中承诺 ${openPromises} 项` : ""}${openEvents ? ` · 待办 ${openEvents} 项` : ""}`;
+  return `<div class="small">${esc(header)}</div>
+    <div class="btn-row">
+      ${page ? careerButton(panel, "上一页", page - 1) : ""}
+      ${page + 1 < total ? careerButton(panel, "下一页", page + 1) : ""}
+    </div>
+    <pre class="career-pre">${esc(lines.join("\n\n") || "暂无历史记录。")}</pre>`;
+}
+// 本地历史和名人堂共用完整记忆，每次只渲染当前页。
+function memoryBrowser(s, panel = "memory") {
+  return `<div class="fold-body form-stack">
+    <select id="${panel}-topic" class="text-input" aria-label="按类别筛选记忆">
+      ${memoryTopics.map(topic => `<option>${topic}</option>`).join("")}
+    </select>
+    <div id="${panel}-page">${readableMemorySummary(s, "全部", 0, panel)}</div>
+  </div>`;
 }
 function memoryPanel(s) {
-  const j = journalState(s);
   return `<div class="career-panel sp-card" style="margin-bottom:8px;">
   <div class="card-head"><strong>本地历史 · Markdown</strong>${careerButton("retry", "重新保存")}</div>
-  <p id="memory-status" style="margin:0;">${esc(journalStatus(s))}${j.reason ? " · " + esc(j.reason) : ""}</p>
+  <p id="memory-status" style="margin:0;">${esc(journalStatus(s))}</p>
   <details class="ui-fold"><summary><span class="fold-left"><span>查找对话原话</span><span class="tag royal">${s.chatLog.length} 条</span></span></summary>
   <div class="fold-body form-stack">
     <input id="history-word" class="text-input" placeholder="关键词">
@@ -113,7 +129,9 @@ function memoryPanel(s) {
     ${careerButton("search", "查找原话")}
     <div id="history-results"></div>
   </div></details>
-  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆 · 摘要</span><span class="tag">自动压缩</span></span></summary><div class="fold-body"><pre class="career-pre">${esc(readableMemorySummary(s))}</pre></div></details></div>`;
+  <details class="ui-fold"><summary><span class="fold-left"><span>长期记忆 · 俱乐部历史</span></span></summary>
+    ${memoryBrowser(s)}
+  </details></div>`;
 }
 // 预览属于当前页面会话，异步序号不随草案存档。
 let talkRequest = 0;
@@ -160,11 +178,9 @@ function careerPanel(s) {
  ${p.retired && p.profile.played && !w.hall.includes(personKey(p)) ? `<div class="btn-row">${careerButton("hall", "提名名人堂", w.former.indexOf(p))}</div>` : ""}</div></details>`,
    )
    .join("")}
-  <details class="ui-fold"><summary><span class="fold-left"><span>全部历史</span>${w.archivedFactCount ? `<span class="tag">另归档 ${w.archivedFactCount} 条</span>` : ""}</span></summary><div class="fold-body">${w.facts
-    .slice()
-    .reverse()
-    .map((f) => "<p>" + esc(factLine(f)) + "</p>")
-    .join("")}</div></details></div></details>
+  <details class="ui-fold"><summary><span class="fold-left"><span>全部历史</span></span></summary>
+    ${memoryBrowser(s, "club-memory")}
+  </details></div></details>
  <details class="ui-fold"><summary><span class="fold-left"><span>承诺与谈判</span><span class="tag ${w.promises.filter((q) => q.status === "进行中").length ? "amber" : ""}">${w.promises.filter((q) => q.status === "进行中").length} 项待履行</span></span></summary>
  <div class="fold-body form-stack">
  ${w.promises.map((q) => `<div class="row-item sub"><div class="row-left"><strong>${esc(q.name)} <span class="tag ${q.status === "进行中" ? "amber" : "emerald"}">${esc(q.status)}</span></strong><small>${esc(q.condition)} · 期限 T${q.due}</small></div></div>`).join("")}
@@ -174,6 +190,11 @@ function careerPanel(s) {
  <div id="promise-preview">${draftControls(s)}</div></div></details></section>`;
 }
 async function careerClick(s, action, i) {
+  if (action === "memory" || action === "club-memory") {
+    const topic = (document.getElementById(action + "-topic") as HTMLSelectElement).value;
+    document.getElementById(action + "-page").innerHTML = readableMemorySummary(s, topic, i, action);
+    return;
+  }
   if (action === "retry") return scheduleJournal(s);
   if (action === "search") {
     const input = (k) =>

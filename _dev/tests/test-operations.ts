@@ -30,6 +30,10 @@ function turn(s, year: number, round: number) {
   s.cash = 10;
   assert(E.startFacility(s, "stadium").ok);
   assert(!E.startFacility(s, "stadium").ok);
+  const works = s.world.facts.filter(f => f.kind === "建设" && f.text.includes("球场开工"));
+  assert.equal(works.length, 1);
+  assert.equal(works[0].turn, 11);
+  assert(works[0].text.includes("€10M"));
   assert.equal(s.cash, 0);
   assert.equal(s.ffpMargin, margin);
   assert.equal(s.ledger.filter((x) => x.label === "施工·球场").length, 1);
@@ -57,6 +61,11 @@ function turn(s, year: number, round: number) {
     25000,
   );
   assert.equal(next.cash, s.cash);
+  // 年度维护费随账本入档，重复执行同一季的结算不得再扣或重复记忆。
+  const paid = JSON.parse(JSON.stringify(next));
+  E.settleOperations(paid);
+  E.settleOperations(paid);
+  assert.equal(paid.world.facts.filter(f => f.kind === "财政" && f.text.includes("设施年度维护费")).length, 1);
   // 对照相同球员、教练和种子，检查小数成长也按投用后倍率计入。
   const control = JSON.parse(JSON.stringify(next));
   delete E.clubOperations(control).completions.training;
@@ -118,7 +127,8 @@ function turn(s, year: number, round: number) {
   op.completions = { stadium: [1, 1, 1] };
   const cash = s.cash;
   const margin = s.ffpMargin;
-  const draft = { ...op.ticketPolicy, regularPrice: 80 };
+  // 高季票配额使漏扣的成本超过账本的取整阈值。
+  const draft = { ...op.ticketPolicy, regularPrice: 80, seasonQuotaPct: 0.7 };
   assert.ok(E.floatTicketPrices(s, draft).ok);
   assert.ok(!E.floatTicketPrices(s, draft).ok);
   assert.ok(E.applyTicketPrices(s, draft).ok);
@@ -126,22 +136,35 @@ function turn(s, year: number, round: number) {
   E.beginOperations(s);
   E.beginOperations(s);
   const advance = op.ticketPolicy.seasonTotalCash;
+  const sales = s.world.facts.filter(f => f.kind === "经营" && f.text.includes("季票发售"));
+  assert.equal(sales.length, 1);
+  assert(sales[0].text.includes("预收递延 €" + advance + "M"));
+  assert(s.world.facts.some(f => f.kind === "经营" && f.text.includes("票价放风")));
+  assert(s.world.facts.some(f => f.kind === "经营" && f.text.includes("确认票价")));
   assert.equal(s.cash, cash + advance);
   assert.equal(s.ffpMargin, margin);
   assert.equal(E.financialStatementSummary(s).revenue.matchday, 0);
   assert.ok(!E.applyTicketPrices(s, { ...draft, seasonPricePerGame: 30 }).ok);
   const count = op.seasonHomeRemaining;
   assert.equal(count, 19);
+  const money = (value: number) => Math.round(value * 10) / 10;
   for (let rd = 1; rd <= count; rd++) {
     const before = s.cash;
     const b = E.recordGate(s, s.league, rd, s.clubId, "eng_south_gulls");
     assert.equal(b.capacity, 35000);
     assert.equal(b.sellable, 32200);
     assert.equal(b.price, 80);
-    assert.equal(s.cash, Math.round((before + b.cashReceived) * 10) / 10);
+    // 预售季票不再收款，但本场运营成本必须从现金中全额扣除。
+    const grossOpen = b.memberRevenue + b.regularRevenue + b.resaleRevenue;
+    assert.equal(b.directCost, money((grossOpen + b.seasonRecognized) * 0.12));
+    assert.equal(b.cashReceived, money(grossOpen - b.directCost));
+    assert.equal(money(b.cashReceived + b.seasonRecognized), b.recognizedIncome);
+    assert.equal(s.cash, money(before + b.cashReceived));
     assert.equal(op.seasonHomeRemaining, count - rd);
   }
   assert.equal(op.deferredSeasonTicket, 0);
+  assert.equal(money(s.cash - cash), money(s.ffpMargin - margin));
+  assert.equal(money(s.cash - cash), E.financialStatementSummary(s).revenue.matchday);
   const saved = E.clubOperations(JSON.parse(JSON.stringify(s))).ticketLedger[0];
   assert.equal(saved.price, 80);
   assert.equal(saved.capacity, 35000);
@@ -153,6 +176,7 @@ function turn(s, year: number, round: number) {
     });
     assert.equal(b.ownerShare, venue === "neutral" ? 0 : 0.45);
     assert.equal(b.recognizedIncome, Math.round(b.netGate * b.ownerShare * 10) / 10);
+    assert.equal(b.cashReceived, b.recognizedIncome);
     if (venue === "neutral") assert.equal(b.cashReceived, 0);
   }
 }
@@ -182,6 +206,7 @@ function turn(s, year: number, round: number) {
   const cash = s.cash;
   const margin = s.ffpMargin;
   assert(E.investMarket(s, 0).ok);
+  assert(s.world.facts.some(f => f.kind === "经营" && f.text.includes("市场推广")));
   assert(!E.investMarket(s, 0).ok);
   assert(E.investMarket(s, 1).ok);
   turn(s, 1, 12);
@@ -288,5 +313,27 @@ function turn(s, year: number, round: number) {
       labels.length && labels.every((line) => !line.includes("undefined")),
     );
   }
+}
+// 同一回合可同时记录财务动作与球迷跨档，竣工只能在投用时记一次。
+{
+  const s = fresh();
+  turn(s, 1, 1);
+  s.cash = 200;
+  s.director.fans = 60;
+  s.staff.pr.level = 1;
+  assert(E.chooseSponsor(s, "safe").ok);
+  assert(E.upgradeStaff(s, "pr").ok);
+  assert(E.startFacility(s, "stadium").ok);
+  turn(s, 1, 3);
+  E.beginOperations(s);
+  E.beginOperations(s);
+  const rows = s.world.facts;
+  assert(rows.some(f => f.kind === "财政" && f.text.includes("签署胸前赞助")));
+  assert(rows.some(f => f.kind === "球迷" && f.text.includes("签约赞助商") &&
+    f.text.includes("观望挑剔 → 高涨支持")));
+  assert(rows.some(f => f.kind === "管理" && f.text.includes("制服组升级")));
+  const done = rows.filter(f => f.kind === "建设" && f.text.includes("球场竣工"));
+  assert.equal(done.length, 1);
+  assert(done[0].milestone && done[0].turn === 3 && done[0].text.includes("25000 座"));
 }
 console.log("经营测试通过 · 工程、票房、地区推广、长期计划及收购");

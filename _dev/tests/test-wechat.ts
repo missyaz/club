@@ -5,6 +5,9 @@ const assert = require("node:assert/strict");
 // 模拟微信用户目录，保留多档及最近打开的文件名，重启时不清空。
 const storage = new Map<string, string>();
 const writes: string[] = [];
+let animation: (now: number) => void;
+let frames = 0;
+let pitchSetups = 0;
 let rejectFrame = false;
 const first = "local/career.json";
 const readSaved = (path = first) => JSON.parse(storage.get(path));
@@ -22,6 +25,18 @@ class GameClock extends Date {
 }
 const canvas = () => ({
   getContext: () => ({
+    arc() {},
+    ellipse() {},
+    translate() {},
+    setTransform() {
+      pitchSetups++;
+    },
+    restore() {},
+    save() {},
+    fill() {},
+    drawImage() {
+      frames++;
+    },
     scale() {},
     strokeRect() {},
     beginPath() {},
@@ -77,10 +92,13 @@ const wx = {
     shared = options.imageUrl;
   },
 };
-function boot() {
+function boot(hasFrames = false) {
   const context = vm.createContext({
     console,
     wx,
+    requestAnimationFrame: hasFrames ? callback => {
+      animation = callback;
+    } : undefined,
     Date: GameClock,
     setInterval: (listener) => {
       clock = listener;
@@ -369,6 +387,46 @@ function checkLongCareerRestore() {
   writes.length = 0;
 }
 checkLongCareerRestore();
+
+// 模拟没有浏览器 window 的微信画布，按真实点击进入、暂停到中场、继续并自动入账。
+{
+  const engine = boot();
+  const game = engine.newGame("eng_man_red");
+  game.round = 4;
+  game.inboxEvents = [];
+  storage.set(first, JSON.stringify(game));
+  boot(true);
+  select("继续生涯");
+  select("逐场观赛");
+  select("实时观赛");
+  select("倍速");
+  select("倍速");
+  const playUntil = (button: string) => {
+    for (let i = 0; i < 230 && !visibleText(button); i++) {
+      now += 50;
+      animation(now);
+    }
+    assert(visibleText(button));
+  };
+  playUntil("信任主帅");
+  const beforeChoice = pitchSetups;
+  select("信任主帅");
+  // 未推进下一帧时就应刷新 45′ 的画布，下一分钟继续使用这张画布。
+  assert.equal(pitchSetups, beforeChoice + 1);
+  assert(visibleText("主帅 · "));
+  playUntil("下一场");
+  assert.equal(pitchSetups, beforeChoice + 1);
+  assert(visibleText("门票确认 · FFP"));
+  assert(visibleText("已写入长期记忆"));
+  select("重播本场");
+  select("直达终场");
+  select("下一场");
+  assert(visibleText("实时观赛"));
+  assert.equal(readSaved().director.replays.length, 1);
+  assert(frames > 100);
+  storage.clear();
+  writes.length = 0;
+}
 // 错误输入只显示读档失败，不自动另开新档。
 for (const raw of ["{", JSON.stringify({ round: 9 })]) {
   storage.set(first, raw);
@@ -417,8 +475,8 @@ select("周薪上限");
 select("派遣一线队球探 · 中卫");
 hide();
 const before = readSaved();
-// 选择可留任并收到豪门邀约的赛程，后续两条分支均从同一份终审回放。
-before.career.sim.seed = 14;
+// 固定能在真实终审达标的赛程，留任和跳槽均从这一份档案回放。
+before.career.sim.seed = 7;
 storage.set(first, JSON.stringify(before));
 boot();
 select("继续生涯");
@@ -426,6 +484,7 @@ assert.equal(readSaved().ap, before.ap);
 assert.equal(before.director.trips[0].q.position, "中卫");
 assert.equal(before.director.trips[0].q.wage, 50);
 show();
+let watched = false;
 let signed = false,
   timed = false,
   legacyIntake = false,
@@ -434,6 +493,21 @@ let signed = false,
 for (let i = 0; i < 70; i++) {
   const s = readSaved();
   if (s.round === 12 || s.gameOver) break;
+  if (s.liveMatch) {
+    assert(s.liveMatch.timeline.focus);
+    if (!watched) {
+      select("实时观赛");
+      select("倍速");
+      for (let n = 0; n < 23; n++) clock();
+      assert.equal(readSaved().liveMatch.phase, "halftime");
+      select("信任主帅");
+      select("直达终场");
+      assert(readSaved().director.replays.some(t => t.seed === s.liveMatch.timeline.seed));
+      select(visibleText("下一场") ? "下一场" : "返回工作台");
+      watched = true;
+    } else select("跳过本赛段");
+    continue;
+  }
   if (visibleText("VIP 包厢 · ")) {
     const vip = s.vipBoxReport;
     if (!vipPlayed) {
@@ -579,7 +653,8 @@ for (let i = 0; i < 70; i++) {
   } else select("推进回合");
 }
 assert.equal(readSaved().round, 12);
-assert(legacyIntake && vipPlayed && vipSkipped);
+assert(legacyIntake && vipPlayed && vipSkipped && watched);
+assert(readSaved().audit.met && readSaved().audit.eliteOffers.length > 0);
 const movement = readSaved().audit.promotion;
 select("升降级与附加赛");
 assert(visibleText("升入英超 · "));

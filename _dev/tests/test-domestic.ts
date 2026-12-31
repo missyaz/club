@@ -61,11 +61,12 @@ function play(s, turn: number) {
 }
 
 function matchSide(side, goals: number) {
-  assert.equal(new Set(side.lineup).size, side.lineup.length);
+  const appeared = [...side.lineup, ...side.substitutes];
+  assert.equal(new Set(appeared).size, appeared.length);
   assert.equal(side.scorers.length, goals);
   for (const { goal, assist } of side.scorers) {
-    assert.ok(side.lineup.includes(goal));
-    if (assist) assert.ok(assist !== goal && side.lineup.includes(assist));
+    assert.ok(appeared.includes(goal));
+    if (assist) assert.ok(assist !== goal && appeared.includes(assist));
   }
 }
 

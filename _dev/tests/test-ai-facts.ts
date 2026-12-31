@@ -13,7 +13,9 @@ vm.runInContext(
   script.replace(
     "const Engine = {",
     "const Engine = {personKey,remember,visibleFacts,eventRow,eventInput,narrateRound,attachEvent,archiveWorldFacts,spawnEvents,maybeTriggerPressConference," +
-      "buildWorldBriefing,upcomingDraws,interpretPlayerSearch,polishAction,ticketPrices,",
+      "buildWorldBriefing,upcomingDraws,interpretPlayerSearch,polishAction,ticketPrices," +
+      "validateEvent,readableMemorySummary,collectMemory,snapshot,decodeBundle,skillContext," +
+      "get skillPack() { return skillPack; },",
   ),
   context,
 );
@@ -105,10 +107,43 @@ assert(!E.attachEvent(s, { ...proposal, tag: "日常" }));
 assert(!E.attachEvent(s, { ...proposal, source: future.id }));
 assert(E.attachEvent(s, proposal, true));
 
+// 换动作和换球员无法绕过标题冷却，另一个人发生的真正不同事件仍可发出。
+{
+  const game = E.newGame("eng_man_red");
+  game.round = 5;
+  const [one, two] = game.squad;
+  const original = {
+    ...proposal,
+    source: "situation",
+    pid: E.personKey(one),
+    title: one.name + "：训练争议！",
+  };
+  assert(E.attachEvent(game, original));
+  game.inboxEvents = [];
+  const changed = {
+    ...original,
+    pid: E.personKey(two),
+    title: two.name + " · 训 练争议",
+    options: [
+      { label: "私下沟通", actions: [{ type: "create_relationship" }] },
+      proposal.options[1],
+    ],
+  };
+  assert.equal(E.validateEvent(game, changed), null);
+  changed.title = "球迷见面会";
+  assert(E.validateEvent(game, changed));
+  changed.pid = E.personKey(one);
+  game.round = 10;
+  assert.equal(E.validateEvent(game, changed), null);
+  game.round = 11;
+  assert(E.validateEvent(game, changed));
+}
+
 // 归档超过 600 条的生涯时，不靠固定剧情队列或未结协议间接保住证据。
 function checkArchive() {
   const game = E.newGame("eng_man_red");
   const player = game.squad[0];
+  const works = E.remember(game, "训练楼开工 · €8M", null, "建设");
   const pending = E.remember(game, "外租回访", player, "剧情");
   const broken = E.remember(
     game,
@@ -126,6 +161,19 @@ function checkArchive() {
     E.remember(game, "训练近况 " + i, player, "阶段");
   }
   assert(E.archiveWorldFacts(game) > 0);
+  assert.equal(game.world.facts.filter(f => f.text.includes("训练近况")).length, 640);
+  const loaded = E.decodeBundle(E.snapshot(game));
+  assert(E.readableMemorySummary(loaded, "阵容", 21).includes("训练近况 0"));
+  assert(!E.readableMemorySummary(loaded, "建设").includes("训练近况"));
+  assert(E.readableMemorySummary(loaded, "建设").includes(works.text));
+  // 关键词与原文没有交集，仍应按话题找到四季前归档的建设记录。
+  const chat = E.skillPack.skills["office-chat"];
+  const question = { role: "coach", question: "最近有什么基建项目？" };
+  const answer = E.skillContext(loaded, chat, question);
+  assert(answer.optional.some(row => row.id === works.id));
+  assert(answer.optional.length < 100);
+  const external = E.skillContext(loaded, chat, { ...question, role: "agent" });
+  assert(!external.optional.some(row => row.id === works.id));
   const retained = E.eventInput(game).sources.map((f) => f.id);
   assert(retained.includes(pending.id));
   assert(retained.includes(broken.id));
@@ -247,6 +295,11 @@ async function checkDirector() {
   E.tickCupRound(saved);
   const games = E.worldCompetitions(saved).ucl.rounds[0];
   assert.deepEqual(games.map((g) => [g.homeId, g.awayId]), fixtures);
+  const node = saved.cupRun.nodes[0];
+  const matches = saved.world.facts.filter(f => f.kind === "比赛");
+  assert(matches.some(f => f.text.includes("抽签") && f.text.includes(node.opponent)));
+  assert(matches.some(f => f.text.includes(node.score) && f.text.includes(node.opponent) &&
+    f.text.includes("奖金 €")));
 
   // 编辑只能传递台词与白名单筛选条件。错误候选和金额不能改变游戏。
   const local = E.newGame("eng_man_red");

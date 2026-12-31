@@ -1,4 +1,4 @@
-// 只为玩家联赛和直接杯赛对手逐场重选首发，其余联赛以赛段阵容推进。
+// 找出当前或下轮已经确定的直接杯赛对手。
 function trackedOpponents(s, next = false) {
   const ids = new Set<string>();
   if (footballWorld(s).unemployed) return ids;
@@ -24,18 +24,40 @@ function clubStrategy(club, board) {
   return "青训黑店";
 }
 
+// 同一套跨季规则用于任职和后台俱乐部，名次与达标奖励只取最高一项。
+function offseasonLocker(locker: number, rank: number, met: boolean) {
+  const bonus = rank === 1 ? 4 : rank === 2 ? 3 : met ? 2 : 0;
+  return clamp(Math.round(locker + (68 - locker) * 0.35) + bonus, 0, 100);
+}
+
+function changeClubFans(s, id: string, delta: number, reason: string) {
+  if (operationsActive(s, id)) {
+    adjustFanSupport(s, delta, reason);
+    return;
+  }
+  const club = worldClub(s, id);
+  club.fans = clamp((club.fans ?? 60) + delta, 0, 100);
+}
+
 function investBackgroundClub(s, id: string, club) {
   const op = clubOperations(s, id);
   if (club.cash < 40 || club.ffpMargin < 10 || Object.keys(op.building ?? {}).length) return;
   const random = worldRandom(s, "construction/" + id);
-  if (random() >= 0.14) return;
-  const key: FacilityId = club.style === "青训黑店" ? "training"
-    : random() < 0.5 ? "medical" : "stadium";
-  const rule = facilityRules[key];
-  const cost = rule.costs[facilityLevel(s, key, id)];
-  if (!cost || cost > club.cash * 0.25) return;
+  const chance = clamp(0.14 + (club.cash - 40) / 400, 0.14, 0.55);
+  if (random() >= chance) return;
+  // 先排除满级或超预算项目，低等级优先，青训队优先训练、三线队优先医疗。
+  const projects: FacilityId[] = ["training", "medical", "stadium"];
+  const choices = projects.map(key => {
+    const level = facilityLevel(s, key, id);
+    const cost = facilityRules[key].costs[level];
+    const focus = (key === "training" && club.style === "青训黑店") ||
+      (key === "medical" && club.style === "豪门争冠");
+    return { key, cost, score: random() + Number(focus) * 0.5 - level };
+  }).filter(item => item.cost && item.cost <= club.cash * 0.25);
+  if (!choices.length) return;
+  const { key, cost } = choices.sort((a, b) => b.score - a.score)[0];
   club.cash = round1(club.cash - cost);
-  (op.building ??= {})[key] = worldTurn(s) + rule.turns;
+  (op.building ??= {})[key] = worldTurn(s) + facilityRules[key].turns;
 }
 
 // 原有换季工资、拨款、退役和青训流程先结清，再做当季决策。世界时钟保证读档不重发。
@@ -44,6 +66,7 @@ function planFootballRound(s) {
   if (s.scenario || sim.migrated || !sim.domestic) return;
   worldOnce(s, "club-cycle", () => {
     const occupied = occupiedCoaches(s);
+    const europe = s.round === 1 && sim.year > 1 ? worldCompetitions(s) : null;
     for (const { club_id: id } of CLUBS_DB.clubs) {
       const active = operationsActive(s, id);
       const league = worldLeague(s, id);
@@ -51,7 +74,18 @@ function planFootballRound(s) {
       const club = worldClub(s, id);
       if (s.round === 1) {
         club.form = freshClubForm();
-        delete club.loads;
+        // 假期重置体能和锐度，跨年的实际伤停保留到原定复出赛段。
+        if (club.loads) {
+          const turn = worldTurn(s);
+          for (const [key, load] of Object.entries<number[]>(club.loads)) {
+            if (load[4] < turn) delete club.loads[key];
+            else club.loads[key] = [100, 100, 0, 0, load[4], 0, load[6]];
+          }
+        }
+        // 资格只读已确定的参赛名单，避免杯赛顺延和同国名额造成重复奖励。
+        if (europe?.ucl.teams.includes(id) || europe?.uel.teams.includes(id)) {
+          changeClubFans(s, id, 4, "取得欧战资格");
+        }
         if (active) {
           for (const p of s.squad) {
             p.fitness = 100;
@@ -75,13 +109,13 @@ function planFootballRound(s) {
         // T01 还由玩家执掌、发售前离任的队伍按原定日期发售，已锁定的后台队不会重收。
         if (club.operations?.ticketYear) issueSeasonTickets(s, id);
         const last = club.marks?.at(-1);
-        if (!club.coach || (last && last.rank >= board.sack_trigger_rank &&
-            club.coach.hiredSeason !== sim.year - 1)) {
+        const underPressure = last && last.rank >= board.sack_trigger_rank &&
+          club.coach?.hiredSeason !== sim.year - 1;
+        if (!club.coach || club.coach.contract_years === 0 || underPressure) {
           manageRival(s, id, last?.rank ?? 1, occupied, false);
         }
-        club.locker = clamp((club.locker ?? CLUB_BY_ID[id].locker_room_stability) + 2, 0, 100);
       }
-      if (s.round === 3 || s.round === 4) investBackgroundClub(s, id, club);
+      if ([3, 4, 8].includes(s.round)) investBackgroundClub(s, id, club);
     }
   });
 }
@@ -147,6 +181,7 @@ function buildWorldBriefing(s) {
   const sim = footballWorld(s);
   if (sim.unemployed || s.scenario || sim.migrated) return;
   const now = worldTurn(s);
+  if (s.director.worldBrief?.turn === now) return;
   const items: WorldBrief[] = [];
   const seen = new Set([s.clubId]);
   function add(item: WorldBrief) {
@@ -177,17 +212,21 @@ function buildWorldBriefing(s) {
     const name = historyName(id);
     const darkHorse = s.round >= 7 && club.rank <= 4 &&
       currentClubBoard(s, id, league).target_max_rank >= 9;
-    const story = form?.coachChange === now ? "新帅 " + club.coach.name + " 接手"
+    const highlight = form?.highlight?.turn === now ? form.highlight : null;
+    const changed = form?.coachChange === now;
+    const story = changed ? "新帅 " + club.coach.name + " 接手"
+      : highlight ? highlight.detail
       : form?.upsetTurn === now ? form.lastUpset
       : darkHorse ? "超出季初预期，已冲到联赛第 " + club.rank + " 名"
       : form?.wins >= 4 ? "豪取 " + form.wins + " 连胜"
       : form?.losses >= 4 ? "遭遇 " + form.losses + " 连败" : "";
+    const weight = changed ? club.reputation + 2500 : highlight?.weight ?? club.reputation;
     if (league === s.league) {
       local.push({ id, tag: "联赛风云", title: name,
         detail: story || (club.rank ? "暂列第 " + club.rank + " 名 · " : "") + club.style,
-        score: story ? 10000 + club.reputation : club.reputation });
-    } else if (story && club.reputation >= 7800 && !isSecondTier(league)) {
-      global.push({ id, tag: "欧陆头条", title: name, detail: story, score: club.reputation });
+        score: story ? 10000 + weight : weight });
+    } else if (story && weight >= 7800 && (highlight || !isSecondTier(league))) {
+      global.push({ id, tag: "欧陆头条", title: name, detail: story, score: weight });
     }
   }
   if ([3, 4, 8].includes(s.round)) {
@@ -225,6 +264,11 @@ function buildWorldBriefing(s) {
   }
   if (top) add(top);
   s.director.worldBrief = { turn: now, items };
-  for (const item of items.slice().reverse())
+  for (const item of items.slice().reverse()) {
     addNews(s, "match", item.tag, item.title, item.detail, "info");
+    // 记忆只引用最终刊发的事实，不收录其余球队的备选文案。
+    const kind = item.tag === "市场机会" || item.title.endsWith("补强") ? "转会"
+      : item.detail.includes("新帅") ? "管理" : "比赛";
+    remember(s, item.title + " · " + item.detail, null, kind);
+  }
 }

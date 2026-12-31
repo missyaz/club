@@ -241,13 +241,6 @@ function intrigueDesk(s, _page: string, add: DeskAdd) {
       }
     }
   }
-  const mq = ensureV40(s).marqueeTicker;
-  if (mq && !mq.dismissed && !mq.intervened) {
-    add(`焦点战看台微播报：${mq.label} vs ${mq.opponentName}（${mq.finalFor}–${mq.finalAgainst}）`);
-    for (const iv of MARQUEE_INTERVENTIONS) {
-      add(`半场干预 · ${iv.label}（${iv.costTag}）`, () => interveneMarqueeMatch(s, iv.id));
-    }
-  }
   const pt = perkTreeOverview(s);
   if (pt.points > 0) {
     add(`总监流派天赋树（可用 ${pt.points} 点 · 已习得 ${pt.owned.length} 项）`);

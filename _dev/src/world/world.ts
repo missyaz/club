@@ -13,6 +13,7 @@ function remember(
   p = null,
   kind = "俱乐部",
   event?: "academy-promotion" | "promise-broken" | "promise-settled",
+  milestone = false,
 ) {
   const w = s.world;
   const entry = {
@@ -20,6 +21,7 @@ function remember(
     turn: absTurn(s),
     season: s.season,
     kind,
+    ...(milestone ? { milestone } : {}),
     ...(event ? { event } : {}),
     person: p ? personKey(p) : "",
     text: (p ? p.name + " · " : "") + text,
@@ -290,15 +292,24 @@ function startTheme(s, fresh = true) {
     "主线",
   );
 }
-// P-01b：w.facts 只保留近期明细与永久里程碑，旧明细归档到外部 Markdown。
-const FACT_PERMANENT_KINDS = new Set(["传奇", "退役", "季末", "主线"]);
-const FACT_ROLLING_SEASONS = 3;
-const FACT_ARCHIVE_LIMIT = 600;
+// 运行时保留四季明细和永久里程碑。更早记录只移出热数据，原文仍在记忆档案。
+const FACT_PERMANENT_KINDS = new Set(["传奇", "退役", "季末", "主线", "复盘", "教练"]);
+const FACT_ROLLING_SEASONS = 4;
+
+const memoryTopics = ["全部", "比赛", "建设", "经营", "转会", "财政", "决策", "管理", "球迷", "阵容"];
+function memoryTopic(kind: string) {
+  if (memoryTopics.includes(kind)) return kind;
+  if (["教练", "关系", "承诺"].includes(kind)) return "管理";
+  if (["离队", "谈判"].includes(kind)) return "转会";
+  if (["表现", "阶段", "试训", "培养", "成长", "发现"].includes(kind)) return "阵容";
+  return "决策";
+}
 
 function isProtectedFact(s, f) {
   const w = s.world;
   if (FACT_PERMANENT_KINDS.has(f.kind)) return true;
-  // 尚待履约的提拔证据即使超过 600 条上限也要保留到结算。
+  if (f.milestone) return true;
+  // 尚待履约的提拔证据保留至实际结算。
   if (
     f.event === "academy-promotion" &&
     w.promises.some(
@@ -373,29 +384,13 @@ function archiveWorldFacts(s) {
   for (const f of w.facts) {
     if (active.has(f.id) || isProtectedFact(s, f)) protectedFacts.add(f);
   }
-  let kept = w.facts.filter(
+  const kept = w.facts.filter(
     (f) =>
       protectedFacts.has(f) ||
       (Number(f.season) || 0) >=
         (Number(s.season) || 0) - (FACT_ROLLING_SEASONS - 1) ||
       !dropAllowed(f),
   );
-  if (kept.length > FACT_ARCHIVE_LIMIT) {
-    const excess = kept.length - FACT_ARCHIVE_LIMIT;
-    const drop = kept
-      .filter((f) => !protectedFacts.has(f) && dropAllowed(f))
-      .sort(
-        (a, b) =>
-          (Number(a.season) || 0) - (Number(b.season) || 0) ||
-          (Number(a.turn) || 0) - (Number(b.turn) || 0) ||
-          (Number(a.id) || 0) - (Number(b.id) || 0),
-      )
-      .slice(0, excess);
-    if (drop.length) {
-      const dropSet = new Set(drop);
-      kept = kept.filter((f) => !dropSet.has(f));
-    }
-  }
   if (kept.length === before) return 0;
   const keptSet = new Set(kept);
   const removed = w.facts.filter((f) => !keptSet.has(f));
@@ -439,7 +434,7 @@ function finishTheme(s) {
     null,
     "季末",
   );
-  // 常规播报仅保留三季；永久里程碑、进行中承诺与未结线程关联记录单独保护。
+  // 普通记录在最近四季常驻，较早原文仍可通过存档检索。
   archiveWorldFacts(s);
 }
 // 赛季排名确定后才执行主帅的选人权，不替玩家签约或扣款。

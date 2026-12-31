@@ -57,6 +57,15 @@ function editorialInput(s, deep: boolean) {
 }
 
 // 只按发出的编号匹配短句。数字和人名使用本地占位替换，不接收模型拼出的赛果。
+// 记者只表达观感，身份、进球、牌色与胜负全由本地事件栏呈现。
+function validMatchComment(value: unknown): value is string {
+  return editorialLine(value) && value.length <= 65 &&
+    /^[\p{Script=Han}，。！？、…\s]+$/u.test(value) &&
+    !/进球|破门|扳平|反超|点球|绝杀|红牌|黄牌|胜出|失利|受伤|伤退|出局|领先|落后|比分|夺冠|晋级/.test(value) &&
+    !CLUBS_DB.clubs.some(c => value.includes(c.display_name) ||
+      c.core_squad.some(p => p.name.split("·").some(part => part.length > 1 && value.includes(part))));
+}
+
 function editorialLine(value: unknown): value is string {
   return validNarrative(value) && value.length <= 90 &&
     !/[\d０-９<>·]|[A-Za-z]{3,}|[零一二三四五六七八九十]+比[零一二三四五六七八九十]+/.test(value) &&

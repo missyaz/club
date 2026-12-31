@@ -303,6 +303,8 @@ function consumeLeverage(s, cardId: string) {
   const idx = lev.cards.findIndex((c) => c.id === cardId);
   if (idx < 0) return null;
   const [card] = lev.cards.splice(idx, 1);
+  // 入口众多，统一在成功出牌时登记一次。
+  remember(s, "使用筹码「" + card.title + "」", null, "管理");
   return card;
 }
 

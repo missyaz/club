@@ -696,9 +696,14 @@ async function narrateRound(s, cfg) {
     GameStorage.save(s);
     void forecastGrowth(s, cfg);
     const version = storyToken(s);
+    const facts = visibleFacts(s, "", [], collectMemory(s).memory);
     const result = await runSkill(s, cfg, "season-review", {
       summary: report,
-      history: s.history,
+      // 只传当季各类别条数，按类分组的可见原文在 skillContext 内按预算装配。
+      seasonFacts: Object.fromEntries(memoryTopics.slice(1).map(topic => [
+        topic, facts.filter(f => f.season === s.season && memoryTopic(f.kind) === topic).length,
+      ])),
+      history: s.history.slice(-3),
       goals: w.motives,
       open,
     });
@@ -707,7 +712,7 @@ async function narrateRound(s, cfg) {
       if (typeof document !== "undefined") render();
       return;
     }
-    w.review = report + " · " + result.text;
+    w.review = report + "\n\n" + result.text;
     w.nextLead.text = result.text;
   } else {
     void forecastPrices(s, cfg);

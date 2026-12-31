@@ -138,12 +138,14 @@ function runAudit(s) {
     s.director.ban = nextWindow;
     trustDelta -= 6;
     notes.push("重度违规，扣 " + ffpPenalty + " 分，下个夏窗禁止注册");
+    remember(s, "FFP 余量 €" + assessedMargin + "M · " + notes.at(-1), null, "财政");
   } else if (assessedMargin < 0) {
     const fine = round1(-assessedMargin * 0.2);
     s.director.cap = nextWindow;
     s.cash = round1(s.cash - fine);
     recordLedger(s, "FFP 罚款", -fine);
     notes.push("轻度违规，罚款 €" + fine + "M，下个夏窗净投入上限 €0M");
+    remember(s, "FFP 余量 €" + assessedMargin + "M · " + notes.at(-1), null, "财政");
   }
   // 先完成财务扣分，再按最终名次结算升降级；读档和留任复用本次结果。
   const promotion = resolveDomesticSeason(s);
@@ -259,6 +261,9 @@ function runAudit(s) {
   if (s.coach) {
     if (!met && (newTrust < 28 || missBy >= 6)) {
       coachVerdict = "董事会解雇";
+      // 先记录离任人和终审依据，清空教练席之后无法再从当前主帅获取姓名。
+      remember(s, "董事会解雇主帅 " + s.coach.name + " · 联赛第 " + finalRank +
+        " 名，目标前 " + target + " 名，董事会信任 " + newTrust, null, "教练");
       s.coach = null;
       recordCoachTerm(s, s.clubId, null);
       closeCoachAgreements(s);
@@ -531,8 +536,7 @@ function settleClubAccounts(s) {
     s.cash = round1(s.cash + r.amount);
     if (receivableNeedsFfp(r)) s.ffpMargin = round1(s.ffpMargin + r.amount);
     recordLedger(s, `尾款/二转·${r.playerName}`, r.amount);
-    addNews(
-      s,
+    recordClubNews(s, "财政",
       "finance",
       "尾款/二转",
       `入账 €${r.amount}M（${r.playerName}）`,
@@ -550,8 +554,7 @@ function settleClubAccounts(s) {
     }
     if (pay.ffpAmount > 0) s.ffpMargin = round1(s.ffpMargin - pay.ffpAmount);
     recordLedger(s, pay.label, -pay.amount);
-    addNews(
-      s,
+    recordClubNews(s, "财政",
       "finance",
       "分期/杠杆扣款",
       `扣除 €${pay.amount}M（${pay.label}）`,
@@ -643,9 +646,10 @@ function nextSeason(s) {
   resetRivalForNewSeason(s);
   rolloverV35ForNewSeason(s);
   resetV40ForNewSeason(s);
+  // 新季大势可能引发球迷跨档，必须在首回合记账，避免出现未来的 T12 记录。
+  s.round = 1;
   if (typeof rollSeasonTheme === "function") rollSeasonTheme(s);
   if (s.director) s.director.seasonPlan = null;
-  s.round = 1;
   s.cash = settlement.cashAfter;
   s.ffpMargin = round1(
     c.finance.ffp_margin_m * 0.85 +
@@ -653,7 +657,7 @@ function nextSeason(s) {
       settlement.shortfall,
   );
   s.trust = clamp(s.trust + 4, 0, 100);
-  s.lockerRoom = clamp(s.lockerRoom + 8, 0, 100);
+  s.lockerRoom = offseasonLocker(s.lockerRoom, audit.finalRank, audit.met);
 
   s.news = [];
   s.newsSeq = 0;
@@ -696,8 +700,7 @@ function nextSeason(s) {
       recordCoachTerm(s, s.clubId, null);
       closeCoachAgreements(s);
       s.bet = null;
-      addNews(
-        s,
+      recordClubNews(s, "教练",
         "coach",
         "主帅离任",
         `${nm} 合同到期离任`,
@@ -730,6 +733,7 @@ function nextSeason(s) {
     );
   }
   initCupRun(s);
+  remember(s, "本季欧战资格 · " + s.cupRun.name, null, "比赛");
   s.deadlineBoard = null;
   s.bosmanTargets = [];
   s.vipBoxReport = null;
@@ -763,8 +767,7 @@ function nextSeason(s) {
   recordLedger(s, `S${s.season} 董事会初始预算`, audit.budgetNext);
   recordLedger(s, "年度工资净额结算", settlement.wageNetDelta);
   if (settlement.levy > 0) recordLedger(s, "超额现金回流", -settlement.levy);
-  addNews(
-    s,
+  recordClubNews(s, "财政",
     "finance",
     "年度工资结算",
     `工资净额 ${settlement.wageNetDelta >= 0 ? "+" : "−"}€${Math.abs(settlement.wageNetDelta)}M · 净拨款 €${settlement.netInjection}M`,

@@ -13,7 +13,11 @@ const vm = require("node:vm");
 const html = fs.readFileSync("index.html", "utf8");
 const env = vm.createContext({ console });
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-vm.runInContext(script, env);
+vm.runInContext(
+  script.replace("const Engine = {",
+    "const Engine = {branchTimeline,snapshot,decodeBundle,validMatchComment,renderSeasonReview,ownerBeginRoundHook,buildPressConference,"),
+  env,
+);
 const E = env.FD_ENGINE;
 
 function fresh() {
@@ -207,6 +211,40 @@ function fresh() {
   E.dismissPressConference(s);
   assert.equal(v.lastPressResult.mode, "dismissed");
   assert.ok(E.listLeverage(s).some((c) => c.code === "dirt_press_wave"));
+
+  // 同一人下一季再签也不应紧接着被点名。
+  s.season = 2;
+  s.round = 5;
+  E.resetV40ForNewSeason(s);
+  newcomer.signedSeason = 2;
+  newcomer.signedWindow = "2-summer";
+  const next = E.maybeTriggerPressConference(s);
+  assert(!next.questions.some(q => q.prompt.includes(newcomer.name)));
+}
+
+// 旧档已问完所有主题时仍要生成两道不同的问题。
+{
+  const s = fresh();
+  s.round = 5;
+  E.ensureV40(s).askedPressTopics = [
+    "control", "squad", "locker", "youth", "wages", "fans", "ffp", "protest",
+    "depth", "fitness", "trust", "budget", "identity", "academy",
+  ];
+  const press = E.buildPressConference(s, "赛后", "例行发布会");
+  assert.equal(new Set(press.questions.map(q => q.prompt)).size, 2);
+}
+
+// 家族干预至少间隔 24 回合，到期才重新开放。
+{
+  const s = fresh();
+  s.round = 5;
+  s.inboxEvents = [];
+  assert(E.ownerBeginRoundHook(s));
+  s.inboxEvents = [];
+  s.season = 2;
+  assert(!E.ownerBeginRoundHook(s));
+  s.season = 3;
+  assert(E.ownerBeginRoundHook(s));
 }
 
 // 7. 微信/总监办公室条目表同步涵盖 v4.0 动作 + 跨季清零
@@ -223,28 +261,156 @@ function fresh() {
   assert.equal(E.ensureV40(s).press, null);
 }
 
-// 8. P0-1 焦点战 VIP 看台微播报 + 半场 0 AP 场边微干预
+// 8. 比赛在中场只能分叉一次，进度与账本不能靠重播或旧计时器倒退。
 {
   const s = fresh();
   s.round = 4;
   s.inboxEvents = [];
-  E.selectMatchDirective(s, "derby_bet");
-  const adv = E.advanceRound(s);
-  assert.ok(adv.ok, "从 T04 推进到 T05 应成功触发赛段模拟");
-  const mq = E.ensureV40(s).marqueeTicker;
-  assert.ok(mq, "赛段模拟后应生成焦点战微播报");
-  assert.equal(mq.beats.length, 4, "播报应包含 4 个时间节点");
-  assert.equal(mq.beats[3].scoreFor, mq.finalFor, "终场进球必须与真实模拟赛果严格一致");
-  assert.equal(mq.beats[3].scoreAgainst, mq.finalAgainst, "终场失球必须与真实模拟赛果严格一致");
+  s.coach.relation = 100;
+  s.coach.power = 0;
+  E.ensureV40(s).marqueeTicker = { beats: [{ text: "不敌 undefined" }] };
+  assert.equal(E.ensureV40(s).marqueeTicker, undefined);
+  assert(E.advanceRound(s, "all").ok);
+  const live = s.liveMatch;
+  const original = live.timeline;
+  const key = original.seed;
+  const accounts = () => JSON.stringify([s.cash, s.table.player, s.squad, s.ledger]);
+  const before = accounts();
+  assert.equal(live.phase, "idle");
+  assert.equal(E.advanceRound(s).ok, false);
+  assert(!E.chooseInterval(s, key, "protect"));
+  assert(!E.closeBroadcast(s, key).ok);
+  E.stepBroadcast(s, key, 90);
+  assert.equal(live.phase, "halftime");
+  assert.equal(live.minute, 45);
+  const first = t => JSON.stringify(t.events.filter(e => e.minute <= 45));
+  assert(E.chooseInterval(s, key, "protect"));
+  assert(!E.chooseInterval(s, key, "pr"));
+  const t = live.timeline;
+  assert.equal(first(original), first(t));
+  const subs = t.events.filter(e => e.kind === "sub" && e.side === t.managed);
+  assert(subs.length && subs.every(e => e.minute >= 50 && e.minute <= 65));
+  E.stepBroadcast(s, key, t.end);
+  assert.equal(live.phase, "full_time");
+  assert.equal(accounts(), before);
+  assert(E.closeBroadcast(s, key).ok);
+  assert(t.settled);
+  assert.equal(live.phase, "settled");
+  const after = accounts();
+  assert(!E.closeBroadcast(s, key, true).ok);
+  assert.equal(accounts(), after);
+  assert(E.closeBroadcast(s, s.liveMatch.timeline.seed, true, true).ok);
+  const game = s.lastWindow.results[0];
+  assert.equal(game.gf, t.ftState.score[t.managed]);
+  assert.equal(game.ga, t.ftState.score[1 - t.managed]);
+  assert(s.world.facts.some(f => f.kind === "比赛" && f.text.includes(game.opponent) &&
+    f.text.includes(game.gf + "–" + game.ga) && f.text.includes("排名第 ")));
+}
 
-  const r1 = E.interveneMarqueeMatch(s, "blame_coach");
-  assert.ok(r1.ok, "半场 0 AP 微干预应生效");
-  assert.equal(mq.intervened, "blame_coach");
-  assert.equal(mq.stage, 3, "干预后应自动展开至终场");
-  const r2 = E.interveneMarqueeMatch(s, "pr_shield");
-  assert.equal(r2.ok, false, "同一场焦点战不可重复干预");
-  E.dismissMarqueeTicker(s);
-  assert.equal(mq.dismissed, true);
+// 联赛、欧战和国内杯赛串在同一个赛段。每场读档续播与跳过全赛段应得到同一份数据。
+{
+  const quick = fresh();
+  quick.round = 5;
+  quick.inboxEvents = [];
+  let watch = E.decodeBundle(E.snapshot(quick));
+  assert(E.advanceRound(quick).ok);
+  assert(E.advanceRound(watch, "all").ok);
+  let count = 0;
+  while (watch.liveMatch) {
+    const t = watch.liveMatch.timeline;
+    assert(++count <= 12);
+    E.stepBroadcast(watch, t.seed, 45);
+    watch = E.decodeBundle(E.snapshot(watch));
+    const cash = watch.cash;
+    watch.cash = 0;
+    assert(!E.chooseInterval(watch, t.seed, "bonus"));
+    watch.cash = cash;
+    assert(E.chooseInterval(watch, t.seed, "quiet"));
+    E.stepBroadcast(watch, t.seed, 76);
+    watch = E.decodeBundle(E.snapshot(watch));
+    assert.equal(watch.liveMatch.minute, 76);
+    assert(E.closeBroadcast(watch, t.seed, true).ok);
+    for (const e of t.events.filter(e => e.kind === "goal")) {
+      const onPitch = E.pitchPlayers(t, e.side, e.minute);
+      assert(onPitch.some(p => p?.key === e.player));
+      if (e.assist) assert(e.player !== e.assist && onPitch.some(p => p?.key === e.assist));
+    }
+    assert(!JSON.stringify(t.events).includes("undefined"));
+  }
+  assert(count > watch.lastWindow.results.length);
+  assert.equal(watch.director.replays.length, count);
+  const same = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), label);
+  for (const prop of ["table", "cash", "ledger", "squad", "lastWindow", "cupRun", "domesticCupRun"])
+    same(quick[prop], watch[prop], prop);
+  same(quick.world.facts, watch.world.facts, "比赛记忆");
+  same(quick.director.replays, watch.director.replays, "逐球记录");
+  // 终场摘要只能引用对应场次的实际入账值和记忆，客场联赛无主场分成。
+  const receipts = E.clubOperations(watch).ticketLedger;
+  for (const t of watch.director.replays) {
+    const { gate, settlement } = t.ftState;
+    const fact = watch.world.facts.find(f => f.id === settlement.memoryId);
+    assert(fact.text.includes(settlement.decision));
+    assert(fact.text.includes(t.ftState.score.join("–")));
+    const receipt = receipts.find(b => b.compType === gate.compType && b.round === gate.round);
+    if (gate.venue === "away" && gate.compType !== "domestic_cup") {
+      assert.equal(settlement.ticket, undefined);
+    } else {
+      assert.equal(settlement.ticket.recognizedIncome, receipt.recognizedIncome);
+      assert.equal(settlement.ticket.cashReceived, receipt.cashReceived);
+      assert.equal(settlement.ticket.seasonRecognized, receipt.seasonRecognized);
+      assert.equal(settlement.ticket.ownerShare, receipt.ownerShare);
+    }
+  }
+  assert(E.validMatchComment("看台的呼声让场上更有底气。"));
+  assert(!E.validMatchComment("曼联逆转取胜"));
+  assert(!E.validMatchComment("主队三比零领先"));
+}
+
+// 所有中场策略沿用上半场的机会与射手，奖金只对获胜场次支付一次。
+{
+  const s = fresh();
+  s.round = 4;
+  s.inboxEvents = [];
+  s.cash = 100;
+  assert(E.advanceRound(s, "all").ok);
+  let paid = 0;
+  while (s.liveMatch) {
+    const live = s.liveMatch;
+    const source = live.timeline;
+    const side = source.managed;
+    E.stepBroadcast(s, source.seed, 45);
+    const pr = E.branchTimeline(source, "pr");
+    assert(pr.ftState.support[side] >= source.ftState.support[side]);
+    assert.deepEqual(pr.ftState.score, source.ftState.score);
+    const original = JSON.stringify(source);
+    const cash = s.cash;
+    assert(E.chooseInterval(s, source.seed, "bonus"));
+    assert.equal(s.cash, cash);
+    const t = live.timeline;
+    assert.equal(JSON.stringify(source), original);
+    assert.deepEqual(t.events.filter(e => e.minute <= 45), source.events.filter(e => e.minute <= 45));
+    assert.deepEqual(E.matchSnapshot(t, 45).score, source.htState.score);
+    assert(E.matchSnapshot(t, 45).xg.every((v, i) => Math.abs(v - source.htState.xg[i]) < 1e-10));
+    assert(t.xg[side] >= source.xg[side] && t.xg[1 - side] <= source.xg[1 - side]);
+    const score = t.ftState.score;
+    if (score[side] > score[1 - side]) paid++;
+    assert(E.closeBroadcast(s, t.seed, true).ok);
+    assert(!E.closeBroadcast(s, t.seed, true).ok);
+  }
+  const bonuses = s.ledger.filter(row => row.label.startsWith("中场承诺赢球奖"));
+  assert(paid > 0 && bonuses.length === paid);
+  assert(bonuses.every(row => row.amount === -1));
+}
+
+// 兼容旧档粘连的标题和列表，模型返回的 HTML 只能当作文字显示。
+{
+  const content = E.renderSeasonReview(
+    "总览 · ## 成长 ### 建设 - 球场 * <img src=x onerror=alert(1)> 1. 一 2. **二**\n\n继续",
+  );
+  assert(content.includes("<p>总览</p><h3>成长</h3><h4>建设</h4>"));
+  assert(content.includes("<ul><li>球场</li><li>&lt;img"));
+  assert(!content.includes("<img"));
+  assert(content.includes("<ol><li>一</li><li><strong>二</strong></li></ol><p>继续</p>"));
 }
 
 // 9. P0-2 因果链「前因 → 后果」回溯铭牌

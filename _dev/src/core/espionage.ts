@@ -110,8 +110,7 @@ function tickEspionageRound(s) {
       // 收网当轮即使马上处置，也不能再追加轻松日常事件。
       s.director.crisis = absTurn(s);
       esp.leakActive = false;
-      addNews(
-        s,
+      recordClubNews(s, "管理",
         "board",
         "钓鱼收网",
         `锁定内鬼！假目标「${bait}」见报`,
@@ -119,8 +118,7 @@ function tickEspionageRound(s) {
         "good",
       );
     } else {
-      addNews(
-        s,
+      recordClubNews(s, "管理",
         "board",
         "钓鱼排查",
         "本轮金丝雀排查无果",
@@ -178,8 +176,7 @@ function tickEspionageRound(s) {
         if (s.coach) s.coach.power = clamp(s.coach.power + 2, 0, 100);
         impactText = "更衣室矛盾被捅上热搜（氛围 −2 · 主帅话语权 +2）";
       }
-      addNews(
-        s,
+      recordClubNews(s, "管理",
         "board",
         "内部密件",
         "疑似内部泄密！",
@@ -221,8 +218,7 @@ function launchCanaryTrap(s, roleA?, roleB?) {
     baitB: CANARY_BAITS[idxB],
     resolveTurn: absTurn(s) + 1,
   };
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "board",
     "钓鱼执法",
     "金丝雀假情报已分别投送",
@@ -258,8 +254,7 @@ function resolveCaughtMole(s, choice) {
       _loyalty: 88,
     };
     msg = `公开开除 ${name}（免违约金）！信任 +4 · 氛围 +3 · 主帅话语权 −5。`;
-    addNews(
-      s,
+    recordClubNews(s, "管理",
       "board",
       "谍战收网",
       `杀鸡儆猴：开除 ${label} ${name}`,
@@ -275,7 +270,7 @@ function resolveCaughtMole(s, choice) {
       summary: `保留了「${label}」${name} 泄密铁证作为暗棋，随时可在权斗或听证会亮牌。`,
     });
     msg = `秘密雪藏 ${name} 并留存泄密铁证！信任 +2，获得【内鬼泄密铁证】筹码。`;
-    addNews(s, "board", "谍战收网", `暗中架空 ${label} ${name}`, msg, "warn");
+    recordClubNews(s, "管理", "board", "谍战收网", `暗中架空 ${label} ${name}`, msg, "warn");
   } else if (choice === "asset") {
     s.trust = clamp(s.trust + 2, 0, 100);
     s.staff[role]._loyalty = 82;
@@ -285,7 +280,7 @@ function resolveCaughtMole(s, choice) {
       summary: `将「${label}」${name} 彻底收编为暗棋，手握核弹级通话与邮件铁证！`,
     });
     msg = `成功拿捏 ${name} 留作暗棋！获得核弹级【内鬼泄密铁证】筹码（信任 +2）。`;
-    addNews(s, "board", "谍战暗棋", `收编内鬼 ${label} ${name} 为暗棋`, msg, "good");
+    recordClubNews(s, "管理", "board", "谍战暗棋", `收编内鬼 ${label} ${name} 为暗棋`, msg, "good");
   } else if (choice === "double_agent") {
     s.cash = round1(s.cash + 8);
     s.ffpMargin = round1(s.ffpMargin + 5);
@@ -293,8 +288,7 @@ function resolveCaughtMole(s, choice) {
     s.staff[role]._loyalty = 72;
     recordLedger(s, "反间计假情报套利", 8);
     msg = `将计就计喂假目标成功诱敌！现金 +€8M · FFP +€5M · 信任 +2。`;
-    addNews(
-      s,
+    recordClubNews(s, "管理",
       "board",
       "谍战收网",
       `反间计大捷！利用 ${name} 反向误导对手`,

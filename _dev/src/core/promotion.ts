@@ -260,11 +260,11 @@ function resolveEnglishSeason(
 
   // 老档没有另一组的逐场数据，保留原有种子推演。完整世界直接使用扣分后的终榜。
   function score(home: string, away: string, neutral = false) {
-    const gap = powers[home] - powers[away] + (neutral ? 0 : 4);
-    return [
-      cupGoals(random, clamp(1.25 + gap * 0.052, 0.2, 4.2)),
-      cupGoals(random, clamp(1.25 - gap * 0.052, 0.2, 4.2)),
-    ];
+    const support = gateFanSupport(s, home);
+    const venue = neutral ? 0 : powers[home] * fanBand(support).home;
+    const gap = powers[home] - powers[away] + venue;
+    const [homeXg, awayXg] = expectedGoals(gap);
+    return [cupGoals(random, homeXg), cupGoals(random, awayXg)];
   }
   function rankDivision(ids: string[]) {
     const table = Object.fromEntries(

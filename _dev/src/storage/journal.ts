@@ -324,8 +324,7 @@ function collectMemory(s) {
   }
   return j;
 }
-function memoryBody(s) {
-  const j = collectMemory(s);
+function memoryBody(s, records = collectMemory(s).memory) {
   const pending = [
     ...s.world.promises.filter((q) => q.status === "进行中"),
     ...s.world.queue,
@@ -339,7 +338,7 @@ function memoryBody(s) {
     ...(s.world.draft ? [s.world.draft] : []),
   ];
   return markdown([
-    ...j.memory,
+    ...records,
     ...pending.map((q, i) => ({
       section: "未决事项",
       open: true,
@@ -352,7 +351,10 @@ function memoryBody(s) {
 }
 function journalStatus(s) {
   if (!canAutoSave()) return sessionReason;
-  return (usesLocalSave(s) ? "localStorage · " : "") + journalState(s).status;
+  const j = journalState(s);
+  const backend = usesLocalSave(s) || j.indexedLocal ? "localStorage · " : "";
+  // 异步保存结束后也要显示本次容量降级，避免提示被“已保存”覆盖。
+  return backend + j.status + (j.reason ? " · " + j.reason : "");
 }
 function notifySave(s, status) {
   journalState(s).status = status;
@@ -376,13 +378,22 @@ function validateCareer(s) {
   )
     throw Error("存档结构无效");
 }
-function snapshot(s) {
+function snapshot(s, localLimit = 0) {
   const { chatLog, commit, apiKey, aiConfig, systemPrompt, ...state } = s;
   const j = journalState(s);
   const files: any = {};
   const stamp = Math.max(Date.now(), j.last + 1);
   const versions: any = {};
-  for (const [i, body] of [markdown(s.chatLog), memoryBody(s)].entries()) {
+  let memory = collectMemory(s).memory;
+  if (localLimit && memory.length > localLimit) {
+    // 仅在 localStorage 实际写满时精简落盘副本。不得修改运行中的存档与完整导出。
+    const active = activeStoryFactIds(s);
+    const first = memory.length - localLimit;
+    memory = memory.filter((f, i) => i >= first || active.has(f.id) || isProtectedFact(s, f));
+    const ids = new Set(memory.map(f => f.id));
+    state.world = { ...s.world, facts: s.world.facts.filter(f => ids.has(f.id)) };
+  }
+  for (const [i, body] of [markdown(s.chatLog), memoryBody(s, memory)].entries()) {
     const name = fileNames[i];
     const previous = j.versions[name];
     const rev = previous?.body === body ? previous.rev : stamp;
@@ -524,6 +535,12 @@ function decodeBundle(data, copy = false, fromDisk = false) {
       }
     }
   }
+  // 旧版压缩器可能删过 memory.md 中仍在 save.json 的原文，按原编号补回。
+  const seen = new Set(j.memory.map(f => f.id));
+  for (const f of facts.values()) {
+    if (!seen.has(f.id)) j.memory.push({ ...f, section: memorySection(f), save: newId });
+  }
+  j.memory.sort((a, b) => a.id - b.id);
   j.seq = s.world.seq;
   if (fromDisk && !copy) j.committedSeq = j.seq;
   j.last = copy ? 0 : s.commit.stamp;
@@ -550,10 +567,10 @@ async function readFolder(dir, id) {
   );
 }
 // 两份正文保留上次提交段，最后原子替换 save.json。断电时依旧能按旧修订读回。
-async function commitFiles(s) {
+async function commitFiles(s, localLimit = 0) {
   const j = journalState(s);
   if (!canAutoSave() || j.deleted) return;
-  const bundle = snapshot(s);
+  const bundle = snapshot(s, localLimit);
   const { files, id } = bundle;
   const committedSeq = j.seq;
   const { stamp } = JSON.parse(files["save.json"]).commit;
@@ -580,11 +597,17 @@ async function commitFiles(s) {
       await writeText(dir, "save.json", files["save.json"]);
     }
   } catch (e) {
+    // 不触碰 OPFS / IndexedDB 原文，浏览器小容量后端才尝试保留最近三千条。
+    if (e.name === "QuotaExceededError" && (usesLocalSave(s) || useIndexedLocal) &&
+        !localLimit && j.memory.length > 3000) {
+      return commitFiles(s, 3000);
+    }
     if (e.name === "QuotaExceededError")
       throw Error("本地空间不足，进度未保存，请下载整档");
     throw e;
   }
   // 提交成功后才推进归档水位，失败时继续保留运行时事实。
+  j.reason = localLimit ? "本地空间有限，仅保存里程碑、未决事项和最近 3000 条记忆" : "";
   j.committedSeq = committedSeq;
   j.last = stamp;
   for (const n of changed)
@@ -734,104 +757,7 @@ async function bootStorage() {
     }
   }
 }
-// 摘要只取已核实的记录，模型只能挑选来源 ID，无法改写条款。
-async function compactJournal(s, cfg = App.aiConfig) {
-  const j = collectMemory(s);
-  if (j.busy || j.checked === j.seq || codePoints(memoryBody(s)) < 100000)
-    return;
-  j.busy = true;
-  const base = j.memory.slice(),
-    seq = j.seq,
-    turn = absTurn(s);
-  const token = storyToken(s);
-  try {
-    const selected = new Set();
-    if (cfg.enabled) {
-      // 逐条分块，过大的单条只做本地归纳，避免失去同批其余记录。
-      const batches = [];
-      let size = 0;
-      const visible = new Map(
-        visibleFacts(s, "", [], base).map((f) => [f.id, f]),
-      );
-      for (const record of base) {
-        const f = visible.get(record.id);
-        if (!f) continue;
-        const cost = codePoints(JSON.stringify([f.id, f.text]));
-        if (cost > 24000) continue;
-        if (!batches.length || size + cost > 24000) {
-          batches.push([]);
-          size = 0;
-        }
-        batches.at(-1).push(f);
-        size += cost;
-      }
-      for (const rows of batches) {
-        const result = await runSkill(s, cfg, "memory-manager", {
-          rows: rows.map((f) => [f.id, f.text]),
-        });
-        if (
-          !Array.isArray(result?.ids) ||
-          !result.ids.every((id) => rows.some((f) => f.id === id))
-        ) {
-          selected.clear();
-          break;
-        }
-        for (const id of result.ids) selected.add(id);
-      }
-    }
-    if (
-      j.deleted ||
-      absTurn(s) !== turn ||
-      (typeof document !== "undefined" && App.state !== s)
-    )
-      return;
-    if (token !== storyToken(s)) selected.clear();
-    const keep = new Set(),
-      seen = new Set();
-    const weight = (f) =>
-      Number(selected.has(f.id)) * 2 +
-      Number(
-        [
-          "季末",
-          "承诺",
-          "离队",
-          "决策",
-          "谈判",
-          "关系",
-          "传奇",
-          "复盘",
-        ].includes(f.kind) || f.event === "academy-promotion",
-      ) *
-        4;
-    const ranked = base
-      .slice()
-      .sort((a, b) => weight(b) - weight(a) || b.turn - a.turn);
-    let size = codePoints(memoryBody(s)) - codePoints(markdown(j.memory));
-    for (const f of [
-      ...base.filter((f) => f.turn > turn - 3).reverse(),
-      ...ranked,
-    ]) {
-      const key = [f.season, f.person, f.text].join("|");
-      const cost = codePoints(markdown([f]));
-      if (seen.has(key) || size + cost > 20000) continue;
-      seen.add(key);
-      keep.add(f.id);
-      size += cost;
-    }
-    // 仅替换已读取的前缀，压缩期间追加的事实按原顺序保留。
-    j.memory = j.memory.filter((f) => f.id > seq || keep.has(f.id));
-    j.checked = seq;
-    j.reason = size > 20000 ? "未决条款超限，已完整保留" : "";
-    await flushJournal(s);
-  } catch (e) {
-    j.memory = [...base, ...j.memory.filter((f) => f.id > seq)];
-    j.checked = null;
-    notifySave(s, "摘要待重试 · " + e.message);
-  } finally {
-    j.busy = false;
-  }
-}
+// 自动保存不再调用模型压缩原文，检索与字数预算只作用于发送给模型的副本。
 function scheduleJournal(s) {
   void flushJournal(s);
-  void compactJournal(s);
 }

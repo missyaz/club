@@ -1079,41 +1079,43 @@ function poisson(lambda) {
 
 /* ---------- 赛段模拟 ---------- */
 function simulateWindow(s) {
+  if (s.liveMatch && (!s.matchDay.league || s.liveMatch.phase !== "full_time")) return;
   const win = matchWindowFor(s) || ROUND_INFO[s.round].matches;
   const [from, to] = win;
   const group: DomesticGroup = footballWorld(s).domestic?.groups[s.league];
-  if (group && group.played >= to) return;
-  // 每场开球前重新交给主帅选阵，使用存档种子隔离比分、伤病与事件随机流。
-  const scorers = worldRandom(s, "scorers/" + s.league);
-  const random = worldRandom(s, "league/" + s.league);
+  const cursor = s.matchDay?.league;
+  if (!cursor && group && group.played >= to) return;
+  // 暂停点前的每场比赛都已入账。比分流和射手流分别续接，不重复统计同轮其它球队。
+  const scorers = matchStream(worldRandom(s, "scorers/" + s.league), cursor?.scorers);
+  const random = matchStream(worldRandom(s, "league/" + s.league), cursor?.random);
   if (group) {
     for (const team of s.leagueTeams) group.table[domesticId(team)] = s.table[team.id];
   }
   const beforeRank = s.rank;
-  lockRegistration(s);
+  if (!cursor) lockRegistration(s);
   const tour = s.director.tour;
-  const prep = round1((tour?.prep ?? 0) / 5);
+  const prep = round1(tourPreparation(s));
   const congested = [s.cupRun, s.domesticCupRun].some((cup) =>
     cup && !cup.eliminated && !cup.won &&
     cup.nodes.some((node) => node.round === s.round && node.status === "pending"),
   );
-  const dirMod = consumeDirectiveModifiers(s);
-  const results = [];
-  let fatiguePenalty = 0;
-  let injuryRisk = 0;
-  let w = 0,
-    d = 0,
-    l = 0,
-    gf = 0,
-    ga = 0,
-    pts = 0;
+  const dirMod = cursor?.dirMod ?? consumeDirectiveModifiers(s);
+  const results = cursor?.results ?? [];
+  let fatiguePenalty = cursor?.fatiguePenalty ?? 0;
+  let injuryRisk = cursor?.injuryRisk ?? 0;
+  let w = cursor?.w ?? 0;
+  let d = cursor?.d ?? 0;
+  let l = cursor?.l ?? 0;
+  let gf = cursor?.gf ?? 0;
+  let ga = cursor?.ga ?? 0;
+  let pts = cursor?.pts ?? 0;
 
-  for (let rd = from; rd <= to; rd++) {
-    // 排名在开球前冻结，避免同轮其他场次先结算而改变关键战判定。
-    const pressure = leaguePressure(s, s.league);
-    const tableBefore = s.round >= 10 ? standings(s) : null;
+  for (let rd = cursor?.rd ?? from; rd <= to; rd++) {
+    const resume = rd === cursor?.rd;
+    const pressure = resume ? new Map(cursor.pressure) : leaguePressure(s, s.league);
+    const tableBefore = resume ? cursor.tableBefore : s.round >= 10 ? standings(s) : null;
     const fixtures = s.schedule[rd - 1] || [];
-    for (let slot = 0; slot < fixtures.length; slot++) {
+    for (let slot = resume ? cursor.slot : 0; slot < fixtures.length; slot++) {
       const [hid, aid] = fixtures[slot];
       const ht = findTeam(s, hid),
         at = findTeam(s, aid);
@@ -1133,12 +1135,29 @@ function simulateWindow(s) {
           s.world.leaguePowers[s.league][team.id] = side.power;
         }
       }
-      const match = playFixture(s, host, visitor, random, undefined, pressure);
+      const opp = hid === "player" ? at : ht;
+      const focus = managed && tableBefore ? leagueVipStage(s, opp, tableBefore) : "";
+      const meta = managed ? {
+        kind: "league" as const, round: rd,
+        competition: s.league, label: "第 " + rd + " 轮",
+        focus: focus || (s.director.relations[opp.name] <= -20 ? "宿敌交锋"
+          : rd === from && dirMod.spec?.id === "derby_bet" ? "焦点战豪赌" : ""),
+      } : undefined;
+      const match = playFixture(s, host, visitor, random, undefined, pressure, meta);
+      if (managed && s.liveMatch?.phase === "idle") {
+        s.matchDay.league = {
+          rd, slot, dirMod, results, pressure: [...pressure], tableBefore, fatiguePenalty,
+          injuryRisk, w, d, l, gf, ga, pts, random: random.used, scorers: scorers.used,
+        };
+        return;
+      }
+      if (resume && managed) delete s.matchDay.league;
       const { hg: gh, ag: gA } = match;
       scoreDomesticGame(s.table[hid], s.table[aid], gh, gA);
       const ownPlan = hid === "player" ? match.left : match.right;
       const fixture = managed
-        ? recordFixture(s, rd, hid === "player" ? gh : gA, ours.sel, [...ownPlan.swaps.values()])
+        ? recordFixture(s, rd, hid === "player" ? gh : gA, ours.sel, [...ownPlan.swaps.values()],
+            matchScorers(match.timeline, match.timeline.managed, true))
         : null;
       if (managed) {
         fatiguePenalty += ownPlan.power.physical;
@@ -1153,10 +1172,18 @@ function simulateWindow(s) {
           hid === "player"
             ? managedGoals(s, fixture)
             : domesticGoals(host, gh, scorers);
-        const right =
-          aid === "player"
-            ? managedGoals(s, fixture)
-            : domesticGoals(visitor, gA, scorers);
+        const right = aid === "player" ? managedGoals(s, fixture) : domesticGoals(visitor, gA, scorers);
+        if (managed) {
+          const rival = hid === "player" ? right : left;
+          const rivalPlan = hid === "player" ? match.right : match.left;
+          const subs = [...rivalPlan.swaps.values()];
+          Object.assign(rival, {
+            players: [...rival.players, ...subs],
+            lineup: [...rival.lineup, ...subs.map(worldPersonKey)],
+            subs: subs.length,
+            scorers: matchScorers(match.timeline, hid === "player" ? 1 : 0, false),
+          });
+        }
         revenge = domesticFixture(
           s,
           group,
@@ -1174,6 +1201,8 @@ function simulateWindow(s) {
         recordGate(s, s.league, rd, s.clubId, domesticId(at));
       }
       if (managed) {
+        // 主场票据由国内赛历登记后，才冻结本场回放摘要。
+        commitTimeline(s, match.timeline);
         const isHome = hid === "player",
           opp = isHome ? at : ht;
         const pg = isHome ? gh : gA,
@@ -1200,12 +1229,15 @@ function simulateWindow(s) {
         }
         results.push({
           incidents: match.notes,
+          xg: match.xg[isHome ? 0 : 1],
+          opponentXg: match.xg[isHome ? 1 : 0],
           power: ownPlan.power.power,
           fatigue: round1(ownPlan.power.physical),
           ...fixture,
           revenge,
           round: rd,
           vipStage: tableBefore ? leagueVipStage(s, opp, tableBefore) : "",
+          oppId: opp.id,
           opponent: opp.name,
           oppShort: opp.short,
           home: isHome,
@@ -1231,7 +1263,7 @@ function simulateWindow(s) {
   // 体能和动量已逐场结算，赛段汇总仅作展示。
   if (tour) {
     tour.fitness = clamp(tour.fitness + (congested ? -8 : 10), 60, 100);
-    tour.prep = round1(tour.prep * 0.6);
+    tour.prep = s.round >= 7 ? 0 : round1(tour.prep * 0.6);
   }
   injuryRisk /= results.length;
   fatiguePenalty = round1(fatiguePenalty / results.length);
@@ -1256,6 +1288,16 @@ function simulateWindow(s) {
     rankBefore: beforeRank,
     fatiguePenalty,
   };
+  // 比分统一从本队视角记录。只在赛段结算时写入，打开战报不会重复入档。
+  const form = worldClub(s, s.clubId).form;
+  const streak = form.wins >= 2 ? form.wins + " 连胜" : form.losses >= 2 ? form.losses + " 连败" : "";
+  const scores = results.map(game => {
+    const margin = game.gf - game.ga;
+    const label = margin >= 3 ? "大胜" : margin <= -3 ? "惨败" : "";
+    return ["第" + game.round + "轮", game.home ? "主场" : "客场", game.opponent,
+      game.gf + "–" + game.ga, label, ...game.incidents].filter(Boolean).join(" ");
+  });
+  remember(s, [s.league, ...scores, streak, "排名第 " + s.rank].filter(Boolean).join(" · "), null, "比赛");
   // 仅保留本季真实踢过的窗口，旧档不补造历史比赛。
   if (s.director.leagueReports?.[0]?.season !== s.season)
     s.director.leagueReports = [];
@@ -1304,9 +1346,6 @@ function simulateWindow(s) {
   if (typeof settleDirectiveAfterWindow === "function" && dirMod.spec) {
     settleDirectiveAfterWindow(s, dirMod.spec, s.lastWindow);
   }
-  if (typeof buildMarqueeTicker === "function") {
-    buildMarqueeTicker(s, s.lastWindow, dirMod.spec);
-  }
   if (typeof hasPerk === "function" && hasPerk(s, "fin_interest") && usableCash(s) >= 25) {
     s.cash = round1(s.cash + 2.5);
     recordLedger(s, "资本生息理财收益", 2.5);
@@ -1322,7 +1361,8 @@ function simulateWindow(s) {
 // 同一赛段的联赛与欧战共享伤停，全部结束后才恢复，新增的伤病从下赛段生效。
 function finishWindowHealth(s) {
   for (const p of [...s.squad, ...s.loanedPlayers, ...s.world.youth]) {
-    if (recoverPlayer(s, p))
+    if (recoverPlayer(s, p)) {
+      remember(s, "伤愈复出，恢复出战资格", p, "阵容");
       addNews(
         s,
         "medical",
@@ -1331,5 +1371,6 @@ function finishWindowHealth(s) {
         "医疗组亮起绿灯，已恢复正式比赛出战资格。",
         "good",
       );
+    }
   }
 }

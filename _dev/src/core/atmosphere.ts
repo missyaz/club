@@ -58,16 +58,33 @@ function fanMoodMeta(s) {
   return base;
 }
 
+// 只在跨档时记录支持度，单场情绪变化和经营动作共用同一口径。
+function recordFanBandChange(s, previous, reason: string) {
+  const current = fanMoodMeta(s);
+  s.fanMood = current.id;
+  if (previous.id !== current.id) {
+    remember(s, reason + " · " + previous.label + " → " + current.label +
+      " · 支持度 " + fanSupport(s), null, "球迷");
+  }
+  return current;
+}
+
+// 经营和治理使用原始支持度点数，和按档位变动的剧情效果分开。
+function adjustFanSupport(s, delta: number, reason: string) {
+  const previous = fanMoodMeta(s);
+  s.director.fans = clamp((s.director.fans ?? 60) + delta, 0, 100);
+  return recordFanBandChange(s, previous, reason);
+}
+
 function shiftFanMood(s, delta, reason) {
   ensureAtmosphere(s);
-  const before = s.fanMood;
+  const before = fanMoodMeta(s);
   if (/出售|送走|解约/.test(reason)) s.director.lastBelovedSale = worldTurn(s);
   if (!reason.includes("冠名")) {
     s.director.fans = clamp((s.director.fans ?? 60) + 10 * delta, 0, 100);
   }
-  const meta = fanMoodMeta(s);
-  s.fanMood = meta.id;
-  if (before === meta.id) return null;
+  const meta = recordFanBandChange(s, before, reason);
+  if (before.id === meta.id) return null;
   const why = reason ? `${reason}，` : "";
   pushFanComment(
     s,
@@ -81,6 +98,9 @@ function shiftFanMood(s, delta, reason) {
 
 function pushFanComment(s, handle, text, kind, tag) {
   ensureAtmosphere(s);
+  if (kind === "dunk" || kind === "boomerang" || kind === "roast") {
+    remember(s, [tag, handle, text].filter(Boolean).join(" · "), null, "球迷");
+  }
   s.fanFeed.unshift({
     season: s.season || 1,
     round: s.round || 1,

@@ -7,7 +7,7 @@ const source = html
   .match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(
     "function boot()",
-    "globalThis.cases={spawnEvents,careerClick,developmentSource,forecastPrices,forecastGrowth,coachEvidence,App,GameStorage,archiveWorldFacts,CLUB_BY_ID,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,bootStorage,readFolder,appendMessage,snapshot,decodeBundle,searchMessages,memoryBody,compactJournal,codePoints,subjects,fitMessages,seasonRandom,requestFast,skillPack,skillContext,invalidateAI,narrateRound,eventInput,evaluation,priceEvidence,validPrice,lockPrice,runSkill,develop,marketKey,validateEvent,attachEvent,importance,acceptDevelopment,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderClubTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
+    "globalThis.cases={spawnEvents,careerClick,developmentSource,forecastPrices,forecastGrowth,coachEvidence,App,GameStorage,archiveWorldFacts,CLUB_BY_ID,loadCareer,personKey,careerRound,readyThread,closeThread,dueStories,pushEventInstance,eligibleStory,storyPerson,remember,depart,bootStorage,readFolder,appendMessage,snapshot,decodeBundle,searchMessages,memoryBody,collectMemory,codePoints,subjects,fitMessages,seasonRandom,requestFast,skillPack,skillContext,invalidateAI,narrateRound,eventInput,evaluation,priceEvidence,validPrice,lockPrice,runSkill,develop,marketKey,validateEvent,attachEvent,importance,acceptDevelopment,flushJournal,journalState,parseTalk,confirmTalk,academyPanel,careerPanel,renderInboxTab,renderStaffTab,renderClubTab,renderFinanceTab,storyToken,recordParticipation,recruitBatch}; function boot()",
   );
 const storage = new Map();
 const context: any = {
@@ -179,32 +179,39 @@ async function memory() {
   delete s.world;
   s.v = 5;
   storage.set("fd_sim_save_v5", JSON.stringify(s));
-  const disk = new Map();
   let failure = "";
-  // 用可中断的文件替身重放写入中断和浏览器重启。
-  const folder = {
-    getDirectoryHandle: async () => folder,
-    entries: async function* () {
-      if (disk.has("save.json"))
-        yield [JSON.parse(disk.get("save.json")).world.id, folder];
-    },
-    removeEntry: async (name) => {
-      if (name.startsWith("probe")) disk.delete(name);
-      else disk.clear();
-    },
-    getFileHandle: async (name) => ({
-      getFile: async () => ({ text: async () => disk.get(name) }),
-      createWritable: async () => ({
-        write: async (value) => {
-          if (failure === name) throw Error("配额耗尽");
-          disk.set(name, value);
-        },
-        close: async () => {},
+  // 按真实 OPFS 路径区分每份档案，其他生涯的异步保存不得覆盖当前测试目录。
+  function directory() {
+    const disk = new Map();
+    const children = new Map();
+    return {
+      disk,
+      getDirectoryHandle: async (name) => {
+        if (!children.has(name)) children.set(name, directory());
+        return children.get(name);
+      },
+      entries: async function* () {
+        yield* children;
+      },
+      removeEntry: async (name) => {
+        disk.delete(name);
+        children.delete(name);
+      },
+      getFileHandle: async (name) => ({
+        getFile: async () => ({ text: async () => disk.get(name) }),
+        createWritable: async () => ({
+          write: async (value) => {
+            if (failure === name) throw Error("配额耗尽");
+            disk.set(name, value);
+          },
+          close: async () => {},
+        }),
       }),
-    }),
-  };
+    };
+  }
+  const root = directory();
   context.crypto = globalThis.crypto;
-  context.navigator = { storage: { getDirectory: async () => folder } };
+  context.navigator = { storage: { getDirectory: async () => root } };
   await C.bootStorage();
   const loaded = C.GameStorage.load();
   assert(loaded.world.legacy);
@@ -226,6 +233,9 @@ async function memory() {
   assert(clubHrHtml.includes("承诺与谈判"));
   assert(clubHrHtml.includes("青训中心"));
   const id = loaded.world.id;
+  const saves = await root.getDirectoryHandle("saves");
+  const folder = await saves.getDirectoryHandle(id);
+  const disk = folder.disk;
   assert.deepEqual([...disk.keys()].sort(), [
     "conversations.md",
     "memory.md",
@@ -263,14 +273,15 @@ async function memory() {
     delete broken.files[name];
     assert.throws(() => C.decodeBundle(broken));
   }
-  const j = C.journalState(restored);
-  const n = C.codePoints(C.memoryBody(restored));
-  j.memory[0].text += "事".repeat(99999 - n);
-  await C.compactJournal(restored, {});
-  assert.equal(C.codePoints(C.memoryBody(restored)), 99999);
-  j.memory[0].text += "记";
-  await C.compactJournal(restored, {});
-  assert(C.codePoints(C.memoryBody(restored)) <= 20000);
+  // 长档不再触发模型压缩，越过旧版十万字符阈值后首尾记录都能从磁盘重载。
+  const firstFact = C.remember(restored, "起始原文" + "事".repeat(100001), null, "阶段");
+  const lastFact = C.remember(restored, "最后一笔");
+  await C.flushJournal(restored);
+  const fullJournal = await C.readFolder(folder, id);
+  const memory = C.collectMemory(fullJournal).memory;
+  assert.equal(memory.find(row => row.id === firstFact.id).text, firstFact.text);
+  assert.equal(memory.at(-1).id, lastFact.id);
+  assert(C.codePoints(C.memoryBody(fullJournal)) > 100000);
   assert.equal(restored.chatLog.length, 35);
   await C.bootStorage();
   assert.equal(C.GameStorage.load().chatLog.length, 35);
@@ -1212,25 +1223,18 @@ async function harnessCases() {
     C.lockPrice(loadedAgain, loadedAgain.squad[0], "sell").factor,
     1,
   );
-  const journal = C.journalState(s);
+  // 大条目不得挤掉之后追加的事实。
   C.remember(s, "记录".repeat(52000));
-  mock(() => {
-    C.remember(s, "压缩期间追加");
-    return { ids: ["伪造"] };
-  });
-  await C.compactJournal(s, cfg);
-  assert(C.memoryBody(s).includes("压缩期间追加"));
+  C.collectMemory(s);
+  C.remember(s, "归档后追加");
+  assert(C.memoryBody(s).includes("归档后追加"));
   assert(C.memoryBody(s).includes("主帅还价"));
   const transfer = C.decodeBundle(C.snapshot(s));
   await C.flushJournal(transfer);
-  assert(
-    (
-      await C.readFolder(
-        await context.navigator.storage.getDirectory(),
-        s.world.id,
-      )
-    ).world.promises.length,
-  );
+  const root = await context.navigator.storage.getDirectory();
+  const saves = await root.getDirectoryHandle("saves");
+  const folder = await saves.getDirectoryHandle(s.world.id);
+  assert((await C.readFolder(folder, s.world.id)).world.promises.length);
   const invalid = C.snapshot(s);
   invalid.files["memory.md"] = invalid.files["memory.md"].replace(
     '"turn":1',

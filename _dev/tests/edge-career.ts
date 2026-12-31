@@ -425,6 +425,11 @@ const observer = new MutationObserver(async () => {
   for(let i=0;i<70;i++){
     const s=App.state;
     if(s.audit||s.gameOver)break;
+    if (s.liveMatch) {
+      if (!s.liveMatch.timeline.focus) throw Error("普通场次触发焦点战提醒");
+      click("tv-skip-day");
+      continue;
+    }
     if(s.round===3&&!restored){
       restored=true;
       // 从真实 OPFS 的三个文件恢复，排除仅读取内存缓存的情况。

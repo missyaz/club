@@ -72,36 +72,6 @@ interface PressConferenceState {
   log: { q: string; choice: string; outcome: string }[];
 }
 
-interface MarqueeBeat {
-  minute: number;
-  tag: string;
-  text: string;
-  tone: "good" | "bad" | "warn" | "info";
-  scoreFor: number;
-  scoreAgainst: number;
-}
-
-type MarqueeInterveneId = "blame_coach" | "bonus_push" | "pr_shield";
-
-interface MarqueeTickerState {
-  id: string;
-  season: number;
-  round: number;
-  matchRound: number;
-  isHome: boolean;
-  opponentName: string;
-  finalFor: number;
-  finalAgainst: number;
-  result: "W" | "D" | "L";
-  label: string;
-  heroName: string;
-  beats: MarqueeBeat[];
-  stage: number; // 0..3 (0=15', 1=45' halftime, 2=72', 3=89' full time)
-  intervened: MarqueeInterveneId | null;
-  interveneNote: string | null;
-  dismissed: boolean;
-}
-
 interface CausalEcho {
   id: string;
   season: number;
@@ -144,7 +114,7 @@ interface V40State {
   };
   factionStances: Record<string, "director" | "neutral" | "coach">;
   factionActRound: number;
-  marqueeTicker: MarqueeTickerState | null;
+  marqueeTicker?: unknown;
   causalEchoes: CausalEcho[];
   highlights: HighlightMoment[];
   ftueDismissed: boolean;
@@ -204,11 +174,17 @@ function freshV40State(season: number): V40State {
       高薪大牌派: "neutral",
     },
     factionActRound: 0,
-    marqueeTicker: null,
     causalEchoes: [],
     highlights: [],
     ftueDismissed: false,
   };
+}
+
+// 旧档只有当季名单，按最后一场发布会时间补记，防止翻季重问。
+function carryPressHistory(s, old: V40State) {
+  const turn = (old.season - 1) * 12 + (old.pressRounds?.at(-1) ?? 12);
+  for (const id of old.askedPressPlayers ?? []) s.world.history["press:player:" + id] ??= turn;
+  for (const id of old.askedPressTopics ?? []) s.world.history["press:topic:" + id] ??= turn;
 }
 
 function ensureV40(s): V40State {
@@ -218,6 +194,7 @@ function ensureV40(s): V40State {
     v = s.director.v40 = freshV40State(s.season || 1);
   }
   if (v.season !== s.season) {
+    carryPressHistory(s, v);
     const keepFtue = !!v.ftueDismissed || (s.season || 1) > 1;
     const prevHighlights = Array.isArray(v.highlights) ? v.highlights.slice(0, 6) : [];
     const prevEchoes = Array.isArray(v.causalEchoes) ? v.causalEchoes.slice(0, 6) : [];
@@ -231,7 +208,8 @@ function ensureV40(s): V40State {
   v.askedPressPlayers ??= [];
   if (!Array.isArray(v.causalEchoes)) v.causalEchoes = [];
   if (!Array.isArray(v.highlights)) v.highlights = [];
-  if (v.marqueeTicker === undefined) v.marqueeTicker = null;
+  // 旧版四段回放在赛后仍能领干预收益，迁移时仅移除入口，不重算已经入账的比赛。
+  delete v.marqueeTicker;
   if (v.ftueDismissed === undefined) v.ftueDismissed = (s.season || 1) > 1;
   if (!v.factionStances || typeof v.factionStances !== "object") {
     v.factionStances = {
@@ -246,6 +224,7 @@ function ensureV40(s): V40State {
 function resetV40ForNewSeason(s) {
   ensureDirector(s);
   const old = s.director.v40;
+  if (old) carryPressHistory(s, old);
   const fresh = freshV40State(s.season || 1);
   fresh.ftueDismissed = true;
   if (old && Array.isArray(old.highlights)) {
@@ -405,7 +384,7 @@ function settleDirectiveAfterWindow(s, spec: DirectiveSpec | null, win: any) {
     if (arch === "smart_us" || arch === "member_club") {
       s.trust = clamp(s.trust + 2, 0, 100);
     }
-    s.director.fans = clamp((s.director.fans ?? 60) + 3, 0, 100);
+    adjustFanSupport(s, 3, spec.name);
     res = {
       round: s.round,
       id: spec.id,
@@ -448,7 +427,7 @@ function settleDirectiveAfterWindow(s, spec: DirectiveSpec | null, win: any) {
       };
     } else if (marquee.result === "L") {
       if (s.coach) s.coach.power = clamp(s.coach.power + 6, 0, 100);
-      s.director.fans = clamp((s.director.fans ?? 60) - 4, 0, 100);
+      adjustFanSupport(s, -4, "焦点战失利");
       res = {
         round: s.round,
         id: spec.id,
@@ -497,10 +476,13 @@ function buildPressConference(
   const target = s.board?.target_max_rank || 4;
   const v = ensureV40(s);
   const winter = s.round >= 9;
+  const history = s.world.history;
+  const now = absTurn(s);
   const worstSign = s.squad
     .filter((p) => p.signedSeason === s.season && p.origin === "transfer" &&
       (!winter || p.signedWindow === s.season + "-winter") &&
-      p.cost - p.market_value_m >= 3 && !v.askedPressPlayers.includes(personKey(p)))
+      p.cost - p.market_value_m >= 3 && !v.askedPressPlayers.includes(personKey(p)) &&
+      !recentPress("player", personKey(p)))
     .sort(
       (a, b) =>
         (a.market_value_m - (a.cost || 0)) - (b.market_value_m - (b.cost || 0)),
@@ -508,10 +490,34 @@ function buildPressConference(
   const prLv = s.staff?.pr?.level || 1;
   const dirtCard = listLeverage(s).find((c) => c.kind === "dirt");
 
-  // 一场锁定两个不同主题。冬窗只追问冬窗引援，未选中的人不占去重名额。
+  // 跨季用绝对回合记录，两季内不再点名同一人。每场两问使用不同主题。
+  function recentPress(scope: string, key: string) {
+    return now - history["press:" + scope + ":" + key] < 24;
+  }
+  const selected = new Set<string>();
   function pickTopic(pool: [string, string][]) {
-    const [key, prompt] = pool.find(([id]) => id && !v.askedPressTopics.includes(id));
+    const alternatives: [string, string][] = [
+      ["depth", "下一阶段，你和主帅准备怎样安排替补的出场机会？"],
+      ["fitness", "赛程密集时，你会怎样支持教练组保护主力？"],
+      ["trust", "如何让看台理解俱乐部眼下的取舍？"],
+      ["budget", "有限的预算里，你最希望优先解决哪一项问题？"],
+      ["identity", "你和主帅对球队未来的踢法达成共识了吗？"],
+      ["academy", "怎样让青训球员真正获得一线队的机会？"],
+    ];
+    const candidates = [...pool, ...alternatives].filter(([key]) =>
+      key && !v.askedPressTopics.includes(key));
+    // 旧档的话题池也可能已全部用尽，优先重访间隔最久的通用问题。
+    const [key, prompt] = candidates.find(([id]) => !recentPress("topic", id)) ??
+      alternatives.filter(([id]) => !selected.has(id)).sort(([a], [b]) =>
+        (history["press:topic:" + a] ?? 0) - (history["press:topic:" + b] ?? 0))[0];
+    selected.add(key);
     v.askedPressTopics.push(key);
+    history["press:topic:" + key] = now;
+    if (key.startsWith("sign:")) {
+      const id = key.slice(5);
+      v.askedPressPlayers.push(id);
+      history["press:player:" + id] = now;
+    }
     return prompt;
   }
   const bigWin = s.lastWindow?.round === s.round && s.lastWindow.season === s.season
@@ -525,7 +531,6 @@ function buildPressConference(
     ["squad", "球员的出场机会该如何分配，你会干预主帅的轮换吗？"],
     ["locker", "如何让更衣室相信你和主帅仍然目标一致？"],
   ]);
-  if (worstSign) v.askedPressPlayers.push(personKey(worstSign));
 
   const q1: PressQuestion = {
     id: "q1",
@@ -779,7 +784,7 @@ function answerPressConference(s, optionId: string) {
   };
   if (ef.trust) s.trust = clamp(s.trust + scalePos(ef.trust), 0, 100);
   if (ef.locker) s.lockerRoom = clamp(s.lockerRoom + scalePos(ef.locker), 0, 100);
-  if (ef.fans) s.director.fans = clamp((s.director.fans ?? 60) + scalePos(ef.fans), 0, 100);
+  if (ef.fans) adjustFanSupport(s, scalePos(ef.fans), "发布会回应 · " + opt.label);
   if (s.coach) {
     if (ef.relation)
       s.coach.relation = clamp(s.coach.relation + scalePos(ef.relation), 0, 100);
@@ -814,9 +819,10 @@ function answerPressConference(s, optionId: string) {
       ef.fanTag,
     );
   }
-  if (typeof remember === "function") {
-    remember(s, `发布会表态「${opt.label}」：${ef.outcome}`, null, "决策");
-  }
+  // 复盘只引用公开表态，具体数值结算留在本地。
+  const statement = "发布会表态「" + opt.label + "」";
+  const fact = remember(s, statement + "：" + ef.outcome, null, "决策");
+  Object.assign(fact, { choice: statement });
 
   pc.log.push({ q: q.prompt, choice: opt.label, outcome: ef.outcome });
   pc.step += 1;
@@ -856,245 +862,6 @@ function dismissPressConference(s) {
   return { ok: true, message: "已委派公关官代为应对本场发布会。" };
 }
 
-/* ============================================================
- * 三、焦点战 VIP 看台微播报 & 半场 0 AP 场边微干预（P0-1）
- * ============================================================ */
-
-const MARQUEE_INTERVENTIONS: {
-  id: MarqueeInterveneId;
-  label: string;
-  costTag: string;
-  effectTag: string;
-  tip: string;
-}[] = [
-  {
-    id: "blame_coach",
-    label: "短信主席甩锅战术",
-    costTag: "0 AP",
-    effectTag: "信任+3 · 主帅权−4",
-    tip: "趁半场局势向主席暗讽临场调度保守，保住自己信任度并压低主帅话语权（关系−5）。",
-  },
-  {
-    id: "bonus_push",
-    label: "更衣室加码赢球奖",
-    costTag: "€1M · 0 AP",
-    effectTag: "更衣室+5 · 赢球声望+",
-    tip: "半场托领队宣布赢球翻倍奖，瞬间拉满更衣室士气；若最终取胜额外收获信任与声望。",
-  },
-  {
-    id: "pr_shield",
-    label: "公关通稿护盘定调",
-    costTag: "0 AP",
-    effectTag: "关系+4 · 舆论护盾",
-    tip: "授意公关部提前释放「重建期力挺教练组」通稿，安抚主帅并缓冲赛后看台质疑。",
-  },
-];
-
-function buildMarqueeTicker(
-  s,
-  win: any,
-  directiveSpec?: DirectiveSpec | null,
-): MarqueeTickerState | null {
-  if (!win || !Array.isArray(win.results) || !win.results.length) return null;
-  const v = ensureV40(s);
-  const scored = win.results.map((r: any, idx: number) => {
-    const oppTeam = (s.leagueTeams || []).find(
-      (t: any) => t.name === r.opp || t.id === r.oppId,
-    );
-    const oppRank = oppTeam ? (s.table?.[oppTeam.id]?.rank || 10) : 10;
-    const isTop = oppRank <= 4;
-    const isRival = !!(s.director?.relations?.[r.opp] <= -20);
-    const margin = Math.abs((r.gf || 0) - (r.ga || 0));
-    const drama =
-      (directiveSpec?.id === "derby_bet" ? 30 : 0) +
-      (isRival ? 24 : 0) +
-      (isTop ? 16 : 0) +
-      (s.round >= 9 ? 10 : 0) +
-      (r.gf + r.ga >= 4 ? 12 : 0) +
-      (margin === 1 ? 8 : 0) +
-      idx;
-    const label = isRival
-      ? "死敌德比"
-      : directiveSpec?.id === "derby_bet"
-        ? "豪赌焦点战"
-        : isTop
-          ? "争冠/欧战 6 分战"
-          : s.round >= 10
-            ? "冲刺生死战"
-            : "赛段焦点对决";
-    return { r, drama, label };
-  });
-  scored.sort((a, b) => b.drama - a.drama);
-  const pick = scored[0];
-  if (!pick) return null;
-  const r = pick.r;
-  const gf = Number(r.gf || 0);
-  const ga = Number(r.ga || 0);
-  const isHome = r.home !== false;
-  const hero =
-    (typeof pickBestStar === "function" && pickBestStar(s)?.name) ||
-    s.squad?.[0]?.name ||
-    "球队核心";
-  const coachName = s.coach?.name || "代理主帅";
-
-  // 按最终比分严格递推 4 个时间节点的比分，保证终场与真实模拟赛果 100% 一致
-  const q1F = gf >= 2 ? 1 : 0;
-  const q1A = ga >= 2 ? 1 : 0;
-  const htF = Math.min(gf, Math.ceil(gf * 0.5));
-  const htA = Math.min(ga, Math.ceil(ga * 0.5));
-  const m72F = Math.min(gf, Math.max(htF, gf - (r.res === "W" && gf > htF ? 1 : 0)));
-  const m72A = Math.min(ga, Math.max(htA, ga - (r.res === "L" && ga > htA ? 1 : 0)));
-
-  const beats: MarqueeBeat[] = [
-    {
-      minute: 15,
-      tag: "开局试探",
-      scoreFor: q1F,
-      scoreAgainst: q1A,
-      tone: q1F > q1A ? "good" : q1A > q1F ? "bad" : "info",
-      text:
-        q1F > q1A
-          ? `${hero} 禁区前沿抢点得手！VIP 包厢爆发掌声，${s.clubName} 抢占先机。`
-          : q1A > q1F
-            ? `${r.opp} 闪电反击得手，主席在包厢皱眉看向场边的 ${coachName}。`
-            : `双方中场绞杀激烈，${hero} 两次威胁直塞擦柱而出，火药味拉满。`,
-    },
-    {
-      minute: 45,
-      tag: "半场风云",
-      scoreFor: htF,
-      scoreAgainst: htA,
-      tone: htF > htA ? "good" : htA > htF ? "bad" : "warn",
-      text:
-        htF > htA
-          ? `半场哨响，${s.clubName} ${htF}–${htA} 领先！看台高唱队歌，此刻正是总监运筹帷幄的窗口。`
-          : htA > htF
-            ? `半场 ${htF}–${htA} 落后，北看台响起零星嘘声，手机屏幕亮起主席的追问短信…`
-            : `半场 ${htF}–${htA} 僵持不下，主帅与对手教练在场边针锋相对，胜负悬于下半场。`,
-    },
-    {
-      minute: 72,
-      tag: "换人博弈",
-      scoreFor: m72F,
-      scoreAgainst: m72A,
-      tone: m72F > m72A ? "good" : m72A > m72F ? "bad" : "warn",
-      text:
-        m72F > htF
-          ? `${coachName} 调兵遣将立竿见影！${hero} 策动攻势破门，比分改写为 ${m72F}–${m72A}！`
-          : m72A > htA
-            ? `体能下滑露出破绽，${r.opp} 抓住定位球改写比分至 ${m72F}–${m72A}，包厢气氛骤冷。`
-            : `第 72 分钟双方连续换人赌命，全场进入窒息攻防节奏。`,
-    },
-    {
-      minute: 89,
-      tag: r.res === "W" ? "终场绝杀/定音" : r.res === "D" ? "终场握手" : "终场饮恨",
-      scoreFor: gf,
-      scoreAgainst: ga,
-      tone: r.res === "W" ? "good" : r.res === "D" ? "info" : "bad",
-      text:
-        r.res === "W"
-          ? `终场哨响！${s.clubName} ${gf}–${ga} 力克 ${r.opp}！${gf > m72F ? `${hero} 尾声锁定胜局，` : ""}看台彻底沸腾！`
-          : r.res === "D"
-            ? `终场 ${gf}–${ga} 激战成和，双方各取 1 分，赛后舆论迅速发酵。`
-            : `终场 ${gf}–${ga} 不敌 ${r.opp}，客队球迷喧宾夺主，更衣室通道一片死寂。`,
-    },
-  ];
-
-  const ticker: MarqueeTickerState = {
-    id: `mq_${s.season}_${s.round}_${r.round || win.to}`,
-    season: s.season || 1,
-    round: s.round,
-    matchRound: r.round || win.to,
-    isHome,
-    opponentName: r.opp,
-    finalFor: gf,
-    finalAgainst: ga,
-    result: r.res,
-    label: pick.label,
-    heroName: hero,
-    beats,
-    stage: 1, // 默认展开到 45' 半场窗口，既能立刻互动又不阻塞操作
-    intervened: null,
-    interveneNote: null,
-    dismissed: false,
-  };
-  v.marqueeTicker = ticker;
-  return ticker;
-}
-
-function advanceMarqueeBeat(s, targetStage?: number) {
-  const v = ensureV40(s);
-  const mq = v.marqueeTicker;
-  if (!mq) return { ok: false, message: "当前没有焦点战播报。" };
-  mq.stage =
-    typeof targetStage === "number"
-      ? clamp(targetStage, 0, mq.beats.length - 1)
-      : clamp(mq.stage + 1, 0, mq.beats.length - 1);
-  return { ok: true, stage: mq.stage };
-}
-
-function interveneMarqueeMatch(s, kind: MarqueeInterveneId) {
-  const v = ensureV40(s);
-  const mq = v.marqueeTicker;
-  if (!mq || mq.dismissed)
-    return { ok: false, message: "当前没有进行中的焦点战包厢窗口。" };
-  if (mq.intervened)
-    return { ok: false, message: "本场焦点战已完成半场干预。" };
-  mq.intervened = kind;
-  mq.stage = mq.beats.length - 1; // 干预后直推终场结算反馈
-
-  let note = "";
-  if (kind === "blame_coach") {
-    const losing = mq.result !== "W";
-    s.trust = clamp(s.trust + (losing ? 3 : 1), 0, 100);
-    if (s.coach) {
-      s.coach.power = clamp(s.coach.power - (losing ? 4 : 2), 0, 100);
-      s.coach.relation = clamp(s.coach.relation - (losing ? 5 : 3), 0, 100);
-    }
-    note = losing
-      ? `半场短信精准甩锅：老板信任 +3，${s.coach?.name || "主帅"} 话语权 −4、关系 −5。`
-      : `终场赢球让半场吐槽略显尴尬：信任 +1，主帅话语权 −2、关系 −3。`;
-  } else if (kind === "bonus_push") {
-    const canPay = usableCash(s) >= 1;
-    if (canPay) {
-      s.cash = round1(s.cash - 1);
-      recordLedger(s, "焦点战半场加码赢球奖", -1);
-      s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
-      if (mq.result === "W") {
-        s.trust = clamp(s.trust + 2, 0, 100);
-        if (s.career) s.career.reputation = clamp((s.career.reputation || 60) + 1, 0, 100);
-        note = `€1M 悬赏点燃下半场！赢球兑现：更衣室 +5、信任 +2、声望 +1。`;
-      } else {
-        note = `€1M 悬赏稳住军心：更衣室 +5（遗憾未能拿下三分）。`;
-      }
-    } else {
-      s.lockerRoom = clamp(s.lockerRoom + 2, 0, 100);
-      note = `现金不足 €1M，改为更衣室口头喊话打气：更衣室 +2。`;
-    }
-  } else {
-    if (s.coach) s.coach.relation = clamp(s.coach.relation + 4, 0, 100);
-    if ((s.staff?.pr?.level || 1) >= 2) {
-      s.trust = clamp(s.trust + 2, 0, 100);
-      note = `公关部迅速定调护盘：主帅关系 +4、信任 +2，成功稳住看台舆论。`;
-    } else {
-      s.director.fans = clamp((s.director.fans ?? 60) + 4, 0, 100);
-      note = `公关通稿提前护盘：主帅关系 +4、看台好感 +4。`;
-    }
-  }
-  mq.interveneNote = note;
-  if (typeof remember === "function") {
-    remember(s, `焦点战（${mq.opponentName}）半场干预：${note}`, null, "决策");
-  }
-  syncDominion(s);
-  checkFailures(s);
-  return { ok: true, message: note };
-}
-
-function dismissMarqueeTicker(s) {
-  const v = ensureV40(s);
-  if (v.marqueeTicker) v.marqueeTicker.dismissed = true;
-  return { ok: true };
-}
 
 /* ============================================================
  * 四、因果链「前因 → 后果」回溯铭牌（P0-2）

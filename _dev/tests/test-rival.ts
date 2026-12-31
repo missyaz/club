@@ -102,6 +102,16 @@ function fresh() {
   const bmEv = s.inboxEvents.find((e) => e.isBlackmail);
   assert.ok(bmEv);
 
+  // 下一季重置主帅状态并重新持有两张黑料，仍受上次实际登门时间限制。
+  for (const season of [2, 3]) {
+    const next = JSON.parse(JSON.stringify(s));
+    next.season = season;
+    next.inboxEvents = [];
+    E.ensureRival(next).dirt = structuredClone(E.ensureRival(s).dirt);
+    const move = E.tickRivalCoachRound(next);
+    assert.equal(move?.move === "blackmail_door", season === 3);
+  }
+
   // 持有主帅把柄 → 解锁金色反勒索，消耗主帅 1 张黑料且降其话语权 −22
   const g = E.grantLeverage(s, "dirt_kickback", { silent: true });
   const match = E.leverageOptionForEvent(s, bmEv);

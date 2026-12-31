@@ -169,7 +169,13 @@ function recordClubTransfer(
 function recordLeagueChampion(s, league: string, id: string) {
   const h = heritage(s);
   if (h.awards[h.year]) return;
-  (h.champions[h.year] ??= {})[league] ??= id;
+  const champions = (h.champions[h.year] ??= {});
+  if (champions[league]) return;
+  champions[league] = id;
+  // 杯赛在赛果结算时单独记录，这里只记本队首次锁定的联赛冠军。
+  if (league === s.league && id === s.clubId && operationsActive(s, id)) {
+    remember(s, s.clubName + " 夺得" + league + "联赛冠军", null, "比赛", undefined, true);
+  }
 }
 function playedForClub(s, id: string, key: string) {
   const p = footballWorld(s).heritage?.clubs[id]?.people[key];
@@ -340,7 +346,8 @@ function recordCupHistory(s, idx: number, node, run = s.cupRun) {
   played.push(rd);
   // 旧杯赛只提供本队事件，不推测另一队的球员身份。
   const members = new Map<string, any>(s.squad.map((p) => [p.player_id, p]));
-  const players = node.lineup.map((pid) => members.get(pid));
+  // 首发和实际登场的替补都可贡献进球与助攻。
+  const players = [...node.lineup, ...(node.substitutes ?? [])].map(pid => members.get(pid));
   const ids = new Map<string, string>(
     players.map((p) => [p.player_id, worldPersonKey(p)]),
   );

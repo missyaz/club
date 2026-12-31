@@ -18,7 +18,7 @@ function setup() {
 // 固定种子验证两项杯赛的出场、分账和单轮双赛。
 const cup = setup();
 // 该赛程中欧战打进决赛，国内杯赛止步首场，便于核对两条账目。
-cup.career.sim.seed = 47;
+cup.career.sim.seed = 4;
 const starters = E.selectBestXI(cup).xi;
 const player = starters[0];
 const years = player.contract_years;
@@ -37,7 +37,9 @@ for (const round of [6, 7, 9, 9, 10, 11]) {
   assert.equal(node.lineup.length, 11);
   assert.equal(node.scorers.length, node.gf);
   for (const { goal, assist } of node.scorers) {
-    assert.ok(node.lineup.includes(goal) && node.lineup.includes(assist));
+    const appeared = [...node.lineup, ...node.substitutes];
+    assert.ok(appeared.includes(goal));
+    if (assist) assert.ok(appeared.includes(assist));
     assert.notEqual(goal, assist);
   }
   goals += node.gf;
@@ -231,6 +233,8 @@ assert.equal(team.director.captain, next.player_id);
 assert.equal(team.squad.filter((p) => p.profile.captain).length, 1);
 assert.equal(next.profile.captain, true);
 assert.ok(!E.appointCaptain(team, previous.player_id).ok);
+assert.equal(team.world.facts.filter(f => f.kind === "管理" && f.text.includes("获任队长") &&
+  f.text.includes(previous.name)).length, 1);
 assert.ok(team.delayedFlags.some((f) => f.flagId === "captain_mutiny"));
 team.director.version = 2;
 team.director.captain = previous.player_id;

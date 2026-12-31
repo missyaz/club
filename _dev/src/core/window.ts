@@ -8,6 +8,7 @@ function elapsedDeadline(s, ms: number) {
     if (line.status === "open" && b.hoursLeft <= (line.expiresAt ?? 0)) {
       line.status = "expired";
       line.outcome = b.hoursLeft ? "替代人选已离场" : "窗口关闭";
+      remember(s, "截止日 · " + line.title + " · " + line.outcome, null, "转会");
     }
   }
   if (!b.hoursLeft) {

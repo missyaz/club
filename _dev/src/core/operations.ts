@@ -125,6 +125,8 @@ function startFacility(s, key: FacilityId) {
   (op.building ??= {})[key] = due;
   s.cash = round1(s.cash - cost);
   recordLedger(s, "施工·" + rule.title, -cost);
+  remember(s, rule.title + "开工 · 目标 Lv." + (facilityLevel(s, key) + 1) +
+    " · €" + cost + "M · 预计 " + operationDate(due) + " 投用", null, "建设");
   return {
     ok: true,
     message: rule.title + "已开工，投用 " + operationDate(due),
@@ -153,6 +155,9 @@ function beginOperations(s) {
       delete op.building[key];
       if (key === "stadium") op.stadiumDebutPending = worldSeason(s);
       if (operationsActive(s, id)) {
+        const level = facilityLevel(s, key);
+        remember(s, facilityRules[key].title + "竣工 · Lv." + level + " · " +
+          facilityEffect(key, level), null, "建设", undefined, true);
         addNews(
           s,
           "finance",
@@ -194,8 +199,7 @@ function beginOperations(s) {
     !pending.decision &&
     pending.year + 1 === worldSeason(s)
   ) {
-    addNews(
-      s,
+    recordClubNews(s, "经营",
       "board",
       "收购提案",
       pending.buyer + "申请收购",
@@ -348,7 +352,12 @@ function issueSeasonTickets(s, id = s.clubId) {
   const account = operationsActive(s, id) ? s : worldClub(s, id);
   account.cash = round1(account.cash + cash);
   // 预收只增加现金，比赛结束时才确认 FFP。
-  if (account === s) recordLedger(s, "季票预收款（递延）", cash);
+  if (account === s) {
+    recordLedger(s, "季票预收款（递延）", cash);
+    remember(s, "季票发售 · 配额 " + Math.round(policy.seasonQuotaPct * 100) +
+      "% · 售出 " + sold + " 张 · 每场 €" + policy.seasonPricePerGame +
+      " · 预收递延 €" + cash + "M，分 " + homes + " 场确认", null, "经营");
+  }
 }
 
 function ticketPriceError(s, draft: TicketPrices) {
@@ -388,6 +397,11 @@ function ticketSentiment(s, draft: TicketPrices) {
   return { delta, reason, ratio, sold };
 }
 
+function ticketMemoryLine(draft: TicketPrices) {
+  return "联赛 €" + draft.regularPrice + "，焦点战 €" + draft.marqueePrice +
+    "，杯赛 €" + draft.cupPrice + (draft.nextOverridePrice == null ? "" : "，下一场 €" + draft.nextOverridePrice);
+}
+
 function floatTicketPrices(s, draft: TicketPrices) {
   const error = ticketPriceError(s, draft);
   if (error) return { ok: false, message: error };
@@ -396,6 +410,7 @@ function floatTicketPrices(s, draft: TicketPrices) {
   const { reason } = ticketSentiment(s, draft);
   policy.lastFloatTurn = worldTurn(s);
   policy.floatedPrices = JSON.stringify(ticketPrices(draft));
+  remember(s, "票价放风 · " + ticketMemoryLine(draft) + " · " + reason, null, "经营");
   policy.lastFloatSummary = reason;
   return { ok: true, message: policy.lastFloatSummary };
 }
@@ -414,6 +429,7 @@ function applyTicketPrices(s, draft: TicketPrices) {
       label: surprise ? "突袭涨价" : "票价反馈",
       reason: surprise ? "事先没有沟通，大幅涨价引发看台抗议。" : reason,
     };
+    remember(s, "确认票价 · " + ticketMemoryLine(prices), null, "经营");
     Object.assign(policy, prices);
   }
   return { ok: true, message: "票价已生效，主场赛后公布球迷反应" };
@@ -469,13 +485,14 @@ function estimateGate(
   const grossOpen = memberRevenue + regularRevenue + resaleRevenue;
   const directCost = round1((grossOpen + seasonRecognized) * policy.operatingCostRate);
   const netGate = round1(grossOpen + seasonRecognized - directCost);
-  const netOpenCash = round1(grossOpen * (1 - policy.operatingCostRate));
   const ownerShare = neutral ? 0 : ctx.compType === "domestic_cup" ? 0.45 : 1;
+  // 季票已按毛额预收。本场从同一笔扣完成本的净票房中剔除预收部分，避免分开取整产生差额。
+  const cashReceived = round1((netGate - seasonRecognized) * ownerShare);
   return {
     ...ctx, season: worldSeason(s), price, capacity, sellable, attendance: seasonUsed + sold,
     seasonUsed, seasonRecognized, memberRevenue, regularRevenue, resaleRevenue,
     directCost, netGate, ownerShare, recognizedIncome: round1(netGate * ownerShare),
-    cashReceived: round1(netOpenCash * ownerShare),
+    cashReceived,
   };
 }
 
@@ -491,16 +508,16 @@ function ticketForecast(s, id: string, awayId: string, option?: number) {
 function revealTicketFeedback(s, op: ClubOperations, bill: MatchdayTicketLedger) {
   if (op.stadiumDebutPending) {
     delete op.stadiumDebutPending;
-    s.director.fans = clamp(s.director.fans + 4, 0, 100);
-    addNews(s, "finance", "新看台揭幕战", "新看台迎客 " + bill.attendance + " 人",
+    adjustFanSupport(s, 4, "新看台揭幕");
+    recordClubNews(s, "建设", "finance", "新看台揭幕战", "新看台迎客 " + bill.attendance + " 人",
       "球场扩建完成，球迷支持度 +4。", "good");
   }
   const feedback = op.pendingFanFeedback;
   if (!feedback) return;
   const { delta, label, reason } = feedback;
   delete op.pendingFanFeedback;
-  s.director.fans = clamp(s.director.fans + delta, 0, 100);
-  addNews(s, "finance", label, "赛后看台反馈", reason + " 支持度 " + (delta > 0 ? "+" : "") + delta,
+  adjustFanSupport(s, delta, reason);
+  recordClubNews(s, "球迷", "finance", label, "赛后看台反馈", reason + " 支持度 " + (delta > 0 ? "+" : "") + delta,
     delta < 0 ? "warn" : delta > 0 ? "good" : "info");
   pushFanComment(s, "@主场看台", reason, "roast", label);
 }
@@ -541,7 +558,9 @@ function settleMatchdayGate(s, ctx: MatchdayContext, hostBill?: MatchdayTicketLe
     (tracked.ticketLedger ??= []).push(bill);
     if (active) {
       const venue = ctx.venue === "neutral" ? "中立场" : home ? "主场" : "客场";
-      recordLedger(s, `${ctx.compName}第${ctx.round}轮${venue}门票确认 €${bill.recognizedIncome}M（季票分摊 €${bill.seasonRecognized}M，散票实收 €${bill.cashReceived}M）`, bill.cashReceived);
+      const label = `${ctx.compName}第${ctx.round}轮${venue}门票确认 €${bill.recognizedIncome}M` +
+        `（季票分摊 €${bill.seasonRecognized}M，本场现金净额 €${bill.cashReceived}M）`;
+      recordLedger(s, label, bill.cashReceived);
       if (home) revealTicketFeedback(s, tracked, bill);
     }
   }
@@ -710,6 +729,7 @@ function investMarket(s, index: number) {
   if (campaign.fee) return { ok: false, message: "本季已推广" };
   campaign.fee = market.cost;
   tourRevenue(s, -market.cost, market.name + "推广费");
+  remember(s, market.name + "市场推广 · 支出 €" + market.cost + "M", null, "经营");
   return { ok: true, message: market.name + "市场推广已启动" };
 }
 function settleOperations(s) {
@@ -717,18 +737,21 @@ function settleOperations(s) {
   for (const id in clubs) {
     const op: ClubOperations = clubs[id].operations;
     if (!op) continue;
-    // 对玩家已扩建的四大核心基建按级收取温和年度维护费（每级 €0.5M/季），防止无脑全满。
+    // 任职与后台俱乐部按同一标准缴纳每级 €0.5M 的年维护费。
     if (
-      operationsActive(s, id) &&
       !s.scenario &&
       op.maintPaidSeason !== worldSeason(s)
     ) {
       const maint = facilityMaintenanceCost(s, id);
       if (maint > 0) {
         op.maintPaidSeason = worldSeason(s);
-        s.cash = round1(s.cash - maint);
-        s.ffpMargin = round1(s.ffpMargin - maint);
-        recordLedger(s, "设施年度维护费", -maint);
+        const account = operationsActive(s, id) ? s : clubs[id];
+        account.cash = round1(account.cash - maint);
+        account.ffpMargin = round1(account.ffpMargin - maint);
+        if (account === s) {
+          recordLedger(s, "设施年度维护费", -maint);
+          remember(s, "设施年度维护费 · 现金与 FFP 各扣 €" + maint + "M", null, "财政");
+        }
       }
     }
     if (!op.campaigns) continue;
@@ -899,8 +922,7 @@ function signClubPlan(s) {
   (op.plans ??= []).push(draft);
   delete op.draft;
   mergeClubPlan(s);
-  addNews(
-    s,
+  recordClubNews(s, "经营",
     "board",
     "长期计划",
     s.board.plan,
@@ -1018,8 +1040,7 @@ function finishOperations(s, shortfall: number, id = s.clubId) {
   const votes = Math.floor(random() * 3);
   (op.bids ??= []).push({ year, buyer, cash, goal, owner, votes });
   if (active) {
-    addNews(
-      s,
+    recordClubNews(s, "经营",
       "board",
       "收购提案",
       buyer + "申请收购",
@@ -1080,8 +1101,7 @@ function settleTakeover(s, support: boolean, id: string) {
     }
   }
   if (operationsActive(s, id)) {
-    addNews(
-      s,
+    recordClubNews(s, "经营",
       "board",
       "收购决定",
       bid.buyer,

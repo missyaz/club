@@ -724,6 +724,15 @@ function diffMetrics(before, after) {
   return out;
 }
 
+// 只在本地业务已完成的节点调用。普通新闻、传闻和模型点评不能反写为事实。
+function recordClubNews(s, category: string, kind, tag, title, text, tone) {
+  addNews(s, kind, tag, title, text, tone);
+  // 离任球队也会结清旧账，其后台账套没有当前总监的记忆库。
+  if (!s.world) return;
+  const milestone = category === "教练" || tag === "收购决定";
+  remember(s, [tag, title, text].join(" · "), null, category, undefined, milestone);
+}
+
 /* ---------- 新闻日志 ---------- */
 function addNews(s, kind, tag, title, text, tone) {
   s.newsSeq = (s.newsSeq || 0) + 1;
@@ -1127,7 +1136,7 @@ function spawnEvents(s) {
     eligible.push({
       ev,
       financial,
-      w: w * storyWeight(s, ev),
+      w,
       prio: ev.priority || 0,
     });
   }
@@ -1233,11 +1242,13 @@ function spawnEvents(s) {
       (!seriousRound(s) || ![18, 19, 21, 22, 24, 25, 26, 27].includes(x.ev.no)),
   );
   while (spawned < targetCount && pool.length > 0) {
-    const sumW = pool.reduce((acc, x) => acc + x.w, 0);
+    // 第一张卡落地后立刻重算同类权重，避免本轮第二张沿用旧的标签记录。
+    const weights = pool.map(x => x.w * storyWeight(s, x.ev));
+    const sumW = weights.reduce((acc, w) => acc + w, 0);
     let r = rng() * sumW;
     let pickIdx = 0;
     for (let i = 0; i < pool.length; i++) {
-      r -= pool[i].w;
+      r -= weights[i];
       if (r <= 0) {
         pickIdx = i;
         break;
@@ -1357,18 +1368,30 @@ function beginRound(s) {
     return;
   }
 
-  const info = ROUND_INFO[s.round];
   if (s.round === 9 && s.director.tour?.star) tourRevenue(s, 2, "海外球衣收入");
-  if (info.matches) {
-    if (s.world.specialist?.until >= absTurn(s)) s.simMods.boost += 1;
+  if (ROUND_INFO[s.round].matches && s.world.specialist?.until >= absTurn(s)) s.simMods.boost += 1;
+  continueMatchDay(s);
+}
+
+// 同一赛段允许多轮联赛、国内杯赛与两次欧战。挂起时不提前恢复、发新闻或生成下一轮事件。
+function continueMatchDay(s) {
+  const day = s.matchDay;
+  const info = ROUND_INFO[s.round];
+  if (info.matches && !day?.leagueDone) {
     simulateWindow(s);
+    if (s.liveMatch) return;
     if (!s.scenario) startDomesticRound(s);
     recordParticipation(s);
+    if (day) day.leagueDone = true;
   }
-  if (!s.gameOver && s.round >= 5) tickCupRound(s);
-  if (!s.gameOver && s.round === 9) {
-    tickCupRound(s);
-    youthDay(s);
+  if (!s.gameOver && s.round >= 5) {
+    const stages = s.round === 9 ? 2 : 1;
+    for (let i = day?.cupPass ?? 0; i < stages; i++) {
+      tickCupRound(s);
+      if (s.liveMatch) return;
+      if (day) day.cupPass = i + 1;
+    }
+    if (s.round === 9) youthDay(s);
   }
   if (info.matches) {
     finishWindowHealth(s);
@@ -1458,8 +1481,7 @@ function beginRound(s) {
   // T9 赞助尾款结算（若未暴雷）
   const tail = paySponsorTail(s, s.sponsor, s);
   if (tail > 0) {
-    addNews(
-      s,
+    recordClubNews(s, "财政",
       "finance",
       "赞助尾款",
       `胸前赞助尾款 €${tail}M 顺利到账`,
@@ -1667,7 +1689,8 @@ function setInterimCoach(s) {
 }
 
 /* ---------- 推进回合（T1 有存续赞助不锁死、T2 有现任主帅不锁死） ---------- */
-function advanceRound(s) {
+function advanceRound(s, mode: ViewingMode = "skip", stopAtHalf = true) {
+  if (s?.liveMatch) return { ok: false, message: "请先完成当前比赛。" };
   ensureStateV11(s);
   if (!s) return { ok: false, message: "没有进行中的存档。" };
   if (s.gameOver) return { ok: false, message: "本局已结束。" };
@@ -1762,7 +1785,16 @@ function advanceRound(s) {
 
   s.round += 1;
   s.director.turnRecap = { round: s.round, items: recapPending };
+  if (mode !== "skip") {
+    s.matchDay = { mode, stopAtHalf, prevTrust, prevPower, speed: 1 };
+  }
   beginRound(s);
+  if (s.liveMatch) return { ok: true };
+  delete s.matchDay;
+  return finishRoundAdvance(s, prevTrust, prevPower);
+}
+
+function finishRoundAdvance(s, prevTrust: number, prevPower: number) {
   const afterTrust = Math.round(s.trust || 0);
   const afterPower = s.coach ? Math.round(s.coach.power || 0) : 0;
   if (afterTrust < prevTrust && !s.director.turnRecap.items.length) {
@@ -1869,6 +1901,11 @@ function resolveEvent(s, uid, optionIndex) {
   }
   if (!result) result = { text: "决策已执行。", tone: "neutral" };
   // 同时记录剧情选择与现金变化，保留生涯历史和财务流水。
+  // 财政危机实际决策和自动处置都要留下可复盘的财务结果。
+  if (ev.no === 13 || ev.no === 14) {
+    remember(s, inst.title + " · " + result.text + " · 现金变动 €" +
+      round1(s.cash - cashBefore) + "M，FFP 余量 €" + s.ffpMargin + "M", null, "财政");
+  }
   recordChoice(s, inst, optionIndex, result.text);
   if (Math.abs(s.cash - cashBefore) >= 0.05)
     recordLedger(s, inst.title, round1(s.cash - cashBefore));
@@ -2111,6 +2148,11 @@ const Engine = {
   newGame,
   ensureStateV11,
   absTurn,
+  stepBroadcast,
+  chooseInterval,
+  closeBroadcast,
+  matchSnapshot,
+  pitchPlayers,
   advanceRound,
   nextSeason,
   acceptEliteOffer,
@@ -2335,7 +2377,6 @@ const Engine = {
   tickV35Round,
   rolloverV35ForNewSeason,
   DIRECTIVES_CATALOG,
-  MARQUEE_INTERVENTIONS,
   ensureV40,
   resetV40ForNewSeason,
   nextMatchDirectiveRound,
@@ -2344,10 +2385,6 @@ const Engine = {
   maybeTriggerPressConference,
   answerPressConference,
   dismissPressConference,
-  buildMarqueeTicker,
-  advanceMarqueeBeat,
-  interveneMarqueeMatch,
-  dismissMarqueeTicker,
   recordCausalEcho,
   roundCausalEchoes,
   recordHighlightMoment,

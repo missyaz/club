@@ -332,6 +332,7 @@ const publicFactKinds = new Set([
   "试训",
 ]);
 const internalFactKinds = new Set([
+  "比赛", "建设", "经营", "转会", "管理", "球迷", "阵容",
   "主线",
   "世界",
   "教练",
@@ -381,6 +382,23 @@ function visibleFacts(
               : clubSummary(kind, text),
     }));
 }
+// 只在角色有权访问的记录中检索。检索词来自当前问题和已选话题。
+function memoryInterests(input): string[] {
+  const text = [input.topic, input.question, input.text, ...(input.keywords ?? [])].join(" ");
+  const rules: [string, RegExp][] = [
+    ["比赛", /比赛|赛果|比分|排名|联赛|杯赛|欧战|抽签|德比|连胜|连败|match|review/],
+    ["建设", /基建|建设|扩建|球场|基地|设施|竣工/],
+    ["经营", /经营|票价|门票|季票|推广|收购|赞助|ticket/],
+    ["财政", /财政|财务|现金|预算|工资|账|分期|赞助|杠杆|FFP|finance/i],
+    ["转会", /转会|买|卖|签约|引援|合同|交易|报价|续约|外租|transfer|interest|value/],
+    ["管理", /管理|主帅|教练|董事会|听证|内鬼|治理|战术|tactics/],
+    ["球迷", /球迷|看台|舆论|舆情|发布会|支持度/],
+    ["阵容", /阵容|伤病|恢复|体能|轮换|首发|青训|tactics/],
+    ["决策", /决策|决定|结果|复盘/],
+  ];
+  return rules.filter(([, pattern]) => pattern.test(text)).map(([topic]) => topic);
+}
+
 // 只有本档已知的可见字段可供查询。人物模式还需限制金融和合同访问。
 function skillContext(s, skill, input) {
   const w = s.world;
@@ -602,20 +620,32 @@ function skillContext(s, skill, input) {
         used.add(f.id);
       }
     }
-    // 事实按发生顺序排列，每人只保留最近的一条作为检索起点。
-    const latest = new Map(facts.map((f) => [f.person, f]));
-    for (const id of ids) add(latest.get(id));
-    optional.push(...pairs.slice(-5).reverse());
-    const older = pairs.slice(0, -5).reverse();
-    optional.push(...older.filter((a) => a.some(isRelevant)));
-    memory.filter(related).forEach(add);
-    if (allowed.includes("get_squad")) optional.push(...tools.get_squad());
-    const fallback = memory.filter((f) =>
-      keywords.some((k) => f.text.includes(k)),
-    );
-    fallback.forEach(add);
-    // 不为填满上下文而发送无关历史。可选记录分配后按实际余量借用。
-    memory.slice(0, role ? 8 : 35).forEach(add);
+    // 赛季复盘按类别交替取本季原文，小窗口也能覆盖不同业务，最终统一受 fitMessages 限制。
+    if (skill.triggers[0] === "audit") {
+      const groups = memoryTopics.slice(1).map(topic =>
+        memory.filter(f => f.season === s.season && memoryTopic(f.kind) === topic));
+      for (let i = 0; i < Math.max(...groups.map(group => group.length)); i++) {
+        for (const group of groups) add(group[i]);
+      }
+    } else {
+      const topics = memoryInterests(input);
+      const latest = new Map(facts.map(f => [f.person, f]));
+      for (const id of ids) add(latest.get(id));
+      optional.push(...pairs.slice(-5).reverse());
+      const older = pairs.slice(0, -5).reverse();
+      optional.push(...older.filter(a => a.some(isRelevant)).slice(0, 8));
+      // 人物、关键词与话题交叉命中优先，同等相关时按回合和编号倒序。
+      const ranked = memory.map(f => ({
+        f,
+        score: (related(f) ? 8 : 0) +
+          (keywords.some(k => f.text.includes(k)) ? 4 : 0) +
+          (topics.includes(memoryTopic(f.kind)) ? 3 : 0),
+      })).filter(row => row.score > 0);
+      ranked.sort((a, b) => b.score - a.score || b.f.turn - a.f.turn || b.f.id - a.f.id);
+      ranked.slice(0, 24).forEach(row => add(row.f));
+      if (allowed.includes("get_squad")) optional.push(...tools.get_squad());
+      memory.slice(0, role ? 8 : 12).forEach(add);
+    }
     const budgets = {
       memory: 30000,
       history: 30000,
@@ -979,7 +1009,10 @@ const LLMRunner = {
       const el = document.getElementById(
         trigger === "audit" ? "review-stream" : "chat-stream",
       );
-      if (el) el.textContent = text;
+      if (!el) return;
+      // 复盘流与终稿共用安全排版，聊天内容仍按纯文本显示。
+      if (trigger === "audit") el.innerHTML = renderSeasonReview(input.summary + "\n\n" + text);
+      else el.textContent = text;
     };
     for (let round = 0; round <= 3 && isCurrent(); round++) {
       const messages = fitMessages(
@@ -1048,7 +1081,7 @@ async function runSkill(s, cfg, name, input, current?: () => boolean) {
   try {
     return await LLMRunner.run(s, cfg, skill, input, isCurrent);
   } catch (e) {
-    if (isCurrent() && typeof document !== "undefined")
+    if (input.phase !== "broadcast" && isCurrent() && typeof document !== "undefined")
       showToast("已使用本地结果 · " + e.message, "warn");
     return fallback();
   }

@@ -104,7 +104,14 @@ async function openEdge() {
 }
 
 // 只嵌入测试副本。实际按钮、表单和渲染仍来自构建后的 index.html。
-function pageHarness(App: any, Engine: any, render: () => void, pushEventInstance: Function) {
+function pageHarness(
+  App: any,
+  Engine: any,
+  render: () => void,
+  pushEventInstance: Function,
+  remember: Function,
+  matchProgress: Function,
+) {
   const all = (selector: string): any[] => Array.from(document.querySelectorAll(selector));
   function pick(selector: string): any {
     const node = document.querySelector(selector);
@@ -689,9 +696,18 @@ function pageHarness(App: any, Engine: any, render: () => void, pushEventInstanc
     click('[data-act="academy-sub"][data-sub="camp"]');
     fold("本季招新");
     check(all("[data-act=career-keep]").length > 0, "没有青训留队入口");
+    // 实际点击分页和切换筛选，检查旧条目可达且不会混入其他类别。
+    for (let i = 0; i < 31; i++) remember(s, "测试工程第" + i + "项", null, "建设");
     openMore("settings");
     fold("查找对话");
     fold("长期记忆");
+    value("#memory-topic", "建设");
+    check(pick("#memory-page").textContent.includes("测试工程第30项"), "建设筛选未刷新");
+    click("#memory-page [data-act=career-memory]");
+    check(pick("#memory-page").textContent.includes("测试工程第0项"), "第二页缺少早期工程");
+    value("#memory-topic", "比赛");
+    check(!pick("#memory-page").textContent.includes("测试工程") &&
+      pick("#memory-page").textContent.includes("第 1/"), "更换类别后未恢复到首页");
     fold("连接设置");
     check(
       pick("#cfg-mode").options.length === 3 && pick("#history-word") && pick("#cfg-key"),
@@ -706,8 +722,12 @@ function pageHarness(App: any, Engine: any, render: () => void, pushEventInstanc
     audited.round = 12;
     audited.table.player.pts = 150;
     Engine.runAudit(audited);
+    audited.world.review = "摘要 · ## 本季战绩 ### 赛场 - 联赛 - 杯赛 1. 引援 2. <img src=x>";
     App.state = audited;
     render();
+    check(pick("#review-stream h3").textContent === "本季战绩" &&
+      all("#review-stream ul li").length === 2 && all("#review-stream ol li").length === 2 &&
+      !document.querySelector("#review-stream img"), "终审排版或 HTML 转义异常");
     const playoffs = fold("英冠升级附加赛");
     const achievements = fold("履历与成就");
     check(
@@ -715,7 +735,103 @@ function pageHarness(App: any, Engine: any, render: () => void, pushEventInstanc
       "附加赛或成就内容缺失",
     );
   }
+  // 通过真实 H5 控件观看，测试时只将比赛时钟定位到中场前一刻。
+  function broadcast(stage: string) {
+    if (stage === "start") {
+      const s = Engine.newGame("eng_man_red");
+      s.round = 4;
+      s.inboxEvents = [];
+      App.screen = "game";
+      App.state = s;
+      App.modal = null;
+      App.desk = "";
+      App.tab = "inbox";
+      App.pref.reducedMotion = false;
+      App.pref.stopAtHalf = true;
+      render();
+      click("[data-act=tv-all]");
+      check(pick("#tv-xg").textContent === "xG 0.00 – 0.00", "赛前 xG 错误");
+      check(pick("#tv-log").textContent.includes(s.liveMatch.timeline.teams[0].players[0].name), "缺少首发名单");
+      check(!all(".tv-pin, #tv-summary").length, "赛前泄露关键节点或票据");
+      check(s.liveMatch.phase === "idle", "缺少开球前双入口");
+      click("[data-act=tv-play]");
+      click('[data-act=tv-speed][data-value="4"]');
+      click("[data-act=tv-pause]");
+      check(s.liveMatch.speed === 4 && s.liveMatch.paused, "倍速或暂停未生效");
+    }
+    const s = App.state;
+    if (stage === "mobile-half") {
+      check(pick(".tv-interval").getBoundingClientRect().bottom <= pick(".tv-field").getBoundingClientRect().top,
+        "窄屏包厢应排在球场上方");
+      return;
+    }
+    if (stage === "time") {
+      Engine.stepBroadcast(s, s.liveMatch.timeline.seed, 44);
+      click("[data-act=tv-pause]");
+      return;
+    }
+    if (stage === "half") {
+      check(parseFloat(pick("#tv-progress").style.getPropertyValue("--played")) === 50, "半场进度错误");
+      check(all(".tv-pin").every(pin => parseFloat(pin.style.left) <= 50), "进度条展示未发生的事件");
+      check(s.liveMatch.phase === "halftime", "没有停在中场");
+      check(all("[data-act=tv-choose]").length === 4, "缺少总监中场选项");
+      click('[data-act=tv-choose][data-value="protect"]');
+      click("[data-act=tv-pause]");
+      const seed = s.liveMatch.timeline.seed;
+      click("[data-act=tv-leave]");
+      click("[data-act=resume-save]");
+      check(App.state.liveMatch.timeline.seed === seed && App.state.liveMatch.minute === 45 &&
+        App.state.liveMatch.timeline.htChoice === "protect", "离开再续播丢失比赛进度");
+      Engine.stepBroadcast(App.state, seed, App.state.liveMatch.timeline.end - 1);
+      click("[data-act=tv-pause]");
+      return;
+    }
+    if (stage === "finish") {
+      check(pick("#tv-clock").textContent.includes("终场"), "比赛未自动结束");
+      // 在页面副本上重放连续补时进球，不改动真实比赛记录。
+      const copy = pick(".tv-timeline").cloneNode(true);
+      const events = [90, 91, 91, 92, 93].map(minute => ({ minute, kind: "goal", side: 0, text: "破门" }));
+      matchProgress(copy, { events, end: 93 }, 92);
+      const added = copy.querySelectorAll("#tv-added .tv-pin");
+      check(copy.querySelectorAll("#tv-progress .tv-pin").length === 1, "常规时间节点与补时混合");
+      check(added.length === 2 && parseFloat(added[0].style.left) < parseFloat(added[1].style.left),
+        "补时节点重叠或提前显示");
+      check(added[0].title.split("90+1′").length === 3, "同分钟进球丢失");
+      const summary = pick("#tv-summary").textContent;
+      check(summary.includes("已写入长期记忆") && summary.includes("提醒保护球员"), "终场缺失中场记忆");
+      check(pick("#tv-progress").style.getPropertyValue("--played") === "100%" &&
+        all(".tv-pin").length > 0, "终场进度或节点缺失");
+      click("[data-act=tv-exit]");
+      check(s.director.replays.length === 1, "首场未完成或重复结算");
+      click("[data-act=tv-play]");
+      click("[data-act=tv-skip]");
+      check(pick("#tv-summary").textContent.includes("客场无分成"), "直达终场缺少客场结算");
+      click("[data-act=tv-exit]");
+      click("[data-act=tv-skip]");
+      check(s.director.replays.length === 3, "赛前快速跳过未单独入账");
+      click("[data-act=tv-skip-day]");
+      check(!s.liveMatch, "未跳过剩余场次");
+      const before = JSON.stringify([s.cash, s.squad, s.table, s.world.seq]);
+      click("[data-act=tv-review]");
+      click("[data-act=tv-skip]");
+      check(pick("#tv-summary").textContent === summary, "回放串用其他场次的票据或记忆");
+      click("[data-act=tv-exit]");
+      check(before === JSON.stringify([s.cash, s.squad, s.table, s.world.seq]), "网页重播产生第二笔结算");
+      App.pref.reducedMotion = true;
+      click("[data-act=tv-review]");
+      check(!document.querySelector("#tv-pitch") && pick("#tv-momentum"), "精简模式未隐藏画布");
+      click("[data-act=tv-exit]");
+      return;
+    }
+    render();
+    const studio = pick("#match-studio");
+    const canvas = pick("#tv-pitch");
+    check(canvas.width >= canvas.clientWidth && canvas.clientWidth > 260, "球场未绘制");
+    check(studio.scrollWidth <= studio.clientWidth + 1, "演播室横向溢出");
+    check(!studio.textContent.includes("undefined"), "演播文案出现空值");
+  }
   return {
+    broadcast,
     launch,
     checkClubControls,
     office,
@@ -740,7 +856,8 @@ async function main() {
   const marker = "})();\n  </script>";
   assert(html.includes(marker), "请先构建离线 H5");
   const file = path.join(scratch, "layout.html");
-  const fixture = "\nwindow.layoutTest=(" + pageHarness.toString() + ")(App,Engine,render,pushEventInstance);\n";
+  const fixture = "\nwindow.layoutTest=(" + pageHarness.toString() +
+    ")(App,Engine,render,pushEventInstance,remember,matchProgress);\n";
   fs.writeFileSync(
     file,
     html.replace(marker, () => fixture + marker),
@@ -910,6 +1027,30 @@ async function main() {
     await screenshot(338, "治理页金丝雀钓鱼", "#espionage-card", "canary", "center");
     await tap(trap);
     await run("checkTrap");
+    // Windows 的系统动效偏好可能关闭画布，先验证正常模式，再单独测试精简模式。
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    await run("broadcast", "start");
+    for (const width of widths) {
+      await resize(width);
+      await run("broadcast", "check");
+      if (width === 338 || width === 1260)
+        await screenshot(width, "比赛演播", "#match-studio", "match");
+    }
+    await run("broadcast", "time");
+    await pause(900);
+    await screenshot(1260, "中场包厢", "#match-studio", "interval");
+    await resize(338);
+    await run("broadcast", "mobile-half");
+    await screenshot(338, "中场包厢", "#match-studio", "interval");
+    await resize(1260);
+    await run("broadcast", "half");
+    await pause(900);
+    await screenshot(1260, "终场结算", "#match-studio", "settlement");
+    await resize(338);
+    await screenshot(338, "终场结算", "#match-studio", "settlement");
+    await run("broadcast", "finish");
     assert.equal(faults.length, 0, [...new Set(faults)].join("\n"));
     const table = results.map((r) =>
       [

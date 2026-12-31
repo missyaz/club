@@ -40,6 +40,9 @@ const GameStorage = {
       return {
         showExactPrice: !!saved.showExactPrice,
         aiAdvisorVisible: true,
+        broadcast: ["all", "skip"].includes(saved.broadcast) ? saved.broadcast : "focus",
+        stopAtHalf: saved.stopAtHalf !== false,
+        reducedMotion: saved.reducedMotion ?? null,
         eventIntensity: ["calm", "normal", "drama"].includes(
           saved.eventIntensity,
         )
@@ -50,6 +53,9 @@ const GameStorage = {
       return {
         showExactPrice: false,
         aiAdvisorVisible: true,
+        broadcast: "focus",
+        stopAtHalf: true,
+        reducedMotion: null,
         eventIntensity: "normal",
       };
     }
@@ -484,6 +490,8 @@ let deskItems: DeskItem[] = [];
 
 function renderGame() {
   const s = App.state;
+  const live = currentBroadcast(s);
+  if (live) return renderBroadcast(s, live);
   if (footballWorld(s).unemployed || App.desk) return renderDirectorDesk(s);
   const vip = s.vipBoxReport;
   if (vip && vip.round === s.round && s.director.vipSeen !== absTurn(s)) {
@@ -635,7 +643,7 @@ function getActiveModalDescriptor(): {
     return { key: null, subKey: "", html: "" };
   }
   if (!s) return { key: null, subKey: "", html: "" };
-  if (footballWorld(s).unemployed || App.desk)
+  if (currentBroadcast(s) || footballWorld(s).unemployed || App.desk)
     return { key: null, subKey: "", html: "" };
   if (s.gameOver && (App.tab !== "inbox" || s.round !== 12)) {
     const html = renderGameOverModal(s);
@@ -1243,6 +1251,7 @@ function syncDeadlineClock() {
   const board = App.state?.deadlineBoard;
   const active =
     App.screen === "game" &&
+    !currentBroadcast(App.state) &&
     !document.hidden &&
     board &&
     board.round === App.state.round &&
@@ -1321,6 +1330,7 @@ function render(preparedPage?: string) {
       App.focusEventUid = null;
     }, 1400);
   }
+  mountBroadcast();
   const chatBox = document.getElementById("ai-chat-box");
   if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
 }
@@ -1419,6 +1429,10 @@ function bindEvents() {
       return;
     const act = el.dataset.act;
     const s = App.state;
+    if (act.startsWith("tv-")) {
+      broadcastAction(s, act, el);
+      return;
+    }
 
     // 全局弹窗选择器交互（大厅与局内通用，优先于 s 判空）
     if (act === "picker-open") {
@@ -1580,8 +1594,11 @@ function bindEvents() {
       const saved = GameStorage.load();
       if (saved) {
         App.state = saved;
-        void forecastPrices(saved, App.aiConfig);
-        void forecastGrowth(saved, App.aiConfig);
+        // 续播期间不重新发起市场预测，避免加载后修改已冻结的比赛背景。
+        if (!saved.liveMatch) {
+          void forecastPrices(saved, App.aiConfig);
+          void forecastGrowth(saved, App.aiConfig);
+        }
         App.pref.eventIntensity =
           saved.eventIntensity || App.pref.eventIntensity || "normal";
         App.desk = "";
@@ -2184,11 +2201,7 @@ function bindEvents() {
       return;
     }
     if (act === "advance") {
-      App.tab = "inbox";
-      App.apSub = null;
-      App.resetScroll = true;
-      if (runAction(() => Engine.advanceRound(s)).ok)
-        void narrateRound(s, App.aiConfig);
+      startMatchDay(s, App.pref.broadcast);
       return;
     }
     if (act === "next-season") {
@@ -2831,20 +2844,6 @@ function bindEvents() {
       runAction(() => Engine.selectMatchDirective(s, nextId));
       return;
     }
-    if (act === "marquee-beat") {
-      runAction(() => Engine.advanceMarqueeBeat(s, Number(el.dataset.stage)), {
-        silent: true,
-      });
-      return;
-    }
-    if (act === "marquee-intervene") {
-      runAction(() => Engine.interveneMarqueeMatch(s, el.dataset.id as any));
-      return;
-    }
-    if (act === "marquee-dismiss") {
-      runAction(() => Engine.dismissMarqueeTicker(s), { silent: true });
-      return;
-    }
     if (act === "ftue-go") {
       App.modal = null;
       const t = el.dataset.tab || "inbox";
@@ -3117,6 +3116,10 @@ function bindEvents() {
     const el = ev.target as HTMLInputElement;
     if (el && el.tagName === "SELECT") {
       syncSelectTrigger(el as unknown as HTMLSelectElement);
+      if (el.id === "memory-topic" || el.id === "club-memory-topic") {
+        void careerClick(App.state, el.id.slice(0, -"-topic".length), 0);
+        return;
+      }
       if (el.form?.matches(".senior-form")) {
         syncSeniorForm(App.state, el.form);
         return;
@@ -3273,9 +3276,13 @@ function boot() {
     )
       render();
   };
+  // 刷新、返回或关闭页面时，保存最近一分钟和已锁定的中场选择。
+  window.addEventListener("pagehide", () => {
+    if (App.state?.liveMatch) GameStorage.save(App.state);
+  });
   document.addEventListener("visibilitychange", () => {
     syncDeadlineClock();
-    if (document.hidden && App.state?.deadlineBoard)
+    if (document.hidden && (App.state?.liveMatch || App.state?.deadlineBoard))
       GameStorage.save(App.state);
   });
   document.addEventListener("click", tick, true);
@@ -3332,6 +3339,8 @@ function activateCareer(state) {
     aiBusy: false,
   });
   render();
-  void forecastPrices(state, App.aiConfig);
-  void forecastGrowth(state, App.aiConfig);
+  if (!state.liveMatch) {
+    void forecastPrices(state, App.aiConfig);
+    void forecastGrowth(state, App.aiConfig);
+  }
 }

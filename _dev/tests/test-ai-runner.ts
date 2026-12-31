@@ -43,7 +43,7 @@ const context = vm.createContext({
 vm.runInContext(
   script.replace(
     "function boot()",
-    "globalThis.testApi={runSkill,remember,appendMessage,personKey,skillPack,skillContext,App,requestFast}; function boot()",
+    "globalThis.testApi={requestMatchComment,runSkill,remember,appendMessage,personKey,skillPack,skillContext,App,requestFast}; function boot()",
   ),
   context,
 );
@@ -73,6 +73,10 @@ async function replay() {
   const old = "旧日约定只打左路";
   appendMessage(s, { side: "user", text: old }, "coach");
   remember(s, "最早的租借经历", s.squad[0], "阶段");
+  // 往季原文应通过工具补查，本季早期的不同主题要直接进入复盘。
+  s.season++;
+  remember(s, "新看台揭幕战", null, "建设");
+  remember(s, "主场战平同城对手", null, "比赛");
   for (let i = 0; i < 50; i++) {
     appendMessage(s, { side: "user", text: "近期计划 " + i }, "coach");
     remember(s, "近期战况 " + i, s.squad[1], "表现");
@@ -97,6 +101,10 @@ async function replay() {
     assert.equal(requests.length, 2);
     assert(!requests[0].messages[1].content.includes(old));
     assert(!requests[0].messages[1].content.includes("最早的租借经历"));
+    if (name === "season-review") {
+      assert(requests[0].messages[1].content.includes("新看台揭幕战"));
+      assert(requests[0].messages[1].content.includes("主场战平同城对手"));
+    }
     const answer = JSON.stringify(input(requests[1]).results);
     assert(answer.includes(old) && answer.includes("最早的租借经历"));
     assert.equal(requests[0].enable_thinking, false);
@@ -175,6 +183,16 @@ async function replay() {
   const reply = await runSkill(s, model, "chat", { phase: "reply" });
   assert.equal(reply.text, "正式回答");
   assert.deepEqual(log, ["已找到", "正式回答"]);
+  // 复盘流每次重绘都保留本地摘要，未完成的标签也不能形成可执行元素。
+  const stream = { innerHTML: "" };
+  context.document.getElementById = id => id === "review-stream" ? stream : null;
+  respond = () => sse(
+    { delta: { content: "## 成绩\n- 首轮" } },
+    { delta: { content: "取胜\n- <img src=x>" } },
+  );
+  await runSkill(s, model, "season-review", { summary: "本地摘要" });
+  assert(stream.innerHTML.includes("<p>本地摘要</p><h3>成绩</h3>"));
+  assert(stream.innerHTML.includes("<ul><li>首轮取胜</li><li>&lt;img src=x&gt;</li></ul>"));
   delete context.document;
   for (const malformed of [
     { delta: { content: "未完成" }, finish_reason: "length" },
@@ -290,8 +308,98 @@ async function replay() {
     assert.equal("max_tokens" in req, false);
     assert.equal("max_completion_tokens" in req, false);
   }
-  await checkCompatibility();
+  // 接口兼容性测试会模拟 401/429/500，离开时恢复原请求与时钟，避免污染下一组测试。
+  const originalFetch = context.fetch;
+  try {
+    await checkCompatibility();
+  } finally {
+    context.fetch = originalFetch;
+    delete context.Date;
+    delete context.localStorage;
+  }
+  await checkBroadcastComments();
   console.log("AI 检索、权限、流式正文、参数协商与 7 天缓存通过");
+}
+
+// 模拟接口只接收已播画面。重复重绘、过期回复和常规分钟不能触发额外评论。
+async function checkBroadcastComments() {
+  const s = E.newGame("eng_man_red");
+  s.round = 4;
+  s.inboxEvents = [];
+  assert(E.advanceRound(s, "all").ok);
+  const live = s.liveMatch;
+  live.timeline.focus = "德比";
+  const box = { textContent: "" };
+  const root = { querySelector: () => box };
+  const ask = () => context.testApi.requestMatchComment(s, live, root);
+  context.document = { getElementById: () => box };
+  App.state = s;
+  App.screen = "game";
+  App.aiConfig = { ...model, mode: "mixed" };
+  requests = [];
+  respond = () => {
+    // 模拟 4× 播放三秒后才返回，同半场没有更新的转折时仍可展示。
+    live.speed = 4;
+    E.stepBroadcast(s, live.timeline.seed, 15);
+    return { text: "看台的呼声让场上更有底气。" };
+  };
+  await ask();
+  assert.equal(requests.length, 0);
+  App.aiConfig = model;
+  const opening = ask();
+  await opening;
+  assert.match(box.textContent, /场边记者/);
+  assert.equal(live.minute, 15);
+  await ask();
+  assert.equal(requests.length, 1);
+  const task = input(requests[0]).task;
+  assert.equal(task.stage, "赛前");
+  assert.deepEqual(task.score, [0, 0]);
+  assert(!JSON.stringify(task).includes("ftState"));
+  assert.match(box.textContent, /场边记者/);
+  E.stepBroadcast(s, live.timeline.seed, 16);
+  await ask();
+  assert.equal(requests.length, 1);
+  E.stepBroadcast(s, live.timeline.seed, 45);
+  assert(E.chooseInterval(s, live.timeline.seed, "quiet"));
+  respond = () => {
+    App.state = null;
+    return { text: "这是过期的回应。" };
+  };
+  await ask();
+  assert.equal(requests.length, 2);
+  assert.equal(box.textContent, "");
+  App.state = s;
+  App.aiConfig = { ...model, mode: "mixed" };
+  live.phase = "settled";
+  live.minute = live.timeline.end;
+  respond = () => ({ text: "客队六比零领先" });
+  await ask();
+  await ask();
+  assert.equal(requests.length, 3);
+  assert.equal(box.textContent, "");
+
+  // 先落后再追平，随后在同一分钟反超并扩大比分。只在真正反超的那一分钟请求点评。
+  App.aiConfig = model;
+  live.phase = "second_half";
+  const goal = (minute: number, side: number) => ({ kind: "goal", minute, side });
+  live.timeline = {
+    ...live.timeline,
+    events: [goal(22, 0), goal(55, 1), goal(70, 1), goal(70, 1), goal(71, 0)],
+  };
+  respond = () => ({ text: "看台的呼声让场上更有底气。" });
+  live.minute = 55;
+  await ask();
+  assert.equal(requests.length, 3);
+  live.minute = 70;
+  await ask();
+  assert.equal(requests.length, 4);
+  assert.equal(input(requests[3]).task.scene, "反超");
+  assert.deepEqual(input(requests[3]).task.score, [1, 3]);
+  live.minute = 71;
+  await ask();
+  assert.equal(requests.length, 4);
+  delete context.document;
 }
 
 async function checkCompatibility() {

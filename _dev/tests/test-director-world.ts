@@ -236,8 +236,9 @@ rnd(5);
 }
 // 贯穿回放。只施加两年大额工资负担来触发收购，不改赛果和收购投票。
 {
-  // 统一战力与连场负荷后，固定可升级且收购投票通过的回放种子。
-  rnd(100);
+  // 固定赛程覆盖附加赛升级、收购表决和再任职，保留实际积分和投票结果。
+  // 固定可同时覆盖考文垂升级、离任后收购获批和返聘的赛季。
+  rnd(61);
   let s = E.newGame(cov);
   const identity = s.world.id;
   s = loadState(playTo(s, 11));
@@ -476,8 +477,10 @@ rnd(73);
     (c) => c.display_name === "伯明翰城",
   ).club_id;
   let s = E.newGame(id);
-  const key = E.worldPersonKey(s.squad[0]);
-  s.squad[0].contract_years = 1;
+  // 同窗可能卖掉个别主力，跟踪不同位置的短约，逐个核对仍在本队的合同。
+  const short = s.squad.slice(0, 3);
+  const keys = short.map(E.worldPersonKey);
+  for (const player of short) player.contract_years = 1;
   s.career.reputation = 100;
   assert(E.leaveOffice(s).ok);
   s = waitFor(s, 2, 2);
@@ -490,10 +493,14 @@ rnd(73);
     ]);
   const after = hire(s, id);
   assert.deepEqual(names(after.squad), names(before));
-  assert.equal(
-    after.squad.find((p) => E.worldPersonKey(p) === key)?.contract_years,
-    1,
-  );
+  const retained = before.filter(p => keys.includes(E.worldPersonKey(p)));
+  assert(retained.length > 0);
+  for (const player of retained) assert.equal(player.contract_years, 1);
+  for (const key of keys) {
+    if (!retained.some(p => E.worldPersonKey(p) === key)) {
+      assert.notEqual(s.career.sim.owners[key], id);
+    }
+  }
 }
 
 // 取消报名后即使换成后台执教，夏窗公布的名单也必须约束冬窗前的每一场。

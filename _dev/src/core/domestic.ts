@@ -3,6 +3,8 @@ interface DomesticGroup {
   members: string[];
   table: Record<string, any>;
   games: string[];
+  // 只有安排了替补的场次需要存人数。旧档阵容全部是首发。
+  subCounts?: Record<number, [number, number]>;
   lineups: string[][];
   played: number;
 }
@@ -256,6 +258,7 @@ const reservePlayers = Object.fromEntries(
       position: i ? "中场" : "门将",
       ability: 55,
       age: 25,
+      traits: [],
     })),
   ]),
 );
@@ -270,11 +273,12 @@ function domesticSide(s, league: string, id: string, detailed = true, fallback =
   const players: any[] = reservePlayers[id] ?? reservePlayers[Object.keys(reservePlayers)[0]];
   const power = s.career.director.england?.powers[id] ?? fallback;
   return {
-    id, league, players, lineup: players.map(worldPersonKey), power,
+    id, league, players, roster: players, lineup: players.map(worldPersonKey), power,
     sel: { xi: players, bench: [] }, detailed: false, active: false,
     points: 0, loadMult: 1, injuryMult: 1, tactic: "",
     xiBase: power, coachAbility: 0, benchBonus: 0, fit: 0.5, locker: 65,
     support: 60, form: freshClubForm(), resilience: 1, wear: 0, posPenalty: 0,
+    gkAbility: 55, sharpness: 100,
   };
 }
 
@@ -313,16 +317,15 @@ function domesticGoals(side, total: number, random) {
 }
 
 function managedGoals(s, fixture) {
-  const players = fixture.lineup.map((id) =>
-    s.squad.find((p) => p.player_id === id),
-  );
+  const appearances = [...fixture.lineup, ...fixture.substitutes];
+  const players = appearances.map(id => s.squad.find(p => p.player_id === id));
   const lineup = players.map(worldPersonKey);
-  const key = (id) => lineup[fixture.lineup.indexOf(id)];
+  const key = id => lineup[appearances.indexOf(id)];
   const scorers = fixture.scorers.map((g) => ({
     goal: key(g.goal),
     assist: key(g.assist),
   }));
-  return { players, lineup, scorers };
+  return { players, lineup, scorers, subs: fixture.substitutes.length };
 }
 
 // 每种首发只写一份。单场依次保存主客阵容编号、主队进球数、每粒球的球员与助攻者下标。
@@ -343,11 +346,13 @@ function lineupNumber(group: DomesticGroup, lineup: string[]) {
   return number;
 }
 function encodeDomesticSide(group: DomesticGroup, side) {
+  // 12 进制兼容原有 11 人记录。替补也可参与进球，按出场名单扩展基数。
+  const base = Math.max(12, side.lineup.length + 1);
   let code = "";
   for (const { goal, assist } of side.scorers) {
     const shooter = side.lineup.indexOf(goal);
     const passer = side.lineup.indexOf(assist);
-    code += String.fromCharCode(64 + shooter * 12 + passer + 1);
+    code += String.fromCharCode(64 + shooter * base + passer + 1);
   }
   return { index: lineupNumber(group, side.lineup), code };
 }
@@ -368,6 +373,9 @@ function domesticFixture(
   const home = encodeDomesticSide(group, left);
   const away = encodeDomesticSide(group, right);
   const index = (rd - 1) * (group.members.length / 2) + slot;
+  if (left.subs || right.subs) {
+    (group.subCounts ??= {})[index] = [left.subs ?? 0, right.subs ?? 0];
+  }
   group.games[index] =
     String.fromCharCode(64 + home.index, 64 + away.index, 64 + hg) +
     home.code +
@@ -407,12 +415,18 @@ function domesticFixtureAt(s, league: string, rd: number, clubId: string) {
   const code = group.games[index];
   if (!code) return fixture;
   function team(at: number, goals: string) {
-    const lineup = group.lineups[code.charCodeAt(at) - 64];
-    const scorers = Array.from(goals, (token) => {
+    const players = group.lineups[code.charCodeAt(at) - 64];
+    const starters = players.length - (group.subCounts?.[index]?.[at] ?? 0);
+    const base = Math.max(12, players.length + 1);
+    const scorers = Array.from(goals, token => {
       const n = token.charCodeAt(0) - 64;
-      return { goal: lineup[Math.floor(n / 12)], assist: lineup[(n % 12) - 1] };
+      return { goal: players[Math.floor(n / base)], assist: players[(n % base) - 1] };
     });
-    return { lineup, scorers };
+    return {
+      lineup: players.slice(0, starters),
+      substitutes: players.slice(starters),
+      scorers,
+    };
   }
   const hg = code.charCodeAt(2) - 64;
   const ag = code.length - 3 - hg;
@@ -454,6 +468,9 @@ function startDomesticRound(s) {
   if (sim.migrated || s.scenario) return;
   if (!sim.domestic) installDomesticYear(s);
   const detailed = trackedOpponents(s);
+  // 欧战队与争冠队在远端联赛也要按场选人，沿用杯赛积累的个人体能和伤停。
+  const world = worldCompetitions(s);
+  for (const id of [...world.ucl.teams, ...world.uel.teams]) detailed.add(id);
   const groups = sim.domestic.groups;
   // 待业没有托管球队，所有联赛照常进行。各联赛的随机流不消耗玩家侧随机数。
   for (const league of LEAGUES) {
@@ -463,7 +480,8 @@ function startDomesticRound(s) {
     const window = matchWindowFor({ leagueTeams: members, round: s.round });
     if (!window || group.played >= window[1]) continue;
     const schedule = domesticSchedule(members.length);
-    const sides = members.map((id) => detailed.has(id) ? null : domesticSide(s, league, id, false));
+    const sides = members.map((id) =>
+      detailed.has(id) || sim.clubs[id]?.reputation >= 8000 ? null : domesticSide(s, league, id, false));
     const random = worldRandom(s, "league/" + league);
     for (let rd = window[0]; rd <= window[1]; rd++) {
       const pressure = leaguePressure(s, league);

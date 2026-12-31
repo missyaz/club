@@ -602,6 +602,7 @@ function decideCoachMove(
     r.dirt.length >= 2 &&
     s.round >= 5 &&
     s.round <= 10 &&
+    !(absTurn(s) - s.world.history.blackmail_door < 24) &&
     r.blackmailUsedSeason !== s.season &&
     s.inboxEvents.length < 2
   ) {
@@ -765,6 +766,7 @@ function executeCoachMove(s, move: CoachMoveResult) {
   } else if (move.move === "sabotage_signing") {
     const p = findPlayer(s, move.target);
     if (p) {
+      remember(s, s.coach.name + " 刻意冷落新援，更衣室氛围受损", p, "阵容");
       r.sabotagedPid = p.player_id;
       s.lockerRoom = clamp(s.lockerRoom - 3, 0, 100);
       grantCoachDirt(s, "c_flop", {
@@ -787,6 +789,8 @@ function executeCoachMove(s, move: CoachMoveResult) {
     r.heat = clamp(r.heat - 15, 0, 100);
     addNews(s, "coach", "先发制人", move.headline, move.detail, "danger");
   } else if (move.move === "blackmail_door") {
+    // 更换主帅只清个人状态，保留俱乐部上一次遭遇勒索的时间。
+    s.world.history.blackmail_door = absTurn(s);
     r.blackmailUsedSeason = s.season;
     s.eventSeq = (s.eventSeq || 0) + 1;
     const sampleDirt = r.dirt[0];
@@ -876,7 +880,8 @@ function planNextCoachIntent(s): CoachIntentClue | null {
   let domain: TrapDomain = "finance";
   let plannedMove: CoachMoveResult["move"] = "collect_dirt";
 
-  if (r.dirt.length >= 2 && s.round >= 4 && s.round <= 9 && r.blackmailUsedSeason !== s.season) {
+  if (r.dirt.length >= 2 && s.round >= 4 && s.round <= 9 &&
+      !(absTurn(s) - s.world.history.blackmail_door < 24) && r.blackmailUsedSeason !== s.season) {
     domain = "wash";
     plannedMove = "blackmail_door";
   } else if (playerCoachDirt.length > 0 && r.heat >= 40) {
@@ -1296,11 +1301,11 @@ function apLobbySeat(s, seatId: HearingSeatId) {
   if (seatId === "owner") s.trust = clamp(s.trust + 1, 0, 100);
   else if (seatId === "locker") s.lockerRoom = clamp(s.lockerRoom + 2, 0, 100);
   else if (seatId === "fans")
-    s.director.fans = clamp((s.director.fans ?? 60) + 2, 0, 100);
+    adjustFanSupport(s, 2, "游说球迷代表");
 
   const meta = SEAT_LOBBY_META[seatId];
   const msg = `「${meta.action}」奏效！成功拉拢【${meta.name}】倒向总监阵营（当前席位偏移 ${rv.seatBias[seatId] >= 0 ? "+" : ""}${rv.seatBias[seatId]}，−1 AP）。`;
-  addNews(s, "board", "庭前拉票", `游说 ${meta.name}`, msg, "good");
+  recordClubNews(s, "管理", "board", "庭前拉票", `游说 ${meta.name}`, msg, "good");
   return { ok: true, seatId, bias: rv.seatBias[seatId], message: msg };
 }
 

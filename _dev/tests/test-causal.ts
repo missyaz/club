@@ -135,6 +135,8 @@ replay(
   2,
   5,
   (s, trigger) => {
+    // 世界赛程与巡回剧情各有一条随机流，避免普通比赛伤病混入三人拉伤的断言。
+    s.career.sim.seed = 1;
     s.newgenSeed = 1;
     success(E.selectTour(s, 3));
     assert.equal(s.director.tour.story, 0);

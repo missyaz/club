@@ -326,7 +326,7 @@ function rollSeasonTheme(s, forceId?: SeasonThemeDef["id"]): SeasonThemeDef {
     }
   } else if (pick.id === "youth_boom") {
     s.lockerRoom = clamp((s.lockerRoom || 70) + 4, 0, 100);
-    s.director.fans = clamp((s.director.fans ?? 60) + 2, 0, 100);
+    adjustFanSupport(s, 2, pick.name);
   } else if (pick.id === "election_year") {
     if (typeof ensureRival === "function" && s.coach) {
       const rv = ensureRival(s);
@@ -334,11 +334,11 @@ function rollSeasonTheme(s, forceId?: SeasonThemeDef["id"]): SeasonThemeDef {
     }
   } else if (pick.id === "inflation") {
     if (s.coach) s.coach.power = clamp((s.coach.power || 0) + 4, 0, 100);
-    s.director.fans = clamp((s.director.fans ?? 60) + 2, 0, 100);
+    adjustFanSupport(s, 2, pick.name);
   } else if (pick.id === "injury_crisis") {
     s.lockerRoom = clamp((s.lockerRoom || 70) - 5, 0, 100);
   } else if (pick.id === "golden_window") {
-    s.director.fans = clamp((s.director.fans ?? 60) + 4, 0, 100);
+    adjustFanSupport(s, 4, pick.name);
     if (s.coach) s.coach.power = clamp((s.coach.power || 0) + 5, 0, 100);
   }
   if (typeof addNews === "function") {

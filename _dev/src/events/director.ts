@@ -497,19 +497,24 @@ function eligibleStory(s, ev, pid = null) {
   if (t - old < clamp(ev.cooldown, 6, 12) || t - h[fingerprint(s, ev)] < 36)
     return false;
   const p = pid && storyPerson(s, pid);
-  return (
-    !pid ||
-    (!(t - h[ev.id + "@" + (p ? personKey(p) : pid)] < 24) &&
-      !s.inboxEvents.some((e) => e.args.pid === pid))
+  const person = p ? personKey(p) : pid;
+  // 新题材也要给同一球员留出间隔，已到期的因果链不受普通卡降权影响。
+  return !pid || (
+    !(t - h[ev.id + "@" + person] < 24) &&
+    !(ev.category !== "flag" && ev.no < 85 && t - h["person:" + person] < 3) &&
+    !s.inboxEvents.some((e) => e.args.pid === pid)
   );
 }
 function noteStory(s, ev, args) {
   const h = s.world.history,
     t = absTurn(s);
   h[ev.id] = h[fingerprint(s, ev)] = t;
+  if (ev.tag) h["tag:" + ev.tag] = t;
   if (args.pid) {
     const p = storyPerson(s, args.pid);
-    h[ev.id + "@" + (p ? personKey(p) : args.pid)] = t;
+    const person = p ? personKey(p) : args.pid;
+    h[ev.id + "@" + person] = t;
+    h["person:" + person] = t;
   }
 }
 function storyWeight(s, ev) {
@@ -527,7 +532,9 @@ function storyWeight(s, ev) {
     豪门复兴: "球探",
     欧战奇迹: "教练",
   };
-  return novelty * (fav[s.world.theme] === ev.tag ? 2 : 1);
+  // 同类剧情短期只保留一成权重，危机结算和强制伏笔不参与加权。
+  const tagWeight = absTurn(s) - s.world.history["tag:" + ev.tag] < 3 ? 0.1 : 1;
+  return novelty * tagWeight * (fav[s.world.theme] === ev.tag ? 2 : 1);
 }
 function dueStories(s, limit = 2) {
   let count = 0;

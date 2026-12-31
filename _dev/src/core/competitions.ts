@@ -219,6 +219,7 @@ function selectCupDraw(s, index: number, comment: string, kind?: CupKind) {
     cup.selected = choice.games;
     const { opponent, venue, note } = choice.summary;
     const signals = opponentSignals(s, choice.id);
+    remember(s, cup.name + "抽签 · " + venue + "对阵" + opponent, null, "比赛");
     addNews(s, "match", "抽签仪式", cup.name + " · " + venue + "对阵" + opponent,
       [note, ...signals, comment].filter(Boolean).join(" · ") || "签表已确定，准备下一场比赛。", "info");
   }
@@ -357,6 +358,9 @@ function updateCupView(s, cup: CupBracket, stage: number, games: CupFixture[], r
   if (run.won) shiftFanMood(s, 1, cup.name + "夺冠");
   const status = run.won ? "夺冠" : run.eliminated ? "出局" : !national && !stage ? "首战" : "晋级";
   const venue = game.neutral ? "中立场" : home ? "主场" : "客场";
+  // 仅由真实结算节点写入，回放历史轮次不再发奖、不再写记忆。
+  remember(s, [cup.name + node.label, venue + "对阵" + opponent, score, status,
+    "奖金 €" + prize + "M", ...node.incidents].join(" · "), null, "比赛", undefined, run.won);
   addNews(s, "match", cup.name + status, node.label + " · " + venue + "对阵" + opponent + " " + score,
     ["本场奖金 €" + prize + "M，累计 €" + run.earnedM + "M。", ...node.incidents].join(" · "),
     run.eliminated ? "warn" : won ? "good" : "info");
@@ -367,22 +371,42 @@ function updateCupView(s, cup: CupBracket, stage: number, games: CupFixture[], r
 function playCupStage(s, cup: CupBracket, stage: number, settle: boolean) {
   const national = cup.kind === "domestic_cup";
   const sim = footballWorld(s);
-  const games = cup.selected ?? cupDraw(s, cup);
+  const cursor = s.matchDay?.cup;
+  const selected = cursor?.selected ?? !!cup.selected;
+  const games: CupFixture[] = cursor?.games ?? cup.selected ?? cupDraw(s, cup);
   delete cup.selected;
-  const random = NEWGEN.stream([sim.seed, sim.year, cup.name, "score", stage].join("/"));
+  const stream = NEWGEN.stream([sim.seed, sim.year, cup.name, "score", stage].join("/"));
+  const random = matchStream(stream, cursor?.random);
+  let timeline: MatchTimeline;
   let appearance;
-  for (const g of games) {
+  for (let index = cursor?.index ?? 0; index < games.length; index++) {
+    const g = games[index];
     const managed = !sim.unemployed && !!cupOpponent(g, s.clubId);
     // 跨国对手和同联赛球队逐人模拟，其他赛场沿用同一套战力和比分规则。
     const prepare = (id: string) => {
       const league = worldLeague(s, id);
       if (!CLUB_BY_ID[id]) return domesticSide(s, league, id);
       worldClub(s, id);
-      return matchSide(s, id, league, true, managed || league === s.league);
+      const world = worldCompetitions(s);
+      const threeFronts = world.ucl.teams.includes(id) || world.uel.teams.includes(id);
+      const detailed = managed || league === s.league || threeFronts || sim.clubs[id].reputation >= 8000;
+      return matchSide(s, id, league, true, detailed);
     };
     const host = prepare(g.homeId);
     const guest = prepare(g.awayId);
-    const match = playFixture(s, host, guest, random, cup);
+    const run = national ? s.domesticCupRun : s.cupRun;
+    const meta = managed && settle ? {
+      kind: cup.kind, round: stage + 1, neutral: g.neutral,
+      competition: cup.name, label: run.nodes[stage].label,
+      focus: !national ? "欧战" : stage >= 4 ? "杯赛关键战" : "",
+    } : undefined;
+    const match = playFixture(s, host, guest, random, cup, undefined, meta);
+    if (meta && s.liveMatch?.phase === "idle") {
+      // 本轮已结束的其它场次随签表保存，读档后直接从本队所在位置继续。
+      s.matchDay.cup = { index, selected, games, random: random.used, name: cup.name };
+      return null;
+    }
+    if (cursor && managed) delete s.matchDay.cup;
     g.hg = match.hg;
     g.ag = match.ag;
     if (match.notes.length) g.incidents = match.notes;
@@ -391,9 +415,17 @@ function playCupStage(s, cup: CupBracket, stage: number, settle: boolean) {
     if (!settle) continue;
     if (managed) {
       const home = g.homeId === s.clubId;
+      // 离线快进可能跳过抽签仪式，此时以最终落定的签表补记对阵。
+      if (!selected) {
+        const venue = g.neutral ? "中立场" : home ? "主场" : "客场";
+        remember(s, cup.name + "抽签 · " + venue + "对阵" +
+          historyName(cupOpponent(g, s.clubId)), null, "比赛");
+      }
+      timeline = match.timeline;
       const swaps = home ? match.left.swaps : match.right.swaps;
       appearance = recordFixture(s, (national ? "national-" : "cup-") + stage,
-        home ? g.hg : g.ag, home ? host.sel : guest.sel, [...swaps.values()]);
+        home ? g.hg : g.ag, home ? host.sel : guest.sel, [...swaps.values()],
+        matchScorers(match.timeline, home ? 0 : 1, true));
     }
     match.finish();
     settleCupTickets(s, cup, g);
@@ -403,6 +435,10 @@ function playCupStage(s, cup: CupBracket, stage: number, settle: boolean) {
   if (stage === 5) {
     cup.champion = games[0].winner;
     if (settle) recordLeagueChampion(s, cup.name, cup.champion);
+    // 在任队由 updateCupView 发放同样的夺冠支持度，历史回放不重复发奖。
+    if (settle && !operationsActive(s, cup.champion) && CLUB_BY_ID[cup.champion]) {
+      changeClubFans(s, cup.champion, 10, cup.name + "夺冠");
+    }
     if (!national) {
       // 只在决赛完成后滚动一次，避免读档或同轮第二场重复加分。
       for (const id of cup.teams) {
@@ -414,34 +450,49 @@ function playCupStage(s, cup: CupBracket, stage: number, settle: boolean) {
     }
   }
   if (sim.unemployed || !cup.teams.includes(s.clubId)) return null;
-  return updateCupView(s, cup, stage, games, national ? s.domesticCupRun : s.cupRun, settle, appearance);
+  const node = updateCupView(s, cup, stage, games, national ? s.domesticCupRun : s.cupRun, settle, appearance);
+  // 决赛的看台反应在颁奖时落定。补全历史签表和轮空都没有本场时间轴。
+  if (timeline) commitTimeline(s, timeline);
+  return node;
 }
 
 function tickCupRound(s) {
+  if (s.liveMatch && (!s.matchDay.cup || s.liveMatch.phase !== "full_time")) return null;
   ensureCompetitions(s);
   const world = worldCompetitions(s);
   let playerGame = null;
   for (const cup of [world.ucl, world.uel, ...Object.values(world.domesticCups)]) {
+    if (s.matchDay?.cup && s.matchDay.cup.name !== cup.name) continue;
     const dates = cup.kind === "domestic_cup" ? NATIONAL_STAGES : CUP_STAGES;
     // 旧档缺少的背景轮次只补签表，不追发收入、奖金或场次统计。
     while (dates[cup.rounds.length] < s.round)
       playCupStage(s, cup, cup.rounds.length, false);
     if (dates[cup.rounds.length] !== s.round) continue;
     const game = playCupStage(s, cup, cup.rounds.length, true);
+    if (s.liveMatch) return null;
     playerGame ??= game;
   }
   return playerGame;
 }
 
 function cupGoals(r, lambda) {
-  const L = Math.exp(-lambda);
-  let k = 0,
-    p = 1;
-  do {
-    k++;
-    p *= r();
-  } while (p > L && k < 12);
-  return Math.min(k - 1, 6);
+  // 逆变换抽取泊松进球数。极大均值可拆成独立泊松变量相加，避免指数下溢。
+  let goals = 0;
+  while (lambda > 0) {
+    const mean = Math.min(32, lambda);
+    lambda -= mean;
+    let probability = Math.exp(-mean);
+    let draw = r();
+    let k = 0;
+    while (draw >= probability) {
+      draw -= probability;
+      k++;
+      probability *= mean / k;
+      if (k > mean && probability < Number.EPSILON) break;
+    }
+    goals += k;
+  }
+  return goals;
 }
 
 /* ---------- T04 / T08 6 小时多线截止日情报板 ---------- */
@@ -743,6 +794,7 @@ function resolveDeadlineLine(s, lineId, accept) {
       if (s.coach) s.coach.relation = clamp(s.coach.relation + 2, 0, 100);
       line.outcome = `拒绝高价留住 ${line.playerName}（信任 +1 · 关系 +2）`;
     } else line.outcome = `冷静止损，保留预算`;
+    remember(s, "截止日 · " + line.title + " · " + line.outcome, null, "转会");
     return { ok: true, message: line.outcome };
   }
 
@@ -839,6 +891,9 @@ function resolveDeadlineLine(s, lineId, accept) {
     recordFanRoast(s, p, line.fee);
     elapsedDeadline(s, line.hours * 60000);
     line.outcome = `压哨签下 ${p.name}（−€${line.fee}M）${line.riskInjury ? "，体检仓促似有隐患" : ""}${ownerNote ? " · " + ownerNote : ""}`;
+    remember(s, "截止日 · " + (p.incoming ? "租入" : "签约") +
+      (p.source_club_name ? "自" + p.source_club_name : "") + " · €" + line.fee +
+      "M，周薪 €" + p.wage_k + "K，" + p.contract_years + " 年", p, "转会", undefined, line.fee >= 30);
     addNews(
       s,
       "transfer",
@@ -904,6 +959,8 @@ function resolveDeadlineLine(s, lineId, accept) {
     openDeadlineAuctions(s);
   }
   line.outcome = `压哨套现 ${p.name}（+€${netCash}M，氛围 −3）${ownerNote ? " · " + ownerNote : ""}`;
+  remember(s, "截止日出售至" + p.destination + " · €" + line.fee +
+    "M，二转分成 €" + clawback + "M，实收 €" + netCash + "M", p, "转会", undefined, line.fee >= 30);
   addNews(
     s,
     "transfer",
@@ -1028,6 +1085,7 @@ function signBosmanTarget(
       t.rival
   ) {
     t.lost = true;
+    remember(s, t.name + " 免签竞争失利，未支付签字费", null, "转会");
     return { ok: true, message: "球员选择了竞争对手，未支付签字费" };
   }
   t.signingBonusM = bonus;
@@ -1041,6 +1099,8 @@ function signBosmanTarget(
   s.career.director.free = (s.career.director.free || 0) + 1;
   if (!Array.isArray(s.pendingBosman)) s.pendingBosman = [];
   s.pendingBosman.push({ ...copy(t), arrivalSeason: s.season + 1 });
+  remember(s, "博斯曼预签 · 签字费 €" + bonus + "M，周薪 €" + wage +
+    "K，约定下季加盟", { ...t, player_id: t.id }, "转会");
   addNews(
     s,
     "transfer",
@@ -1199,6 +1259,7 @@ function arrivePendingBosman(s) {
     joinClub(s, p, "免签报到");
     completeMarketArrival(s, p, b, 0);
     markWindowTransferred(s, worldPersonKey(p));
+    remember(s, "免签报到 · 周薪 €" + p.wage_k + "K，合同 " + p.contract_years + " 年", p, "转会");
     arrived.push(p.name);
   }
   s.pendingBosman = remain;

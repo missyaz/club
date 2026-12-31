@@ -2850,6 +2850,7 @@ function renderFinanceTab(s, forcedSub?: string) {
         <div class="stack-col">
           <div class="card navy-top">
             <div class="card-kicker"><span>系统设置</span><span class="tag">纯离线默认</span></div>
+            ${broadcastSettings()}
             <div class="switch-row">
               <div>
                 <div style="font-weight:700;color:var(--navy);">谈判显示精确底价（新手）</div>

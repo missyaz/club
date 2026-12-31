@@ -997,6 +997,36 @@ function renderBoardSeatsRadar(s) {
 /* ============================================================
  * Screen 08：T12 赛季审计与结算（3 大结局分支）
  * ============================================================ */
+// 先转义整段原文，再按白名单生成块级标签。旧档拼接的标题和列表也能恢复分行。
+function renderSeasonReview(raw: string): string {
+  const text = esc(raw)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+(?:·[ \t]+)?(?=#{1,3}[ \t]+|[-*][ \t]+|\d{1,3}\.[ \t]+)/g, "\n");
+  const blocks: string[] = [];
+  let list = "";
+  function closeList() {
+    if (list) blocks.push("</" + list + ">");
+    list = "";
+  }
+  for (const line of text.split("\n")) {
+    const row = line.trim().replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    const item = /^([-*]|\d+\.)\s+(.+)$/.exec(row);
+    const type = item ? (item[1].endsWith(".") ? "ol" : "ul") : "";
+    if (type !== list) closeList();
+    if (item) {
+      if (!list) blocks.push("<" + type + ">");
+      list = type;
+      blocks.push("<li>" + item[2] + "</li>");
+    } else if (row) {
+      const heading = /^(#{1,3})\s+(.+)$/.exec(row);
+      const tag = heading ? (heading[1].length === 3 ? "h4" : "h3") : "p";
+      blocks.push("<" + tag + ">" + (heading ? heading[2] : row) + "</" + tag + ">");
+    }
+  }
+  closeList();
+  return blocks.join("");
+}
+
 function renderAuditScreen(s) {
   const a = s.audit;
   // 终审中展示已结算的比分，展开与收起不会重新模拟附加赛。
@@ -1208,7 +1238,7 @@ function renderAuditScreen(s) {
 
       <div class="card navy-top">
         <div class="card-kicker"><span>赛季复盘与下季线索</span><span class="tag royal">AI / 本地总结</span></div>
-        <p class="card-desc" id="review-stream" style="margin:0;color:var(--text);">${esc(s.world.review)}</p>
+        <div class="season-review" id="review-stream">${renderSeasonReview(s.world.review)}</div>
       </div>
       <div class="card royal-top">
         <div class="card-kicker"><span>生涯下一步选择</span><span class="tag royal">3 种走向</span></div>
@@ -1717,68 +1747,7 @@ function renderInboxTab(s) {
     </div>`;
   })();
 
-  const marqueeCard = (() => {
-    const mq = v40.marqueeTicker;
-    if (!mq || mq.dismissed || mq.round !== s.round) return "";
-    const shownBeats = mq.beats.slice(0, mq.stage + 1);
-    const curBeat = shownBeats[shownBeats.length - 1] || mq.beats[0];
-    const atFull = mq.stage >= mq.beats.length - 1;
-    const scoreTone =
-      curBeat.scoreFor > curBeat.scoreAgainst
-        ? "emerald"
-        : curBeat.scoreFor < curBeat.scoreAgainst
-          ? "rose"
-          : "amber";
-    return `<section class="card marquee-card ${scoreTone}-top">
-      <div class="card-kicker" style="margin-bottom:5px;">
-        <span>${icon("bolt", "ico-sm")} <strong>VIP 看台微播报</strong> · ${esc(mq.label)}</span>
-        <span style="display:inline-flex;align-items:center;gap:5px;">
-          <span class="tag ${scoreTone} mono">${esc(s.clubName)} ${curBeat.scoreFor}–${curBeat.scoreAgainst} ${esc(mq.opponentName)}</span>
-          <button type="button" class="mini-btn" style="padding:2px 7px;font-size:10.5px;" data-act="marquee-dismiss">${atFull ? "收起" : "跳过"}</button>
-        </span>
-      </div>
-      <div class="marquee-timeline">
-        ${mq.beats
-          .map(
-            (b, i) => `<button type="button" class="mq-dot ${i <= mq.stage ? "lit" : ""} ${i === mq.stage ? "cur" : ""}" data-act="marquee-beat" data-stage="${i}">${b.minute}' ${esc(b.tag)}</button>`,
-          )
-          .join("")}
-      </div>
-      <div class="marquee-beats">
-        ${shownBeats
-          .map(
-            (b) => `<div class="mq-line tone-${b.tone}">
-              <span class="mq-min mono">${b.minute}'</span>
-              <span>${esc(b.text)}</span>
-              <strong class="mono">${b.scoreFor}–${b.scoreAgainst}</strong>
-            </div>`,
-          )
-          .join("")}
-      </div>
-      ${
-        !mq.intervened
-          ? `<div class="mq-intervene-box">
-              <div class="mq-iv-hd"><span>半场 0 AP 场边微干预（选 1 项即时落定终场反馈）</span></div>
-              <div class="mq-iv-grid">
-                ${Engine.MARQUEE_INTERVENTIONS.map(
-                  (iv) => `<button type="button" class="mq-iv-btn" data-act="marquee-intervene" data-id="${iv.id}" title="${esc(iv.tip)}">
-                    <strong>${esc(iv.label)}</strong>
-                    <span>${esc(iv.costTag)} · ${esc(iv.effectTag)}</span>
-                  </button>`,
-                ).join("")}
-              </div>
-            </div>`
-          : `<div class="dir-result-bar tone-info" style="margin-top:6px;"><strong>半场干预结算：</strong>${esc(mq.interveneNote || "")}</div>`
-      }
-      ${
-        !atFull
-          ? `<div style="margin-top:6px;display:flex;justify-content:flex-end;">
-              <button type="button" class="mini-btn pri" data-act="marquee-beat" data-stage="${mq.beats.length - 1}">直看 89' 终场 →</button>
-            </div>`
-          : ""
-      }
-    </section>`;
-  })();
+  const marqueeCard = broadcastHub(s);
 
   const causalEchoCard = (() => {
     const echoes = Engine.roundCausalEchoes(s);

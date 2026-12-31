@@ -634,8 +634,7 @@ function startImpeachHearing(s) {
   if (!pay.ok) return pay;
   s.director.impeachUsedSeason = s.season;
   const h = createHearing(s, "impeach");
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "board",
     "紧急董事会",
     `你主动申请召开董事会，弹劾 ${s.coach.name}！`,
@@ -678,8 +677,7 @@ function checkCrisisHearing(s) {
   if (!coup && !meltdown) return null;
   s.director.crisisHearingSeason = s.season;
   const h = createHearing(s, "crisis");
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "board",
     "权力危机",
     coup
@@ -717,8 +715,7 @@ function finishHearing(s, h: HearingSession) {
         summary: `5 席表决 ${votesFor}/5 赞成（天平 ${v}/${h.threshold}）！董事会批准零违约金解除 ${coachName} 职务，你的实权大涨（老板信任 +8）。请尽快任命新帅或临时主帅！`,
         votesFor,
       };
-      addNews(s, "board", "政变大胜", h.outcome.title, h.outcome.summary, "good");
-      if (typeof remember === "function") remember(s, h.outcome.summary, null, "决策");
+      recordClubNews(s, "管理", "board", "政变大胜", h.outcome.title, h.outcome.summary, "good");
       if (typeof recordHighlightMoment === "function") {
         recordHighlightMoment(s, {
           kind: "impeach",
@@ -749,8 +746,7 @@ function finishHearing(s, h: HearingSession) {
         summary: `5 席表决仅 ${votesFor}/5 赞成（天平 ${v}/${h.threshold}）！未能干掉 ${coachName}，主席震怒认为你轻率挑起内耗：董事会信任 −20、主帅话语权 +20、主帅关系 −35！`,
         votesFor,
       };
-      addNews(s, "board", "政变反噬", h.outcome.title, h.outcome.summary, "danger");
-      if (typeof remember === "function") remember(s, h.outcome.summary, null, "决策");
+      recordClubNews(s, "管理", "board", "政变反噬", h.outcome.title, h.outcome.summary, "danger");
     }
     syncDominion(s);
     checkFailures(s);
@@ -767,7 +763,7 @@ function finishHearing(s, h: HearingSession) {
         summary: `5 席表决 ${votesFor}/5 支持（天平 ${v}/${h.threshold}）！你在董事会上成功击退发难，主帅话语权 −18，老板信任 +5。`,
         votesFor,
       };
-      addNews(s, "board", "听证过关", h.outcome.title, h.outcome.summary, "good");
+      recordClubNews(s, "管理", "board", "听证过关", h.outcome.title, h.outcome.summary, "good");
     } else {
       if (s.coach) s.coach.power = clamp(s.coach.power + 15, 0, 100);
       s.trust = clamp(s.trust - 12, 0, 100);
@@ -777,7 +773,7 @@ function finishHearing(s, h: HearingSession) {
         summary: `5 席表决仅 ${votesFor}/5 支持（天平 ${v}/${h.threshold}），反对派占了上风：老板信任 −12，主帅话语权 +15！`,
         votesFor,
       };
-      addNews(s, "board", "听证失利", h.outcome.title, h.outcome.summary, "danger");
+      recordClubNews(s, "管理", "board", "听证失利", h.outcome.title, h.outcome.summary, "danger");
     }
     syncDominion(s);
     checkFailures(s);
@@ -863,8 +859,7 @@ function finishHearing(s, h: HearingSession) {
   // 年度听证会结束，清零本季双方筹码与黑料。
   resetSeasonLeverage(s);
   if (typeof resetRivalForNewSeason === "function") resetRivalForNewSeason(s);
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "board",
     "年度听证",
     h.outcome.title,
@@ -983,8 +978,7 @@ function hearingSackCoachFree(s) {
   dismissCoachFree(s);
   h.outcome.canSackCoachFree = false;
   if (s.audit) s.audit.coachVerdict = "听证会大权独揽免职";
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "coach",
     "大权独揽",
     `免违约金清洗主帅 ${name}`,

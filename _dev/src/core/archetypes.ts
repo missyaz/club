@@ -231,10 +231,13 @@ function ownerBeginRoundHook(s) {
     s.round < 3 ||
     s.round > 9 ||
     s.ownerInterventionSeason === s.season ||
+    absTurn(s) - s.world.history.ownev < 24 ||
     s.inboxEvents.length >= 2
   )
     return false;
   if (rng() >= 0.25) return false;
+  // 家族越级干预独立计时，翻季不清空。
+  s.world.history.ownev = absTurn(s);
   s.ownerInterventionSeason = s.season;
   s.eventSeq = (s.eventSeq || 0) + 1;
   const variants = [

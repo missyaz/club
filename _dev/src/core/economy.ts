@@ -230,10 +230,9 @@ function chooseSponsor(s, tierId) {
   if (brandBonus > 1) delete s.world.contracts.exclusiveBrand;
   recordLedger(s, `胸前赞助首款·${tier.name.split("·")[0].trim()}`, cashGain);
   if (tier.id === "safe")
-    s.director.fans = clamp((s.director.fans ?? 60) + 8, 0, 100);
+    adjustFanSupport(s, 8, "签约赞助商 · " + tier.name);
   if (tier.id === "risky") shiftFanMood(s, -1, "签约争议品牌");
-  addNews(
-    s,
+  recordClubNews(s, "财政",
     "finance",
     "商业招商",
     `签署胸前赞助：${tier.name}`,
@@ -313,7 +312,7 @@ function useFinancialLever(s, leverId) {
     addDelayedFlag(s, "tax_audit", 2, 0.8, {});
   s.director.lastLever = absTurn(s);
   if (leverId === "naming_rights") {
-    s.director.fans = clamp((s.director.fans ?? 60) - 18, 0, 100);
+    adjustFanSupport(s, -18, "出售球场冠名权");
     s.leversUsed.naming_rights = true;
     s.trust = clamp(s.trust - 3, 0, 100);
     extraNote = "信任 −3";
@@ -346,8 +345,7 @@ function useFinancialLever(s, leverId) {
         : "青训评级已处最低 Lv.1";
   }
   shiftFanMood(s, -1, `激活「${lever.name}」`);
-  addNews(
-    s,
+  recordClubNews(s, "财政",
     "finance",
     "财政杠杆",
     `启动杠杆：${lever.name}`,

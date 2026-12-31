@@ -38,6 +38,7 @@ function appointCaptain(s, id: string) {
   if (!p || d.captain === id || s.audit || d.captainTurn === absTurn(s))
     return { ok: false, message: "本轮无法再次任命" };
   const members = changeCaptain(s, p);
+  remember(s, "获任队长 · " + faction(s, p) + "支持新任队长", p, "管理");
   breakLosingStreak(s);
   s.lockerRoom = clamp(s.lockerRoom + Math.min(5, members), 0, 100);
   return { ok: true, message: faction(s, p) + " 支持新任队长 " + p.name };
@@ -113,7 +114,7 @@ function apCourtFaction(s, name: FactionName) {
     rv.seatBias.locker = clamp((rv.seatBias.locker || 0) + 1, -2, 2);
     const ov = factionOverview(s);
     const msg = `成功拉拢「${name}」倒向总监阵营！更衣室 +5、队长团席位向你倾斜${ov.hasMajority ? "，已达成【更衣室多数派】每回合自动压制主帅话语权！" : "！"}`;
-    addNews(s, "team", "派系结盟", `拉拢 ${name} 站队`, msg, "good");
+    recordClubNews(s, "管理", "team", "派系结盟", `拉拢 ${name} 站队`, msg, "good");
     return { ok: true, message: msg };
   }
   // 已站总监 → 进一步巩固获得更衣室誓言或拉票
@@ -157,14 +158,14 @@ function apSplitTrustee(s) {
     s.coach.power = clamp(s.coach.power - 8, 0, 100);
     s.lockerRoom = clamp(s.lockerRoom + 3, 0, 100);
     const msg = `策反成功！${target.name} 脱离「主帅嫡系」转投俱乐部大局，${s.coach.name} 根基动摇（话语权 −8，更衣室 +3）！`;
-    addNews(s, "coach", "瓦解嫡系", `成功分化 ${target.name}`, msg, "good");
+    recordClubNews(s, "管理", "coach", "瓦解嫡系", `成功分化 ${target.name}`, msg, "good");
     syncDominion(s);
     return { ok: true, success: true, message: msg };
   }
   s.coach.relation = clamp(s.coach.relation - 6, 0, 100);
   if (typeof addCoachHeat === "function") addCoachHeat(s, 15);
   const msg = `策反 ${target.name} 走漏风声！${s.coach.name} 警觉度飙升（关系 −6，警觉 +15）。`;
-  addNews(s, "coach", "策反败露", `分化 ${target.name} 失败`, msg, "warn");
+  recordClubNews(s, "管理", "coach", "策反败露", `分化 ${target.name} 失败`, msg, "warn");
   return { ok: true, success: false, message: msg };
 }
 
@@ -259,8 +260,7 @@ function resolveDirectorFlag(s, fl) {
         actorId: player.player_id,
         silent: true,
       });
-      addNews(
-        s,
+      recordClubNews(s, "管理",
         "board",
         "内部密件",
         agencies[fl.payload.index] + " 请求回报",
@@ -314,7 +314,7 @@ function resolveDirectorFlag(s, fl) {
     text = p.name + " 训练消极，身价腰斩";
   }
   s.director.crisis = absTurn(s);
-  addNews(s, "team", "队内报告", "更衣室动态", text, "warn");
+  recordClubNews(s, "管理", "team", "队内报告", "更衣室动态", text, "warn");
   if (typeof recordCausalEcho === "function") {
     recordCausalEcho(s, {
       originSeason: fl.originSeason || s.season,

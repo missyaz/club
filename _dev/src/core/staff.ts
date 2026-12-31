@@ -14,8 +14,7 @@ function upgradeStaff(s, key) {
   s.cash = round1(s.cash - cost);
   item.level = lv + 1;
   recordLedger(s, `升级${meta.label}`, -cost);
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "finance",
     "制服组升级",
     `${meta.label} 晋升至 ${lv + 1} 星`,
@@ -117,8 +116,7 @@ function hireStaffCandidate(s, candidateId) {
   };
   onStaffReplacedEspionage(s, cand.role);
   s.staffMarket = market.filter((c) => c.role !== cand.role);
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "finance",
     "制服组换血",
     `${meta.label}：${cand.name} 上任`,
@@ -205,8 +203,7 @@ function doCounter(s, kind) {
       s.coach.power = clamp(s.coach.power - drop, 0, 100);
       s.coach.relation = clamp(s.coach.relation - 8, 0, 100);
       s.trust = clamp(s.trust + 2, 0, 100);
-      addNews(
-        s,
+      recordClubNews(s, "管理",
         "coach",
         "舆论反制",
         "媒体放风奏效！",
@@ -226,8 +223,7 @@ function doCounter(s, kind) {
       addDelayedFlag(s, "media_leak_backfire", 2, 0.72, {
         reason: "低星公关放风反制主帅",
       });
-    addNews(
-      s,
+    recordClubNews(s, "管理",
       "coach",
       "反噬",
       "媒体放风遭反咬",
@@ -245,8 +241,7 @@ function doCounter(s, kind) {
       s.coach.power = clamp(s.coach.power - drop, 0, 100);
       s.coach.relation = clamp(s.coach.relation - 10, 0, 100);
       s.trust = clamp(s.trust + 4, 0, 100);
-      addNews(
-        s,
+      recordClubNews(s, "管理",
         "coach",
         "制服组制衡",
         "专业报告打动董事会",
@@ -285,8 +280,7 @@ function doCounter(s, kind) {
     markSourceUidUsed(s, src.source_uid);
     s.coach.relation = clamp(s.coach.relation + 8, 0, 100);
     s.bet = { active: true, createdRound: s.round };
-    addNews(
-      s,
+    recordClubNews(s, "管理",
       "coach",
       "捧杀对赌",
       "战绩对赌协议生效",
@@ -315,8 +309,7 @@ function extendCoach(s) {
   s.coach.relation = clamp(s.coach.relation + 12, 0, 100);
   s.coach.power = clamp(s.coach.power - 4, 0, 100);
   s.coachExtendedThisSeason = true;
-  addNews(
-    s,
+  recordClubNews(s, "教练",
     "coach",
     "主帅续约",
     `与 ${s.coach.name} 提前续约 2 年`,
@@ -345,8 +338,7 @@ function backCoach(s) {
     actorId: s.coach.coach_id,
     summary: `你在帅位危机中顶住压力死保 ${s.coach.name}，主帅欠你一份投名状。`,
   });
-  addNews(
-    s,
+  recordClubNews(s, "管理",
     "coach",
     "死保主帅",
     `公开力保 ${s.coach.name}！`,
@@ -399,8 +391,7 @@ function fireCoach(s) {
   if (cost > 0) recordLedger(s, `解雇主帅违约金·${nm}`, -cost);
   s.lockerRoom = clamp(s.lockerRoom - 4, 0, 100);
   s.domino = { active: false, ticks: 0, sinceRound: null };
-  addNews(
-    s,
+  recordClubNews(s, "教练",
     "coach",
     "中途换帅",
     `${nm} 黯然下课（违约金 €${cost}M）`,
@@ -413,8 +404,7 @@ function fireCoachToInterim(s) {
   const r = fireCoach(s);
   if (!r.ok) return r;
   setInterimCoach(s);
-  addNews(
-    s,
+  recordClubNews(s, "教练",
     "coach",
     "临时接管",
     "助教团免费出任临时主帅过渡至夏窗",
@@ -488,8 +478,7 @@ function hireCoach(s, coachId, graduate?: CoachCandidate) {
   s.backedCoach = null;
   s.counterUses = {};
   s.domino = { active: false, ticks: 0, sinceRound: null };
-  addNews(
-    s,
+  recordClubNews(s, "教练",
     "coach",
     "新帅上任",
     `${def.name} 执掌教鞭！`,
@@ -503,8 +492,7 @@ function hireInterim(s) {
   if (s.coach || s.gameOver)
     return { ok: false, message: "当前无需临时主帅。" };
   setInterimCoach(s);
-  addNews(
-    s,
+  recordClubNews(s, "教练",
     "coach",
     "临时接管",
     "助教团免费出任临时主帅",

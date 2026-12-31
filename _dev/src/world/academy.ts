@@ -287,6 +287,8 @@ function academyAction(s, act, index) {
   if (act === "trial" || act === "senior-trial") {
     if (!p.profile.clue || p.profile.trial || s.round >= 12 || p.loan)
       return fail("专项试训不可用");
+    // 试训由玩家主动发起，只登记球员，不剥夺其他人的试训机会。
+    noteStory(s, { id: "academy_trial", tag: "球探加急" }, { pid: p.player_id });
     p.profile.trial = true;
     s.inboxEvents.push({
       uid: "trial" + s.season + "_" + ++s.eventSeq,

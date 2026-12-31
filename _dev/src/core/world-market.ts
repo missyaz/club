@@ -253,6 +253,28 @@ function commitWorldDeal(s, deal: WorldDeal) {
   recordClubTransfer(s, player, deal.from, deal.to, deal.fee);
 }
 
+// 按主帅阵型比较各位置最后一名正选。缺首发优先，其次考虑年龄、合同与替补厚度。
+function recruitmentNeeds(squad, club) {
+  const slots = formationSpec(club.coach).slots;
+  return POSITIONS.map(position => {
+    const required = slots.filter(slot => slot.scoutPos === position).length;
+    const pool = squad.filter(p => p.position === position).sort(byAbilityDesc);
+    const starter = pool[required - 1];
+    const missing = required > pool.length;
+    const thin = required === pool.length;
+    const succession = starter && (starter.age >= 31 || starter.contract_years === 1);
+    const score = missing ? 100 + required - pool.length
+      : required === 0 ? 0
+      : 100 - starter.ability + (thin ? 5 : 0) + (succession ? 3 : 0);
+    return {
+      position,
+      score: score + (club.need === position ? 4 : 0),
+      starter: starter?.ability ?? 0,
+      thin: thin || missing,
+    };
+  }).sort((a, b) => b.score - a.score);
+}
+
 // 每窗按声望与预算撮合多笔真实转会：优先寻找合同年、位置冗余或降级队的合适战力，让足坛转会生态真正流动。
 function autonomousMarket(s) {
   if (s.scenario) return;
@@ -273,50 +295,43 @@ function autonomousMarket(s) {
   );
   const rand = worldRandom(s, "market");
   const offset = Math.floor(rand() * pool.length);
+  // 轮换买家顺序不会改变买卖双方的相对位置。另按赛季移动考察范围，保留窗内跟踪。
+  const scoutingOffset = (sim.year - 1) * 61;
   for (let i = 0; i < pool.length; i++) {
     const buyer = pool[(offset + i) % pool.length];
     const b = buyer.club_id;
     const team = worldClub(s, b);
     const urgent = s.round === 8 && team.inRace;
-    const tracked = buyer.league === s.league || team.style === "豪门争冠";
+    const tracked = worldLeague(s, b) === s.league || team.reputation >= 8000 ||
+      team.style === "豪门争冠";
     if (!urgent && !tracked && i % 8 !== 0) continue;
     if (team.ffpMargin < 0) continue;
     const mine = worldRoster(s, b);
     if (mine.length >= 30 || team.cash < 2) continue;
-    const counts = (ps, pos) => ps.filter((p) => p.position === pos).length;
-    const position =
-      team.need ??
-      POSITIONS.reduce((low, p) =>
-        counts(mine, p) < counts(mine, low) ? p : low,
-      );
-    // 在 6 家候选卖方中寻找声望、预算与位置均匹配的引援（优先合同年与冗余主力，避免永远只买卖家最便宜替补）
-    let picked: { sellerId: string; player: any; fee: number; score: number } | null = null;
-    for (let step = 1; step <= 6; step++) {
-      const seller = pool[(offset + i + step * 5) % pool.length];
+    const room = round1(team.wageCap - backgroundWage(s, b, mine));
+    if (room <= 0) continue;
+    const needs = recruitmentNeeds(mine, team).slice(0, tracked ? 3 : 1);
+    // 重点球队扩大考察范围。保留候补报价，首选受注册限制时再尝试下一人。
+    const offers: { sellerId: string; player: any; fee: number; score: number }[] = [];
+    for (let step = 1; step <= (tracked ? 12 : 6); step++) {
+      const seller = pool[(offset + i + scoutingOffset + step * 5) % pool.length];
       const a = seller.club_id;
       if (a === b) continue;
-      const available = worldRoster(s, a).filter(
-        (p) =>
-          p.position === position &&
-          !p.incoming &&
-          !p.retired &&
-          !isWindowTransferred(s, worldPersonKey(p)) &&
-          clubMatchesPlayerPrestige(buyer, p, 300),
-      );
-      if (available.length < 2) continue;
-      for (const p of available) {
-        // AI 市场同样遵守真实需求与保护分层：避免低价强挖他队 T1 非卖核心，优先 T3 合同年与位置刚需。
-        if (
-          typeof evaluateBuyerDemand === "function" &&
-          !evaluateBuyerDemand(s, b, p, p.wage_k, false).eligible
-        ) {
-          continue;
-        }
-        const sTier =
-          typeof sellerProtectionTier === "function"
-            ? sellerProtectionTier(s, { ...p, sourceClub: a })
-            : null;
-        const tierMult = sTier?.tier === "T1" ? 1.55 : 1;
+      const squad = worldRoster(s, a);
+      const fieldCount = squad.filter(p => p.position !== "门将").length;
+      for (const p of squad) {
+        const priority = needs.findIndex(need => need.position === p.position);
+        if (priority < 0 || p.incoming || p.retired || p.wage_k > room) continue;
+        const need = needs[priority];
+        if (!need.thin && p.ability < need.starter && p.potential <= need.starter) continue;
+        if (p.position !== "门将" && fieldCount <= 10) continue;
+        if (!squad.some(q => q !== p && q.position === p.position)) continue;
+        if (isWindowTransferred(s, worldPersonKey(p)) ||
+            !clubMatchesPlayerPrestige(buyer, p, 300)) continue;
+        const demand = evaluateBuyerDemand(s, b, p, p.wage_k, false);
+        if (!demand.eligible) continue;
+        const sTier = sellerProtectionTier(s, { ...p, sourceClub: a });
+        const tierMult = sTier.tier === "T1" ? 1.55 : 1;
         const sellerClub = worldClub(s, a);
         const clearance = (sellerClub.cash < 8 || sellerClub.ffpMargin < 0 ||
           (s.round === 8 && !sellerClub.inRace)) && (p.contract_years === 1 || p.wage_k >= 100);
@@ -324,36 +339,34 @@ function autonomousMarket(s) {
         const fee = round1(Math.max(0.5, p.market_value_m *
           contractAskingFactor(s, p, a) * tierMult * factor));
         if (fee > team.cash * 1.45) continue;
-        const score =
-          p.ability +
-          (sTier?.tier === "T3" ? 12 : sTier?.tier === "T1" ? -10 : 0) +
-          (p.contract_years === 1 ? 10 : 0) +
+        const fit = team.coach && fitsSystem(p, team.coach.tactic);
+        const score = p.ability * (urgent ? 1.45 : 1) + (fit ? 7 : 0) - priority * 9 +
+          (sTier.tier === "T3" ? 5 : sTier.tier === "T1" ? -10 : 0) +
+          (p.contract_years === 1 ? 5 : 0) +
           (p.age <= 24 ? team.style === "青训黑店" ? 12 : 5 : 0) +
-          (urgent ? p.ability * 0.45 : 0) + (clearance ? 10 : 0) -
-          (team.style === "理性控薪" ? p.wage_k / 10 : 0) +
-          rand() * 8;
-        if (!picked || score > picked.score) {
-          picked = { sellerId: a, player: p, fee, score };
-        }
+          (clearance ? 5 : 0) - (team.style === "理性控薪" ? p.wage_k / 10 : 0) +
+          rand() * 3;
+        offers.push({ sellerId: a, player: p, fee, score });
       }
     }
-    if (!picked) continue;
-    const { sellerId: a, player: p, fee } = picked;
-    const deal: WorldDeal = {
-      id: [worldTurn(s), a, b, worldPersonKey(p)].join("/"),
-      key: worldPersonKey(p),
-      from: a,
-      to: b,
-      fee,
-      down: team.cash >= fee ? fee : round1(fee * 0.55),
-      installmentYears: team.cash >= fee ? 0 : 2,
-      wage: p.wage_k,
-      years: 3,
-      role: p.ability >= 78 ? "常规主力" : "轮换奇兵",
-      player: p,
-    };
-    if (worldDealBlock(s, deal) || holdRivalBid(s, deal)) continue;
-    commitWorldDeal(s, deal);
+    for (const { sellerId: a, player: p, fee } of offers.sort((x, y) => y.score - x.score)) {
+      const deal: WorldDeal = {
+        id: [worldTurn(s), a, b, worldPersonKey(p)].join("/"),
+        key: worldPersonKey(p),
+        from: a,
+        to: b,
+        fee,
+        down: team.cash >= fee ? fee : round1(fee * 0.55),
+        installmentYears: team.cash >= fee ? 0 : 2,
+        wage: p.wage_k,
+        years: 3,
+        role: p.ability >= 78 ? "常规主力" : "轮换奇兵",
+        player: p,
+      };
+      if (worldDealBlock(s, deal)) continue;
+      if (!holdRivalBid(s, deal)) commitWorldDeal(s, deal);
+      break;
+    }
   }
 }
 
@@ -365,7 +378,8 @@ function promoteWorldYouth(s, id: string, pos: string, replacement = 0) {
     return;
   const suffix = replacement ? "_补" + replacement : "";
   const random = worldRandom(s, "academy/" + id + suffix);
-  const ability = 54 + Math.floor(random() * 17);
+  const training = facilityLevel(s, "training", id);
+  const ability = 54 + Math.floor(random() * 17) + training;
   const key = "junior_" + id + "_" + year + suffix;
   const p = {
     player_id: key,
@@ -382,7 +396,7 @@ function promoteWorldYouth(s, id: string, pos: string, replacement = 0) {
     market_value_m: 1,
     role_promise: "潜力新星",
     contract_years: 4,
-    tactic_tags: [],
+    tactic_tags: club.coach && training > 0 ? [club.coach.tactic] : [],
     traits: [],
     injuredRounds: 0,
     academyClub: id,
@@ -401,6 +415,11 @@ function supportDepletedSquads(s) {
     if (operationsActive(s, id)) continue;
     const club = worldClub(s, id);
     if (club.ban === worldSeason(s) + "-summer") continue;
+    // 原班主力在换年时才正式退役，先为实际缺口补一名学员，再检查最低参赛人数。
+    if (club.need) {
+      const need = recruitmentNeeds(worldRoster(s, id), club)[0];
+      if (need.thin) promoteWorldYouth(s, id, need.position);
+    }
     const squad = worldRoster(s, id);
     const keepers = squad.filter((p) => p.position === "门将").length;
     let serial = 1;
@@ -439,15 +458,22 @@ function manageRival(
 ) {
   const club = worldClub(s, id);
   const board = currentClubBoard(s, id, worldLeague(s, id));
-  if ((!club.coach || rank >= board.sack_trigger_rank) && club.cash >= 3) {
-    // 豪门只考虑能胜任的主帅，小球队按本队层次选人，契合度用现役名单实算。
+  const contender = !isSecondTier(worldLeague(s, id)) && board.target_max_rank <= 3;
+  const floor = club.reputation >= 8500 ? 83 : contender || club.reputation >= 8000 ? 78 : 0;
+  // 合同到期且成绩不理想才额外考察升级。留任冠军主帅，不为制造竞争强制解雇。
+  const renewal = club.coach?.contract_years === 0 && rank > board.target_max_rank &&
+    club.coach.ability < floor;
+  if ((!club.coach || rank >= board.sack_trigger_rank || renewal) && club.cash >= 3) {
     const squad = worldRoster(s, id);
-    const fit = (coach) => squad.filter((p) => fitsSystem(p, coach.tactic)).length / Math.max(1, squad.length);
-    const target = clamp(club.reputation / 100 + 6, 52, 90);
+    const fit = coach => squad.filter(p => fitsSystem(p, coach.tactic)).length /
+      Math.max(1, squad.length);
+    const target = clamp(club.reputation / 100 + 6, Math.max(52, floor), 90);
     const pool = CLUBS_DB.free_agent_coaches
-      .filter((p) => !occupied.has(p.coach_id) &&
-        (club.reputation < 8000 || p.ability >= 78))
-      .map((coach) => ({ coach, score: fit(coach) * 12 - Math.abs(target - coach.ability) }))
+      .filter(coach => !occupied.has(coach.coach_id) && coach.ability >= floor)
+      .map(coach => ({
+        coach,
+        score: fit(coach) * 12 - Math.abs(target - coach.ability),
+      }))
       .sort((a, b) => b.score - a.score);
     if (pool.length) {
       const coach = pool[0].coach;
@@ -465,6 +491,8 @@ function manageRival(
       recordCoachTerm(s, id, club.coach);
     }
   }
+  // 没有合格替代者时短约续用，避免空缺造成战力骤降。
+  if (club.coach?.contract_years === 0) club.coach.contract_years = 1;
   if (youth && (club.need || rank > board.target_max_rank))
     promoteWorldYouth(s, id, club.need ?? "中场");
 }
@@ -488,7 +516,9 @@ function reviewPrestige(
   const fiscal =
     finance.cash >= 0 && finance.ffpMargin >= 0 && !sanctioned ? 35 : -70;
   const talent = Math.min(50, stars * 10);
-  marks.push({ year, rank, sporting, fiscal, talent });
+  const league = worldLeague(s, id);
+  const met = rank <= currentClubBoard(s, id, league).target_max_rank;
+  marks.push({ year, rank, sporting, fiscal, talent, met });
   if (marks.length > 3) marks.shift();
   const change = Math.round(
     marks.reduce((a, x) => a + x.sporting + x.fiscal + x.talent, 0) /
@@ -496,8 +526,9 @@ function reviewPrestige(
   );
   club.change = change;
   club.reputation = clamp(club.reputation + change, 1, 10000);
-  if (!player && (club.need || rank > currentClubBoard(s, id, worldLeague(s, id)).target_max_rank))
-    promoteWorldYouth(s, id, club.need ?? "中场");
+  if (!player && (club.need || !met)) {
+    promoteWorldYouth(s, id, club.need ?? recruitmentNeeds(worldRoster(s, id), club)[0].position);
+  }
 }
 function reviewFootballWorld(s) {
   const sim = footballWorld(s);
@@ -510,6 +541,15 @@ function reviewFootballWorld(s) {
         const id = row.clubId;
         if (!CLUB_BY_ID[id]) continue;
         reviewPrestige(s, id, row.rank, rows.length, occupied);
+        // 当前总监的联赛夺冠庆祝已在终审结算。升降级按附加赛后的真实去向计算。
+        if (row.rank === 1 && !operationsActive(s, id)) changeClubFans(s, id, 10, "联赛夺冠");
+        const pair = DOMESTIC_PAIR[league];
+        const next = sim.domestic.next;
+        if (league === pair.top && next?.[pair.lower].includes(id)) {
+          changeClubFans(s, id, -8, "联赛降级");
+        } else if (league === pair.lower && next?.[pair.top].includes(id)) {
+          changeClubFans(s, id, 6, "联赛升级");
+        }
         if (!operationsActive(s, id) && sim.clubs[id].operations?.plans) {
           reviewOperations(s, id, { league, rank: row.rank });
         }
@@ -647,10 +687,14 @@ function settleWorldOffseason(s) {
   for (const [id, c] of Object.entries<any>(sim.clubs)) {
     if (id === s.clubId && !sim.unemployed) continue;
     delete c.exitStats;
-    // 后台续用未被解聘的主帅。终审已聘任的新帅从次季开始计算合同。
+    const last = c.marks?.at(-1);
+    if (last?.year === year - 1) {
+      const locker = c.locker ?? CLUB_BY_ID[id].locker_room_stability;
+      c.locker = offseasonLocker(locker, last.rank, last.met);
+    }
+    // 到期后由新季选帅流程评估续约。刚上任的教练从下个完整赛季计算合同。
     if (c.coach?.contract_years && c.coach.hiredSeason !== year - 1) {
       c.coach.contract_years--;
-      if (!c.coach.contract_years) c.coach.contract_years = 1;
     }
     ageBackgroundSquad(c.arrivals);
   }

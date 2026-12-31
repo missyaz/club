@@ -25,6 +25,8 @@ function setSportingPriority(s, priority: SportingPriority) {
   const line = response.factor === 1 ? "我会把这个目标放在首位，按赛程调整用人。"
     : response.factor ? "我会试，但也得看对手和球员身体情况。" : "你的意见我听到了，首发还是由我来定。";
   s.director.priorityReply = { coach: s.coach?.coach_id, priority, response: response.label, line };
+  remember(s, "战略指示 · " + priority + " · " + (s.coach?.name ?? "临时教练组") +
+    "（" + response.label + "）" + line, null, "管理");
   return { ok: true, message: priority + " · 主帅倾向" + response.label + "，下场比赛起执行" };
 }
 
@@ -76,23 +78,49 @@ function selectionWeights(roster, coach, priority: SportingPriority, cup: boolea
 function restoreLoad(p, club, turn: number) {
   const load = club?.loads?.[worldPersonKey(p)];
   if (!load) return;
-  const [fitness, sharpness, starts, idle, injuryUntil, fresh] = load;
+  const [fitness, sharpness, starts, idle, injuryUntil, fresh, injuryTurn] = load;
   Object.assign(p, { fitness, sharpness, startsInRow: starts, idleGames: idle, newClubGames: fresh });
-  if (injuryUntil >= turn) p.injuredRounds = Math.max(p.injuredRounds ?? 0, injuryUntil - turn + 1);
+  if (injuryUntil >= turn) {
+    // 同一赛段再次开球时不能重复增加一轮伤停，也不能让转会后当轮立即康复。
+    const remaining = injuryUntil - turn + Number(turn !== injuryTurn);
+    p.injuredRounds = Math.max(p.injuredRounds ?? 0, remaining);
+    if (turn === injuryTurn) p.lastRecovery = turn;
+  }
+}
+
+function tourPreparation(s) {
+  return s.round < 8 ? (s.director.tour?.prep ?? 0) / 5 : 0;
 }
 
 function matchPreparation(s) {
-  return (s.simMods?.boost ?? 0) - (s.simMods?.penalty ?? 0) + (s.director.tour?.prep ?? 0) / 5;
+  return (s.simMods?.boost ?? 0) - (s.simMods?.penalty ?? 0) + tourPreparation(s);
+}
+
+// 对手依据实际休息、赛程与备战条件浮动，不读取玩家强弱或比分。
+function backgroundPreparation(s, side, important: boolean) {
+  if (!side.club) return 0;
+  const lastCup = side.form.lastCup;
+  const crowded = lastCup != null && worldTurn(s) - lastCup <= 1;
+  const rest = crowded ? -0.6 : side.wear < 0.025 ? 0.35 : 0;
+  const preparation = (important ? 0.85 : 0) + facilityLevel(s, "training", side.id) * 0.1;
+  return clamp(preparation + rest - side.wear * 5, -1, 1.5);
 }
 
 // 开档、管理层预览、世界联赛和杯赛都从同一个选人结果提取硬实力。
 function rateLineup(team, sel, form: ClubForm, support: number) {
   const parts = xiPowerParts(team, sel);
   const veteran = sel.xi.some((p) => p.age >= 30 || p.profile?.captain || p.traits.includes("领袖"));
-  const young = sel.xi.every((p) => p.age <= 21);
+  const young = sel.xi.filter((p) => p.age <= 22).length >= 6;
+  const keeper = sel.slots.find(slot => slot.key === "GK");
+  const attack = sel.xi.filter(p => p.position === "前锋" || p.position === "边锋");
+  const front = attack.length ? attack : sel.xi;
+  const sharpness = front.reduce((total, p) => total + (p.sharpness ?? 100), 0) /
+    Math.max(1, front.length);
   const wear = sel.xi.reduce((total, p) => total + 1 - matchFitness(p), 0) / 11;
   return {
     ...parts,
+    gkAbility: sel.gkMissing ? 0 : keeper.effectiveAbility,
+    sharpness,
     coachAbility: team.coach?.ability ?? 0,
     fit: tacticFit(team),
     tactic: tacticalFamily(team.coach?.tactic),
@@ -197,7 +225,13 @@ function automaticSubs(side) {
   return swaps;
 }
 
-function advanceLoad(s, side, intensity: number, penalties: boolean, swaps: Map<any, any>, random) {
+function matchMedical(s, side) {
+  const staff = side.active ? s.staff : CLUB_BY_ID[side.id]?.staff;
+  return facilityLevel(s, "medical", side.id) + (staff?.medical?.level ?? 1);
+}
+
+function advanceLoad(s, side, intensity: number, penalties: boolean, swaps: Map<any, any>, random,
+  timeline?: MatchTimeline) {
   const { club, form, active, id } = side;
   if (!club) return;
   if (!side.detailed) {
@@ -205,41 +239,61 @@ function advanceLoad(s, side, intensity: number, penalties: boolean, swaps: Map<
     return;
   }
   const staff = active ? s.staff : CLUB_BY_ID[id].staff;
-  const medical = facilityLevel(s, "medical", id) + (staff?.medical?.level ?? 1);
+  const medical = matchMedical(s, side);
+  const teamIndex = timeline?.teams.findIndex(team => team.id === side.id);
+  const injuries = timeline?.ftState.injuries.filter(e => e.side === teamIndex);
   const training = facilityLevel(s, "training", id) + (staff?.medical?.level ?? 1) * 0.5;
   const busy = side.league === "英超" && [7, 8].includes(s.round);
   const now = worldTurn(s);
+  // 联赛赛段内的补赛或欧战双赛，不能再获得整周的恢复时间。
+  const midweek = side.cup && (form.lastLeague === now || form.lastCup === now);
   const starters = new Set(side.players);
   const subs = new Set(swaps.values());
   const loads = {};
   for (const p of side.roster) {
     const starts = starters.has(p);
     const plays = starts || subs.has(p);
-    const minutes = starts ? (swaps.has(p) ? 0.7 : 1) : plays ? 0.3 : 0;
+    // 直播与快进均按实际离场分钟计算，伤退、红牌和保护性换人不会再踢满全场。
+    const minutes = timeline && plays
+      ? broadcastMinutes(timeline, teamIndex, worldPersonKey(p), 90) / 90
+      : starts ? (swaps.has(p) ? 0.7 : 1) : plays ? 0.3 : 0;
     const cost = minutes * fixtureLoad(p, side.tactic, intensity) * side.loadMult;
-    const recovery = 15 + training - Math.max(0, p.age - 28) * 0.6 - (busy ? 3 : 0);
+    const recovery = (midweek ? 7 : 15) + training - Math.max(0, p.age - 28) * 0.6 - (busy ? 3 : 0);
     const risk = strainRisk(p, medical) * minutes * intensity * side.injuryMult;
+    const beforeFitness = p.fitness ?? 100;
     p.fitness = clamp(Math.round((p.fitness ?? 100) + recovery - cost -
       (penalties && plays ? 3 : 0)), 0, 100);
+    // 只在首次跌入疲劳区时提醒，不为每次出场重复记一笔。
+    if (active && beforeFitness >= 60 && p.fitness < 60)
+      remember(s, "疲劳预警 · 体能降至 " + p.fitness + "，建议轮换", p, "阵容");
     p.startsInRow = starts ? (p.startsInRow ?? 0) + 1 : 0;
     p.idleGames = plays ? 0 : (p.idleGames ?? 0) + 1;
     const change = plays ? 18 : p.idleGames >= 2 ? -14 : 0;
     p.sharpness = clamp((p.sharpness ?? 100) + change, 0, 100);
     if (p.newClubGames > 0) p.newClubGames--;
-    if (plays && random() < risk) {
+    const injured = plays && (timeline
+      ? injuries.some(e => e.player === worldPersonKey(p))
+      : random() < risk);
+    if (injured) {
       p.injuredRounds = medical >= 4 ? 1 : 2;
       p.lastRecovery = now;
       delete p.treatment;
       if (active) {
         profileOf(s, p).injuries++;
+        remember(s, "赛后检查 · 肌肉拉伤，预计缺席 " + p.injuredRounds + " 个赛段", p, "阵容");
         addNews(s, "medical", "赛后检查", p.name + " 肌肉拉伤",
           "医疗组预计缺席 " + p.injuredRounds + " 个赛段。", "warn");
       }
     }
     if (!active) {
       const key = worldPersonKey(p);
-      const until = p.lastRecovery === now ? now + p.injuredRounds : club.loads?.[key]?.[4] ?? 0;
-      loads[key] = [p.fitness, p.sharpness, p.startsInRow, p.idleGames, until, p.newClubGames ?? 0];
+      const old = club.loads?.[key];
+      const injuredNow = p.lastRecovery === now && p.injuredRounds > 0;
+      const until = injuredNow ? now + p.injuredRounds : old?.[4] ?? 0;
+      loads[key] = [
+        p.fitness, p.sharpness, p.startsInRow, p.idleGames, until, p.newClubGames ?? 0,
+        injuredNow ? now : old?.[6],
+      ];
     } else if (p.idleGames === 6 && p.cost >= 15 && !medicallyOut(p)) {
       requestDeparture(s, p, "minutes", "重金加盟后连续六场没有出场，担心失去比赛状态。");
     }

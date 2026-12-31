@@ -9,8 +9,10 @@ const {
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const baseline = "200222e";
-const count = Number(process.argv[2] ?? 1000);
-const report = "_dev/reports/world-balance.json";
+// 三组平衡脚本共享 CAREERS，小样本单独输出，避免覆盖千档基准。
+const count = Number(process.env.CAREERS ?? process.argv[2] ?? 1000);
+const directory = count < 1000 ? "_dev/reports/preview" : "_dev/reports";
+const report = directory + "/world-balance.json";
 const series = [
   "cash",
   "wages",
@@ -317,10 +319,8 @@ if (!isMainThread) {
       after: summarize(results.slice(0, count).map((r) => r.after)),
       added: summarize(results.slice(count).map((r) => r.after)),
     };
-    if (count >= 1000) {
-      fs.mkdirSync("_dev/reports", { recursive: true });
-      fs.writeFileSync(report, JSON.stringify(out, null, 2) + "\n");
-    }
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(report, JSON.stringify(out, null, 2) + "\n");
     for (const r of [out.before, out.after, out.added]) {
       console.log(
         r.seeds,
