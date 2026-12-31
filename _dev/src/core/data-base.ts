@@ -246,15 +246,8 @@ const CLUB_STYLE: Record<string, DbClubStyle> = {
   },
 };
 
-/* 联赛初始战力基准（保留原 6 队精确标定值，其余 166 队按真实阵容与主帅自动推导） */
-const CLUB_START_POWER: Record<string, number> = {
-  eng_man_red: 152.9,
-  eng_south_gulls: 140.4,
-  esp_mad_white: 154.1,
-  ita_mil_inter: 148.3,
-  ger_dor_yellow: 142.5,
-  fra_par_crown: 163.7,
-};
+// 阵型、报名和战力模块加载后再由统一公式生成全库开局值。
+const CLUB_START_POWER: Record<string, number> = {};
 
 const CLUB_SHORT_OVERRIDES: Record<string, string> = {
   曼彻斯特城: "曼城",
@@ -328,21 +321,6 @@ for (const c of CLUBS_DB.clubs) {
     };
   } else if (c.style) {
     c.style.short = CLUB_STYLE[c.club_id].short;
-  }
-  if (typeof CLUB_START_POWER[c.club_id] !== "number") {
-    const top11 = (c.core_squad || [])
-      .map((p) => p.ability)
-      .sort((a, b) => b - a)
-      .slice(0, 11);
-    const xiAvg = top11.length
-      ? top11.reduce((a, b) => a + b, 0) / top11.length
-      : 65;
-    const coachAb = (c.current_coach && c.current_coach.ability) || 68;
-    const locker = c.locker_room_stability || 68;
-    const fit = 0.72;
-    const est =
-      xiAvg * (0.7 + 0.3 * fit) * (0.8 + (0.2 * locker) / 100) + coachAb;
-    CLUB_START_POWER[c.club_id] = Math.round(est * 10) / 10;
   }
 }
 

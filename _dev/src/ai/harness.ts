@@ -956,6 +956,9 @@ const LLMRunner = {
     const budget = answerBudget(trigger, input, cfg.contextWindow);
     const system = [
       skillPack.global,
+      input.phase === "advisor"
+        ? "用当前角色口吻直接回答问题，只能引用 task.evidence 内的球员、数字和事实。不得编造报价、承诺、隐藏属性。按 {text,highlightIds?} 返回，highlightIds 仅可引用证据中的人物 ID。"
+        : "",
       skill.body,
       ...skill.refs,
       plain ? "最终回答只写中文正文。" : "最终回答只返回指定 JSON 对象。",

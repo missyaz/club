@@ -332,9 +332,9 @@ function recordDomesticFixture(
   recordHistorySide(s, h, league, rd, awayId, homeId, ag, hg, right, messages);
   return messages;
 }
-function recordCupHistory(s, idx: number, node) {
+function recordCupHistory(s, idx: number, node, run = s.cupRun) {
   const h = heritage(s);
-  const rd = 90 + idx;
+  const rd = (run === s.domesticCupRun ? 80 : 90) + idx;
   const played = (h.played[s.clubId] ??= []);
   if (played.includes(rd) || h.awards[h.year]) return;
   played.push(rd);
@@ -358,14 +358,14 @@ function recordCupHistory(s, idx: number, node) {
     s.league,
     rd,
     s.clubId,
-    "",
+    node.opponentId ?? "",
     node.gf,
     node.ga,
     side,
     [],
   );
-  if (idx === s.cupRun.nodes.length - 1 && node.status === "won") {
-    recordLeagueChampion(s, s.cupRun.name, s.clubId);
+  if (idx === run.nodes.length - 1 && node.status === "won") {
+    recordLeagueChampion(s, run.name, s.clubId);
   }
 }
 

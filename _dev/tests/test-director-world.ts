@@ -236,7 +236,8 @@ rnd(5);
 }
 // 贯穿回放。只施加两年大额工资负担来触发收购，不改赛果和收购投票。
 {
-  rnd(1);
+  // 统一战力与连场负荷后，固定可升级且收购投票通过的回放种子。
+  rnd(100);
   let s = E.newGame(cov);
   const identity = s.world.id;
   s = loadState(playTo(s, 11));
@@ -431,11 +432,18 @@ rnd(73);
   const margin = s.ffpMargin;
   for (const round of [2, 3]) {
     assert(E.leaveOffice(s).ok);
-    s = hire(waitFor(s, 1, round), cov);
+    s = waitFor(s, 1, round);
+    // 托管期间应准时发售，无需等到返聘后打开经营页。
+    assert.equal(s.career.sim.clubs[cov].operations.ticketPolicy.seasonLocked, true);
+    s = hire(s, cov);
     assert.equal(s.sponsor?.id, "safe");
     assert.equal(E.chooseSponsor(s, "safe").ok, false);
-    assert.equal(s.cash, cash);
-    assert.equal(s.ffpMargin, margin);
+    const advance = E.clubOperations(s).ticketPolicy.seasonTotalCash;
+    // 夏窗托管队也会主动补强。扣除实际成交后只应多出一份季票款。
+    const spending = (s.career.sim.moves ?? []).reduce((sum, move) =>
+      sum + (move.to === cov ? move.fee : move.from === cov ? -move.fee : 0), 0);
+    assert.equal(s.cash, Math.round((cash + advance - spending) * 10) / 10);
+    assert.equal(s.ffpMargin, Math.round((margin - spending) * 10) / 10);
     assert.equal(JSON.stringify(E.academyList(s)), ids);
     assert.equal(
       s.ledger.filter((e) => JSON.stringify(e).includes("赞助首款")).length,

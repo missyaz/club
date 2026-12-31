@@ -97,13 +97,14 @@ async function openEdge() {
       // 仅清理本次新建的独立目录，等浏览器释放配置文件后再删除。
       const target = fs.realpathSync(scratch);
       assert(path.dirname(target) === tempRoot && target === scratch, "临时目录路径已改变");
-      fs.rmSync(target, { recursive: true, maxRetries: 4, retryDelay: 200 });
+      // 千档模拟同时运行时，Windows 可能在主进程退出后仍短暂持有配置文件。
+      fs.rmSync(target, { recursive: true, maxRetries: 8, retryDelay: 300 });
     },
   };
 }
 
 // 只嵌入测试副本。实际按钮、表单和渲染仍来自构建后的 index.html。
-function pageHarness(App: any, Engine: any, render: () => void) {
+function pageHarness(App: any, Engine: any, render: () => void, pushEventInstance: Function) {
   const all = (selector: string): any[] => Array.from(document.querySelectorAll(selector));
   function pick(selector: string): any {
     const node = document.querySelector(selector);
@@ -207,6 +208,52 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     click("[data-act=office-close]");
     center(".office-launch");
     check(!document.querySelector(".office") && before === state(), "返回球队异常");
+  }
+  // 用同一 DOM 节点连续输入，检查搜索和票价试算不会打断键盘或拖动。
+  function checkClubControls() {
+    const before = state();
+    tab("transfer");
+    click('[data-act="transfer-sub"][data-sub="pitch"]');
+    check(all("[data-act=sporting-priority]").length === 5, "阵型页未显示五种战略");
+    click('[data-act=sporting-priority][data-value="杯赛锻炼新人"]');
+    check(App.state.director.priorityReply?.line, "主帅未回应战略指示");
+    click('[data-act=sporting-priority][data-value="三线争冠"]');
+    click('[data-act="transfer-sub"][data-sub="market"]');
+    click('[data-act="market-shelf"][data-shelf="search"]');
+    const search = pick("#world-player-search");
+    search.focus();
+    value("#world-player-search", "Haaland");
+    check(document.activeElement === search, "直查输入时焦点丢失");
+    check(!!pick("#world-hits .player-card"), "直查无匹配球员");
+    click('[data-act=world-search-toggle][data-field=fitOnly]');
+    check(App.worldSearch.fitOnly, "战术契合筛选未启用");
+    click("[data-act=world-search-reset]");
+    check(all("#world-hits .player-card").length === 40, "直查重置未恢复首屏");
+    click("[data-act=world-search-more]");
+    check(all("#world-hits .player-card").length === 70, "直查分页未追加球员");
+    click('[data-act="market-shelf"][data-shelf="all"]');
+
+    tab("ops");
+    check(all(".p-header .office-head-metrics .m-box").length === 3, "经营页缺少顶栏指标");
+    click('[data-act="ops-sub"][data-sub="biz"]');
+    const selector = "[data-ticket=regularPrice]";
+    const range = pick(selector);
+    const estimate = pick("[data-ticket-preview]").textContent;
+    value(selector, "80");
+    check(pick(selector) === range, "拖动时重建了票价滑块");
+    check(estimate !== pick("[data-ticket-preview]").textContent, "票价试算没有更新");
+    check(range.closest("label").querySelector("output").textContent === "€80", "票价未同步");
+    value(selector, "28");
+    click('[data-act="ops-sub"][data-sub="infra"]');
+
+    App.modal = "ai";
+    render();
+    const body = pick(".ai-chat-body");
+    check(pick("#ai-chat-box").clientHeight >= (innerWidth < 640 ? 220 : 300), "聊天框高度不足");
+    check(body.scrollHeight <= body.clientHeight + 1, "智囊输入框被截断");
+    click("[data-act=close-modal]");
+    tab("inbox");
+    check(state() === before, "预览或查看消息改动了账目或 AP");
   }
   function setup() {
     const s = App.state;
@@ -548,6 +595,66 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     bounds(".senior-report[open]");
     return count;
   }
+  // 用正式剧情定义构造待办。三个选项都在 AP 用尽时触摸，避免误套治理页的消耗条件。
+  function leakEvent() {
+    const s = Engine.newGame("eng_man_red");
+    s.round = 6;
+    s.ap = 0;
+    s.lockerRoom = 50;
+    const event = Engine.EVENTS_DATA.find(e => e.id === "mole");
+    check(event.when(s), "泄密剧情不满足触发条件");
+    pushEventInstance(s, event, event.build(s), false);
+    App.state = s;
+    App.tab = "inbox";
+    App.resetScroll = true;
+    render();
+    const uid = s.inboxEvents.at(-1).uid;
+    const card = '[data-ev-uid="' + uid + '"]';
+    check(all(card + ' [data-act="resolve-event"]:enabled').length === 3, "泄密卡选项不可用");
+    return card;
+  }
+  function checkLeakChoice(index: number) {
+    const s = App.state;
+    check(!s.inboxEvents.some(e => e.eventId === "mole"), "泄密卡触摸后未移除");
+    check(s.ap === 0 && s.lockerRoom === [59, 41, 48][index], "泄密选择结算错误");
+  }
+  function leakGovernance() {
+    const s = App.state;
+    Object.assign(s.espionage, {
+      leakActive: true,
+      moleRole: "pr",
+      suspects: ["pr", "cfo"],
+      clueText: "泄密范围锁定在公关与财务环节",
+    });
+    App.alertsOpen = true;
+    render();
+    click('.alert-banner [data-focus="espionage"]');
+    const button = '[data-act="canary-trap"]';
+    // 不手动滚动，先断言从提醒进来就能看见卡片及置灰说明。
+    const card = pick("#espionage-card").getBoundingClientRect();
+    const workspace = pick("#workspace").getBoundingClientRect();
+    check(card.top >= workspace.top && card.bottom <= workspace.bottom, "泄密提醒没有定位到卡片");
+    function blocked(reason: string) {
+      const btn = pick(button);
+      check(btn.disabled && btn.closest(".card").innerText.includes(reason), "未说明" + reason);
+    }
+    blocked("AP 不足");
+    s.ap = 1;
+    s.round = 11;
+    render();
+    blocked("临近终审");
+    s.round = 10;
+    render();
+    check(!pick(button).disabled, "有线索和 AP 仍无法发动钓鱼");
+    return button;
+  }
+  function checkTrap() {
+    const s = App.state;
+    check(s.ap === 0 && s.espionage.canary?.resolveTurn === Engine.absTurn(s) + 1,
+      "发动后扣点或收网时间不符");
+    check(!document.querySelector('[data-act="canary-trap"]') &&
+      pick(".staff-layout").innerText.includes("金丝雀钓鱼中"), "钓鱼后未锁定按钮");
+  }
   function otherPanels() {
     const s = App.state;
     openMore("network");
@@ -610,6 +717,7 @@ function pageHarness(App: any, Engine: any, render: () => void) {
   }
   return {
     launch,
+    checkClubControls,
     office,
     returnToClub,
     setup,
@@ -620,6 +728,10 @@ function pageHarness(App: any, Engine: any, render: () => void) {
     dispatch,
     report,
     otherPanels,
+    leakEvent,
+    checkLeakChoice,
+    leakGovernance,
+    checkTrap,
   };
 }
 
@@ -628,7 +740,7 @@ async function main() {
   const marker = "})();\n  </script>";
   assert(html.includes(marker), "请先构建离线 H5");
   const file = path.join(scratch, "layout.html");
-  const fixture = "\nwindow.layoutTest=(" + pageHarness.toString() + ")(App,Engine,render);\n";
+  const fixture = "\nwindow.layoutTest=(" + pageHarness.toString() + ")(App,Engine,render,pushEventInstance);\n";
   fs.writeFileSync(
     file,
     html.replace(marker, () => fixture + marker),
@@ -650,11 +762,17 @@ async function main() {
     await evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))");
     assert.equal(await evaluate("innerWidth"), width, "视口未切换");
   }
-  async function screenshot(width: number, title: string, selector: string, name: string) {
+  async function screenshot(
+    width: number,
+    title: string,
+    selector: string,
+    name: string,
+    block: "start" | "center" = "start",
+  ) {
     await evaluate(
       "document.querySelector(" +
         JSON.stringify(selector) +
-        ').scrollIntoView({block:"start",behavior:"instant"})',
+        ').scrollIntoView({block:"' + block + '",behavior:"instant"})',
     );
     await pause(215);
     // 等真实反馈自然退场，避免入职提示或预算飘字遮住截图。
@@ -671,11 +789,14 @@ async function main() {
     fs.writeFileSync(path.join(reports, filename), bytes);
     captures.push("[" + width + " px · " + title + "](" + filename + ")");
   }
-  async function tapTitle() {
-    const point = await run("center", ".coach-contact > summary");
+  async function tap(selector: string) {
+    const point = await run("center", selector);
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await pause(215);
+  }
+  async function tapTitle() {
+    await tap(".coach-contact > summary");
     return evaluate('document.querySelector(".coach-contact").open');
   }
   try {
@@ -693,6 +814,7 @@ async function main() {
         await screenshot(width, "总监办公室经营页", ".office", "office");
       }
       await run("returnToClub", original);
+      if (width === 320 || width === 1260) await run("checkClubControls");
     }
     await resize(widths[0]);
     const wasOpen = await run("setup");
@@ -750,6 +872,16 @@ async function main() {
         await screenshot(width, "经纪与外交", ".network-panel", "agencies");
       }
       if (width === 338 || width === 1260) {
+        // 在窄屏和桌面分别核对五项战略，避免最后一项被横向裁剪。
+        await evaluate(`{
+          document.querySelector('.p-tabbar [data-tab="transfer"]').click();
+          document.querySelector('[data-act="transfer-sub"][data-sub="pitch"]').click();
+        }`);
+        assert(await evaluate(`[...document.querySelectorAll('[data-act="sporting-priority"]')].every((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth;
+        })`), "战略按钮越过视口");
+        await screenshot(width, "阵型与轮换报告", ".pitch-screen", "rotation");
         await evaluate('document.querySelector(\'.p-tabbar [data-tab="inbox"]\').click();');
         await screenshot(width, "总览驾驶舱", "#workspace", "overview");
       }
@@ -766,6 +898,18 @@ async function main() {
         await screenshot(row.width, "委托报告", ".senior-report[open]", "report");
     }
     await run("otherPanels");
+    // 触摸真实渲染的按钮中心，底栏遮挡或点击未派发时直接失败。
+    await resize(338);
+    for (const index of [0, 1, 2]) {
+      const card = await run("leakEvent");
+      if (index === 0) await screenshot(338, "待拍板泄密卡", card, "leak");
+      await tap(card + ' [data-act="resolve-event"][data-idx="' + index + '"]');
+      await run("checkLeakChoice", index);
+    }
+    const trap = await run("leakGovernance");
+    await screenshot(338, "治理页金丝雀钓鱼", "#espionage-card", "canary", "center");
+    await tap(trap);
+    await run("checkTrap");
     assert.equal(faults.length, 0, [...new Set(faults)].join("\n"));
     const table = results.map((r) =>
       [
@@ -796,6 +940,7 @@ async function main() {
       "3. 依次试选三个年龄预设和 31～28 岁倒置输入，再设中卫、西乙、U23、战术、报价 €20.5M 和周薪 €80K。逐档调整宽度，触摸收放密谈，核对箭头旋转、筛选值和 AP。",
       "4. 重置为不限并派遣一线队球探，再花 €2M 派遣一支青少年探索队。进入 T2 市场切换迷雾、收藏和核对最新三份报告，逐档复查列数与溢出。",
       "5. 联系经纪公司、锁定意向主帅，检查下一次操作受限。再查看青训招新、AI 三种模式、本地历史和导入下载入口。最后用独立曼联终审样本打开英冠附加赛及履历成就。",
+      "6. 338 px 下滚动并触摸更衣室泄密卡的三个选项。通过泄密提醒直达治理卡，核对 AP 不足、临近终审的禁用原因和发动后扣 1 AP、次轮收网。",
       "",
       "## 检查结果",
       "",

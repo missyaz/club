@@ -401,6 +401,7 @@ function followBidPressure(s, targetId: string) {
     response +
     "。";
   offer.answer = message;
+  s.director.agentReply = { name: t.name, status: reopen ? "施压后同意重谈" : "施压后仍维持拒绝" };
   if (reopen) {
     // 只恢复一次正式出价的机会，不将之前被拒的条款视作已经成交。
     m.clubPatience = Math.min(3, m.clubPatience + 1);
@@ -544,6 +545,7 @@ function preparePurchase(s, t, neg, fee, down, swap, allowLastCall = false) {
         };
       }
       commitWorldDeal(s, { ...best, player: p });
+      s.director.lastHijack = { turn: worldTurn(s), id: best.to, player: t.name };
       activeAuction(s, member.key).closed = true;
       s.market[t.player_id].gone = true;
       closeTargetNegotiation(s, t);
@@ -568,35 +570,53 @@ function preparePurchase(s, t, neg, fee, down, swap, allowLastCall = false) {
 }
 
 // 300 队全库快速检索（不扣 AP，不写入初评 estimates，可直接一键询价）
-function searchWorldPlayers(
-  s,
-  q: {
-    keyword?: string;
-    position?: string;
-    league?: string;
-    maxAge?: number;
-    contractYearOnly?: boolean;
-    limit?: number;
-  } = {},
-) {
+interface WorldPlayerQuery {
+  keyword?: string;
+  position?: string;
+  league?: string;
+  minAge?: number;
+  maxAge?: number;
+  minAbility?: number;
+  maxFee?: number;
+  maxWageK?: number;
+  affordableOnly?: boolean;
+  willingOnly?: boolean;
+  fitOnly?: boolean;
+  contractYearOnly?: boolean;
+  excludeUntouchable?: boolean;
+  loanOnly?: boolean;
+  origin?: "" | "homegrown" | "foreign";
+  sortBy?: "default" | "ability_desc" | "fee_asc" | "wage_asc" | "age_asc" | "contract_asc";
+  limit?: number;
+}
+
+// 过滤和排序共用公开区间中点，不能用排序反推迷雾中的真实能力。
+function visibleAbility(s, p): number {
+  if (!s.director.fog) return p.true_ability ?? p.ability;
+  const bounds = scoutPreview(s, p).ability.split("–").map(Number);
+  return (bounds[0] + bounds.at(-1)) / 2;
+}
+
+function searchWorldPlayers(s, q: WorldPlayerQuery = {}) {
   const kw = String(q.keyword || "")
     .trim()
     .toLowerCase();
   const pos = String(q.position || "").trim();
   const lg = String(q.league || "").trim();
   const maxAge = Number(q.maxAge) || 0;
-  const limit = Math.min(30, Number(q.limit) || 18);
+  const limit = clamp(Math.floor(Number(q.limit) || 40), 1, 100);
+  const budget = q.affordableOnly ? usableCash(s) : Infinity;
   const results: {
     clubId: string;
     clubName: string;
     league: string;
     key: string;
     player: any;
+    ability: number;
     askEst: number;
     willing: any;
     windowTransferred: boolean;
   }[] = [];
-  if (!kw && !pos && !lg && !q.contractYearOnly) return results;
   for (const { clubId, name: clubName, league } of worldClubList(s)) {
     if (clubId === s.clubId) continue;
     if (lg && league !== lg) continue;
@@ -611,8 +631,15 @@ function searchWorldPlayers(
           (pos === "后卫" && (p.position === "中卫" || p.position === "边后卫"));
         if (!hit) continue;
       }
+      if (q.minAge && p.age < q.minAge) continue;
+      if (q.maxWageK && p.wage_k > q.maxWageK) continue;
+      if (q.origin && (registrationOriginTag(s, p).label === "外援") !== (q.origin === "foreign")) continue;
       if (maxAge > 0 && p.age > maxAge) continue;
       if (q.contractYearOnly && p.contract_years !== 1) continue;
+      // 迷雾下只用公开的战术标签，避免通过筛选推断隐藏特质。
+      if (q.fitOnly && (!s.coach || !fitsSystem(
+        s.director.fog ? { ...p, traits: [] } : p, s.coach.tactic,
+      ))) continue;
       if (
         kw &&
         !clubHit &&
@@ -625,26 +652,43 @@ function searchWorldPlayers(
       const mult =
         (p.role_promise === "绝对核心" ? 1.25 : 1) *
         contractAskingFactor(s, p, clubId);
+      const askEst = round1(Math.max(1, (p.market_value_m || 1) * mult));
+      if (askEst > budget || (q.maxFee && askEst > q.maxFee)) continue;
+      const target = { ...p, sourceClub: clubId };
+      if (q.excludeUntouchable || q.loanOnly) {
+        const tier = sellerProtectionTier(s, target);
+        if (q.excludeUntouchable && tier.tier === "T1") continue;
+        if (q.loanOnly && (!tier.allowLoan || !canLoanInTarget(p))) continue;
+      }
+      const willing = transferWillingness(s, target);
+      if (q.willingOnly && !willing.allowed) continue;
+      if (q.loanOnly && !willing.allowed && !willing.loanOnly) continue;
+      const ability = visibleAbility(s, p);
+      if (q.minAbility && ability < q.minAbility) continue;
       const pKey = worldPersonKey(p);
       results.push({
-        clubId,
-        clubName,
-        league,
-        key: pKey,
-        player: p,
-        askEst: round1(Math.max(1, (p.market_value_m || 1) * mult)),
-        willing: transferWillingness(s, { ...p, sourceClub: clubId }),
+        clubId, clubName, league, key: pKey, player: p,
+        ability, askEst, willing,
         windowTransferred: isWindowTransferred(s, pKey),
       });
     }
   }
   results.sort((a, b) => {
+    switch (q.sortBy) {
+      case "ability_desc": return b.ability - a.ability;
+      case "fee_asc": return a.askEst - b.askEst;
+      case "wage_asc": return a.player.wage_k - b.player.wage_k;
+      case "age_asc": return a.player.age - b.player.age;
+      case "contract_asc": return a.player.contract_years - b.player.contract_years;
+    }
     const wa = a.willing.allowed ? 2 : a.willing.loanOnly ? 1 : 0;
     const wb = b.willing.allowed ? 2 : b.willing.loanOnly ? 1 : 0;
     if (wb !== wa) return wb - wa;
-    return (b.player.ability || 0) - (a.player.ability || 0);
+    return b.ability - a.ability;
   });
-  return results.slice(0, limit);
+  // 保留已有数组调用方，同时给分页视图提供命中总数。
+  const hits = results.slice(0, limit);
+  return Object.assign(hits.slice(), { hits, total: results.length });
 }
 
 // 外部事件可能只说明一方。仅为有证据的俱乐部记成交，不能给猜测的队伍收付款。
@@ -835,12 +879,7 @@ function refuseBid(s, id) {
     "offer",
     interest + "，俱乐部拒绝" + offer.buyer + "的 €" + offer.total + "M 报价",
   );
-  if (request) {
-    request.bid = { buyer: offer.buyer, amount: offer.total };
-    request.status = "拒绝报价";
-    // 同一矛盾反复挂牌不能重新倒计时，和解承诺仍按原到期时间处理。
-    request.rejected ??= worldTurn(s);
-  }
+  if (request) noteRejectedOffer(s, request, offer);
   return {
     ok: true,
     message: request
@@ -1104,14 +1143,15 @@ function transferDesk(s, page: string, emit: DeskAdd) {
     return;
   }
   if (section === "home") {
-    const active = s.squad.filter(
-      (p) => p.exitRequest || p.payClaim || p.retirement,
-    );
+    const active = s.squad.filter(isPendingPlayerRequest);
     add("待处理 · " + active.length + " 人");
     for (const p of active) {
       const status =
         p.exitRequest?.status || (p.payClaim ? "要求加薪" : "计划退役");
       add(p.name + " · " + status, null, toPlayer(p));
+    }
+    for (const p of s.squad.filter(trackingPlayerRequest)) {
+      add(p.name + " · " + (p.exitRequest?.status ?? "已沟通退役"), null, toPlayer(p));
     }
     // 离开谈判室后仍可从办公室查看当前窗口的原报价答复。
     if (isWindowOpen(s)) {
@@ -1226,7 +1266,7 @@ function transferDesk(s, page: string, emit: DeskAdd) {
     }
     const request = p.exitRequest;
     if (request) {
-      add(request.status + " · " + Object.values(request.reasons).join("，"));
+      add(request.status + " · " + Object.values(request.reasons).join("，") + playerRequestHint(s, request));
       if (request.status !== "同意挂牌") {
         add("同意放人", () => resolvePlayerRequest(s, p, "allow"));
         if (!request.rejected && !request.promise)

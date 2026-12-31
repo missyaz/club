@@ -417,6 +417,9 @@ select("周薪上限");
 select("派遣一线队球探 · 中卫");
 hide();
 const before = readSaved();
+// 选择可留任并收到豪门邀约的赛程，后续两条分支均从同一份终审回放。
+before.career.sim.seed = 14;
+storage.set(first, JSON.stringify(before));
 boot();
 select("继续生涯");
 assert.equal(readSaved().ap, before.ap);
@@ -474,6 +477,8 @@ for (let i = 0; i < 70; i++) {
   } else if (s.round === 9 && !legacyIntake) {
     // 旧版 T9 读档不能凭空重发三名球员。
     delete s.director.intake;
+    // 保持前半程市场门槛不变，模拟已有资历、达到目标后可收邀约的总监。
+    s.career.reputation = 85;
     storage.set(first, JSON.stringify(s));
     boot();
     select("继续生涯");

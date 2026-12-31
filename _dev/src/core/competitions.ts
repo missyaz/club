@@ -1,28 +1,247 @@
-/* ============================================================
- * 足球总监模拟器 v2.0 · 切片 2：欧战奖金树 / 截止日多线情报板 / 免签
- * - 全部挂在既有 12 回合节奏内，非阻塞、确定性随机、不污染事件去重口径
- * ============================================================ */
-const CUP_STAGES = [
-  { round: 6, label: "小组赛", rivalBoost: -12 },
-  { round: 7, label: "小组出线", rivalBoost: -8 },
-  { round: 9, label: "16强", rivalBoost: -5 },
-  { round: 9, label: "8强", rivalBoost: 1 },
-  { round: 10, label: "半决赛", rivalBoost: 6 },
-  { round: 11, label: "决赛", rivalBoost: 10 },
-];
+// 杯赛共享世界赛历。签表按世界种子、赛季、赛事和阶段派生，浏览页面不消耗随机数。
+type CupKind = "ucl" | "uel" | "domestic_cup";
+type MatchVenue = "home" | "away" | "neutral";
+interface CupFixture {
+  stage: number;
+  homeId: string;
+  awayId: string;
+  neutral: boolean;
+  hg?: number;
+  ag?: number;
+  winner?: string;
+  incidents?: string[];
+  penWinner?: string;
+}
+interface CupBracket {
+  kind: CupKind;
+  name: string;
+  teams: string[];
+  pots?: string[][];
+  holder?: string;
+  rounds: CupFixture[][];
+  qualified?: string[];
+  champion?: string;
+  selected?: CupFixture[];
+}
+interface WorldCompetitions {
+  season: number;
+  ucl: CupBracket;
+  uel: CupBracket;
+  domesticCups: Record<string, CupBracket>;
+}
 
-const CUP_RIVALS = [
-  "巴塞红蓝",
-  "慕尼黑星",
-  "北伦敦枪手",
-  "都灵斑马",
-  "马德里床单",
-  "默西河红军",
-  "里斯本雄鹰",
-  "阿姆斯特丹",
-  "贝加莫女神",
-  "萨克森红牛",
-];
+const CUP_STAGES = [6, 7, 9, 9, 10, 11];
+const NATIONAL_STAGES = [5, 6, 7, 8, 10, 11];
+const CUP_NAMES = {
+  英超: "足总杯", 西甲: "国王杯", 意甲: "意大利杯", 德甲: "德国杯",
+  法甲: "法国杯", 葡超: "葡萄牙杯", 荷甲: "荷兰杯", 中超: "足协杯",
+};
+const EURO_PLACES = { 英超: 4, 西甲: 4, 意甲: 4, 德甲: 4, 法甲: 3, 葡超: 2, 荷甲: 2 };
+
+function cupCountry(id: string): string {
+  return DOMESTIC_PAIR[CLUB_BY_ID[id]?.league ?? "英冠"].top;
+}
+
+function worldCompetitions(s): WorldCompetitions {
+  const sim = footballWorld(s);
+  if (sim.competitions?.season === sim.year) return sim.competitions;
+  const coef: Record<string, number> = sim.euroCoef ??= {};
+  const previous = heritage(s).champions[sim.year - 1] ?? {};
+  const order: Record<string, string[]> = {};
+  const domesticCups: Record<string, CupBracket> = {};
+  for (const league of LEAGUES) {
+    const members: string[] = sim.domestic?.groups[league].members ?? openingDivisions[league];
+    const last: string[] = sim.orders?.[league] ?? [];
+    for (const id of members) {
+      if (CLUB_BY_ID[id]) coef[id] ??= round1(worldReputation(s, id) / 100);
+    }
+    // 上季留级队按终榜排列，升降级补位队排在其后。
+    order[league] = [
+      ...last.filter((id) => members.includes(id)),
+      ...members.filter((id) => !last.includes(id)).sort((a, b) => (coef[b] ?? 0) - (coef[a] ?? 0)),
+    ];
+  }
+  for (const { top, lower } of DOMESTIC_PAIRS) {
+    domesticCups[top] = {
+      kind: "domestic_cup", name: CUP_NAMES[top],
+      teams: [...order[top], ...order[lower]], rounds: [],
+    };
+  }
+  const leagues = Object.keys(EURO_PLACES);
+  const topTeams = leagues.flatMap((lg) => order[lg]);
+  const byCoef = (a: string, b: string) => coef[b] - coef[a];
+  const ucl = leagues.flatMap((lg) => order[lg].slice(0, EURO_PLACES[lg]));
+  const eligible = (id: string) => topTeams.includes(id) && !ucl.includes(id);
+  const holders = [previous.欧冠, previous.欧联];
+  const extra = holders.find(eligible) ??
+    leagues.map((lg) => order[lg][4]).filter(eligible).sort(byCoef)[0];
+  ucl.push(extra);
+
+  // 杯赛席位不得挤掉同国联赛第一顺位。重复、降级或次级冠军的席位顺延。
+  const uel: string[] = [];
+  const available = (id: string) => eligible(id) && !uel.includes(id);
+  for (const lg of leagues) {
+    const winner = previous[CUP_NAMES[lg]];
+    uel.push(order[lg].find(available));
+    if (available(winner)) uel.push(winner);
+    else uel.push(order[lg].find(available));
+  }
+  while (uel.length < 16) {
+    const candidates = leagues.map((lg) => order[lg].find(available));
+    uel.push(candidates.sort(byCoef)[0]);
+  }
+  const champions = leagues.map((lg) => order[lg][0]);
+  function europe(kind: CupKind, name: string, teams: string[]): CupBracket {
+    const holder = previous[name];
+    const size = teams.length / 4;
+    const priority = (id: string) => id === holder ? 2 : Number(champions.includes(id));
+    const ranked = teams.slice().sort((a, b) => priority(b) - priority(a) || byCoef(a, b));
+    const rest = ranked.slice(size).sort(byCoef);
+    const pots = [ranked.slice(0, size), rest.slice(0, size), rest.slice(size, 2 * size), rest.slice(2 * size)];
+    return { kind, name, holder, teams, pots, rounds: [] };
+  }
+  return sim.competitions = {
+    season: sim.year, domesticCups,
+    ucl: europe("ucl", "欧冠", ucl),
+    uel: europe("uel", "欧联", uel),
+  };
+}
+
+function cupShuffle(ids: string[], random: () => number) {
+  const pool = ids.slice();
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool;
+}
+
+function cupOpponent(game: CupFixture, id: string) {
+  return game.homeId === id ? game.awayId : game.awayId === id ? game.homeId : null;
+}
+
+function cupDraw(s, cup: CupBracket, variant = 0): CupFixture[] {
+  const stage = cup.rounds.length;
+  const sim = footballWorld(s);
+  const random = NEWGEN.stream([sim.seed, sim.year, cup.name, stage, variant].join("/"));
+  const national = cup.kind === "domestic_cup";
+  const last = cup.rounds.at(-1);
+  const matches: CupFixture[] = [];
+  // 首轮统一抽出哪一半档位先坐镇主场。第二轮仍跨上下半区，逐队换边。
+  const upperAway = !national && stage === 0 &&
+    NEWGEN.stream([sim.seed, sim.year, cup.name, "venue"].join("/"))() < 0.5;
+  const wasHome = (id: string) => last?.some((g) => g.homeId === id);
+  function pair(a: string, b: string) {
+    const lowerA = isSecondTier(worldLeague(s, a));
+    const lowerB = isSecondTier(worldLeague(s, b));
+    let swap = !national && stage === 0 ? upperAway : random() < 0.5;
+    if (national && stage <= 2 && lowerA !== lowerB) swap = lowerB;
+    if (!national && stage > 0 && wasHome(a) !== wasHome(b)) swap = wasHome(a);
+    const [homeId, awayId] = swap ? [b, a] : [a, b];
+    matches.push({ stage, homeId, awayId, neutral: stage === 5 });
+  }
+
+  if (national || stage >= 3) {
+    const count = 2 * (cup.teams.length - 32);
+    const entrants = stage === 0
+      ? cup.teams.slice(cup.teams.length - count)
+      : stage === 1
+        ? [...cup.teams.slice(0, cup.teams.length - count), ...last.map((g) => g.winner)]
+        : last.map((g) => g.winner);
+    const ids = cupShuffle(entrants, random);
+    for (let i = 0; i < ids.length; i += 2) pair(ids[i], ids[i + 1]);
+    return matches;
+  }
+
+  // 前两轮上两档对下两档。16 强按两场积分、净胜球、进球、赛季系数排种子。
+  const ranked = stage === 2 ? cup.qualified : cup.pots.flat();
+  const half = ranked.length / 2;
+  const left = cupShuffle(ranked.slice(0, half), random);
+  const right = cupShuffle(ranked.slice(half), random);
+  const met = (a: string, b: string) =>
+    cup.rounds.some((round) => round.some((g) => cupOpponent(g, a) === b));
+
+  // 从可选对手最少的球队开始，通过增广路径回溯重排，避免贪心抽到死局。
+  function matching(allowReplay: boolean) {
+    const choices = new Map(left.map((id) => [id, right.filter((other) =>
+      cupCountry(id) !== cupCountry(other) && (allowReplay || !met(id, other)))]));
+    const assigned = new Map<string, string>();
+    function place(id: string, tried: Set<string>): boolean {
+      for (const other of choices.get(id)) {
+        if (tried.has(other)) continue;
+        tried.add(other);
+        if (!assigned.has(other) || place(assigned.get(other), tried)) {
+          assigned.set(other, id);
+          return true;
+        }
+      }
+      return false;
+    }
+    left.sort((a, b) => choices.get(a).length - choices.get(b).length);
+    return left.every((id) => place(id, new Set())) ? assigned : null;
+  }
+  const assignments = matching(false) ?? (stage === 2 ? matching(true) : null);
+  if (!assignments) throw Error(cup.name + "同国回避无法配对");
+  for (const [b, a] of assignments) pair(a, b);
+  return matches;
+}
+
+// 只给模型看己方对手和场地。完整签表始终由本地种子生成。
+function upcomingDraws(s) {
+  if (s.scenario || footballWorld(s).unemployed || footballWorld(s).migrated) return [];
+  const world = worldCompetitions(s);
+  const cups = [world.ucl, world.uel, world.domesticCups[DOMESTIC_PAIR[s.league].top]];
+  const ties = footballWorld(s).terms.map((t) => t.clubId);
+  return cups.flatMap((cup) => {
+    const dates = cup.kind === "domestic_cup" ? NATIONAL_STAGES : CUP_STAGES;
+    if (cup.selected || dates[cup.rounds.length] !== s.round + 1 || !cup.teams.includes(s.clubId))
+      return [];
+    const options = [0, 1, 2].map((index) => {
+      const games = cupDraw(s, cup, index);
+      const game = games.find((g) => cupOpponent(g, s.clubId));
+      if (!game) return null;
+      const id = cupOpponent(game, s.clubId);
+      const venue = game.neutral ? "中立场" : game.homeId === s.clubId ? "主场" : "客场";
+      const derby = derbyGroups.some((group) => group.includes(id) && group.includes(s.clubId));
+      const note = [derby && "德比", ties.includes(id) && "旧主重逢",
+        cup.pots && "第" + (1 + cup.pots.findIndex((pot) => pot.includes(id))) + "档"].filter(Boolean).join(" · ");
+      return { games, id, summary: { index, opponent: historyName(id), venue, note } };
+    });
+    return options.every(Boolean) ? [{ cup, options }] : [];
+  });
+}
+
+// 单项赛事单独锁定。非法序号与缺席的回应统一选第零套。
+function selectCupDraw(s, index: number, comment: string, kind?: CupKind) {
+  for (const { cup, options } of upcomingDraws(s)) {
+    if (kind && cup.kind !== kind) continue;
+    const choice = options[Number.isInteger(index) && index >= 0 && index < 3 ? index : 0];
+    cup.selected = choice.games;
+    const { opponent, venue, note } = choice.summary;
+    const signals = opponentSignals(s, choice.id);
+    addNews(s, "match", "抽签仪式", cup.name + " · " + venue + "对阵" + opponent,
+      [note, ...signals, comment].filter(Boolean).join(" · ") || "签表已确定，准备下一场比赛。", "info");
+  }
+}
+
+function cupStandings(s, cup: CupBracket) {
+  const scores = new Map(cup.teams.map((id) => [id, { pts: 0, gd: 0, gf: 0 }]));
+  for (const g of cup.rounds.flat()) {
+    for (const id of [g.homeId, g.awayId]) {
+      const row = scores.get(id);
+      const goals = id === g.homeId ? g.hg : g.ag;
+      row.pts += g.hg === g.ag ? 1 : g.winner === id ? 3 : 0;
+      row.gd += 2 * goals - g.hg - g.ag;
+      row.gf += goals;
+    }
+  }
+  const coef = footballWorld(s).euroCoef;
+  return cup.teams.slice().sort((a, b) => {
+    const x = scores.get(a);
+    const y = scores.get(b);
+    return y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || coef[b] - coef[a];
+  }).slice(0, 16);
+}
 
 function ensureCompetitions(s) {
   if (!s) return;
@@ -35,131 +254,183 @@ function ensureCompetitions(s) {
   ) {
     if (![4, 8].includes(s.round)) s.deadlineBoard = null;
   }
-  if (!s.cupRun || s.cupRun.season !== s.season) initCupRun(s);
+  const sim = footballWorld(s);
+  if (sim.unemployed) {
+    worldCompetitions(s);
+    return;
+  }
+  if (!s.cupRun || s.cupRun.season !== s.season || !s.domesticCupRun ||
+      s.cupRun.clubId !== s.clubId || sim.competitions?.season !== sim.year) {
+    const prior = s.cupRun;
+    initCupRun(s);
+    // 旧档只沿用已结算节点和奖金。新赛制无资格的队伍不能保留虚构的待赛轮次。
+    if (prior?.season === s.season && !prior.clubId && prior.stageIdx > 0) {
+      const run = s.cupRun;
+      run.legacy = true;
+      run.stageIdx = prior.stageIdx;
+      run.earnedM = prior.earnedM;
+      run.won = prior.won;
+      run.eliminated = prior.eliminated || !run.qualified;
+      run.nodes.splice(0, prior.stageIdx, ...prior.nodes.slice(0, prior.stageIdx));
+    }
+  }
 }
 
 function initCupRun(s) {
-  const prevClubSeason = (s.history || [])
-    .slice()
-    .reverse()
-    .find((h) => h && h.club === s.clubName);
-  const prevRank = prevClubSeason ? prevClubSeason.finalRank : null;
-  const isUCL =
-    prevRank != null
-      ? prevRank <= 4
-      : (s.board && s.board.target_max_rank <= 4) || false;
-  const prizes = isUCL ? [10, 12, 14, 16, 18, 20] : [10, 10, 11, 12, 13, 15];
-  s.cupRun = {
-    season: s.season || 1,
-    name: isUCL ? "欧冠" : "欧联",
-    isUCL,
-    stageIdx: 0,
-    eliminated: false,
-    won: false,
-    earnedM: 0,
-    nodes: CUP_STAGES.map((st, idx) => ({
-      round: st.round,
-      label: st.label,
-      prizeM: prizes[idx],
-      status: "pending", // pending | won | lost
-      opponent: null,
-      score: null,
-    })),
+  const world = worldCompetitions(s);
+  const euro = [world.ucl, world.uel].find((cup) => cup.teams.includes(s.clubId));
+  const local = world.domesticCups[DOMESTIC_PAIR[s.league].top];
+  s.cupRun = cupView(s, euro);
+  s.domesticCupRun = cupView(s, local);
+}
+
+function cupView(s, cup?: CupBracket) {
+  const national = cup?.kind === "domestic_cup";
+  const labels = [national ? "资格轮" : "联赛阶段一", national ? "32强" : "联赛阶段二", "16强", "8强", "半决赛", "决赛"];
+  const prizes = national ? [0.2, 0.4, 0.6, 1, 2, 4]
+    : cup?.kind === "ucl" ? [10, 12, 14, 16, 18, 20] : [10, 10, 11, 12, 13, 15];
+  const view = {
+    season: s.season, clubId: s.clubId, name: cup?.name ?? "本季未获欧战资格",
+    isUCL: cup?.kind === "ucl", qualified: !!cup, stageIdx: 0, won: false,
+    eliminated: !cup, earnedM: 0, pot: cup?.pots ? cup.pots.findIndex((p) => p.includes(s.clubId)) + 1 : undefined,
+    nodes: cup ? (national ? NATIONAL_STAGES : CUP_STAGES).map((round, i) => ({
+      round, label: labels[i], prizeM: prizes[i], status: "pending", opponent: null, score: null,
+    })) : [],
   };
+  // 轮空名单在赛季开始就已确定，不能让资格轮给轮空队叠加双赛疲劳。
+  if (national && cup.teams.indexOf(s.clubId) < 64 - cup.teams.length) {
+    view.nodes[0].status = "bye";
+  }
+  // 中途接任只恢复赛况，不能重发奖金或重复登记出场。
+  cup?.rounds.forEach((games, stage) => updateCupView(s, cup, stage, games, view, false));
+  return view;
+}
+
+function updateCupView(s, cup: CupBracket, stage: number, games: CupFixture[], run, settle: boolean, appearance?) {
+  if (run.legacy && stage < run.stageIdx) return null;
+  if (run.eliminated || run.won) return null;
+  const game = games.find((g) => cupOpponent(g, s.clubId));
+  const node = run.nodes[stage];
+  const national = cup.kind === "domestic_cup";
+  run.stageIdx = stage + 1;
+  if (!game) {
+    if (national && stage === 0) node.status = "bye";
+    else run.eliminated = true;
+    return null;
+  }
+  const home = game.homeId === s.clubId;
+  const gf = home ? game.hg : game.ag;
+  const ga = home ? game.ag : game.hg;
+  const won = game.winner === s.clubId;
+  const result = won ? "W" : game.winner ? "L" : "D";
+  const opponentId = cupOpponent(game, s.clubId);
+  const opponent = historyName(opponentId);
+  const score = gf + "-" + ga + (game.penWinner ? won ? "（点胜）" : "（点负）" : "");
+  Object.assign(node, {
+    incidents: game.incidents ?? [],
+    opponentId, opponent, gf, ga, score, result,
+    venue: game.neutral ? "neutral" : home ? "home" : "away",
+    status: won ? "won" : result === "D" ? "draw" : "lost",
+  });
+  // 两场联赛阶段均须踢完，欧联 16 队全部进入淘汰赛，以积分决定种子。
+  run.eliminated = !national && stage < 2
+    ? stage === 1 && !cup.qualified.includes(s.clubId) : !won;
+  run.won = stage === 5 && won;
+  const prize = won ? node.prizeM : 0;
+  run.earnedM = round1(run.earnedM + prize);
+  if (!settle) return node;
+  Object.assign(node, appearance);
+  recordCupHistory(s, stage, node, run);
+  if (prize) {
+    s.cash = round1(s.cash + prize);
+    s.ffpMargin = round1(s.ffpMargin + round1(prize * 0.7));
+    recordLedger(s, cup.name + node.label + "奖金", prize);
+  }
+  if (run.won) {
+    s.trust = clamp(s.trust + 4, 0, 100);
+    const badge = cup.name + "冠军";
+    if (!s.career.achievements.includes(badge)) s.career.achievements.push(badge);
+    s.career.milestones.push({
+      season: s.season, club: s.clubName, type: "cup", text: s.clubName + " " + badge,
+    });
+  }
+  if (run.won) shiftFanMood(s, 1, cup.name + "夺冠");
+  const status = run.won ? "夺冠" : run.eliminated ? "出局" : !national && !stage ? "首战" : "晋级";
+  const venue = game.neutral ? "中立场" : home ? "主场" : "客场";
+  addNews(s, "match", cup.name + status, node.label + " · " + venue + "对阵" + opponent + " " + score,
+    ["本场奖金 €" + prize + "M，累计 €" + run.earnedM + "M。", ...node.incidents].join(" · "),
+    run.eliminated ? "warn" : won ? "good" : "info");
+  if (s.round >= 10) buildVipBoxReport(s, s.lastWindow);
+  return node;
+}
+
+function playCupStage(s, cup: CupBracket, stage: number, settle: boolean) {
+  const national = cup.kind === "domestic_cup";
+  const sim = footballWorld(s);
+  const games = cup.selected ?? cupDraw(s, cup);
+  delete cup.selected;
+  const random = NEWGEN.stream([sim.seed, sim.year, cup.name, "score", stage].join("/"));
+  let appearance;
+  for (const g of games) {
+    const managed = !sim.unemployed && !!cupOpponent(g, s.clubId);
+    // 跨国对手和同联赛球队逐人模拟，其他赛场沿用同一套战力和比分规则。
+    const prepare = (id: string) => {
+      const league = worldLeague(s, id);
+      if (!CLUB_BY_ID[id]) return domesticSide(s, league, id);
+      worldClub(s, id);
+      return matchSide(s, id, league, true, managed || league === s.league);
+    };
+    const host = prepare(g.homeId);
+    const guest = prepare(g.awayId);
+    const match = playFixture(s, host, guest, random, cup);
+    g.hg = match.hg;
+    g.ag = match.ag;
+    if (match.notes.length) g.incidents = match.notes;
+    if (g.hg !== g.ag) g.winner = g.hg > g.ag ? g.homeId : g.awayId;
+    if (match.penaltyWinner) g.winner = g.penWinner = match.penaltyWinner;
+    if (!settle) continue;
+    if (managed) {
+      const home = g.homeId === s.clubId;
+      const swaps = home ? match.left.swaps : match.right.swaps;
+      appearance = recordFixture(s, (national ? "national-" : "cup-") + stage,
+        home ? g.hg : g.ag, home ? host.sel : guest.sel, [...swaps.values()]);
+    }
+    match.finish();
+    settleCupTickets(s, cup, g);
+  }
+  cup.rounds.push(games);
+  if (!national && stage === 1) cup.qualified = cupStandings(s, cup);
+  if (stage === 5) {
+    cup.champion = games[0].winner;
+    if (settle) recordLeagueChampion(s, cup.name, cup.champion);
+    if (!national) {
+      // 只在决赛完成后滚动一次，避免读档或同轮第二场重复加分。
+      for (const id of cup.teams) {
+        const played = cup.rounds.flat().filter((g) => cupOpponent(g, id));
+        const wins = played.filter((g) => g.winner === id).length;
+        sim.euroCoef[id] = round1(sim.euroCoef[id] * 0.85 +
+          (played.length + wins * 2) * (cup.kind === "ucl" ? 1.5 : 1));
+      }
+    }
+  }
+  if (sim.unemployed || !cup.teams.includes(s.clubId)) return null;
+  return updateCupView(s, cup, stage, games, national ? s.domesticCupRun : s.cupRun, settle, appearance);
 }
 
 function tickCupRound(s) {
   ensureCompetitions(s);
-  const cup = s.cupRun;
-  if (!cup || cup.eliminated || cup.won) return null;
-  const idx = cup.nodes.findIndex(
-    (n) => n.round === s.round && n.status === "pending",
-  );
-  if (idx < 0) return null;
-  const node = cup.nodes[idx];
-  const st = CUP_STAGES[idx];
-  const r = seasonRandom(s, "cup-" + s.round + (idx === 3 ? "-qf" : ""));
-  const oppName = CUP_RIVALS[Math.floor(r() * CUP_RIVALS.length)];
-  const baseTarget = cup.isUCL ? 152 : 140;
-  const oppPower = baseTarget + st.rivalBoost + (r() - 0.5) * 8;
-  const pPower = teamPower(s) + (r() - 0.5) * 10 + 1.5;
-  const diff = pPower - oppPower;
-  const gf = cupGoals(r, clamp(1.3 + diff * 0.045, 0.35, 3.6));
-  const ga = cupGoals(r, clamp(1.2 - diff * 0.045, 0.25, 3.4));
-  let won = gf > ga;
-  let score = `${gf}-${ga}`;
-  if (gf === ga) {
-    won = diff >= 0 ? r() < 0.58 : r() < 0.42;
-    score += won ? "（点胜）" : "（点负）";
+  const world = worldCompetitions(s);
+  let playerGame = null;
+  for (const cup of [world.ucl, world.uel, ...Object.values(world.domesticCups)]) {
+    const dates = cup.kind === "domestic_cup" ? NATIONAL_STAGES : CUP_STAGES;
+    // 旧档缺少的背景轮次只补签表，不追发收入、奖金或场次统计。
+    while (dates[cup.rounds.length] < s.round)
+      playCupStage(s, cup, cup.rounds.length, false);
+    if (dates[cup.rounds.length] !== s.round) continue;
+    const game = playCupStage(s, cup, cup.rounds.length, true);
+    playerGame ??= game;
   }
-  node.opponent = oppName;
-  node.score = score;
-  // 两场 T9 欧战使用不同场次键，点球大战只决定晋级，不计球员进球。
-  Object.assign(node, recordFixture(s, "cup-" + idx, gf), {
-    gf,
-    ga,
-    result: won ? "W" : "L",
-  });
-  node.status = won ? "won" : "lost";
-  recordCupHistory(s, idx, node);
-  cup.stageIdx = idx + 1;
-  if (s.round >= 10) buildVipBoxReport(s, s.lastWindow);
-
-  if (won) {
-    const prize = node.prizeM;
-    s.cash = round1(s.cash + prize);
-    s.ffpMargin = round1(s.ffpMargin + round1(prize * 0.7));
-    cup.earnedM = round1((cup.earnedM || 0) + prize);
-    recordLedger(s, `${cup.name}${node.label}奖金`, prize);
-    if (idx === cup.nodes.length - 1) {
-      cup.won = true;
-      s.trust = clamp(s.trust + 4, 0, 100);
-      shiftFanMood(s, 1, `夺得${cup.name}冠军`);
-      const badge = `${cup.name}冠军`;
-      if (
-        s.career &&
-        Array.isArray(s.career.achievements) &&
-        !s.career.achievements.includes(badge)
-      )
-        s.career.achievements.push(badge);
-      if (s.career && Array.isArray(s.career.milestones))
-        s.career.milestones.push({
-          season: s.season,
-          club: s.clubName,
-          type: "cup",
-          text: `S${s.season} ${s.clubName} ${badge}`,
-        });
-      addNews(
-        s,
-        "match",
-        `${cup.name}夺冠`,
-        `绝杀 ${oppName}（${score}），捧起${cup.name}奖杯！`,
-        `决赛赢球与转播奖金 +€${prize}M（FFP +€${round1(prize * 0.7)}M），老板信任 +4！`,
-        "good",
-      );
-    } else {
-      if (idx >= 2) shiftFanMood(s, 1, `${cup.name}闯入下一轮`);
-      addNews(
-        s,
-        "match",
-        `${cup.name}晋级`,
-        `${node.label}力克 ${oppName}（${score}）`,
-        `晋级奖金实时到账 +€${prize}M（FFP +€${round1(prize * 0.7)}M），本季杯赛累计进账 €${cup.earnedM}M！`,
-        "good",
-      );
-    }
-  } else {
-    cup.eliminated = true;
-    addNews(
-      s,
-      "match",
-      `${cup.name}出局`,
-      `${node.label}惜败 ${oppName}（${score}）`,
-      `止步${cup.name}${node.label}，本季杯赛累计带回 €${cup.earnedM}M 奖金。`,
-      "warn",
-    );
-  }
-  return node;
+  return playerGame;
 }
 
 function cupGoals(r, lambda) {

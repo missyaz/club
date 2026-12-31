@@ -3307,6 +3307,8 @@ function generateIncomingOffers(s) {
       buyer.finance.transfer_budget_m;
     const isStruct = buyerCash < fee || r() < 0.4;
     const imm = isStruct ? round1(Math.min(fee * 0.6, buyerCash)) : fee;
+    // 只有新发出的正式求购重置冷静期，旧报价和租借询问不延后复评。
+    if (p.exitRequest?.rejected) p.exitRequest.resolveAfter = worldTurn(s) + 4;
     existing.push({
       uid: `inc_${s.season}_${s.round}_${++seq}`,
       window: currentWindowKey(s),
@@ -3472,11 +3474,7 @@ function declineIncomingOffer(s, uid: string) {
     "offer",
     `${interest}，俱乐部拒绝${item.buyer}的 €${item.total}M 报价`,
   );
-  if (req) {
-    req.bid = { buyer: item.buyer, amount: item.total };
-    req.status = "拒绝报价";
-    req.rejected ??= worldTurn(s);
-  }
+  if (req) noteRejectedOffer(s, req, item);
   return {
     ok: true,
     message: req

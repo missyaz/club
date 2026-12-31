@@ -195,6 +195,18 @@ function commitWorldDeal(s, deal: WorldDeal) {
         sellOnPercent: 0,
       };
   if (!player) throw Error("买方尚未登记球员");
+  // 转会保留原有负荷，磨合从实际成交起算。多人同时更换阵容时影响全队。
+  const seller = sim.clubs[deal.from];
+  restoreLoad(player, seller, worldTurn(s));
+  if (seller?.loads) delete seller.loads[deal.key];
+  player.newClubGames = 6;
+  const buyer = worldClub(s, deal.to);
+  const arrivals = (sim.moves ?? []).filter((m) => m.to === deal.to &&
+    worldTurn(s) - m.turn <= 2).length + 1;
+  if (arrivals >= 3) {
+    const form = buyer.form ??= freshClubForm();
+    form.settling = facilityLevel(s, "training", deal.to) >= 2 ? 1 : 2;
+  }
   if (owned) player.signedWindow = currentWindowKey(s);
   for (const key of [
     "exitRequest",
@@ -253,7 +265,7 @@ function autonomousMarket(s) {
         delete club.registration;
     }
   }
-  if (![3, 8].includes(s.round)) return;
+  if (![3, 4, 8].includes(s.round)) return;
   const sim = footballWorld(s);
   const pool = CLUBS_DB.clubs.filter(
     (c) =>
@@ -261,10 +273,14 @@ function autonomousMarket(s) {
   );
   const rand = worldRandom(s, "market");
   const offset = Math.floor(rand() * pool.length);
-  for (let i = 0; i < pool.length; i += 8) {
+  for (let i = 0; i < pool.length; i++) {
     const buyer = pool[(offset + i) % pool.length];
     const b = buyer.club_id;
     const team = worldClub(s, b);
+    const urgent = s.round === 8 && team.inRace;
+    const tracked = buyer.league === s.league || team.style === "豪门争冠";
+    if (!urgent && !tracked && i % 8 !== 0) continue;
+    if (team.ffpMargin < 0) continue;
     const mine = worldRoster(s, b);
     if (mine.length >= 30 || team.cash < 2) continue;
     const counts = (ps, pos) => ps.filter((p) => p.position === pos).length;
@@ -301,15 +317,20 @@ function autonomousMarket(s) {
             ? sellerProtectionTier(s, { ...p, sourceClub: a })
             : null;
         const tierMult = sTier?.tier === "T1" ? 1.55 : 1;
-        const fee = round1(
-          Math.max(0.5, p.market_value_m * contractAskingFactor(s, p, a) * tierMult),
-        );
+        const sellerClub = worldClub(s, a);
+        const clearance = (sellerClub.cash < 8 || sellerClub.ffpMargin < 0 ||
+          (s.round === 8 && !sellerClub.inRace)) && (p.contract_years === 1 || p.wage_k >= 100);
+        const factor = (urgent ? 1.18 : 1) * (clearance ? 0.85 : 1);
+        const fee = round1(Math.max(0.5, p.market_value_m *
+          contractAskingFactor(s, p, a) * tierMult * factor));
         if (fee > team.cash * 1.45) continue;
         const score =
           p.ability +
           (sTier?.tier === "T3" ? 12 : sTier?.tier === "T1" ? -10 : 0) +
           (p.contract_years === 1 ? 10 : 0) +
-          (p.age <= 24 ? 5 : 0) +
+          (p.age <= 24 ? team.style === "青训黑店" ? 12 : 5 : 0) +
+          (urgent ? p.ability * 0.45 : 0) + (clearance ? 10 : 0) -
+          (team.style === "理性控薪" ? p.wage_k / 10 : 0) +
           rand() * 8;
         if (!picked || score > picked.score) {
           picked = { sellerId: a, player: p, fee, score };
@@ -414,16 +435,22 @@ function manageRival(
   id: string,
   rank: number,
   occupied = occupiedCoaches(s),
+  youth = true,
 ) {
   const club = worldClub(s, id);
   const board = currentClubBoard(s, id, worldLeague(s, id));
   if ((!club.coach || rank >= board.sack_trigger_rank) && club.cash >= 3) {
-    const pool = CLUBS_DB.free_agent_coaches.filter(
-      (p) => !occupied.has(p.coach_id),
-    );
+    // 豪门只考虑能胜任的主帅，小球队按本队层次选人，契合度用现役名单实算。
+    const squad = worldRoster(s, id);
+    const fit = (coach) => squad.filter((p) => fitsSystem(p, coach.tactic)).length / Math.max(1, squad.length);
+    const target = clamp(club.reputation / 100 + 6, 52, 90);
+    const pool = CLUBS_DB.free_agent_coaches
+      .filter((p) => !occupied.has(p.coach_id) &&
+        (club.reputation < 8000 || p.ability >= 78))
+      .map((coach) => ({ coach, score: fit(coach) * 12 - Math.abs(target - coach.ability) }))
+      .sort((a, b) => b.score - a.score);
     if (pool.length) {
-      const coach =
-        pool[Math.floor(worldRandom(s, "coach/" + id)() * pool.length)];
+      const coach = pool[0].coach;
       occupied.delete(club.coach?.coach_id);
       occupied.add(coach.coach_id);
       club.coach = {
@@ -434,10 +461,11 @@ function manageRival(
         relation: 62,
       };
       club.cash = round1(club.cash - 3);
+      breakLosingStreak(s, id, true);
       recordCoachTerm(s, id, club.coach);
     }
   }
-  if (club.need || rank > board.target_max_rank)
+  if (youth && (club.need || rank > board.target_max_rank))
     promoteWorldYouth(s, id, club.need ?? "中场");
 }
 function reviewPrestige(
@@ -468,7 +496,8 @@ function reviewPrestige(
   );
   club.change = change;
   club.reputation = clamp(club.reputation + change, 1, 10000);
-  if (!player) manageRival(s, id, rank, occupied);
+  if (!player && (club.need || rank > currentClubBoard(s, id, worldLeague(s, id)).target_max_rank))
+    promoteWorldYouth(s, id, club.need ?? "中场");
 }
 function reviewFootballWorld(s) {
   const sim = footballWorld(s);
@@ -678,6 +707,7 @@ function syncWorldClub(s) {
   c.coach = copy(s.coach);
   c.owner = s.ownerArchetype;
   c.fans = s.director.fans;
+  c.locker = s.lockerRoom;
   c.ban = s.director.ban;
   c.cap = s.director.cap;
   c.registration = s.director.registration;
@@ -733,6 +763,10 @@ function assumeWorldClub(s, returning: boolean) {
     profileOf(s, p);
   }
   c.arrivals = [];
+  // 接任时把俱乐部缓存的个人负荷交给在队档案，之后不再用旧值覆盖。
+  for (const p of s.squad) restoreLoad(p, c, worldTurn(s));
+  delete c.loads;
+  if (c.locker != null) s.lockerRoom = c.locker;
   // 首次接任只恢复本季账目。旧主已通过归档恢复，不能补发同一笔拨款。
   if (!returning && c.payroll?.year === sim.year - 1) {
     const book = { season: s.season, round: 1, ledger: s.ledger };

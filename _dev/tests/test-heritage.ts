@@ -119,11 +119,8 @@ function fixture(s, rd: number, left, right = side([])) {
   const receipts = E.ticketEntries(loaded, book);
   assert.equal(receipts.length, 3);
   assert.equal(receipts[0].awayId, rival);
-  assert.equal(receipts[0].price, 25);
-  assert.equal(
-    receipts[0].revenue,
-    Math.round((receipts[0].attendance * 25) / 1e5) / 10,
-  );
+  assert.equal(receipts[0].price, 28);
+  assert.equal(receipts[0].revenue, E.clubOperations(loaded).ticketLedger[0].cashReceived);
 }
 {
   const s = fresh();

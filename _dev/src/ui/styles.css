@@ -928,6 +928,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   background: var(--surface-sub); border: 1px solid var(--line);
   border-left: 3px solid var(--muted-light); border-radius: 7px; padding: 6px 8px;
   display: flex; justify-content: space-between; align-items: center; font-size: 11.5px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.match-chip small {
+  flex-basis: 100%;
+  color: var(--muted);
+  line-height: 1.5;
 }
 .match-chip.W { border-left-color: var(--emerald); }
 .match-chip.D { border-left-color: var(--amber); }
@@ -1196,6 +1203,47 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 
 /* AI 办公室面谈 */
+.ticket-plan { display: grid; gap: 9px; font-size: 12px; }
+.ticket-slider { display: grid; grid-template-columns: 1fr auto; gap: 3px; }
+.ticket-slider output { font-weight: 800; color: var(--royal); }
+.ticket-slider input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--emerald); }
+.ticket-plan .kv-box small { display: block; color: var(--muted); }
+.ticket-plan .kv-box { min-width: 0; }
+
+.p-header .office-head-metrics {
+  margin-top: 7px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.modal-sheet:has(.ai-chat-body) {
+  width: min(680px, 95%);
+  height: min(86dvh, 760px);
+  max-height: 90dvh;
+}
+.modal-body.ai-chat-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+.ai-chat-body > * { flex-shrink: 0; }
+.ai-chat-body details { max-height: 18%; overflow-y: auto; }
+.ai-chat-body summary { cursor: pointer; }
+.modal-body.ai-chat-body .chat-box {
+  flex: 1 1 auto;
+  min-height: min(300px, 35dvh);
+  max-height: none;
+  overflow-y: auto;
+}
+@media (max-width: 639px) {
+  .p-header .office-head-metrics .m-box { padding: 3px 5px; }
+  .p-header .office-head-metrics strong { font-size: 11px; }
+  .modal-body.ai-chat-body .chat-box { min-height: min(220px, 30dvh); }
+}
+@media (max-height: 720px) {
+  .modal-body.ai-chat-body { overflow-y: auto; }
+  .ai-chat-body .prompt-chips { flex-wrap: nowrap; overflow-x: auto; }
+}
+
 .chat-box {
   background: var(--surface); border: 1px solid var(--line);
   border-radius: 9px; padding: 10px; max-height: 210px; overflow-y: auto;

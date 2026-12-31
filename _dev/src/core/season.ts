@@ -286,7 +286,7 @@ function runAudit(s) {
   const sportingScore = clamp(
     Math.round(
       (met ? 76 + (finalRank === 1 ? 22 : Math.max(0, (target - finalRank) * 4)) : Math.max(18, 60 - missBy * 7)) +
-        (s.cupRun?.won ? 12 : s.cupRun?.stage >= 3 ? 6 : 0),
+        (s.cupRun?.won ? 12 : s.cupRun?.stageIdx >= 3 ? 6 : 0),
     ),
     10,
     100,
@@ -324,8 +324,7 @@ function runAudit(s) {
     15,
     100,
   );
-  const fanMoodScore =
-    s.fanMood === "fervent" ? 88 : s.fanMood === "hostile" ? 28 : 62;
+  const fanMoodScore = fanSupport(s);
   const fansScore = clamp(
     Math.round(fanMoodScore * 0.65 + (s.director?.fans ?? 60) * 0.35),
     10,
@@ -476,10 +475,11 @@ function runAudit(s) {
     finalRank,
     netSpend,
     champion: finalRank === 1,
-    cup: s.cupRun?.won ? s.cupRun.name : "",
-    cupSummary: s.cupRun
-      ? `${s.cupRun.name}${s.cupRun.won ? "夺冠" : s.cupRun.eliminated ? "出局" : "在战"}（+€${s.cupRun.earnedM}M）`
-      : "无杯赛记录",
+    cup: [s.cupRun, s.domesticCupRun].filter((run) => run?.won).map((run) => run.name).join("、"),
+    cupSummary: [s.cupRun, s.domesticCupRun].filter(Boolean).map((run) =>
+      run.qualified === false ? run.name :
+        `${run.name}${run.won ? "夺冠" : run.eliminated ? "出局" : "在战"}（+€${run.earnedM}M）`,
+    ).join(" · "),
     moment: s.vipBoxReport?.matchLabel,
     reviews,
     best: reviews[0],

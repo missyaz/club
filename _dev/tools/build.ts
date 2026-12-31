@@ -190,6 +190,9 @@ const engineJs = [
   "economy",
   "prestige",
   "match",
+  "match-model",
+  "rotation",
+  "club-cycle",
   "loan",
   "scouting",
   "actions",
@@ -246,6 +249,7 @@ function packSkills() {
     "advice",
     "audit",
     "compact",
+    "editor",
     "growth",
     "price",
     "personality",
@@ -344,7 +348,7 @@ function packSkills() {
     if (!skills[name]) throw Error(base + name + " 缺失");
   return { global: read(base + "AGENTS.md"), skills, routes };
 }
-const aiJs = ["harness", "simulation", "advisors", "ai"]
+const aiJs = ["harness", "simulation", "advisors", "editorial", "ai"]
   .map((n) => read("_dev/src/ai/" + n + ".ts"))
   .join("\n")
   .replace("/*__SKILLS__*/ null", () => JSON.stringify(packSkills()));
@@ -433,7 +437,7 @@ const wechatDataBaseJs = read("_dev/src/core/data-base.ts")
   .replace("/*__EN_NAMES__*/ null", "(globalThis.__FD_WECHAT_DATA__?.enNames ?? null)")
   .replace("/*__POS_PROF__*/ null", "(globalThis.__FD_WECHAT_DATA__?.posProf ?? null)");
 
-const wechatAiJs = ["harness", "simulation", "advisors", "ai"]
+const wechatAiJs = ["harness", "simulation", "advisors", "editorial", "ai"]
   .map((n) => read("_dev/src/ai/" + n + ".ts"))
   .join("\n")
   .replace("/*__SKILLS__*/ null", '({global:"",skills:{},routes:{}})');

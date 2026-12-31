@@ -33,6 +33,26 @@ for (const pair of pairs) {
   }
 }
 
+// 旧赛制下已经结算的欧战保留记录，但不能给次级球队继续派发新欧战。
+{
+  const s = E.newGame(active("西乙"));
+  delete s.career.sim.competitions;
+  delete s.domesticCupRun;
+  s.cupRun = {
+    season: 1,
+    name: "欧联",
+    earnedM: 10,
+    stageIdx: 1,
+    nodes: [{ round: 6, status: "won" }, { round: 7, status: "pending" }],
+  };
+  s.round = 7;
+  const loaded = load(s);
+  assert.ok(!loaded.cupRun.qualified && loaded.cupRun.eliminated);
+  assert.equal(loaded.cupRun.nodes.length, 1);
+  assert.equal(loaded.cupRun.earnedM, 10);
+  assert.equal(loaded.cash, s.cash);
+}
+
 function play(s, turn: number) {
   s.round = turn;
   s.trust = 100;
@@ -60,6 +80,40 @@ function matchSide(side, goals: number) {
       assert.equal(row.ga, row.home ? f.ag : f.hg);
       assert.deepEqual(row.lineup, row.home ? f.left.lineup : f.right.lineup);
     }
+  }
+  // 两场跨档、跨国且主客互换，16 强仍须同国回避，所有决赛在中立场地。
+  const cups = E.worldCompetitions(s);
+  assert.equal(s.cupRun.qualified, false);
+  assert.equal(new Set([...cups.ucl.teams, ...cups.uel.teams]).size, 40);
+  for (const cup of [cups.ucl, cups.uel]) {
+    assert.equal(cup.teams.length, cup.kind === "ucl" ? 24 : 16);
+    assert.equal(cup.pots.length, 4);
+    for (const pot of cup.pots) assert.equal(pot.length, cup.teams.length / 4);
+    for (const id of cup.teams) {
+      const games = cup.rounds.slice(0, 2).flat().filter((g) => [g.homeId, g.awayId].includes(id));
+      assert.equal(games.length, 2);
+      assert.equal(games.filter((g) => g.homeId === id).length, 1);
+      assert.equal(new Set(games.flatMap((g) => [g.homeId, g.awayId])).size, 3);
+    }
+    for (const g of cup.rounds.slice(0, 3).flat()) {
+      assert.notEqual(E.domesticLeague(s, g.homeId), E.domesticLeague(s, g.awayId));
+      if (g.stage < 2) assert.ok(!cup.pots.some((p) => p.includes(g.homeId) && p.includes(g.awayId)));
+      else assert.notEqual(cup.qualified.indexOf(g.homeId) < 8, cup.qualified.indexOf(g.awayId) < 8);
+    }
+  }
+  for (const { top, lower } of pairs) {
+    const cup = cups.domesticCups[top];
+    assert.equal(cup.rounds[0].length, cup.teams.length - 32);
+    assert.equal(cup.rounds[1].length, 16);
+    assert.ok(cup.rounds[0].every((g) => ![g.homeId, g.awayId].includes(cup.teams[0])));
+    for (const g of cup.rounds.slice(0, 3).flat()) {
+      if (E.domesticLeague(s, g.awayId) === lower)
+        assert.equal(E.domesticLeague(s, g.homeId), lower);
+    }
+  }
+  for (const cup of [cups.ucl, cups.uel, ...Object.values<any>(cups.domesticCups)]) {
+    assert.ok(cup.rounds[5][0].neutral && cup.champion);
+    assert.equal(s.career.sim.heritage.champions[1][cup.name], cup.champion);
   }
   // 用逐场赛果独立重算双方的积分与得失球，逐一与 16 张积分表比对。
   const seen = new Set();

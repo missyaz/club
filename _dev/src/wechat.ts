@@ -623,7 +623,7 @@ function bootWechat() {
         reports.push(s.lastWindow);
       const games = reports.flatMap((w) => w.results);
       const cup = s.cupRun;
-      const nodes = cup?.nodes || [];
+      const nodes = [cup, s.domesticCupRun].flatMap((run) => run?.nodes ?? []);
       if (detail === "比赛") {
         go("‹ 返回完整战报", "战报");
         const [kind, index] = selectedId.split("-");
@@ -634,6 +634,7 @@ function bootWechat() {
             match.opponent,
         );
         add("比分 " + (match.score || match.gf + "–" + match.ga));
+        for (const note of match.incidents ?? []) add("转折 · " + note);
         // 使用原场次冻结的进球事实，不在回看时根据当前队属重新判定。
         for (const text of match.revenge ?? []) add("旧将反戈 · " + text);
         const people = [...s.squad, ...s.loanedPlayers, ...s.world.former];
@@ -653,20 +654,22 @@ function bootWechat() {
       go("‹ 返回", "");
       go("联赛积分榜", "积分");
       go("战力与赛程负荷", "战力");
+      const next = nextLeagueOpponent(s);
+      if (next?.id) add("下轮 " + next.name + " · " + opponentSignals(s, next.id).join(" · "));
       if (s.vipBoxReport?.season === s.season) go("VIP 包厢回看", "包厢");
-      if (cup) {
-        const status = cup.won ? "夺冠" : cup.eliminated ? "出局" : "进行中";
-        add(cup.name + "晋级树 · " + status + " · 累计 €" + cup.earnedM + "M");
-        nodes.forEach((n, i) => {
-          const text =
-            n.label +
-            " · " +
-            (n.opponent
-              ? n.opponent + " " + n.score
-              : "奖金 €" + n.prizeM + "M");
-          if (n.opponent && n.gf != null) go(text, "比赛", "杯-" + i);
-          else add(text);
-        });
+      for (const run of [cup, s.domesticCupRun].filter(Boolean)) {
+        if (run.qualified === false) {
+          add(run.name);
+          continue;
+        }
+        const status = run.won ? "夺冠" : run.eliminated ? "出局" : "进行中";
+        add(run.name + " · " + status + " · 奖金 €" + run.earnedM + "M");
+        for (const n of run.nodes) {
+          const venue = n.venue === "neutral" ? "中立场" : n.venue === "home" ? "主" : "客";
+          if (n.opponent && n.gf != null)
+            go(n.label + " · " + venue + " " + n.opponent + " " + n.score, "比赛", "杯-" + nodes.indexOf(n));
+          else add(n.label + (n.status === "bye" ? " · 轮空" : " · 奖金 €" + n.prizeM + "M"));
+        }
       }
       if (!reports.length) add("尚无联赛战报");
       for (const w of reports.slice().reverse()) {
@@ -716,6 +719,18 @@ function bootWechat() {
       go("‹ 返回完整战报", "战报");
       const power = powerBreakdown(s);
       add("当前战力 " + power.power);
+      add("基准 " + round1(power.basePower) + " · 状态 " + round1(power.softRate * 100) + "%");
+      if (power.nearLimit) add("状态已近上限 · 请补强阵容");
+      const report = rotationReport(s);
+      add("厚度" + report.grade + " · " + report.depth + " 人具备即战力");
+      add(report.style + " · 执行意愿" + report.willingness);
+      add("管理目标 · " + report.priority);
+      for (const value of report.options) {
+        if (value !== report.priority && s.coach && !s.audit)
+          add("指示 · " + value, () => setSportingPriority(s, value));
+      }
+      for (const p of report.warnings)
+        add(p.name + " · " + p.reason + " · 体能 " + p.fitness + " / 锐度 " + p.sharpness);
       add("首发基础 " + power.base + " · 替补加成 " + power.benchBonus);
       add(
         "主帅能力 " +

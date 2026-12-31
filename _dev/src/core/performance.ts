@@ -5,12 +5,6 @@ function tacticalFamily(tag: string) {
   return tag;
 }
 
-function tacticalFactor(s, fit: number) {
-  const adjustment =
-    fit >= 0.7 ? 0.02 + ((fit - 0.7) * 0.04) / 0.3 : (fit - 0.7) * 0.12;
-  return 1 + adjustment - (s.director.adapt || 0) * 0.02;
-}
-
 function fitsSystem(p, tactic) {
   const family = tacticalFamily(tactic);
   const specialties = {
@@ -32,9 +26,9 @@ function fitsSystem(p, tactic) {
 }
 
 // 按每场实际入选阵容计数，进球归属使用独立随机流，不改变比分。
-function recordFixture(s, rd: number | string, goals: number) {
+function recordFixture(s, rd: number | string, goals: number, selection?, substitutes = []) {
   const league = typeof rd === "number";
-  const xi = selectBestXI(s, league).xi;
+  const xi = selection?.xi ?? selectBestXI(s, league).xi;
   // 联赛轮次是数字，杯赛使用独立的字符串标识。
   if (typeof rd === "number") recordLeagueStarts(s, xi);
   const rng = seasonRandom(s, "fixture-" + rd);
@@ -48,7 +42,7 @@ function recordFixture(s, rd: number | string, goals: number) {
   const outfield = xi.filter((p) => p.position !== "门将");
   const shots = outfield.length ? outfield : xi;
   const scorers = [];
-  for (const p of xi) {
+  for (const p of [...xi, ...substitutes]) {
     p.stats.games++;
     if (p.stats.games === 25 && p.terms) {
       if (p.terms.extend) {
@@ -69,5 +63,9 @@ function recordFixture(s, rd: number | string, goals: number) {
     if (passer) passer.stats.assists++;
     scorers.push({ goal: scorer.player_id, assist: passer?.player_id });
   }
-  return { lineup: xi.map((p) => p.player_id), scorers };
+  return {
+    lineup: xi.map((p) => p.player_id),
+    substitutes: substitutes.map((p) => p.player_id),
+    scorers,
+  };
 }

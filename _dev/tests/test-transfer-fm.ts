@@ -183,6 +183,22 @@ function fresh(club = "eng_man_red", round = 3) {
   // 300 队快速搜索与队内对比
   const hits = E.searchWorldPlayers(s, { league: "英超", contractYearOnly: true, limit: 10 });
   assert.ok(hits.length > 0 && hits.every((h) => h.player.contract_years === 1));
+  // 只用公开区间重算排序和门槛，筛选不能替玩家精查或写入几百份报告。
+  s.director.fog = true;
+  const estimated = JSON.stringify(s.director.estimates);
+  const query = { league: "英超", sortBy: "ability_desc", limit: 120 };
+  const page = E.searchWorldPlayers(s, query);
+  assert.ok(page.total > 100);
+  assert.equal(page.hits.length, 100);
+  const visible = page.hits.map(({ player }) => {
+    const range = E.scoutPreview(s, player).ability.split("–").map(Number);
+    return (range[0] + range.at(-1)) / 2;
+  });
+  assert.deepEqual(visible, visible.slice().sort((a, b) => b - a));
+  const threshold = visible[8];
+  const filtered = E.searchWorldPlayers(s, { ...query, minAbility: threshold });
+  assert.equal(filtered.total, visible.filter((n) => n >= threshold).length);
+  assert.equal(JSON.stringify(s.director.estimates), estimated);
   const cmp = E.compareWithSquad(s, E.getTargetDef(s, wm.listedIds[0]));
   assert.ok(cmp && cmp.regTag && cmp.regTag.label);
 }

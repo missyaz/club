@@ -347,11 +347,18 @@ function advanceUnemployed(s) {
   sim.turn = s.round;
   advanceDirectorPosts(s);
   beginOperations(s);
+  planFootballRound(s);
   worldOnce(s, "market", () => autonomousMarket(s));
   if (ROUND_INFO[s.round].matches) {
     startDomesticRound(s);
-    recoverWorldPlayers(s);
   }
+  // 待业期间十项杯赛也照常推进，T9 同轮进行两场欧战。
+  if (s.round >= 5 && s.round <= 11) {
+    tickCupRound(s);
+    if (s.round === 9) tickCupRound(s);
+  }
+  if (ROUND_INFO[s.round].matches) recoverWorldPlayers(s);
+  reviewMidseasonCoaches(s);
   if (s.round === 12) {
     settleOperations(s);
     const promotion = resolveDomesticSeason(s);

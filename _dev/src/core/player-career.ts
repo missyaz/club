@@ -163,6 +163,34 @@ function requestDeparture(s, p, cause: string, reason: string) {
   return p.exitRequest;
 }
 
+// 已经给出答复的事项保留在跟踪列表，不再计入红点。
+function isPendingPlayerRequest(p): boolean {
+  const req = p.exitRequest;
+  return !!(p.payClaim || (p.retirement && !p.retirement.asked) ||
+    (req && !req.rejected && !req.promise && req.status !== "同意挂牌"));
+}
+
+function trackingPlayerRequest(p): boolean {
+  return !isPendingPlayerRequest(p) && !!(p.exitRequest || p.retirement);
+}
+
+function playerRequestHint(s, req): string {
+  if (req.status === "同意挂牌") return "已同意放人，转会窗内可与买家谈判。";
+  if (req.promise) return "承诺期内出场一次即可撤回申请。";
+  if (!req.rejected) return "";
+  const delay = Math.max(0, (req.resolveAfter ?? req.rejected + 4) - worldTurn(s));
+  const decision = req.bid ? "拒绝报价" : "拒绝放人";
+  return `第 ${req.rejected} 回合已${decision}，${delay ? delay + " 回合后" : "每回合"}复评。无新报价且排名达标或更衣室达到 62 时撤回，仍可改口放人或协商出场。`;
+}
+
+function noteRejectedOffer(s, request, offer) {
+  request.bid = { buyer: offer.buyer, amount: offer.total };
+  if (request.promise || request.status === "同意挂牌") return;
+  request.status = "拒绝报价";
+  request.rejected ??= worldTurn(s);
+  request.resolveAfter = worldTurn(s) + 4;
+}
+
 function resolvePlayerRequest(s, p, action: string) {
   const request = p.exitRequest;
   if (!s.squad.includes(p) || !request || request.status === "同意挂牌")
@@ -170,6 +198,7 @@ function resolvePlayerRequest(s, p, action: string) {
   if (action === "reject") {
     if (request.rejected) return { ok: false, message: "已拒绝离队" };
     request.rejected = worldTurn(s);
+    request.resolveAfter = request.rejected + 4;
     request.status = "拒绝放人";
   } else if (action === "allow") {
     request.status = "同意挂牌";
@@ -185,11 +214,13 @@ function resolvePlayerRequest(s, p, action: string) {
     request.status = "三回合内出场一次";
     delete p.careerStrike;
   }
+  s.director.agentReply = { name: p.name, status: request.status };
   remember(s, request.status, p, "转会申请");
   return { ok: true, message: p.name + " · " + request.status };
 }
 
 function closePlayerRequest(s, p) {
+  s.director.lastSettlement = { turn: worldTurn(s), id: personKey(p), name: p.name };
   delete p.exitRequest;
   delete p.careerStrike;
   p.exitTruce = worldTurn(s) + 3;
@@ -207,6 +238,18 @@ function pressureRound(s, p) {
     if (now < req.promise.due) return;
     delete req.promise;
     req.rejected = now - 1;
+    req.resolveAfter = now + 4;
+  }
+  if (req.rejected) {
+    // 只在收到新报价时顺延一次。即使进入罢训也必须继续复评。
+    req.resolveAfter ??= req.rejected + 4;
+    if (req.escalated && now >= req.resolveAfter &&
+        (s.lockerRoom >= 62 || (s.rank && s.rank <= s.board.target_max_rank))) {
+      closePlayerRequest(s, p);
+      p.exitTruce = now + 4;
+      addNews(s, "team", "风波降温", p.name + " 收回离队申请", "留队争议告一段落，恢复正常训练。", "good");
+      return;
+    }
   }
   if (
     !req.rejected ||
@@ -321,6 +364,7 @@ function denyRaise(s, p) {
     "K，要求重新谈薪被拒";
   delete p.payClaim;
   requestDeparture(s, p, "pay", reason);
+  s.director.agentReply = { name: p.name, status: "加薪被拒，申请离队" };
   return { ok: true, message: reason };
 }
 

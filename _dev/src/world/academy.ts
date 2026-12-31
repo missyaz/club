@@ -401,18 +401,22 @@ function recordParticipation(s) {
   const w = s.world;
   if (w.theme === "更衣室政变" && s.coach)
     s.coach.power = clamp(s.coach.power + 1, 0, 100);
-  // 与 teamPower 使用同一套首发 11 人，避免“评分阵容”和“出场记录”脱节。
-  const active = selectBestXI(s).xi;
+  // 赛后按实际轮换累计出场，兼容未记录出场名单的历史赛段。
+  const games = s.lastWindow?.results ?? [];
+  const recorded = games.some((g) => g.lineup);
+  const active = new Set(recorded
+    ? games.flatMap((g) => [...g.lineup, ...(g.substitutes ?? [])])
+    : selectBestXI(s).xi.map((p) => p.player_id));
   const loanPool = Array.isArray(s.loanedPlayers) ? s.loanedPlayers : [];
   for (const p of [...s.squad, ...w.youth, ...loanPool]) {
     const a = profileOf(s, p);
     const { injury, r } = participationRoll(s, p, s.round);
     // 一队、外租和梯队统一在赛段末康复。新伤从下一赛段开始计算。
-    const injured =
-      injury < a.injury / 1000 + (w.theme === "伤病危机" ? 0.04 : 0);
+    const risk = recorded && s.squad.includes(p) ? 0 : a.injury / 1000;
+    const injured = injury < risk + (w.theme === "伤病危机" ? 0.04 : 0);
     const plays = p.loan
       ? p.loan.lastPlayed === worldTurn(s)
-      : active.includes(p) && !isPlayerOut(s, p);
+      : active.has(p.player_id) && (recorded || !isPlayerOut(s, p));
     if (injured && !p.injuredRounds) {
       p.injuredRounds = 2;
       p.lastRecovery = worldTurn(s);

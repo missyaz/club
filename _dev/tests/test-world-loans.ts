@@ -125,6 +125,8 @@ function checkClub(s, id, key, expected) {
 // 租入非超巨/欧战主力目标后辞职，按租入队出场、买断意向和实际限制决定次季归属。
 for (const mode of ["simple", "required", "games", "option"]) {
   let s = opening();
+  // 固定财政空间，排除后台主动补强触发的夏窗净投入限制。禁令分支在下方单独施加。
+  s.ffpMargin = 500;
   const wm = E.refreshWindowMarket(s);
   const lid = wm.loanIds.find((id) =>
     E.transferWillingness(s, E.getTargetDef(s, id)).allowed,

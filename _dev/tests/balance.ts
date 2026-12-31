@@ -2,7 +2,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 // 报告和配对用的基线日志共用_dev/reports 目录，不受启动位置影响。
-const reportsDir = path.join(__dirname, "../reports");
+// 小样本试跑与完整基线分开保存，避免覆盖已有的千档报告。
+const reportsDir = path.join(__dirname, "../reports", Number(process.env.CAREERS) < 1000 ? "preview" : "");
 const reportPath = (name: string) => path.join(reportsDir, name);
 const assert = require("node:assert/strict");
 // 保留既有剧情基线，并单列本次 v2 实施前的同库版本。
@@ -57,6 +58,7 @@ async function replay(seed) {
   const seen = new Map();
   const people = new Map();
   const fingerprints = new Map();
+  const blackmailSeasons = new Set<number>();
   const logs = [];
   for (let year = 1; year <= 10; year++) {
     const row = {
@@ -164,8 +166,14 @@ async function replay(seed) {
         assert(s.inboxEvents.length <= 2);
         for (const card of s.inboxEvents) {
           if (card.isOwner || card.isAI) continue;
-          const cause = card.no === 7 && s.lockerRoom < 50 ? "不和" : "固定";
-          const key = card.eventId + cause;
+          // 主帅勒索独立于常规抽卡，T05–T10 每季最多一次，换帅也不重置。
+          if (card.isBlackmail) {
+            assert(s.round >= 5 && s.round <= 10, "勒索回合越界 " + seed);
+            assert(!blackmailSeasons.has(s.season), "同季重复勒索 " + seed);
+            blackmailSeasons.add(s.season);
+            continue;
+          }
+          const key = card.eventId;
           assert(
             !(turn - fingerprints.get(key) < 36),
             "重复剧情 " + seed + " " + key,
@@ -174,7 +182,9 @@ async function replay(seed) {
         }
       }
       const ordinary = s.inboxEvents.filter(
-        (e) => !e.isFlag && !e.isOwner && !e.isAI && ![13, 14].includes(e.no),
+        (e) =>
+          !e.isFlag && !e.isOwner && !e.isAI && !e.isBlackmail &&
+          ![13, 14].includes(e.no),
       );
       row.quota += s.quota || 0;
       row.miss += Math.max(0, (s.quota || 0) - ordinary.length);

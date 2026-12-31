@@ -700,12 +700,14 @@ function renderAIModal(s) {
       </div>
       <button class="icon-btn" data-act="close-modal" aria-label="关闭">${icon("close")}</button>
     </div>
-    <div class="modal-body scroll-thin">
-      <div class="card royal-top">
-        <div class="card-kicker"><span>实时态势雷达</span><span class="tag royal">离线分析</span></div>
+    <div class="modal-body ai-chat-body">
+      <details class="card royal-top">
+        <summary class="card-kicker"><span>实时态势雷达</span><span class="tag royal">离线分析</span></summary>
         ${radar.alerts.map((a) => `<div style="font-size:11.5px;color:var(--rose);margin-bottom:3px;">• <strong>${esc(a.title)}</strong>：${esc(a.text)}</div>`).join("")}
         ${radar.tips.map((t) => `<div style="font-size:11.5px;color:var(--muted);margin-bottom:2px;">• ${esc(t)}</div>`).join("")}
-      </div>
+        ${s.world.aiLastLog ? `<div class="card-desc">AI 导演动态 · T${s.world.aiLastLog.round} · ${esc(s.world.aiLastLog.skill)}
+          · ${({ accepted: "已采用", rejected: "未采用", fallback: "本地接管" })[s.world.aiLastLog.status]} · ${esc(s.world.aiLastLog.reason)}</div>` : ""}
+      </details>
 
       <div class="subtabs cols-4">
         ${FD_AI_API.AI_PERSONAS.map((p) => `<button class="subtab ${App.aiPersona === p.id ? "active" : ""}" data-act="ai-persona" data-id="${p.id}">${esc(p.badge)}</button>`).join("")}
@@ -1329,7 +1331,7 @@ function renderPlayerSheet(s) {
     const req = p.exitRequest;
     const reasons = Object.values(req.reasons || {}).join("，");
     alertBox += `<div class="fm-squad-alert">
-      <span><strong>${esc(req.status)}</strong>：${esc(reasons)}</span>
+      <span><strong>${esc(req.status)}</strong>：${esc(reasons)} ${esc(playerRequestHint(s, req))}</span>
       <div class="btn-row" style="margin-top:5px;">
         ${req.status !== "同意挂牌" ? `<button class="mini-btn" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="allow">同意挂牌</button>` : ""}
         ${req.status !== "同意挂牌" && !req.promise ? `<button class="mini-btn pri" data-act="squad-exit-req" data-id="${esc(p.player_id)}" data-kind="talk">承诺出场和解</button>` : ""}

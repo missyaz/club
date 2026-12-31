@@ -134,6 +134,20 @@ function icon(name: string, cls?: string) {
 }
 
 /* ---------- UI 应用状态 ---------- */
+function newWorldSearch(): WorldPlayerQuery {
+  return {
+    keyword: "", league: "", position: "", origin: "", sortBy: "default",
+    minAge: 0, maxAge: 0, minAbility: 0, maxFee: 0, maxWageK: 0,
+    contractYearOnly: false, affordableOnly: false, willingOnly: false, fitOnly: false,
+    loanOnly: false, excludeUntouchable: false, limit: 40,
+  };
+}
+
+function refreshWorldHits(more = false) {
+  App.worldSearch.limit = more ? Math.min(100, App.worldSearch.limit + 30) : 40;
+  document.getElementById("world-hits").innerHTML = renderWorldHits(App.state);
+}
+
 const App = {
   screen: "lobby",
   desk: "",
@@ -156,12 +170,7 @@ const App = {
   sheetFacilityKey: "",
   marketShelf: "all", // 'all' | 'listed' | 'loan' | 'free' | 'search'
   marketPosFilter: "all", // 'all' | '前锋' | '中场' | '后卫' | '门将'
-  worldSearch: {
-    keyword: "",
-    league: "",
-    position: "",
-    contractYearOnly: false,
-  },
+  worldSearch: newWorldSearch(),
   sellModalPid: "",
   sellDraft: {
     askingTier: "normal" as "normal" | "high" | "clearance",
@@ -437,6 +446,7 @@ function showToast(text: string, tone?: string) {
 }
 
 function runAction(fn: () => any, opts?: { silent?: boolean }) {
+  const agentBefore = App.state?.director.agentReply;
   const before = App.state ? Engine.metrics(App.state) : null;
   const res = fn();
   if (res && res.state) {
@@ -450,6 +460,8 @@ function runAction(fn: () => any, opts?: { silent?: boolean }) {
   if (App.state) {
     if (res?.ok) App.state.world.revision = (App.state.world.revision || 0) + 1;
     GameStorage.save(App.state);
+    if (res?.ok && !res.state && App.state.director.agentReply !== agentBefore)
+      void polishAction(App.state, App.aiConfig, "agent");
   }
   const after = App.state ? Engine.metrics(App.state) : null;
   const diffs =
@@ -1757,6 +1769,10 @@ function bindEvents() {
       }
       App.resetScroll = true;
       render();
+      // 泄密提醒指向治理页的具体事项，居中避开固定页眉与底部操作栏。
+      if (el.dataset.focus === "espionage") {
+        document.getElementById("espionage-card")?.scrollIntoView({ block: "center" });
+      }
       return;
     }
     if (act === "ops-sub") {
@@ -1829,8 +1845,38 @@ function bindEvents() {
       render();
       return;
     }
-    if (act === "world-search-contract") {
-      App.worldSearch.contractYearOnly = !App.worldSearch.contractYearOnly;
+    if (act === "world-search-language") {
+      const input = document.querySelector<HTMLInputElement>("#world-search-language");
+      if (!input.value.trim()) return showToast("先写下想找的球员条件", "warn");
+      const before = JSON.stringify(App.worldSearch);
+      const token = storyToken(s);
+      el.setAttribute("disabled", "");
+      el.textContent = "识别中…";
+      const filters = await interpretPlayerSearch(s, App.aiConfig, input.value.trim());
+      el.removeAttribute("disabled");
+      el.textContent = "一句话找人";
+      // 搜索返回时若已改过筛选条件，保留最新操作。
+      if (!stillCurrent(s, token) || !input.isConnected || JSON.stringify(App.worldSearch) !== before) return;
+      if (!Object.keys(filters).length) return showToast("没有识别到条件，可直接选择下面的筛选项", "warn");
+      App.worldSearch = { ...newWorldSearch(), ...filters };
+      render();
+      return;
+    }
+    if (act === "world-search-toggle") {
+      const key = el.dataset.field;
+      const enabled = !App.worldSearch[key];
+      App.worldSearch[key] = enabled;
+      el.classList.toggle("pri", enabled);
+      el.setAttribute("aria-pressed", String(enabled));
+      refreshWorldHits();
+      return;
+    }
+    if (act === "world-search-more") {
+      refreshWorldHits(true);
+      return;
+    }
+    if (act === "world-search-reset") {
+      App.worldSearch = newWorldSearch();
       render();
       return;
     }
@@ -2859,7 +2905,27 @@ function bindEvents() {
       runAction(() => Engine.startFacility(s, el.dataset.key as any));
       return;
     }
+    if (act === "sporting-priority") {
+      const result = runAction(() => Engine.setSportingPriority(s, el.dataset.value as SportingPriority));
+      if (result.ok) void polishAction(s, App.aiConfig, "coach");
+      return;
+    }
+    if (act === "ticket-apply" || act === "ticket-float") {
+      const draft = ticketDraft(s);
+      const result = runAction(() => act === "ticket-apply"
+        ? Engine.applyTicketPrices(s, draft) : Engine.floatTicketPrices(s, draft));
+      if (result.ok && act === "ticket-float") void polishAction(s, App.aiConfig, "ticket", draft);
+      return;
+    }
+    if (act === "ticket-preset") {
+      const draft = ticketDraft(s);
+      const preset = ticketPreset(Number(el.dataset.index), clubOperations(s).ticketPolicy);
+      Object.assign(draft, preset);
+      render();
+      return;
+    }
     if (act === "ops-ticket") {
+      priceDrafts.delete(clubOperations(s));
       runAction(() => Engine.selectTicket(s, Number(el.dataset.index)));
       return;
     }
@@ -2900,6 +2966,11 @@ function bindEvents() {
     }
     if (act === "press-answer") {
       runAction(() => Engine.answerPressConference(s, el.dataset.id));
+      return;
+    }
+    if (act === "press-collapse") {
+      delete Engine.ensureV40(s).lastPressResult;
+      render();
       return;
     }
     if (act === "press-dismiss") {
@@ -2985,31 +3056,33 @@ function bindEvents() {
       syncSeniorForm(App.state, el.form);
       return;
     }
-    if (el && el.id === "world-player-search") {
-      App.worldSearch.keyword = el.value;
-      render();
-      const inp = document.getElementById(
-        "world-player-search",
-      ) as HTMLInputElement | null;
-      if (inp) {
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
+    if (el.dataset.ticket || el.hasAttribute("data-ticket-override")) {
+      // 拖动中只更新数字和试算区域，保留滑块的指针捕获。
+      const plan = el.closest<HTMLElement>(".ticket-plan");
+      const draft = ticketDraft(App.state);
+      if (el.dataset.ticket) {
+        const key = el.dataset.ticket;
+        const percent = key === "seasonQuotaPct";
+        draft[key] = Number(el.value) / (percent ? 100 : 1);
+        el.closest("label").querySelector("output").textContent =
+          percent ? el.value + "%" : "€" + el.value;
+      } else {
+        const override = plan.querySelector<HTMLInputElement>('[data-ticket="nextOverridePrice"]');
+        override.disabled = !el.checked;
+        draft.nextOverridePrice = el.checked ? Number(override.value) : null;
       }
+      plan.querySelector("[data-ticket-preview]").innerHTML = ticketProjection(App.state, draft);
+      return;
+    }
+    if (el.id === "world-player-search" || el.type === "number" && el.dataset.search) {
+      const key = el.dataset.search || "keyword";
+      App.worldSearch[key] = key === "keyword" ? el.value : Math.max(0, Number(el.value));
+      refreshWorldHits();
       return;
     }
     if (el && el.id === "lobby-search") {
       App.lobbySearch = el.value;
       syncLobbySearchDOM(root);
-      return;
-    }
-    if (el && el.id === "world-search-league") {
-      App.worldSearch.league = el.value;
-      render();
-      return;
-    }
-    if (el && el.id === "world-search-pos") {
-      App.worldSearch.position = el.value;
-      render();
       return;
     }
     if (
@@ -3103,14 +3176,9 @@ function bindEvents() {
       editNegotiation("swapPlayerId", el.value);
       return;
     }
-    if (el && el.id === "world-search-league") {
-      App.worldSearch.league = el.value;
-      render();
-      return;
-    }
-    if (el && el.id === "world-search-pos") {
-      App.worldSearch.position = el.value;
-      render();
+    if (el.tagName === "SELECT" && el.dataset.search) {
+      App.worldSearch[el.dataset.search] = el.value;
+      refreshWorldHits();
       return;
     }
     if (

@@ -224,7 +224,6 @@ function ensureStateV11(s) {
   s.ownerArchetype = ownerArchetypeId(s);
   if (typeof s.ownerOutOfTargetStreak !== "number")
     s.ownerOutOfTargetStreak = 0;
-  ensureCompetitions(s);
   ensureEspionage(s);
   ensureAtmosphere(s);
   ensurePayables(s);
@@ -245,6 +244,7 @@ function ensureStateV11(s) {
   restoreNegotiationAuction(s);
   if (firstMigration && !s.scenario && !footballWorld(s).migrated)
     installDomesticYear(s);
+  ensureCompetitions(s);
   localizeSavedNames(s);
   return s;
 }
@@ -773,6 +773,8 @@ function newGame(
     hiddenInjury: false,
     injuryRevealed: false,
     injuredRounds: 0,
+    fitness: 100,
+    sharpness: 100,
   }));
   const coreWages = c.core_squad.reduce((a, p) => a + p.wage_k, 0);
   const car = normalizeCareer(
@@ -1071,6 +1073,7 @@ function mergeLegacyEventCooldowns(s) {
 
 function spawnEvents(s) {
   ensureStateV11(s);
+  const quietLastRound = s.lastRoundEventCount === 0;
   s.lastRoundEventCount = 0;
   if (s.round < 2 || s.round > 11) return;
 
@@ -1079,7 +1082,7 @@ function spawnEvents(s) {
     (e) => e.eventId === "__business__",
   ).length;
 
-  // 2) 确定本回合总事件额度（0 / 1 / 2），受事件烈度档位影响（默认 normal 保持原分布）
+  // 必发危机优先，深度模式的原创事件单独占一个位置。
   const tension = calcTension(s);
   const isCalm =
     tension < 26 &&
@@ -1093,13 +1096,12 @@ function spawnEvents(s) {
     if (isCalm) targetCount = roll < 0.58 ? 0 : roll < 0.94 ? 1 : 2;
     else if (tension < 55) targetCount = roll < 0.35 ? 0 : roll < 0.88 ? 1 : 2;
     else targetCount = roll < 0.15 ? 0 : roll < 0.72 ? 1 : 2;
+    if (quietLastRound && !targetCount && roll >= 0.15) targetCount = 1;
   } else if (intensity === "drama") {
-    if (isCalm) targetCount = roll < 0.12 ? 0 : roll < 0.62 ? 1 : 2;
-    else if (tension < 55) targetCount = roll < 0.45 ? 1 : 2;
-    else targetCount = roll < 0.22 ? 1 : 2;
+    targetCount = tension >= 55 ? (roll < 0.55 ? 2 : 3) : (roll < 0.45 ? 1 : 2);
   } else {
     if (isCalm) {
-      targetCount = roll < 0.35 ? 0 : roll < 0.85 ? 1 : 2;
+      targetCount = roll < 0.15 ? 0 : roll < 0.85 ? 1 : 2;
     } else if (tension < 55) {
       targetCount = roll < 0.16 ? 0 : roll < 0.76 ? 1 : 2;
     } else {
@@ -1210,10 +1212,19 @@ function spawnEvents(s) {
     if (cur <= fl.triggerAfterTurn + 1) remainFlags.push(fl);
   }
   s.delayedFlags = remainFlags;
-  // 导演只申请普通卡位，不能挤掉到期分支和危机。
-  if (spawned < targetCount && s.world.candidate) {
-    if (attachEvent(s, s.world.candidate)) spawned++;
+  if (s.world.candidate) {
+    const extra = s.world.candidateDeep;
+    if (extra || spawned < targetCount) {
+      const attached = attachEvent(s, s.world.candidate);
+      logAiDispatch(s, "原创事件", attached ? "accepted" : "rejected",
+        attached ? s.world.candidate.title : "人物、动作或剧情冷却已变化");
+      if (attached) {
+        spawned++;
+        if (extra) targetCount++;
+      }
+    }
     delete s.world.candidate;
+    delete s.world.candidateDeep;
   }
   // 3) 条件加权无放回随机抽取至 targetCount
   const pool = eligible.filter(
@@ -1315,6 +1326,7 @@ function beginRound(s) {
   footballWorld(s).turn = s.round;
   advanceDirectorPosts(s);
   beginOperations(s);
+  planFootballRound(s);
   if (!s.scenario && !footballWorld(s).migrated)
     worldOnce(s, "market", () => autonomousMarket(s));
   deliverSeniorReports(s);
@@ -1353,7 +1365,7 @@ function beginRound(s) {
     if (!s.scenario) startDomesticRound(s);
     recordParticipation(s);
   }
-  if (!s.gameOver && [6, 7, 9, 10, 11].includes(s.round)) tickCupRound(s);
+  if (!s.gameOver && s.round >= 5) tickCupRound(s);
   if (!s.gameOver && s.round === 9) {
     tickCupRound(s);
     youthDay(s);
@@ -1362,6 +1374,7 @@ function beginRound(s) {
     finishWindowHealth(s);
     if (!s.scenario) recoverWorldPlayers(s);
   }
+  reviewMidseasonCoaches(s);
   if ([1, 3, 4, 8].includes(s.round)) registerPendingBuyouts(s);
   if (!s.gameOver && [3, 4, 8].includes(s.round)) {
     refreshWindowMarket(s);
@@ -1482,6 +1495,7 @@ function beginRound(s) {
   tickFactionPolitics(s);
   tickRivalCoachRound(s);
   if (s.round === 2) planNextCoachIntent(s);
+  buildWorldBriefing(s);
   maybeTriggerPressConference(s);
   checkFailures(s);
   checkCrisisHearing(s);
@@ -1908,7 +1922,19 @@ function sellProspect(s) {
 }
 
 /* ---------- 对外 API ---------- */
+// 此时阵型、位置、报名规则均已初始化，网页和小游戏共用这份开局战力。
+for (const c of CLUBS_DB.clubs) {
+  CLUB_START_POWER[c.club_id] = openingMatchPower(c);
+}
+
 const Engine = {
+  computeSidePower,
+  simulateScore,
+  fanBand,
+  fanSupport,
+  matchFitness,
+  rotationReport,
+  setSportingPriority,
   footballWorld,
   worldSeason,
   worldTurn,
@@ -2367,6 +2393,13 @@ const Engine = {
   negotiationMood,
   applyNegPreset,
   facilityRules,
+  worldCompetitions,
+  isPendingPlayerRequest,
+  issueSeasonTickets,
+  applyTicketPrices,
+  floatTicketPrices,
+  prepareTicketSeason,
+  settleMatchdayGate,
   ticketOptions,
   regionalMarkets,
   clubOperations,

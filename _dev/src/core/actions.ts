@@ -129,6 +129,7 @@ function apTalkPlayer(s, playerId, mode) {
     };
   }
   s.lockerRoom = clamp(s.lockerRoom + 6, 0, 100);
+  breakLosingStreak(s);
   addNews(
     s,
     "info",

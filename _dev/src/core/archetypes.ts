@@ -113,7 +113,7 @@ function ownerMatchHook(s, avg) {
       "good",
     );
   } else if (id === "member_club") {
-    if (s.fanMood === "hostile") {
+    if (fanSupport(s) < 25) {
       s.trust = clamp(s.trust - 2, 0, 100);
       addNews(
         s,

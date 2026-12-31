@@ -188,7 +188,7 @@ function sponsorDealTotal(s, tier) {
       tier.mult *
       (1 + 0.06 * (s.staff.cfo.level - 1)) *
       sponsorBrandBonus(s) *
-      (s && s.fanMood === "fervent" ? 1.05 : 1),
+      (s && fanSupport(s) >= 80 ? 1.05 : 1),
   );
 }
 function chooseSponsor(s, tierId) {
@@ -385,7 +385,18 @@ function facilityMaintenanceCost(s, id = s?.clubId): number {
 function financialStatementSummary(s) {
   const curSeason = s.season || 1;
   const entries = (s.ledger || []).filter((x) => (x.season || 1) === curSeason);
-  let matchday = 0;
+  const op: ClubOperations = footballWorld(s).clubs[s.clubId]?.operations;
+  const bills = op?.ticketLedger?.filter((x) => x.season === worldSeason(s)) ?? [];
+  const sum = (value: (bill: MatchdayTicketLedger) => number) =>
+    round1(bills.reduce((total, bill) => total + value(bill), 0));
+  let matchday = sum((bill) => bill.recognizedIncome);
+  const matchdayBreakdown = {
+    seasonRecognized: sum((b) => b.seasonRecognized),
+    openTicketCash: sum((b) => b.cashReceived),
+    resale: sum((b) => b.resaleRevenue * b.ownerShare),
+    cupShare: sum((b) => b.compType === "domestic_cup" ? b.recognizedIncome : 0),
+    directCost: sum((b) => b.directCost * b.ownerShare),
+  };
   let commercial = 0;
   let prize = 0;
   let transferIn = 0;
@@ -397,9 +408,13 @@ function financialStatementSummary(s) {
   for (const e of entries) {
     const amt = Number(e.amount) || 0;
     const lbl = String(e.label || "");
+    // 现金流水不重复计入收入。混合旧档只补记旧式票房，保留升级前已完成的比赛。
+    if (/季票预收款|门票确认/.test(lbl)) continue;
     if (amt > 0) {
       if (/杠杆/.test(lbl)) leverIn += amt;
-      else if (/票房|主场/.test(lbl)) matchday += amt;
+      else if (/票房|主场/.test(lbl)) {
+        if (!op?.ticketLedger || /主场票房/.test(lbl)) matchday += amt;
+      }
       else if (/赞助|商业|市场|球衣|巡回/.test(lbl)) commercial += amt;
       else if (/奖金|分红|杯赛|升级|联赛/.test(lbl)) prize += amt;
       else transferIn += amt;
@@ -459,7 +474,9 @@ function financialStatementSummary(s) {
   if (nextPayable >= 15) warnings.push(`下季待付分期/杠杆合计 €${nextPayable}M`);
 
   return {
+    deferred: { seasonTicket: op?.deferredSeasonTicket ?? 0 },
     revenue: {
+      matchdayBreakdown,
       matchday: round1(matchday),
       commercial: round1(commercial),
       prize: round1(prize),

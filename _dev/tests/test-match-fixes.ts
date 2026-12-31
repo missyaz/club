@@ -15,8 +15,10 @@ function setup() {
   return s;
 }
 
-// 固定种子依次通过点球、同一轮的两场淘汰赛和决赛。
+// 固定种子验证两项杯赛的出场、分账和单轮双赛。
 const cup = setup();
+// 该赛程中欧战打进决赛，国内杯赛止步首场，便于核对两条账目。
+cup.career.sim.seed = 47;
 const starters = E.selectBestXI(cup).xi;
 const player = starters[0];
 const years = player.contract_years;
@@ -39,8 +41,12 @@ for (const round of [6, 7, 9, 9, 10, 11]) {
     assert.notEqual(goal, assist);
   }
   goals += node.gf;
+  const local = cup.domesticCupRun.nodes.find((n) => n.round === round && n.result);
+  if (local) goals += local.gf;
   assert.equal(player.contract_years, years + 1);
-  assert.equal(cup.cash, startCash + cup.cupRun.earnedM - 4);
+  const receipts = E.clubOperations(cup).ticketLedger.reduce((sum, b) => sum + b.cashReceived, 0);
+  assert.equal(cup.cash, Math.round((startCash + cup.cupRun.earnedM +
+    cup.domesticCupRun.earnedM + receipts - 4) * 10) / 10);
   if (round >= 10) {
     const report = cup.vipBoxReport;
     assert.equal(report.stageLabel, cup.cupRun.name + node.label);
@@ -49,8 +55,9 @@ for (const round of [6, 7, 9, 9, 10, 11]) {
     assert.equal(report.moments.length, 3);
   }
 }
-assert.equal(player.terms.available, 6);
-assert.equal(player.stats.games, 30);
+const cupGames = 6 + cup.domesticCupRun.nodes.filter((n) => n.result).length;
+assert.equal(player.terms.available, cupGames);
+assert.equal(player.stats.games, 24 + cupGames);
 assert.equal(
   cup.squad.reduce((v, p) => v + (p.stats?.goals || 0), 0),
   goals,
@@ -66,7 +73,7 @@ assert.deepEqual(
   JSON.parse(JSON.stringify(cup.vipBoxReport)),
 );
 assert.equal(loaded.cash, cup.cash);
-assert.equal(E.findPlayer(loaded, player.player_id).stats.games, 30);
+assert.equal(E.findPlayer(loaded, player.player_id).stats.games, 24 + cupGames);
 
 // 同一名租将，只有参加欧战的分支会达到 15 场买断线。
 for (const injured of [false, true]) {
@@ -88,7 +95,7 @@ for (const injured of [false, true]) {
   s.round = 6;
   const node = E.tickCupRound(s);
   assert.equal(node.lineup.includes(loan.player_id), !injured);
-  assert.equal(loan.stats.games, injured ? 14 : 15);
+  assert.equal(loan.stats.games, injured ? 14 : 16);
   s.round = 12;
   s.table.player.pts = 200;
   E.runAudit(s);

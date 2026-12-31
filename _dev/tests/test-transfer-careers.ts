@@ -237,6 +237,17 @@ function target(s) {
   assert.ok(E.startListing(s, p.player_id).ok);
   const offer = s.listing.offers[0];
   assert.ok(E.refuseBid(s, offer.id).ok);
+  // 拒绝报价后的跟踪项不挂红点，罢训后仍能在第四回合和解。
+  const calm = JSON.parse(JSON.stringify(s));
+  const tracked = calm.squad[0];
+  assert.equal(E.isPendingPlayerRequest(tracked), false);
+  calm.lockerRoom = 85;
+  for (let i = 0; i < 4; i++) {
+    calm.round++;
+    E.playerCareerRound(calm);
+  }
+  assert.ok(!tracked.exitRequest && !tracked.careerStrike);
+  assert.equal(tracked.exitTruce, calm.round + 4);
   assert.equal(p.exitRequest.bid.buyer, offer.buyer);
   assert.ok(E.startListing(s, p.player_id).ok);
   assert.ok(E.acceptListing(s, "cash").ok);

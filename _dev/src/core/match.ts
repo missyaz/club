@@ -274,7 +274,7 @@ function xiCandidateScore(p, pos?: string) {
   return eff + (p.role_promise === "绝对核心" ? 2 : 0);
 }
 
-function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
+function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, weights?: Map<any, number>) {
   const league = typeof leagueOrCoach === "boolean" ? leagueOrCoach : true;
   const coachArg =
     typeof leagueOrCoach === "boolean"
@@ -308,23 +308,27 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
   // 第一轮仅选自然熟练（>= 18，无能力折损）；第二轮仅从具备该位置熟练度（10–17）的球员中客串并按熟练度折减能力；
   // 若阵中无人具备该位置熟练度（如无门将），则该位置直接空缺，不再强行拉无熟练度球员顶班。
   const runPass = (minProf: number) => {
+    // 每个位置只查询一次熟练度。同位置多个坑位共用候选池，按原顺序移除已入选球员。
+    const candidates = new Map<string, any[]>();
+    for (let i = 0; i < form.slots.length; i++) {
+      const pos = form.slots[i].scoutPos;
+      if (assigned[i] || candidates.has(pos)) continue;
+      candidates.set(pos, remaining.filter((p) => positionProficiency(p, pos) >= minProf));
+    }
+    let restricted = false;
     while (true) {
-      // 达到外援上限后，正选与客串补位都只从本土球员中挑选。
-      const eligible =
-        foreignStarts === limits.starters
-          ? remaining.filter((p) => localPlayer(p, limits, s.clubId))
-          : remaining;
-      if (!eligible.length) break;
+      if (!restricted && foreignStarts === limits.starters) {
+        restricted = true;
+        for (const [pos, pool] of candidates)
+          candidates.set(pos, pool.filter((p) => localPlayer(p, limits, s.clubId)));
+      }
 
       let bestSlotIdx = -1;
       let bestCount = Infinity;
       for (let i = 0; i < form.slots.length; i++) {
         if (assigned[i]) continue;
         const pos = form.slots[i].scoutPos;
-        let cnt = 0;
-        for (const p of eligible) {
-          if (positionProficiency(p, pos) >= minProf) cnt++;
-        }
+        const cnt = candidates.get(pos).length;
         if (cnt === 0) continue;
         const isGk = form.slots[i].key === "GK";
         const bestIsGk =
@@ -342,16 +346,14 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
 
       const spec = form.slots[bestSlotIdx];
       const pos = spec.scoutPos;
-      const cands = eligible.filter(
-        (p) => positionProficiency(p, pos) >= minProf,
-      );
+      const cands = candidates.get(pos);
       const chosen = cands
         .slice()
         .sort((a, b) => {
           const effA = effectiveAbilityAt(a, pos);
           const effB = effectiveAbilityAt(b, pos);
-          const scA = xiCandidateScore(a, pos);
-          const scB = xiCandidateScore(b, pos);
+          const scA = xiCandidateScore(a, pos) + (weights?.get(a) ?? 0);
+          const scB = xiCandidateScore(b, pos) + (weights?.get(b) ?? 0);
           const prA = positionProficiency(a, pos);
           const prB = positionProficiency(b, pos);
           return (
@@ -366,6 +368,10 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?) {
       if (!chosen) break;
 
       remaining.splice(remaining.indexOf(chosen), 1);
+      for (const pool of candidates.values()) {
+        const idx = pool.indexOf(chosen);
+        if (idx >= 0) pool.splice(idx, 1);
+      }
       if (!localPlayer(chosen, limits, s.clubId)) foreignStarts++;
       const prof = positionProficiency(chosen, pos);
       const tier = positionProficiencyTier(prof);
@@ -518,9 +524,13 @@ function xiPowerParts(s, sel?) {
   const benchBonus = topBench.length
     ? round1(clamp((benchAvg - (xiBase - 12)) * 0.15, -3, 3))
     : 0;
-  const posPenalty = round1(
-    -Math.min(10, (picked.gkMissing ? 6 : 0) + picked.outOfPositionCount * 1.5),
-  );
+  // 门将空缺最严重，中轴线的客串和缺人也比边路更难弥补。
+  const lost = picked.slots.reduce((sum, slot) => {
+    if (slot.exact) return sum;
+    if (slot.key === "GK") return sum + 6;
+    return sum + (["中卫", "后腰"].includes(slot.scoutPos) ? 2.5 : 1.5);
+  }, 0);
+  const posPenalty = -Math.min(10, lost);
   return {
     sel: picked,
     xiBase: round1(xiBase),
@@ -531,65 +541,29 @@ function xiPowerParts(s, sel?) {
 }
 
 function teamPower(s) {
-  const parts = xiPowerParts(s);
-  if (!s.coach)
-    return round1((parts.xiBase + parts.benchBonus) * 0.82 + parts.posPenalty);
-  return round1(
-    (parts.xiBase + parts.benchBonus) *
-      tacticalFactor(s, tacticFit(s)) *
-      (0.8 + (0.2 * s.lockerRoom) / 100) +
-      s.coach.ability +
-      parts.posPenalty,
-  );
+  return powerBreakdown(s).power;
 }
+
 function powerBreakdown(s) {
-  const parts = xiPowerParts(s),
-    fit = tacticFit(s),
-    locker = s.lockerRoom;
-  const base = parts.xiBase,
-    benchAvg = parts.benchAvg,
-    benchBonus = parts.benchBonus,
-    posPenalty = parts.posPenalty;
-  if (!s.coach)
-    return {
-      base,
-      benchAvg,
-      benchBonus,
-      posPenalty,
-      outOfPositionCount: parts.sel.outOfPositionCount,
-      guestCount: parts.sel.guestCount,
-      missingCount: parts.sel.missingCount,
-      gkMissing: parts.sel.gkMissing,
-      fit,
-      locker,
-      coachAbility: 0,
-      power: round1((base + benchBonus) * 0.82 + posPenalty),
-      noCoach: true,
-    };
-  const ability = s.coach.ability;
-  const power = round1(
-    (base + benchBonus) *
-      tacticalFactor(s, fit) *
-      (0.8 + (0.2 * locker) / 100) +
-      ability +
-      posPenalty,
-  );
+  const side = matchSide(s, s.clubId, s.league, false);
+  const report = computeSidePower(side, { points: matchPreparation(s) });
+  const { sel } = side;
   return {
-    base,
-    benchAvg,
-    benchBonus,
-    posPenalty,
-    outOfPositionCount: parts.sel.outOfPositionCount,
-    guestCount: parts.sel.guestCount,
-    missingCount: parts.sel.missingCount,
-    gkMissing: parts.sel.gkMissing,
-    fit,
-    locker,
-    coachAbility: ability,
-    power,
-    noCoach: false,
+    ...report,
+    base: side.xiBase,
+    benchAvg: side.benchAvg,
+    benchBonus: side.benchBonus,
+    outOfPositionCount: sel.outOfPositionCount,
+    guestCount: sel.guestCount,
+    missingCount: sel.missingCount,
+    gkMissing: sel.gkMissing,
+    fit: side.fit,
+    locker: side.locker,
+    coachAbility: side.coachAbility,
+    noCoach: !s.coach,
   };
 }
+
 function bestFitTactic(s) {
   let best = TACTICS[0],
     score = -1;
@@ -1109,52 +1083,24 @@ function simulateWindow(s) {
   const [from, to] = win;
   const group: DomesticGroup = footballWorld(s).domestic?.groups[s.league];
   if (group && group.played >= to) return;
-  // 保留原比分流，后台战术和阵容变动只影响本场对手的实力。
-  const sides = {};
+  // 每场开球前重新交给主帅选阵，使用存档种子隔离比分、伤病与事件随机流。
   const scorers = worldRandom(s, "scorers/" + s.league);
+  const random = worldRandom(s, "league/" + s.league);
   if (group) {
-    for (const team of s.leagueTeams) {
-      group.table[domesticId(team)] = s.table[team.id];
-      if (team.isPlayer) continue;
-      const side = domesticSide(s, s.league, domesticId(team));
-      sides[team.id] = side;
-      team.power = side.power;
-      s.world.leaguePowers[s.league][team.id] = side.power;
-    }
+    for (const team of s.leagueTeams) group.table[domesticId(team)] = s.table[team.id];
   }
   const beforeRank = s.rank;
-  // 首个比赛日正式登记，冬窗可重新选人。
   lockRegistration(s);
-  const healthyAvailable = currentRoster(s).filter(
-    (p) => !isPlayerOut(s, p),
-  ).length;
   const tour = s.director.tour;
-  const prep = round1((tour?.prep || 0) / 5);
-  const congested =
-    !!s.cupRun &&
-    !s.cupRun.eliminated &&
-    !s.cupRun.won &&
-    CUP_STAGES.some((stage) => stage.round === s.round);
-  const thin = congested && healthyAvailable < 16;
-  const rate = thin
-    ? clamp(0.06 + (15 - healthyAvailable) * 0.015, 0.06, 0.12)
-    : 0;
-  const dirMod =
-    typeof consumeDirectiveModifiers === "function"
-      ? consumeDirectiveModifiers(s)
-      : { spec: null, powerDelta: 0, fatigueMult: 1, injuryMult: 1 };
-  const fatiguePenalty = round1(
-    teamPower(s) *
-      (rate + (100 - (tour?.fitness ?? 100)) / 500) *
-      dirMod.fatigueMult,
+  const prep = round1((tour?.prep ?? 0) / 5);
+  const congested = [s.cupRun, s.domesticCupRun].some((cup) =>
+    cup && !cup.eliminated && !cup.won &&
+    cup.nodes.some((node) => node.round === s.round && node.status === "pending"),
   );
-  const playerPower =
-    teamPower(s) +
-    prep +
-    dirMod.powerDelta +
-    ((s.simMods.boost || 0) - (s.simMods.penalty || 0)) -
-    fatiguePenalty;
+  const dirMod = consumeDirectiveModifiers(s);
   const results = [];
+  let fatiguePenalty = 0;
+  let injuryRisk = 0;
   let w = 0,
     d = 0,
     l = 0,
@@ -1164,61 +1110,53 @@ function simulateWindow(s) {
 
   for (let rd = from; rd <= to; rd++) {
     // 排名在开球前冻结，避免同轮其他场次先结算而改变关键战判定。
+    const pressure = leaguePressure(s, s.league);
     const tableBefore = s.round >= 10 ? standings(s) : null;
     const fixtures = s.schedule[rd - 1] || [];
     for (let slot = 0; slot < fixtures.length; slot++) {
       const [hid, aid] = fixtures[slot];
       const ht = findTeam(s, hid),
         at = findTeam(s, aid);
-      const homeAdvRate =
-        hid === "player"
-          ? (s.director.fans ?? 60) >= 80
-            ? 0.07
-            : s.fanMood === "hostile"
-              ? 0.04
-              : 0.05
-          : 0.03;
-      const pH =
-        (hid === "player" ? playerPower : ht.power) +
-        randf(-8, 8) +
-        Math.max(0, hid === "player" ? playerPower : ht.power) * homeAdvRate;
-      const awayPressure =
-        aid === "player" && ht.power >= playerPower ? 0.98 : 1;
-      const pA =
-        (aid === "player" ? playerPower * awayPressure : at.power) +
-        randf(-8, 8);
-      const diff = pH - pA;
-      // 伤停导致已报名的队员全部缺席时，不能产生没有进球者的进球。
-      const canHomeScore =
-        hid === "player"
-          ? healthyAvailable
-          : !group || sides[hid].lineup.length;
-      const canAwayScore =
-        aid === "player"
-          ? healthyAvailable
-          : !group || sides[aid].lineup.length;
-      const gh = canHomeScore
-        ? poisson(clamp(1.32 + diff * 0.052, 0.2, 4.2))
-        : 0;
-      const gA = canAwayScore
-        ? poisson(clamp(1.18 - diff * 0.052, 0.15, 4.2))
-        : 0;
-      scoreDomesticGame(s.table[hid], s.table[aid], gh, gA);
+      const host = domesticSide(s, s.league, domesticId(ht), true, ht.power);
+      const visitor = domesticSide(s, s.league, domesticId(at), true, at.power);
       const managed = hid === "player" || aid === "player";
+      const ours = hid === "player" ? host : visitor;
+      if (managed) {
+        ours.points += dirMod.powerDelta;
+        ours.wear += (100 - (tour?.fitness ?? 100)) / 500;
+        ours.loadMult = dirMod.fatigueMult;
+        ours.injuryMult = dirMod.injuryMult;
+      }
+      for (const [team, side] of [[ht, host], [at, visitor]]) {
+        if (!team.isPlayer) {
+          team.power = side.power;
+          s.world.leaguePowers[s.league][team.id] = side.power;
+        }
+      }
+      const match = playFixture(s, host, visitor, random, undefined, pressure);
+      const { hg: gh, ag: gA } = match;
+      scoreDomesticGame(s.table[hid], s.table[aid], gh, gA);
+      const ownPlan = hid === "player" ? match.left : match.right;
       const fixture = managed
-        ? recordFixture(s, rd, hid === "player" ? gh : gA)
+        ? recordFixture(s, rd, hid === "player" ? gh : gA, ours.sel, [...ownPlan.swaps.values()])
         : null;
+      if (managed) {
+        fatiguePenalty += ownPlan.power.physical;
+        injuryRisk += ours.players.reduce((n, p) => n + strainRisk(p, s.staff.medical.level), 0)
+          * dirMod.injuryMult;
+      }
+      match.finish();
       let revenge = [];
       if (group) {
         // 玩家出场和射手沿用原实际记录，不再抽取或重复计算个人条款。
         const left =
           hid === "player"
             ? managedGoals(s, fixture)
-            : domesticGoals(sides[hid], gh, scorers);
+            : domesticGoals(host, gh, scorers);
         const right =
           aid === "player"
             ? managedGoals(s, fixture)
-            : domesticGoals(sides[aid], gA, scorers);
+            : domesticGoals(visitor, gA, scorers);
         revenge = domesticFixture(
           s,
           group,
@@ -1230,6 +1168,10 @@ function simulateWindow(s) {
           left,
           right,
         );
+      }
+      if (!group && hid === "player" && !s.scenario) {
+        // 旧档没有全世界赛历时，也按当前联赛已完成的真实主场确认散票。
+        recordGate(s, s.league, rd, s.clubId, domesticId(at));
       }
       if (managed) {
         const isHome = hid === "player",
@@ -1257,6 +1199,9 @@ function simulateWindow(s) {
           delete s.director.formerCoach;
         }
         results.push({
+          incidents: match.notes,
+          power: ownPlan.power.power,
+          fatigue: round1(ownPlan.power.physical),
           ...fixture,
           revenge,
           round: rd,
@@ -1283,24 +1228,13 @@ function simulateWindow(s) {
   s.simMods = { boost: 0, penalty: 0 };
   if (results.length) s.lastOpponent = results[results.length - 1].opponent;
 
-  for (const r of results) {
-    if (r.result === "L") {
-      s.streak.lossStreak++;
-      s.streak.unbeaten = 0;
-    } else {
-      s.streak.lossStreak = 0;
-      if (r.result === "W") s.streak.unbeaten++;
-    }
-  }
-  // 赛段结束后恢复，医疗损失从下一赛段起算。
+  // 体能和动量已逐场结算，赛段汇总仅作展示。
   if (tour) {
     tour.fitness = clamp(tour.fitness + (congested ? -8 : 10), 60, 100);
     tour.prep = round1(tour.prep * 0.6);
   }
-  const injuryRisk =
-    (0.04 - s.staff.medical.level * 0.005) *
-    (thin ? 2 : 1) *
-    dirMod.injuryMult;
+  injuryRisk /= results.length;
+  fatiguePenalty = round1(fatiguePenalty / results.length);
   s.director.adapt = Math.max(0, (s.director.adapt || 0) - results.length);
   s.rank = playerRank(s);
   s.lastWindow = {
@@ -1362,11 +1296,11 @@ function simulateWindow(s) {
     "match",
     `第 ${from}–${to} 轮战报`,
     `${w}胜 ${d}平 ${l}负 · 暂列第 ${s.rank} 名`,
-    headlineBody,
+    [headlineBody, ...results.filter((r) => r.incidents.length)
+      .map((r) => "第" + r.round + "轮 " + r.incidents.join("，"))].join(" · "),
     avg >= 2 ? "good" : avg <= 0.85 ? "bad" : "neutral",
   );
 
-  if (avg >= 2.2) shiftFanMood(s, 1, "赛段强势连捷");
   if (typeof settleDirectiveAfterWindow === "function" && dirMod.spec) {
     settleDirectiveAfterWindow(s, dirMod.spec, s.lastWindow);
   }
@@ -1387,7 +1321,6 @@ function simulateWindow(s) {
 
 // 同一赛段的联赛与欧战共享伤停，全部结束后才恢复，新增的伤病从下赛段生效。
 function finishWindowHealth(s) {
-  const starters = selectBestXI(s).xi;
   for (const p of [...s.squad, ...s.loanedPlayers, ...s.world.youth]) {
     if (recoverPlayer(s, p))
       addNews(
@@ -1398,21 +1331,5 @@ function finishWindowHealth(s) {
         "医疗组亮起绿灯，已恢复正式比赛出战资格。",
         "good",
       );
-  }
-  const roll = seasonRandom(s, "load-" + s.round);
-  if (starters.length && roll() < s.lastWindow.injuryRisk) {
-    const p = starters[Math.floor(roll() * starters.length)];
-    if (p.injuredRounds) return;
-    p.injuredRounds = 1;
-    profileOf(s, p).injuries++;
-    delete p.treatment;
-    addNews(
-      s,
-      "team",
-      "医疗报告",
-      p.name + " 肌肉拉伤",
-      "将缺席下一阶段",
-      "warn",
-    );
   }
 }

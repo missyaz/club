@@ -38,6 +38,7 @@ function appointCaptain(s, id: string) {
   if (!p || d.captain === id || s.audit || d.captainTurn === absTurn(s))
     return { ok: false, message: "本轮无法再次任命" };
   const members = changeCaptain(s, p);
+  breakLosingStreak(s);
   s.lockerRoom = clamp(s.lockerRoom + Math.min(5, members), 0, 100);
   return { ok: true, message: faction(s, p) + " 支持新任队长 " + p.name };
 }

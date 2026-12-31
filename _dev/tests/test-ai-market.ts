@@ -98,9 +98,12 @@ async function main() {
   assert.equal(E.lockPrice(s, target, "buy").reason, reason);
   assert.equal(E.lockPrice(s, owner, "sell").factor, 1.2);
   const price = { ...E.lockPrice(s, target, "buy") };
+  assert(E.validPrice({ ...price, reason: "年轻球员市场供给紧张" }, row.source));
   for (const change of [
     { reason: " " },
     { reason: "年龄较小，再次溢价" },
+    { reason: "能力达到 99，应再次溢价" },
+    { reason: "收到 €300M 报价" },
     { source: "伪造依据" },
     { factor: 1.6 },
   ])

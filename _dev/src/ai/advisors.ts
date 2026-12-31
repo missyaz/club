@@ -913,6 +913,66 @@ function salaryAdvice(s, ids: string[]) {
 }
 
 // 离线或路由无法完成时才使用本地词表。快捷问题由入口标识直接定位。
+const targetPosition = /边后卫|后腰|中卫|门将|前锋|边锋|中场/;
+
+// 明确位置优先，省略位置时沿用同一任期、同一角色上次指出的缺口。
+function targetQuestion(role: string, text: string) {
+  if (!["coach", "scout", "agent"].includes(role)) return false;
+  if (/出售|卖谁|买家|续约|下滑|溢价|水分/.test(text)) return false;
+  return /买谁|买哪个|哪个球员|要谁|去淘|人选|候选|推荐谁|推荐个|推荐几|找个替补|便宜点/.test(text) ||
+    targetPosition.test(text) && /推荐|补强|引进|签|买|便宜|替补|找/.test(text);
+}
+
+function advisorTargets(s, question: string, role: string): AdvisorLine[] {
+  const previous = s.chatLog.findLast((m) =>
+    m.role === role && m.side === "ai" && m.save === s.world.id &&
+    (!m.advisor || m.advisor.scope === adviceScope(s)));
+  const position = question.match(targetPosition)?.[0] ??
+    previous?.text.match(targetPosition)?.[0] ?? coachWishes(s).weakPos;
+  const amount = /(?:预算|不超过|最多|上限|€)\s*(\d+(?:\.\d+)?)|([\d]+(?:\.\d+)?)\s*[mM]以内/.exec(question);
+  const budget = Math.min(usableCash(s), amount ? Number(amount[1] || amount[2]) : Infinity);
+  const cheap = /便宜|性价比|淘|低价/.test(question);
+  const rows = new Map<string, {
+    key: string; name: string; age: number; ability: string;
+    fee: number; wage: number; fit: boolean; rating: number;
+  }>();
+  // 挂牌市场已有真实要价，覆盖同一人的全库参考价。
+  const direct = searchWorldPlayers(s, {
+    position, affordableOnly: true, maxFee: budget,
+    willingOnly: true, excludeUntouchable: true, limit: 100,
+    sortBy: cheap ? "fee_asc" : "ability_desc",
+  });
+  for (const hit of direct.hits) {
+    const p = hit.player;
+    if (p.position !== position || hit.windowTransferred || hit.askEst > budget) continue;
+    const view = scoutPreview(s, p);
+    rows.set(hit.key, {
+      key: hit.key, name: p.name, age: p.age, ability: view.ability,
+      fee: hit.askEst, wage: round1(p.wage_k * (hit.willing.wageMult || 1)),
+      fit: !!s.coach && fitsSystem({ ...p, traits: view.known ? p.traits : [] }, s.coach.tactic),
+      rating: hit.ability,
+    });
+  }
+  for (const item of advisorMarket(s)) {
+    const { t, key, ability, fee, wage, fit, low, high } = item;
+    if (t.position !== position) continue;
+    rows.delete(key);
+    if (fee > budget || t.marketCategory === "loan" || isWindowTransferred(s, key) ||
+        !transferWillingness(s, t).allowed || (isWindowOpen(s) && item.block)) continue;
+    rows.set(key, { key, name: t.name, age: t.age, ability, fee, wage, fit, rating: (low + high) / 2 });
+  }
+  const picks = [...rows.values()]
+    .filter((x) => contractWages(s, x.wage).change <= wageRoom(s))
+    .sort((a, b) => Number(b.fit) - Number(a.fit) ||
+      (cheap ? a.fee - b.fee : b.rating - a.rating) || a.fee - b.fee)
+    .slice(0, 4);
+  if (!picks.length) return [advisorLine(`预算 €${budget}M 和现有薪资空间内暂无愿意加盟的${position}，可考虑租借。`)];
+  return picks.map((x) => advisorLine(
+    `${x.name} · ${x.age}岁${position} · 初评 ${x.ability} · 参考 €${x.fee}M · 预计周薪 €${x.wage}K · 有加盟意愿，${x.fit ? "契合打法" : "需磨合"}`,
+    x.key, true,
+  ));
+}
+
 function localTopic(role, q) {
   if (
     role === "coach" &&
@@ -949,8 +1009,11 @@ function advisorEvidence(
   topic,
   ids: string[],
   question = "",
+  role = "coach",
 ): AdvisorLine[] {
   switch (topic) {
+    case "targets":
+      return advisorTargets(s, question, role);
     case "tactics": {
       const named = s.squad.filter((p) => ids.includes(personKey(p)));
       if (named.length && s.coach)
@@ -1012,6 +1075,23 @@ function advisorDirectory(s, role, question: string) {
     }));
 }
 
+// 金额必须连同单位出现于证据，模型不能创造新交易、承诺或披露隐藏数值。
+function validAdvisorReply(plan, lines: AdvisorLine[]): boolean {
+  if (typeof plan?.text !== "string" || !plan.text.trim() || plan.text.length > 1200 ||
+      Object.keys(plan).some((key) => !["text", "highlightIds"].includes(key))) return false;
+  if (plan.highlightIds && (!Array.isArray(plan.highlightIds) ||
+      plan.highlightIds.some((id) => !lines.some((line) => id && line.id === id)))) return false;
+  const normalize = (text: string) => text.normalize("NFKC").replace(/\s/g, "").toUpperCase();
+  const evidence = normalize(lines.map((line) => line.text).join("。"));
+  const answer = normalize(plan.text);
+  const amounts = /€[+−-]?\d+(?:\.\d+)?[MK]?|\d+(?:\.\d+)?(?:[MK]|万欧元|亿欧元)/g;
+  const allowed = new Set(evidence.match(amounts));
+  if ((answer.match(amounts) ?? []).some((value) => !allowed.has(value))) return false;
+  if (/(已|正式)(经)?(成交|签约|承诺|报价|接受报价|达成协议)|保证首发|真实能力|隐藏潜力/.test(answer)) return false;
+  return (answer.match(/(?:能力|潜力|初评)[:为]?\d+(?:[–-]\d+)?/g) ?? [])
+    .every((value) => evidence.includes(value));
+}
+
 async function answerConsultation(
   s,
   cfg,
@@ -1024,7 +1104,7 @@ async function answerConsultation(
   keywords: string[] = [],
 ) {
   const scope = adviceScope(s);
-  const lines = advisorEvidence(s, topic, ids, question);
+  const lines = advisorEvidence(s, topic, ids, question, role);
   if (!lines.length)
     lines.push(advisorLine("暂无符合条件的记录，请核对球员归属或当前报告。"));
   const recommendations = lines.filter((l) => l.recommend).map((l) => l.id);
@@ -1049,20 +1129,8 @@ async function answerConsultation(
     recommendations,
     reasons: lines.filter((line) => line.recommend).map((line) => line.text),
   };
-  const same = previous?.advisor.fingerprint === fingerprint;
-  const repeated =
-    same &&
-    previous.turn === absTurn(s) &&
-    !(
-      topic === "sale" &&
-      fundingGoal(question, usableCash(s)).target !== undefined
-    );
-  const start = repeated
-    ? "依据没有变化。"
-    : previous && !same
-      ? "按最新情况重新评估。"
-      : "";
-  // 模型只能引用当前授权证据并选择解释重点。金额、结论和球员一律由本地渲染。
+  // 保留上次结论用于比较，具体追问每次都重新作答。
+  const changed = previous && previous.advisor.fingerprint !== fingerprint;
   const plan = await runSkill(s, cfg, "advice", {
     phase: "advisor",
     messageId,
@@ -1081,7 +1149,7 @@ async function answerConsultation(
   // 同一回合也可能改合同或报名，异步返回后重新取数，丢弃过期建议。
   if (
     cfg.enabled &&
-    stableUnitHash(JSON.stringify(advisorEvidence(s, topic, ids, question))) !==
+    stableUnitHash(JSON.stringify(advisorEvidence(s, topic, ids, question, role))) !==
       fingerprint
   )
     return answerConsultation(
@@ -1095,33 +1163,13 @@ async function answerConsultation(
       messageId,
       keywords,
     );
-  const valid =
-    plan &&
-    Object.keys(plan).length === 1 &&
-    Number.isInteger(plan.highlight) &&
-    !!lines[plan.highlight];
-  const rendered = lines.map((line, i) =>
-    valid && i === plan.highlight ? "重点 · " + line.text : line.text,
-  );
-  const followups = {
-    tactics: "下单前比较队内轮换和替代者的首年成本，别重复补强同一位置。",
-    review: "先精查不确定性最大的人，再核对合同归属。",
-    value: "首年成本按参考价加 52 周新增工资比较，仍要留出佣金。",
-    decline: "对比同一人的换季能力记录，别仅凭一场低分决定出售。",
-    finance: "工资空间按周算，不能直接充当转会现金。",
-    sale: "分期尾款不能用于本期补位，出售前先落实替补。",
-    sponsor: "制订现金计划时先排除尚未收到的尾款。",
-    interest: "收到正式报价后再确认球员是否愿意离队。",
-    rumor: "仅有市场风声时，先别承诺转会费或出场安排。",
-    renewal: "先处理合同期限短且有离队诉求的人。",
-    salary: "把每周节省乘以合同周数，再减去新增的一次性支出。",
-  };
-  const detail = followups[topic];
-  const text = repeated
-    ? previous.text === start + detail
-      ? "仍无新增证据。上次结论是「" + lines[0].text + "」"
-      : start + detail
-    : start + rendered.join("\n");
+  const valid = validAdvisorReply(plan, lines);
+  const legacy = plan && Object.keys(plan).length === 1 &&
+    Number.isInteger(plan.highlight) && !!lines[plan.highlight];
+  const local = lines.map((line, i) =>
+    legacy && i === plan.highlight ? "重点 · " + line.text : line.text,
+  ).join("\n");
+  const text = valid ? plan.text.trim() : (changed ? "按最新情况重新评估。" : "") + local;
   return {
     speaker,
     text,
@@ -1129,6 +1177,6 @@ async function answerConsultation(
     advisor,
     support: false,
     delta: 0,
-    viaLLM: !!valid,
+    viaLLM: valid || !!legacy,
   };
 }

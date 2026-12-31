@@ -165,7 +165,7 @@ function leagueReward(s, promotion?) {
         (f) => f.season === s.season && f.event === "academy-promotion",
       );
       detail = `${promoted ? "已提拔" : "未提拔"}青训，球迷${fanMoodMeta(s).label}`;
-      bonus = (promoted ? 2 : 0) + (s.fanMood === "fervent" ? 2 : 0);
+      bonus = (promoted ? 2 : 0) + (fanSupport(s) >= 80 ? 2 : 0);
       break;
     }
     case "意甲": {

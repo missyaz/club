@@ -86,7 +86,7 @@ for (const former of [false, true]) {
   assert.equal(after.cash, bid.decision.includes("批准") ? bid.cash : 0);
 }
 
-// 还没有世界变化记录的静态球队也参与结算，绝不改底库或给在任队发第二笔拨款。
+// 后台队已在 T01 收季票款。以相同现金核对工资结算，绝不改底库或重复发放。
 {
   const s = fresh();
   const id = "esp_mad_white";
@@ -95,10 +95,11 @@ for (const former of [false, true]) {
   const manager = E.worldClub(s, s.clubId);
   const cash = manager.cash;
   const ref = E.newGame(id);
+  assert(s.career.sim.clubs[id].operations.ticketPolicy.seasonLocked);
+  ref.cash = s.career.sim.clubs[id].cash;
   const pay = E.annualWageSettlement(ref, {
     budgetNext: base.finance.transfer_budget_m,
   });
-  assert.equal(s.career.sim.clubs[id], undefined);
   E.openWorldYear(s);
   const club = E.worldClub(s, id);
   assert.equal(club.cash, pay.cashAfter);
@@ -114,6 +115,8 @@ for (const former of [false, true]) {
   const s = fresh();
   const id = "esp_mad_white";
   const sim = s.career.sim;
+  // 模拟启动时没有建立后台账本的旧档。
+  delete sim.clubs[id];
   assert.equal(sim.clubs[id], undefined);
   const reference = E.newGame(id);
   const expected = E.annualWageSettlement(reference, {

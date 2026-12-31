@@ -24,6 +24,8 @@ function ensureDirector(s) {
     fog: true,
     captain: s.squad.find((p) => p.profile?.captain)?.player_id,
   };
+  // 老档首次计票前也要有看台基线，避免空值进入上座率与现金计算。
+  s.director.fans ??= 60;
   // v2 的改选事件只在个人档案上留痕，升级后同步到阵容和反制入口。
   if (s.director.version === 2) {
     const captain =

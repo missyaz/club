@@ -99,8 +99,10 @@ function turn(s, year: number, round: number) {
   const loaded = JSON.parse(JSON.stringify(s));
   E.selectTicket(loaded, 2);
   E.recordGate(loaded, s.league, 1, s.clubId, away);
-  assert.equal(loaded.cash, cash + 0.5);
-  assert.equal(loaded.ffpMargin, margin + 0.5);
+  const bill = E.clubOperations(loaded).ticketLedger[0];
+  assert.equal(E.clubOperations(loaded).ticketLedger.length, 1);
+  assert.equal(loaded.cash, cash + bill.cashReceived);
+  assert.equal(loaded.ffpMargin, margin + bill.recognizedIncome);
   assert.equal(loaded.director.fans, 100);
   E.recordGate(loaded, s.league, 3, s.clubId, away);
   assert.equal(loaded.director.fans, 99);
@@ -108,6 +110,53 @@ function turn(s, year: number, round: number) {
   E.recordGate(loaded, s.league, 4, s.clubId, away);
   assert.equal(loaded.director.fans, 100);
 }
+// 季票先收现金，每个联赛主场只摊一次。中立决赛只出票据，不产生主场收入。
+{
+  const s = fresh();
+  const op = E.clubOperations(s);
+  // 满级看台和最高票价必须能原样持久化。
+  op.completions = { stadium: [1, 1, 1] };
+  const cash = s.cash;
+  const margin = s.ffpMargin;
+  const draft = { ...op.ticketPolicy, regularPrice: 80 };
+  assert.ok(E.floatTicketPrices(s, draft).ok);
+  assert.ok(!E.floatTicketPrices(s, draft).ok);
+  assert.ok(E.applyTicketPrices(s, draft).ok);
+  turn(s, 1, 2);
+  E.beginOperations(s);
+  E.beginOperations(s);
+  const advance = op.ticketPolicy.seasonTotalCash;
+  assert.equal(s.cash, cash + advance);
+  assert.equal(s.ffpMargin, margin);
+  assert.equal(E.financialStatementSummary(s).revenue.matchday, 0);
+  assert.ok(!E.applyTicketPrices(s, { ...draft, seasonPricePerGame: 30 }).ok);
+  const count = op.seasonHomeRemaining;
+  assert.equal(count, 19);
+  for (let rd = 1; rd <= count; rd++) {
+    const before = s.cash;
+    const b = E.recordGate(s, s.league, rd, s.clubId, "eng_south_gulls");
+    assert.equal(b.capacity, 35000);
+    assert.equal(b.sellable, 32200);
+    assert.equal(b.price, 80);
+    assert.equal(s.cash, Math.round((before + b.cashReceived) * 10) / 10);
+    assert.equal(op.seasonHomeRemaining, count - rd);
+  }
+  assert.equal(op.deferredSeasonTicket, 0);
+  const saved = E.clubOperations(JSON.parse(JSON.stringify(s))).ticketLedger[0];
+  assert.equal(saved.price, 80);
+  assert.equal(saved.capacity, 35000);
+  assert.equal(E.financialStatementSummary(s).revenue.matchdayBreakdown.seasonRecognized, advance);
+  for (const venue of ["home", "away", "neutral"]) {
+    const b = E.settleMatchdayGate(s, {
+      compType: "domestic_cup", compName: "足总杯", round: op.ticketLedger.length,
+      opponentId: "eng_south_gulls", venue,
+    });
+    assert.equal(b.ownerShare, venue === "neutral" ? 0 : 0.45);
+    assert.equal(b.recognizedIncome, Math.round(b.netGate * b.ownerShare * 10) / 10);
+    if (venue === "neutral") assert.equal(b.cashReceived, 0);
+  }
+}
+
 // 东亚巡回的既有收入和球衣款独立于市场推广。
 {
   const s = fresh();

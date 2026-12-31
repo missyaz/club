@@ -169,7 +169,40 @@ async function replay() {
   s.cash = 115.4;
   const first = await ask("cfo", 0);
   appendMessage(s, { ...first, side: "ai" }, "cfo", first.ids);
-  assert.match((await ask("cfo", 0)).text, /依据没有变化/);
+  assert.equal((await ask("cfo", 0)).text, first.text);
+  answer = () => ({ text: "可以动用 €115.4M，签约前留好工资空间。" });
+  assert.equal((await ask("cfo", 0, cfg)).viaLLM, true);
+  answer = () => ({ text: "可以动用 €999M。" });
+  assert.equal((await ask("cfo", 0, cfg)).viaLLM, false);
+  const targets = await ask("coach", "需要哪个后腰我去淘？");
+  assert.match(targets.text, /后腰.*初评.*周薪/);
+  assert.ok(targets.ids.length >= 1 && targets.ids.length <= 4);
+  appendMessage(s, { ...targets, side: "ai" }, "coach", targets.ids);
+  assert.match((await ask("coach", "便宜点的人选呢？")).text, /后腰/);
+  // 追问没有再说位置。深度模式必须沿用本档主帅的上一条建议，候选编号来自本轮证据。
+  const followup = "便宜点的人选呢？";
+  const deep = { ...cfg, mode: "deep" };
+  let candidate = "";
+  answer = (task) => {
+    if (task.phase !== "advisor") return { intent: "support", ids: [], keywords: [] };
+    assert.equal(task.role, "coach");
+    assert.equal(task.question, followup);
+    const first = task.evidence[0];
+    assert.match(first.summary, /后腰.*初评.*周薪/);
+    candidate = first.id;
+    return {
+      text: "想省预算，我会先谈这名后腰。" + first.summary,
+      highlightIds: [candidate],
+    };
+  };
+  const cheaper = await ask("coach", followup, deep);
+  assert.equal(cheaper.viaLLM, true);
+  assert.ok(candidate && cheaper.advisor.recommendations.includes(candidate));
+  assert.match(cheaper.text, /^想省预算/);
+  answer = () => ({ text: "先联系这名后腰。", highlightIds: ["unknown-player"] });
+  const invalid = await ask("coach", followup, deep);
+  assert.equal(invalid.viaLLM, false);
+  assert.match(invalid.text, /后腰.*初评/);
   s.wageCap = 3702.7;
   assert.match((await ask("cfo", 0)).text, /最新情况.*超额 €0.1K/);
   s.wageCap = 4221.2;

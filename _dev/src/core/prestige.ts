@@ -22,10 +22,7 @@ function effectiveClubRep(s) {
   if (s.cupRun && !s.cupRun.eliminated && inEuroTopFlight) {
     if (s.cupRun.isUCL || /欧冠/.test(String(s.cupRun.name || ""))) {
       compMod = 280;
-    } else if (
-      (s.board && s.board.target_max_rank <= 7) ||
-      Number(s.cupRun.stageIdx || 0) > 0
-    ) {
+    } else {
       compMod = 120;
     }
   } else if (

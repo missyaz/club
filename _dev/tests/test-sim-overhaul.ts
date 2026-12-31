@@ -21,7 +21,8 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInContext(
   script.replace(
     "const Engine = {",
-    "const Engine = { demandedWage, seniorTarget, recordGate, settleOperations, beginOperations, worldClub, worldRoster, autonomousMarket, openAuction, activeAuction, marketPerson,",
+    "const Engine = { matchSide, freshClubForm, momentumRate, fixtureLoad, strainRisk, selectionWeights, " +
+      "demandedWage, seniorTarget, recordGate, settleOperations, beginOperations, worldClub, worldRoster, autonomousMarket, openAuction, activeAuction, marketPerson,",
   ),
   env,
 );
@@ -453,4 +454,81 @@ function fresh(club = "eng_man_red") {
   assert.ok(movesAfter > movesBefore, "AI 世界市场接入需求与分层后不应死锁（应有真实成交）");
 }
 
-console.log("✓ 模拟经营核心玩法重构（Phase 0–3）全量回归测试通过！");
+// 同一个球员池交给后台，基准战力应与总监任职时一致。状态上下限与缺人损耗分别核算。
+{
+  const s = fresh();
+  const side = E.matchSide(s, s.clubId, s.league, false);
+  const active = E.computeSidePower(side);
+  const other = fresh("esp_mad_white");
+  const background = E.matchSide(other, s.clubId, s.league, false);
+  assert(Math.abs(active.basePower - E.computeSidePower(background).basePower) <= 0.1);
+  assert.equal(active.basePower, side.xiBase + side.benchBonus + side.coachAbility * 0.85);
+  const form = E.freshClubForm();
+  const high = E.computeSidePower({
+    ...side, locker: 100, fit: 1, support: 100, form: { ...form, wins: 9, shock: 0.018 },
+  }, { home: true, motivation: 1, points: 100 });
+  assert.equal(high.softRate, 0.08);
+  assert.equal(high.points, 4);
+  assert(high.nearLimit);
+  const low = E.computeSidePower({
+    ...side, locker: 0, fit: 0, support: 0, wear: 0.5, posPenalty: -20,
+    form: { ...form, losses: 9, shock: -0.022 }, resilience: 1.35,
+  }, { home: true, motivation: -1, points: -100 });
+  assert.equal(low.softRate, -0.1);
+  assert.equal(low.momentum, -0.045);
+  assert.equal(low.posPenalty, -10);
+  assert.equal(low.physical, low.basePower * 0.12);
+  for (const [support, venue] of [[24, -0.008], [25, 0.01], [45, 0.03], [65, 0.038], [80, 0.05]]) {
+    assert.equal(E.computeSidePower({ ...side, support }, { home: true }).venue, venue);
+    assert.equal(E.computeSidePower({ ...side, support }, { home: true, neutral: true }).venue, 0);
+    assert.equal(E.computeSidePower({ ...side, support }).venue, 0);
+  }
+  assert.equal(E.momentumRate({ ...form, wins: 5 }, 1), 0.022);
+  assert.equal(E.momentumRate({ ...form, losses: 3 }, 0.5), -0.0125);
+}
+
+// 真实比分采样，用同一条稳定随机流同时检查冷门与红牌频率。
+{
+  const random = E.NEWGEN.stream("plus15");
+  const counts = [0, 0, 0];
+  let reds = 0;
+  for (let i = 0; i < 100000; i++) {
+    const { hg, ag, notes } = E.simulateScore(15, random);
+    counts[1 + Math.sign(ag - hg)]++;
+    if (notes.some((text) => text.includes("红牌"))) reds++;
+  }
+  const [wins, draws, losses] = counts;
+  assert(wins >= 65000 && wins <= 72000);
+  assert(draws >= 18000 && draws <= 22000);
+  assert(losses >= 10000 && losses <= 14000);
+  assert(reds >= 8000 && reds <= 10000);
+}
+
+// 总监只控制战略。主帅关系决定执行权重，替补与连续首发分别影响脚感和健康。
+{
+  const s = fresh();
+  const player = { ...s.squad[0], age: 20, position: "边锋", fitness: 69, startsInRow: 2 };
+  const rested = { ...player, startsInRow: 0 };
+  assert(E.fixtureLoad(player, "高位逼抢", 1) > E.fixtureLoad(rested, "高位逼抢", 1));
+  assert(E.strainRisk(player, 1) > E.strainRisk(rested, 1));
+  assert(E.strainRisk(player, 4) < E.strainRisk(player, 1));
+  assert.equal(E.matchFitness({ fitness: 85, sharpness: 100 }), 1);
+  assert.equal(E.matchFitness({ fitness: 54, sharpness: 50 }), 0.82 * 0.94);
+  const weight = (rotation, relation, priority) => E.selectionWeights([player],
+    { rotation, relation, power: 60 }, priority, true, false).get(player);
+  assert(weight("均衡轮换", 80, "三线争冠") < weight("死操主力", 80, "三线争冠"));
+  assert(weight("均衡轮换", 80, "杯赛锻炼新人") > weight("均衡轮换", 20, "杯赛锻炼新人"));
+  assert(!E.setSportingPriority(s, "指定门将").ok);
+  assert(E.setSportingPriority(s, "保护伤员").ok);
+  assert.equal(E.rotationReport(s).priority, "保护伤员");
+  s.round = 5;
+  E.beginRound(s);
+  const items = s.director.worldBrief.items;
+  assert(items.length >= 2 && items.length <= 4);
+  assert(items.filter((item) => item.tag === "欧陆头条").length <= 1);
+  assert(s.squad.some((p) => p.sharpness < 100));
+  assert(s.squad.some((p) => p.fitness < 100));
+  assert(Object.values<any>(s.career.sim.clubs).some((c) => c.loads && c.form));
+}
+
+console.log("模拟经营、战力封顶、爆冷概率、轮换与世界简报回归通过");

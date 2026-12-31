@@ -343,7 +343,8 @@ async function chatWithPersona(
       : AI_PERSONAS.find((p) => p.id === role).role;
   // 快捷咨询已有范围，不让第二次意图判断把问题退回给玩家。
   const persona = AI_PERSONAS.find((p) => p.id === role);
-  const topic = quick ?? advisorTopics[role][persona.prompts.indexOf(text)];
+  const topic = quick ?? advisorTopics[role][persona.prompts.indexOf(text)] ??
+    (targetQuestion(role, text) ? "targets" : undefined);
   const consult = topic && topic !== "press" && topic !== "support";
   let online = consult
     ? await answerConsultation(
@@ -617,12 +618,37 @@ function observeClub(s) {
   };
   return w.lastObservation;
 }
+// 文案使用本地占位符，与已冻结的选题、签表和民意结果合并，不改变选项及后果。
+function applyDirectorCopy(s, response) {
+  const shortLine = editorialLine;
+  const pc = ensureV40(s).press;
+  const prompts = response.questions;
+  if (pc?.active && !pc.step && pc.round === s.round && Array.isArray(prompts) &&
+      prompts.length === 2 && prompts[0] !== prompts[1] &&
+      prompts.every((q) => shortLine(q) && q.split("{话题}").length === 2)) {
+    pc.questions.forEach((q, i) => {
+      q.prompt = prompts[i].replace("{话题}", () => q.prompt);
+    });
+  }
+  if (shortLine(response.brief))
+    addNews(s, "event", "更衣室短讯", "训练场边", response.brief, "info");
+  if (Array.isArray(response.fanLines) && response.fanLines.length === 3 &&
+      response.fanLines.every(shortLine)) {
+    Object.defineProperty(s.world, "fanLines", {
+      configurable: true, enumerable: false, value: response.fanLines,
+    });
+  }
+}
+
 async function narrateRound(s, cfg) {
   if (s.gameOver) return;
   const w = s.world;
+  if (!s.audit && w.editedAt === worldTurn(s)) return;
   const token = storyToken(s);
   const state = observeClub(s);
   const deep = cfg.enabled && cfg.mode === "deep";
+  // 离线和混合模式只用第一套。深度模式等待本回合的选择，超时仍由本地锁签。
+  if (!deep && !s.audit) selectCupDraw(s, 0, "");
   const cards = s.inboxEvents.filter(
     (c) =>
       !c.isAI &&
@@ -695,7 +721,9 @@ async function narrateRound(s, cfg) {
         if (validNarrative(bio?.text)) rare.biography = bio.text;
       }
     }
-    if (deep || (cfg.enabled && state.score >= 70)) {
+    const focus = s.director.worldBrief?.items.some((item) => item.tag === "欧陆头条") ||
+      s.lastWindow?.round === s.round && s.lastWindow.results.some((g) => Math.abs(g.gf - g.ga) >= 3);
+    if (deep || (cfg.enabled && (state.score >= 70 || focus))) {
       // 复盘线索须仍有未完成的对应义务，不能把预测直接写入事实。
       const lead =
         w.nextLead?.season === s.season &&
@@ -710,21 +738,33 @@ async function narrateRound(s, cfg) {
         )
           ? w.nextLead
           : null;
+      const editorial = editorialInput(s, deep);
       const response = await runSkill(s, cfg, "round", {
         ...state,
         // 观察结果中的 sources 只有编号，不能覆盖导演需要的事实正文。
         recentSourceIds: state.sources,
         ...eventInput(s),
+        editorial,
         lead,
         themes: themes.map((t) => t[0]),
       });
       if (!stillCurrent(s, token)) return;
-      if (response?.event && validateEvent(s, response.event))
+      if (w.editedAt === worldTurn(s)) return;
+      w.editedAt = worldTurn(s);
+      applyEditorialCopy(s, response ?? {}, editorial, deep);
+      if (response?.event && validateEvent(s, response.event)) {
         w.candidate = response.event;
+        w.candidateDeep = deep;
+        logAiDispatch(s, "回合导演", "accepted", "已安排原创事件 · " + response.event.title);
+      } else {
+        logAiDispatch(s, "回合导演", response?.event ? "rejected" : "fallback",
+          response?.event ? "人物、事实或选项不符合规则" : "未返回原创事件，沿用本地安排");
+      }
+      if (deep && response) applyDirectorCopy(s, response);
       if (deep && themes.some((t) => t[0] === response?.theme))
         w.nextTheme = response.theme;
       if (
-        typeof response?.meeting === "string" &&
+        validNarrative(response?.meeting) &&
         w.meetingSource !== response.source &&
         visibleFacts(s).some((f) => f.id === response.source)
       ) {
@@ -752,12 +792,12 @@ async function narrateRound(s, cfg) {
           f.person ? [f.person] : [],
         );
       }
-      if (deep && state.sources.length) {
+      if (deep && state.sources.length && !editorial.stories.length) {
         const news = await runSkill(s, cfg, "media-news", state);
         if (!stillCurrent(s, token)) return;
         if (
           state.sources.includes(news?.source) &&
-          typeof news.text === "string"
+          validNarrative(news.text)
         )
           addNews(s, "event", "媒体", w.theme, news.text, "info");
       }

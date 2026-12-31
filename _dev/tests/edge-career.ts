@@ -4,6 +4,35 @@ const path = require("node:path");
 const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "director-"));
 const html = fs.readFileSync("index.html", "utf8");
 const testLocal = process.argv.includes("--local-storage");
+// 指定 --legacy-tickets 时，从升级前的离线包实际打到 T05，避免手写流水掩盖格式变更。
+function legacyTicketSave() {
+  const previous = require("node:child_process").execFileSync(
+    "git",
+    ["show", "bfebccc:index.html"],
+    { cwd: __dirname, encoding: "utf8", maxBuffer: 32000000 },
+  );
+  const source = previous.match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace("const Engine = {", "const Engine = {snapshot,");
+  const scope: any = {};
+  require("node:vm").compileFunction(source, ["globalThis"])(scope);
+  const legacy = scope.FD_ENGINE;
+  legacy.setRng(() => 0.35);
+  const s = legacy.newGame("eng_man_red");
+  while (s.round < 5) {
+    if (s.round === 2) {
+      legacy.selectTour(s, 0);
+      legacy.settleTour(s, false);
+    }
+    for (const card of [...s.inboxEvents]) {
+      if (!card.options.some((_, i) => legacy.resolveEvent(s, card.uid, i).ok))
+        throw Error(card.title);
+    }
+    const step = legacy.advanceRound(s);
+    if (!step.ok) throw Error(step.message);
+  }
+  return JSON.stringify(legacy.snapshot(s));
+}
+const legacySave = process.argv.includes("--legacy-tickets") ? legacyTicketSave() : null;
 // 用真实页面入口加载后点击操作。测试脚本只进入临时副本。
 const script = `
 // 仅把测试结果传给本机测试进程。
@@ -17,6 +46,45 @@ const observer = new MutationObserver(async () => {
   const pick = act => document.querySelector('[data-act="'+act+'"]:not(:disabled)');
   if (!pick("lobby-league")) return;
   observer.disconnect();
+  if (${!!legacySave}) {
+    Engine.setRng(() => 0.35);
+    await importSave(await (await fetch("/legacy.clubsave")).text());
+    const game = App.state;
+    const old = game.ledger.filter(row => row.label.includes("主场票房"));
+    if (old.length !== 4 || old.some(row => row.amount !== 0.5))
+      throw Error("旧档票房样本变化");
+    // 同时核对引擎、商业页及存档。旧票房算一次，新票据不再叠加现金流水。
+    function checkFinance(s, cash, ffp, income, bills) {
+      const fin = Engine.financialStatementSummary(s);
+      const tickets = Engine.clubOperations(s).ticketLedger || [];
+      if (s.cash !== cash || s.ffpMargin !== ffp || fin.revenue.matchday !== income ||
+          tickets.length !== bills || fin.deferred.seasonTicket !== 0)
+        throw Error("混合票房不符 " + [s.cash, s.ffpMargin, fin.revenue.matchday, tickets.length]);
+      App.tab = "ops";
+      App.opsSub = "biz";
+      render();
+      const box = [...document.querySelectorAll(".kv-box")].find(el =>
+        el.textContent.includes("已确认比赛日收入"));
+      if (box?.querySelector("strong")?.textContent !== "€" + income + "M")
+        throw Error("商业页比赛日收入不符");
+    }
+    checkFinance(game, 97, 18, 2, 0);
+    for (const card of [...game.inboxEvents]) {
+      const result = Engine.resolveEvent(game, card.uid, 0);
+      if (!result.ok) throw Error(result.message);
+    }
+    const step = Engine.advanceRound(game);
+    if (!step.ok) throw Error(step.message);
+    // 联赛四笔各 0.4，杯赛客场分成 0.2，另有 0.4 奖金不计入票房。
+    checkFinance(game, 99.2, 20.1, 3.8, 5);
+    await flushJournal(game);
+    const folder = await saveRoot.getDirectoryHandle(game.world.id);
+    const restored = await readFolder(folder, game.world.id);
+    activateCareer(restored);
+    checkFinance(restored, 99.2, 20.1, 3.8, 5);
+    finish("PASS T05-T06 + reload: cash 99.2 FFP 20.1 gate 2 + 1.8 = 3.8");
+    return;
+  }
   if (${testLocal}) {
     // 清空内存索引，检查启动流程能否从真实 localStorage 恢复多档。
     const restart = async () => {
@@ -217,8 +285,14 @@ const observer = new MutationObserver(async () => {
         original.ffpMargin !== initialMargin - 3) throw Error("市场扣款错误");
     officePage("ops");
     officeAction("主场定价与票房");
-    officeAction("改为优惠票价");
-    if (club().ticket !== 0) throw Error("票价未更新");
+    // 预设只改草稿，确认后用真实票价策略判断档位，避免读取旧版的 ticket 字段。
+    document.querySelector('[data-act="ticket-preset"][data-index="0"]').click();
+    if (currentTicketPreset(club()) !== 1) throw Error("草稿提前生效");
+    click("ticket-float");
+    if (!club().ticketPolicy.lastFloatSummary || pick("ticket-float"))
+      throw Error("放风后缺少反馈或仍能重复试探");
+    click("ticket-apply");
+    if (currentTicketPreset(club()) !== 0) throw Error("票价未更新");
     officePage("ops");
     officeAction("董事会多年计划");
     officeAction("提出三年计划");
@@ -344,6 +418,9 @@ const observer = new MutationObserver(async () => {
   document.querySelector('form [name="wage"]').value="50";
   click("senior-dispatch");
   tab("inbox");
+  // 本用例验证受邀跳槽。赛季开始时约定前六目标，排名和信任仍由比赛及经营决定。
+  App.state.career.sim.seed = 14;
+  App.state.board.target_max_rank = 6;
   let restored=false, timed=false, intake=false;
   for(let i=0;i<70;i++){
     const s=App.state;
@@ -414,6 +491,8 @@ const observer = new MutationObserver(async () => {
       continue;
     }
     if(s.round===9&&!intake){
+      // 到冬窗结束后再设置资深总监档位，避免改变前半季的引援条件。
+      s.career.reputation = 85;
       document.querySelector('[data-act="intake"][data-kind="sell"]').click();
       if(s.director.intake.length!==2)throw Error("青训出售失败");
       intake=true;
@@ -480,6 +559,11 @@ const page = html.replace("<script>", setup).replace(
 let pending: any;
 let complete = false;
 const server = require("node:http").createServer((req, res) => {
+  if (req.url === "/legacy.clubsave" && legacySave) {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.end(legacySave);
+    return;
+  }
   if (req.url === "/") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(page);
@@ -512,7 +596,7 @@ server.listen(0, "127.0.0.1", () => {
       windowsHide: true,
       encoding: "utf8",
       maxBuffer: 16000000,
-      timeout: 40000,
+      timeout: 90000,
     },
     (error, stdout) => {
       server.close();

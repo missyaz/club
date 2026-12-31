@@ -258,7 +258,8 @@ function validPrice(v, source) {
     !!v.reason.trim() &&
     v.reason.length <= 120 &&
     // source 必须逐字对应本地供需。允许自然语言说明，不让已计价的因素再次调价。
-    !/年龄|年轻|高龄|老将|\d+\s*岁|能力|潜力|工资|薪资|周薪|年薪|合同|解约金|伤病|忠诚度|€|[\r\n]/.test(
+    !/再(?:次)?(?:加价|溢价|计价|折价)/.test(v.reason) &&
+    !/€\s*\d|\d+(?:\.\d+)?\s*(?:岁|[MK]|万欧|亿欧)|(?:能力|潜力|薪资|工资|年龄|合同|解约金|忠诚度)\D{0,6}\d|[\r\n]/i.test(
       v.reason,
     ) &&
     Number.isFinite(v.factor) &&
@@ -389,6 +390,14 @@ function storySources(s) {
   return rows;
 }
 
+// 非枚举属性只供当前会话查看，不进入存档和回合快照。
+function logAiDispatch(s, skill: string, status: "accepted" | "rejected" | "fallback", reason: string) {
+  Object.defineProperty(s.world, "aiLastLog", {
+    configurable: true, enumerable: false,
+    value: { round: s.round, skill, status, reason },
+  });
+}
+
 function eventInput(s) {
   return {
     actions: Object.keys(actionHints),
@@ -435,11 +444,11 @@ function validateEvent(s, event) {
   const p = s.squad.find((p) => personKey(p) === event?.pid);
   if (
     !p ||
-    !visibleFacts(s).some(
+    (event.source != null && event.source !== "situation" && !visibleFacts(s).some(
       (f) => f.id === event.source && (!f.person || f.person === event.pid),
-    ) ||
+    )) ||
     ![event.title, event.text].every(
-      (x) => typeof x === "string" && x.trim(),
+      (x) => validNarrative(x) && x.length <= 300,
     ) ||
     !Array.isArray(event.options) ||
     event.options.length < 2 ||
@@ -450,8 +459,7 @@ function validateEvent(s, event) {
   const seen = new Set();
   for (const o of event.options) {
     if (
-      typeof o?.label !== "string" ||
-      !o.label.trim() ||
+      !validNarrative(o?.label) || o.label.length > 64 ||
       !Array.isArray(o.actions) ||
       !o.actions.length ||
       o.actions.some(
@@ -499,7 +507,7 @@ function validateEvent(s, event) {
     id: "original:" + actions.join(","),
     no: 0,
     tag: "原创",
-    cooldown: 9,
+    cooldown: 6,
     fingerprint: choices
       .map((o) => o.types.slice().sort().join(","))
       .sort()

@@ -477,11 +477,11 @@ function hireCoach(s, coachId, graduate?: CoachCandidate) {
     hiredSeason: s.season,
   };
   // 任期从实际签约的回合开始，同一回合换帅也要保留两段履历。
+  breakLosingStreak(s, s.clubId, true);
   recordCoachTerm(s, s.clubId, s.coach);
   delete s.director.backup;
   delete s.director.intention;
   if (s.round >= 5) {
-    s.simMods.boost = (s.simMods.boost || 0) + 3;
     s.lockerRoom = clamp(s.lockerRoom + 5, 0, 100);
   }
   s.bet = null;

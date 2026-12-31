@@ -298,7 +298,9 @@ function renderHeaderAlerts(s) {
   ) {
     alerts.push({
       tone: "warn",
-      html: `<div class="alert-main">${icon("alert", "ico-sm")}<strong>${s.espionage.caughtRole ? "已锁定内鬼待处置" : "疑似内部泄密"}</strong></div><button class="mini-btn warn" data-act="goto-tab" data-tab="staff">去处理</button>`,
+      html: `<div class="alert-main">${icon("alert", "ico-sm")}
+        <strong>${s.espionage.caughtRole ? "已锁定内鬼待处置" : s.espionage.canary ? "金丝雀钓鱼中" : "疑似内部泄密"}</strong>
+        </div><button class="mini-btn warn" data-act="goto-tab" data-tab="staff" data-focus="espionage">${s.espionage.canary ? "查看进度" : "去处理"}</button>`,
     });
   }
   const del = Engine.ensureDelegation(s);
@@ -334,6 +336,24 @@ function renderHeaderAlerts(s) {
       </div>`,
     )
     .join("");
+}
+
+// 办公室和各业务页共用相同的可用资金、风险阈值和声望口径。
+function renderClubHeadMetrics(s): string {
+  const cells = footballWorld(s).unemployed
+    ? [
+        ["世界进度", `S${worldSeason(s)} · T${s.round}`, "#fff"],
+        ["总监声望", s.career.reputation, "#a9dcc3"],
+        ["公开空缺", vacanciesNow(s).length + " 个职位", "#fff"],
+      ]
+    : [
+        ["可用预算", `€${usableCash(s)}M`, "#a9dcc3"],
+        ["FFP 余量", fmtEurSigned(s.ffpMargin), s.ffpMargin < 0 ? "#f4b4b4" : s.ffpMargin <= 12 ? "#f2d193" : "#fff"],
+        ["总监声望", s.career.reputation + " · " + esc(s.league), "#fff"],
+      ];
+  return `<div class="office-head-metrics mono">${cells.map(([title, value, color]) =>
+    `<div class="m-box"><span>${title}</span><strong style="color:${color}">${value}</strong></div>`
+  ).join("")}</div>`;
 }
 
 function renderTopHeader(s) {
@@ -376,6 +396,7 @@ function renderTopHeader(s) {
           </button>
         </div>
       </div>
+      ${renderClubHeadMetrics(s)}
       ${renderHeaderAlerts(s)}
     </header>`;
 }
@@ -732,8 +753,16 @@ function renderDirectiveBar(s): string {
 
 /* ---------- 关键节点 2 问新闻发布会卡片（0 AP） ---------- */
 function renderPressCard(s): string {
-  const pc = Engine.ensureV40(s).press;
-  if (!pc || !pc.active) return "";
+  const { press: pc, lastPressResult: result } = Engine.ensureV40(s);
+  if (!pc?.active) {
+    if (result?.round !== s.round) return "";
+    return `<section class="card emerald-top">
+      <div class="card-kicker"><span>已处理 ✓ · ${esc(result.title)} · ${result.mode === "dismissed" ? "公关代答" : "亲自回应"}</span>
+        <button class="mini-btn" data-act="press-collapse">收起</button>
+      </div>
+      <div class="card-desc">${esc(result.summary)}</div>
+    </section>`;
+  }
   const q = pc.questions[pc.step];
   if (!q) return "";
   return `<section class="card violet-top press-card">
@@ -1205,6 +1234,27 @@ function renderAuditScreen(s) {
 /* ============================================================
  * Screen 02：待办消息工作台主体
  * ============================================================ */
+function renderOpponentCard(s) {
+  if (s.scenario || s.audit) return "";
+  const next = nextLeagueOpponent(s);
+  const rivals = [...trackedOpponents(s, true)];
+  if (next?.id) rivals.unshift(next.id);
+  const opportunity = s.director.worldBrief?.items.find((item) => item.player);
+  if (!rivals.length && !opportunity) return "";
+  return `<section class="card card-tight royal-top">
+    <div class="card-kicker"><span>赛前情报</span>
+      <span class="tag royal">看台 ${fanSupport(s)} · ${fanMoodMeta(s).label}</span></div>
+    ${[...new Set(rivals)].map((id) => `
+      <div class="small"><strong>${id === next?.id ? "联赛 " + (next.home ? "主场" : "客场") : "杯赛"}
+        · ${esc(historyName(id))}</strong>
+        <p class="card-desc">${esc(opponentSignals(s, id).join(" · "))}</p></div>`).join("")}
+    ${opportunity && isWindowOpen(s) ? `
+      <div class="between small"><span>${esc(opportunity.detail)}</span>
+        <button class="mini-btn" data-act="quick-approach" data-club="${esc(opportunity.id)}"
+          data-key="${esc(opportunity.player)}">去询价</button></div>` : ""}
+  </section>`;
+}
+
 function renderInboxTab(s) {
   if (s.round === 12 && s.audit) return renderAuditScreen(s);
   const rd = roundInfoFor(s);
@@ -1399,7 +1449,7 @@ function renderInboxTab(s) {
       <div class="match-chip ${r.result} ${isMarquee ? "is-marquee" : ""}">
         <span><span class="mono" style="color:var(--muted-light);">R${r.round}</span> ${r.home ? "主" : "客"} ${esc(r.oppShort)}${isMarquee ? ` <b class="tag amber" style="padding:0 4px;font-size:9px;">焦点</b>` : ""}</span>
         <strong class="mono">${r.gf}-${r.ga} ${r.result === "W" ? "胜" : r.result === "D" ? "平" : "负"}</strong>
-        ${(r.revenge ?? []).map((text) => `<small>${esc(text)}</small>`).join("")}
+        ${[...(r.incidents ?? []), ...(r.revenge ?? [])].map((text) => `<small>${esc(text)}</small>`).join("")}
       </div>`;
       })
       .join("");
@@ -1913,6 +1963,7 @@ function renderInboxTab(s) {
       <div class="inbox-side">
         ${summaryCard}
         ${highlightStrip}
+        ${renderOpponentCard(s)}
         ${matchCard}
         ${vipCard}
         ${!s.scenario ? renderOfficeLaunch(s) : ""}

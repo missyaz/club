@@ -2,7 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 // 经营策略报告单独保存，避免覆盖 Harness 回放数据。
-const reportsDir = path.join(__dirname, "../reports/strategies");
+const reportsDir = path.join(__dirname, "../reports/strategies", Number(process.env.CAREERS) < 1000 ? "preview" : "");
 fs.mkdirSync(reportsDir, { recursive: true });
 const reportPath = (name: string) => path.join(reportsDir, name);
 const assert = require("node:assert/strict");
@@ -322,6 +322,7 @@ function replay(seed, strategy) {
   const seen = new Map();
   const people = new Map();
   const fingerprints = new Map();
+  const blackmailSeasons = new Set<number>();
   const logs = [];
   const memo = { windowDone: new Set() };
   for (let year = 1; year <= 10; year++) {
@@ -366,8 +367,14 @@ function replay(seed, strategy) {
         assert(s.inboxEvents.length <= 2);
         for (const card of s.inboxEvents) {
           if (card.isOwner || card.isAI) continue;
-          const cause = card.no === 7 && s.lockerRoom < 50 ? "不和" : "固定";
-          const key = card.eventId + cause;
+          // 主帅勒索独立于常规抽卡，T05–T10 每季最多一次，换帅也不重置。
+          if (card.isBlackmail) {
+            assert(s.round >= 5 && s.round <= 10, "勒索回合越界 " + seed);
+            assert(!blackmailSeasons.has(s.season), "同季重复勒索 " + seed);
+            blackmailSeasons.add(s.season);
+            continue;
+          }
+          const key = card.eventId;
           assert(
             !(turn - fingerprints.get(key) < 36),
             "重复剧情 " + seed + " " + key,
@@ -376,7 +383,9 @@ function replay(seed, strategy) {
         }
       }
       const ordinary = s.inboxEvents.filter(
-        (e) => !e.isFlag && !e.isOwner && !e.isAI && ![13, 14].includes(e.no),
+        (e) =>
+          !e.isFlag && !e.isOwner && !e.isAI && !e.isBlackmail &&
+          ![13, 14].includes(e.no),
       );
       row.quota += s.quota || 0;
       row.miss += Math.max(0, (s.quota || 0) - ordinary.length);
@@ -650,92 +659,127 @@ if (baseline) {
   process.exit(0);
 }
 
-function runStrategy(strategy) {
-  const rows = [];
-  for (let seed = 1; seed <= count; seed++) {
+const { Worker, isMainThread, parentPort, workerData } = require("node:worker_threads");
+
+// 同一生涯的十个赛季保持串行。每个线程独立加载引擎和随机流，不共享存档。
+if (isMainThread) {
+  void runReports();
+} else {
+  const { first, step, strategy } = workerData;
+  for (let seed = first; seed <= count; seed += step) {
     const logs = replay(seed, strategy);
     if (seed <= 3) assert.deepEqual(logs, replay(seed, strategy));
-    rows.push(...logs);
+    parentPort.postMessage({ seed, logs });
   }
-  const report = buildReport(rows);
-  return { rows, report };
 }
 
-let passive = null;
-let managed = null;
-if (!onlyManaged) {
-  passive = runStrategy("passive");
-  fs.writeFileSync(reportPath("passive.log"), JSON.stringify(passive.rows));
-  fs.writeFileSync(
-    reportPath("passive-balance.json"),
-    JSON.stringify(passive.report, null, 2),
-  );
-  fs.writeFileSync(reportPath("career.log"), JSON.stringify(passive.rows));
-  fs.writeFileSync(
-    reportPath("career-balance.json"),
-    JSON.stringify(passive.report, null, 2),
-  );
-  console.log(passive.report[0]);
-  if (fs.existsSync(reportPath("baseline.log"))) {
-    const old = JSON.parse(fs.readFileSync(reportPath("baseline.log"), "utf8"));
-    const key = (r) => r.seed + "-" + r.club + "-" + r.year;
-    const prior = new Map(old.map((r) => [key(r), r]));
-    const current = passive.rows.filter((r) => prior.has(key(r)));
-    function measures(list) {
-      const sum = (k) => list.reduce((n, r) => n + r[k], 0);
-      return {
-        samples: list.length,
-        repeat: sum("repeat") / sum("normal"),
-        missing: sum("miss") / sum("quota"),
-      };
-    }
-    const before = measures(current.map((r) => prior.get(key(r))));
-    const after = measures(current);
-    console.log({ before, after });
-    assert(after.repeat <= before.repeat * 0.7);
-    assert(after.missing <= before.missing + 0.05);
+async function runStrategy(strategy: "passive" | "managed") {
+  const parallel = require("node:os").availableParallelism();
+  const step = Math.min(count, Math.max(1, parallel - 1), 8);
+  const careers = new Array(count);
+  let completed = 0;
+  await Promise.all(Array.from({ length: step }, (_, i) =>
+    new Promise<void>((resolve, reject) => {
+      const worker = new Worker(__filename, {
+        argv: process.argv.slice(2),
+        workerData: { first: i + 1, step, strategy },
+      });
+      worker.on("message", ({ seed, logs }) => {
+        // 按种子顺序写入，避免线程完成顺序改变配对、汇总和日志。
+        careers[seed - 1] = logs;
+        completed++;
+        if (completed % 100 === 0) console.log(strategy, completed, "/", count);
+      });
+      worker.on("error", reject);
+      worker.on("exit", (code) => {
+        if (code) reject(Error("策略回放线程退出 " + code));
+        else resolve();
+      });
+    }),
+  ));
+  assert.equal(completed, count);
+  const rows = careers.flat();
+  return { rows, report: buildReport(rows) };
+}
+
+async function runReports() {
+  let passive = null;
+  let managed = null;
+  if (!onlyManaged) {
+    passive = await runStrategy("passive");
+    fs.writeFileSync(reportPath("passive.log"), JSON.stringify(passive.rows));
     fs.writeFileSync(
-      reportPath("matched-balance.json"),
-      JSON.stringify({ before, after }, null, 2),
+      reportPath("passive-balance.json"),
+      JSON.stringify(passive.report, null, 2),
     );
+    fs.writeFileSync(reportPath("career.log"), JSON.stringify(passive.rows));
+    fs.writeFileSync(
+      reportPath("career-balance.json"),
+      JSON.stringify(passive.report, null, 2),
+    );
+    console.log(passive.report[0]);
+    if (fs.existsSync(reportPath("baseline.log"))) {
+      const old = JSON.parse(fs.readFileSync(reportPath("baseline.log"), "utf8"));
+      const key = (r) => r.seed + "-" + r.club + "-" + r.year;
+      const prior = new Map(old.map((r) => [key(r), r]));
+      const current = passive.rows.filter((r) => prior.has(key(r)));
+      function measures(list) {
+        const sum = (k) => list.reduce((n, r) => n + r[k], 0);
+        return {
+          samples: list.length,
+          repeat: sum("repeat") / sum("normal"),
+          missing: sum("miss") / sum("quota"),
+        };
+      }
+      const before = measures(current.map((r) => prior.get(key(r))));
+      const after = measures(current);
+      console.log({ before, after });
+      assert(after.repeat <= before.repeat * 0.7);
+      assert(after.missing <= before.missing + 0.05);
+      fs.writeFileSync(
+        reportPath("matched-balance.json"),
+        JSON.stringify({ before, after }, null, 2),
+      );
+    }
   }
-}
 
-if (!onlyPassive) {
-  managed = runStrategy("managed");
-  fs.writeFileSync(reportPath("managed.log"), JSON.stringify(managed.rows));
-  fs.writeFileSync(
-    reportPath("managed-balance.json"),
-    JSON.stringify(managed.report, null, 2),
-  );
-  console.log(managed.report[0]);
-}
+  if (!onlyPassive) {
+    managed = await runStrategy("managed");
+    fs.writeFileSync(reportPath("managed.log"), JSON.stringify(managed.rows));
+    fs.writeFileSync(
+      reportPath("managed-balance.json"),
+      JSON.stringify(managed.report, null, 2),
+    );
+    console.log(managed.report[0]);
+  }
 
-if (passive && managed) {
-  const summary = {
-    careers: count,
-    clubs,
-    passive: overallSummary(passive.report),
-    managed: overallSummary(managed.report),
-    deltas: {
-      firstSeasonSurvival:
-        managed.report[0].firstSeasonSurvival -
-        passive.report[0].firstSeasonSurvival,
-      stopped: managed.report[0].stopped - passive.report[0].stopped,
-      medianCash: managed.report[0].cash[0] - passive.report[0].cash[0],
-      medianValue: managed.report[0].value[0] - passive.report[0].value[0],
-      medianWages: managed.report[0].wages[0] - passive.report[0].wages[0],
-      medianFfp: managed.report[0].ffp[0] - passive.report[0].ffp[0],
-      historyMedian:
-        managed.report[0].history[0] - passive.report[0].history[0],
-      transfers: managed.report[0].transfers,
-      renewals: managed.report[0].renewals,
-      sales: managed.report[0].sales,
-    },
-  };
-  fs.writeFileSync(
-    reportPath("balance-report.json"),
-    JSON.stringify(summary, null, 2),
-  );
-  console.log("strategy comparison", JSON.stringify(summary.deltas));
+  if (passive && managed) {
+    const summary = {
+      careers: count,
+      clubs,
+      passive: overallSummary(passive.report),
+      managed: overallSummary(managed.report),
+      deltas: {
+        firstSeasonSurvival:
+          managed.report[0].firstSeasonSurvival -
+          passive.report[0].firstSeasonSurvival,
+        stopped: managed.report[0].stopped - passive.report[0].stopped,
+        medianCash: managed.report[0].cash[0] - passive.report[0].cash[0],
+        medianValue: managed.report[0].value[0] - passive.report[0].value[0],
+        medianWages: managed.report[0].wages[0] - passive.report[0].wages[0],
+        medianFfp: managed.report[0].ffp[0] - passive.report[0].ffp[0],
+        historyMedian:
+          managed.report[0].history[0] - passive.report[0].history[0],
+        // 分季报表沿用单数 transfer，汇总使用复数 transfers，避免写入 undefined 漏掉成交数。
+        transfers: managed.report[0].transfer,
+        renewals: managed.report[0].renewals,
+        sales: managed.report[0].sales,
+      },
+    };
+    fs.writeFileSync(
+      reportPath("balance-report.json"),
+      JSON.stringify(summary, null, 2),
+    );
+    console.log("strategy comparison", JSON.stringify(summary.deltas));
+  }
 }

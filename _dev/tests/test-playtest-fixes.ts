@@ -358,10 +358,10 @@ async function run() {
   // 9) 跨队文案（会员制弹劾 / 沙特报价 / 球迷负多胜少 / 伤病来源 / 派系）
   {
     const bha = E.newGame("eng_south_gulls");
-    bha.fanMood = "hostile";
+    bha.director.fans = 20;
     assert.ok(!E.fanMoodMeta(bha).tip.includes("会员制"));
     const bvb = E.newGame("ger_dor_yellow");
-    bvb.fanMood = "hostile";
+    bvb.director.fans = 20;
     assert.ok(E.fanMoodMeta(bvb).tip.includes("会员制"));
 
     const ars = E.newGame("club_602");

@@ -688,7 +688,7 @@ async function harnessCases() {
     "收到",
   );
   await assert.rejects(stream(["data:   \n"]), /流式回复中断/);
-  assert.equal(Object.keys(C.skillPack.skills).length, 13);
+  assert.equal(Object.keys(C.skillPack.skills).length, 14);
   const calls = mock(() => ({ text: "好的", delta: -1, source }));
   for (const [name, skill] of Object.entries(C.skillPack.skills) as any) {
     assert(skill.triggers.length);
@@ -1970,12 +1970,12 @@ function leagueAndXI() {
     old.world.leaguePromoted && typeof old.world.leaguePromoted === "object",
   );
 
-  // 密集赛程 T7：可出场球员 <16 时触发 −2.5 疲劳；健康充足时不触发。
+  // 相同赛程比较健康阵容与低体能的单薄阵容，体能按实际出场结算。
   const full = fresh();
   full.round = 7;
   assert(full.squad.filter((p) => !E.isPlayerOut(full, p)).length >= 16);
   E.beginRound(full);
-  assert.equal(full.lastWindow.fatiguePenalty, 0);
+  assert(full.lastWindow.fatiguePenalty >= 0);
 
   const tired = fresh();
   tired.round = 7;
@@ -1983,8 +1983,9 @@ function leagueAndXI() {
   for (const p of healthyBefore.slice(0, healthyBefore.length - 15))
     p.injuredRounds = 99;
   assert(tired.squad.filter((p) => !E.isPlayerOut(tired, p)).length < 16);
+  for (const p of healthyBefore) p.fitness = 50;
   E.beginRound(tired);
-  assert(tired.lastWindow.fatiguePenalty >= 0.06 * E.teamPower(tired) - 0.1);
+  assert(tired.lastWindow.fatiguePenalty > full.lastWindow.fatiguePenalty);
 
   console.log("首发/位置/替补深度、联赛演化与疲劳回归通过");
 }
@@ -2642,25 +2643,26 @@ function ownerArchetypesAndScenarios() {
 }
 
 function competitionsAndWindowSlice2() {
-  // 1) 欧战/杯赛：目标<=4 为欧冠，其余为欧联；赢球实时发奖金并记录夺冠成就。
+  // 欧战名额取自真实联赛，杯赛奖金和主场门票分别入账。
   const ucl = E.newGame("fra_par_crown");
   assert.equal(ucl.cupRun.name, "欧冠");
-  const uel = E.newGame("eng_south_gulls");
+  const uel = E.newGame(E.worldCompetitions(ucl).uel.teams[0]);
+  assert.equal(E.newGame("eng_south_gulls").cupRun.qualified, false);
   assert.equal(uel.cupRun.name, "欧联");
   const cashBeforeCup = ucl.cash;
   const ffpBeforeCup = ucl.ffpMargin;
   E.setRng(() => 0.99);
-  for (const r of [6, 7, 9, 10, 11]) {
+  for (const r of [5, 6, 7, 8, 9, 9, 10, 11]) {
     ucl.round = r;
     ucl.squad.forEach((p) => (p.ability = Math.max(p.ability, 90)));
     const node = E.tickCupRound(ucl);
-    assert(node, "cup node runs at T" + r);
-    if (ucl.cupRun.eliminated) break;
+    if (r === 6 || r === 7) assert(node, "联赛阶段必须踢满两场");
   }
-  assert(ucl.cupRun.earnedM > 0, "winning cup round pays real prize money");
+  const cashGates = E.clubOperations(ucl).ticketLedger.reduce((sum, b) => sum + b.cashReceived, 0);
+  assert(cashGates > 0, "联赛阶段至少有一个欧战主场");
   assert.equal(
     ucl.cash,
-    Math.round((cashBeforeCup + ucl.cupRun.earnedM) * 10) / 10,
+    Math.round((cashBeforeCup + ucl.cupRun.earnedM + ucl.domesticCupRun.earnedM + cashGates) * 10) / 10,
   );
   assert(ucl.ffpMargin > ffpBeforeCup, "cup prize improves FFP margin");
   E.setRng(E.NEWGEN.stream("tests"));
@@ -2922,7 +2924,7 @@ function atmosphereV21() {
 }
 
 function v22Features() {
-  // 1) 看台 3 档风向：旧档兼容、升降档钳制、赞助 +5%、会员制倒戈罚信任、卖核心/签灰产/连捷/夺冠
+  // 1) 连续支持度跨档、赞助 +5%、会员制压力与出售核心。
   const s = E.newGame("ger_dor_yellow");
   delete s.fanMood;
   delete s.payables;
@@ -2934,6 +2936,7 @@ function v22Features() {
 
   const tierSafe = { id: "safe", mult: 1.0, risk: 0, name: "稳健", pitch: "" };
   const quoteNeutral = E.sponsorDealTotal(s, tierSafe);
+  s.director.fans = 70;
   assert(E.shiftFanMood(s, 1, "杯赛晋级"));
   assert.equal(s.fanMood, "fervent");
   assert.equal(E.shiftFanMood(s, 1, "溢出测试"), null);
@@ -2945,11 +2948,13 @@ function v22Features() {
   );
 
   s.sponsor = null;
+  s.director.fans = 80;
   assert(E.chooseSponsor(s, "risky").ok);
-  assert.equal(s.fanMood, "neutral", "risky sponsor drops fan mood 1 tier");
+  assert.equal(s.fanMood, "positive");
 
   // 售卖核心 / 青训触发 -1 档，倒戈态下会员制额外扣信任
   s.round = 3;
+  s.director.fans = 25;
   const star = s.squad[0];
   star.role_promise = "绝对核心";
   assert(E.startListing(s, star.player_id).ok);
@@ -2974,7 +2979,7 @@ function v22Features() {
   assert.equal(fl.cash, Math.round((c0 + 25) * 10) / 10);
   assert.equal(fl.ffpMargin, Math.round((f0 + 18) * 10) / 10);
   assert.equal(fl.trust, t0 - 3);
-  assert.equal(fl.fanMood, "hostile");
+  assert.equal(fl.fanMood, "unhappy");
   assert(
     !E.useFinancialLever(fl, "naming_rights").ok,
     "naming_rights is once per save",
@@ -3238,5 +3243,5 @@ function v22Features() {
     abortT.squad.some((p) => p.player_id === abSw.player_id),
     "aborted medical keeps swap player",
   );
-  console.log("v2.2 精简版（看台3档/财政杠杆/买人分期/球员互换）回归通过");
+  console.log("看台五档、财政杠杆、买人分期和球员互换回归通过");
 }

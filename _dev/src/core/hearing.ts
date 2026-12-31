@@ -184,7 +184,7 @@ function initBoardSeats(s, mode: HearingMode): HearingSeat[] {
     (goldenEye ? 12 : 0) -
     wg.tier * 14 -
     (s.leversUsed?.length || 0) * 8;
-  const fanScore = s.fanMood === "fervent" ? 78 : s.fanMood === "hostile" ? 20 : 48;
+  const fanScore = fanSupport(s);
   const facMajority =
     typeof factionOverview === "function" && factionOverview(s).hasMajority;
   const lockScore =
@@ -565,7 +565,7 @@ function createHearing(s, mode: HearingMode): HearingSession {
   const rank = s.rank || playerRank(s) || 10;
   const target = s.board?.target_max_rank || 4;
   const met = rank <= target;
-  const moodBonus = s.fanMood === "fervent" ? 7 : s.fanMood === "hostile" ? -8 : 0;
+  const moodBonus = fanSupport(s) >= 80 ? 7 : fanSupport(s) < 25 ? -8 : 0;
   const debts = ensureLeverage(s).cards.filter((c) => c.kind === "debt");
   const debtPenalty = Math.min(25, debts.length * 10);
   const seats = initBoardSeats(s, mode);

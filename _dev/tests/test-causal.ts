@@ -226,7 +226,8 @@ replay(
     return s.cash;
   },
   news("罚款 €5M"),
-  (s, cash) => assert.equal(s.cash, cash - 5),
+  (s, cash) => assert.equal(s.cash,
+    Math.round((cash + E.clubOperations(s).ticketPolicy.seasonTotalCash - 5) * 10) / 10),
 );
 
 replay(

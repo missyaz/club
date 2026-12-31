@@ -11,27 +11,27 @@ const FAN_HANDLES = [
   "@死忠二十年",
 ];
 
-const FAN_MOOD_ORDER = ["hostile", "neutral", "fervent"];
 const FAN_MOOD_META = {
-  fervent: {
-    id: "fervent",
-    label: "狂热支持",
-    tagCls: "emerald",
-    tip: "魔鬼主场（主场加成 5%）· 赞助报价 +5%",
-  },
-  neutral: {
-    id: "neutral",
-    label: "观望挑剔",
-    tagCls: "royal",
-    tip: "常规主场（主场加成 3%）",
-  },
-  hostile: {
-    id: "hostile",
-    label: "倒戈施压",
-    tagCls: "rose",
-    tip: "主场优势归零 · 会员制额外弹劾压力（信任 −2）",
-  },
+  fervent: { id: "fervent", label: "狂热死忠", home: 0.05, tagCls: "emerald", tip: "魔鬼主场 +5% · 赞助报价 +5%" },
+  positive: { id: "positive", label: "高涨支持", home: 0.038, tagCls: "emerald", tip: "主场加成 +3.8%" },
+  neutral: { id: "neutral", label: "观望挑剔", home: 0.03, tagCls: "royal", tip: "主场加成 +3%" },
+  unhappy: { id: "unhappy", label: "失望不满", home: 0.01, tagCls: "amber", tip: "主场加成 +1% · 上座下滑" },
+  hostile: { id: "hostile", label: "倒戈抗议", home: -0.008, tagCls: "rose", tip: "主场 −0.8% · 嘘声与董事会问责" },
 };
+
+function fanBand(support: number) {
+  if (support >= 80) return FAN_MOOD_META.fervent;
+  if (support >= 65) return FAN_MOOD_META.positive;
+  if (support >= 45) return FAN_MOOD_META.neutral;
+  if (support >= 25) return FAN_MOOD_META.unhappy;
+  return FAN_MOOD_META.hostile;
+}
+
+// director.fans 是长期信任，短期热度随赛果衰减；旧档没有热度时只读信任。
+function fanSupport(s) {
+  const heat = s.career?.sim?.clubs[s.clubId]?.form?.heat ?? 0;
+  return clamp((s.director?.fans ?? 60) + heat, 0, 100);
+}
 
 function isBelovedPlayer(p) {
   return (
@@ -47,34 +47,27 @@ function ensureAtmosphere(s) {
   if (!Array.isArray(s.fanRoasts)) s.fanRoasts = [];
   if (!Array.isArray(s.fanFeed)) s.fanFeed = [];
   if (s.vipBoxReport === undefined) s.vipBoxReport = null;
-  if (!FAN_MOOD_ORDER.includes(s.fanMood)) s.fanMood = "neutral";
+  s.fanMood = fanMoodMeta(s).id;
 }
 
 function fanMoodMeta(s) {
-  const id = s && FAN_MOOD_ORDER.includes(s.fanMood) ? s.fanMood : "neutral";
-  const base = FAN_MOOD_META[id];
-  if (id === "hostile" && s && ownerArchetypeId(s) !== "member_club") {
-    return {
-      ...base,
-      tip: "主场优势减弱 · 看台持续嘘声施压",
-    };
+  const base = fanBand(fanSupport(s));
+  if (base.id === "hostile" && ownerArchetypeId(s) === "member_club") {
+    return { ...base, tip: base.tip + " · 会员制信任额外 −2" };
   }
   return base;
 }
 
 function shiftFanMood(s, delta, reason) {
   ensureAtmosphere(s);
-  const curIdx = FAN_MOOD_ORDER.indexOf(s.fanMood);
-  const nextIdx = clamp(
-    curIdx + (Number(delta) || 0),
-    0,
-    FAN_MOOD_ORDER.length - 1,
-  );
-  if (nextIdx === curIdx) return null;
-  s.fanMood = FAN_MOOD_ORDER[nextIdx];
-  if (!reason.includes("冠名"))
-    s.director.fans = clamp((s.director.fans ?? 60) + 20 * delta, 0, 100);
+  const before = s.fanMood;
+  if (/出售|送走|解约/.test(reason)) s.director.lastBelovedSale = worldTurn(s);
+  if (!reason.includes("冠名")) {
+    s.director.fans = clamp((s.director.fans ?? 60) + 10 * delta, 0, 100);
+  }
   const meta = fanMoodMeta(s);
+  s.fanMood = meta.id;
+  if (before === meta.id) return null;
   const why = reason ? `${reason}，` : "";
   pushFanComment(
     s,
@@ -151,7 +144,7 @@ function clubIdentityTags(s) {
       desc: "FFP 与工资帽高度健康，董事会容忍度更稳健",
     });
   }
-  if (stadLv >= 2 || overseasInf >= 18 || s.fanMood === "fervent") {
+  if (stadLv >= 2 || overseasInf >= 18 || fanMoodMeta(s).id === "fervent") {
     tags.push({
       id: "commercial_empire",
       label: "商业帝国",
@@ -374,9 +367,11 @@ function buildVipBoxReport(s, lw) {
     return null;
   }
   // 优先选择本轮已结算的欧战淘汰赛，其次为德比与竞争对手交锋。
-  const cup = s.cupRun.nodes.find((n) => n.round === s.round && n.result);
+  const run = [s.cupRun, s.domesticCupRun].find((item) =>
+    item?.nodes.some((n) => n.round === s.round && n.result));
+  const cup = run?.nodes.find((n) => n.round === s.round && n.result);
   let best = cup;
-  let stageLabel = cup ? s.cupRun.name + cup.label : "";
+  let stageLabel = cup ? run.name + cup.label : "";
   if (!cup && lw?.round === s.round) {
     for (const match of lw.results) {
       const stage =

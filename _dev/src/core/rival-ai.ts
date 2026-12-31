@@ -354,7 +354,7 @@ function investigationOpenings(s): Record<
     : clamp(0.2 + prLv * 0.07, 0.2, 0.42);
 
   const pressOpen =
-    s.fanMood === "fervent" ||
+    fanSupport(s) >= 80 ||
     (s.streak?.unbeaten || 0) >= 2 ||
     (!!s.rank && s.rank <= s.board?.target_max_rank);
   const pressChance = pressOpen
@@ -532,7 +532,7 @@ function candidateDirectorFlaw(s): {
   }
 
   // 5. 看台/青训争议
-  if ((s.fanMood === "hostile" || (s.rank && s.rank > s.board.target_max_rank + 2)) && !has("c_youth_betray")) {
+  if ((fanSupport(s) < 25 || (s.rank && s.rank > s.board.target_max_rank + 2)) && !has("c_youth_betray")) {
     return {
       code: "c_youth_betray",
       title: "看台倒戈民意书",

@@ -47,6 +47,7 @@ interface PressOption {
     seatDelta?: number;
     grantCard?: string;
     fanQuote: string;
+    mediaLine?: string;
     fanTag: string;
     outcome: string;
   };
@@ -133,6 +134,14 @@ interface V40State {
   lastDirectiveResult: DirectiveResult | null;
   press: PressConferenceState | null;
   pressRounds: number[];
+  askedPressTopics: string[];
+  askedPressPlayers: string[];
+  lastPressResult?: {
+    round: number;
+    title: string;
+    summary: string;
+    mode: "answered" | "dismissed";
+  };
   factionStances: Record<string, "director" | "neutral" | "coach">;
   factionActRound: number;
   marqueeTicker: MarqueeTickerState | null;
@@ -187,6 +196,8 @@ function freshV40State(season: number): V40State {
     lastDirectiveResult: null,
     press: null,
     pressRounds: [],
+    askedPressTopics: [],
+    askedPressPlayers: [],
     factionStances: {
       主帅嫡系: "coach",
       青训实干派: "neutral",
@@ -216,6 +227,8 @@ function ensureV40(s): V40State {
     v.causalEchoes = prevEchoes;
   }
   if (!Array.isArray(v.pressRounds)) v.pressRounds = [];
+  v.askedPressTopics ??= [];
+  v.askedPressPlayers ??= [];
   if (!Array.isArray(v.causalEchoes)) v.causalEchoes = [];
   if (!Array.isArray(v.highlights)) v.highlights = [];
   if (v.marqueeTicker === undefined) v.marqueeTicker = null;
@@ -482,8 +495,12 @@ function buildPressConference(
   const coachName = s.coach?.name || "主教练";
   const rank = s.rank || playerRank(s) || 10;
   const target = s.board?.target_max_rank || 4;
-  const worstSign = (s.squad || [])
-    .filter((p) => p.signedSeason === s.season && p.origin === "transfer")
+  const v = ensureV40(s);
+  const winter = s.round >= 9;
+  const worstSign = s.squad
+    .filter((p) => p.signedSeason === s.season && p.origin === "transfer" &&
+      (!winter || p.signedWindow === s.season + "-winter") &&
+      p.cost - p.market_value_m >= 3 && !v.askedPressPlayers.includes(personKey(p)))
     .sort(
       (a, b) =>
         (a.market_value_m - (a.cost || 0)) - (b.market_value_m - (b.cost || 0)),
@@ -491,15 +508,29 @@ function buildPressConference(
   const prLv = s.staff?.pr?.level || 1;
   const dirtCard = listLeverage(s).find((c) => c.kind === "dirt");
 
+  // 一场锁定两个不同主题。冬窗只追问冬窗引援，未选中的人不占去重名额。
+  function pickTopic(pool: [string, string][]) {
+    const [key, prompt] = pool.find(([id]) => id && !v.askedPressTopics.includes(id));
+    v.askedPressTopics.push(key);
+    return prompt;
+  }
+  const bigWin = s.lastWindow?.round === s.round && s.lastWindow.season === s.season
+    ? s.lastWindow.results.find((g) => g.gf - g.ga >= 3) : null;
+  const opening = pickTopic([
+    [worstSign ? "sign:" + personKey(worstSign) : "", `${worstSign?.name} 的身价已低于签约成本，教练组和你该如何分担选人责任？`],
+    [s.streak?.lossStreak >= 2 ? "loss" : "", `球队遭遇连败，目前第 ${rank} 名，你和${coachName}对调整方案有分歧吗？`],
+    [bigWin ? "bigWin" : "", `球队以 ${bigWin?.gf} 比 ${bigWin?.ga} 大胜${bigWin?.opponent}，你怎么看主帅的用人和阵容磨合？`],
+    [winter ? "sprint" : "", `冬窗结束，目前排名第 ${rank}。冲刺前 ${target} 名，教练组手里的阵容够用吗？`],
+    ["control", `目前排在第 ${rank} 名，建队和用人该由你还是${coachName}拍板？`],
+    ["squad", "球员的出场机会该如何分配，你会干预主帅的轮换吗？"],
+    ["locker", "如何让更衣室相信你和主帅仍然目标一致？"],
+  ]);
+  if (worstSign) v.askedPressPlayers.push(personKey(worstSign));
+
   const q1: PressQuestion = {
     id: "q1",
     reporter: "《欧洲足球报》首席记者",
-    prompt:
-      (s.streak?.lossStreak || 0) >= 2
-        ? `球队近期遭遇连败跌至第 ${rank} 名，外界都在传你和 ${coachName} 的建队思路彻底决裂，你怎么看？`
-        : worstSign
-          ? `你签下的 ${worstSign.name} 至今身价与表现引发争议，${coachName} 似乎也颇有微词，这是总监的选人失误吗？`
-          : `目前排在第 ${rank} 名（目标前 ${target}），媒体盛传 ${coachName} 正在争取更大转会拍板权，你怎么回应？`,
+    prompt: opening,
     options: [
       {
         id: "q1_blame",
@@ -596,12 +627,27 @@ function buildPressConference(
   }
 
   const ffpTight = (s.ffpMargin || 0) < 10;
+  // 赛后问题直接取本轮已结束的比赛，不允许文案改写比分或对手。
+  const recentCup = [s.cupRun, s.domesticCupRun]
+    .flatMap((run) => run?.nodes ?? [])
+    .reverse()
+    .find((game) => game.round === s.round && game.result);
+  const opponentStory = s.director.worldBrief?.items.find((item) =>
+    item.tag === "对手情报" && /新帅|连败|伤缺|连胜/.test(item.detail));
   const q2: PressQuestion = {
     id: "q2",
     reporter: "当地跟队名记",
-    prompt: ffpTight
-      ? `财务报表显示俱乐部 FFP 余量仅 €${round1(s.ffpMargin)}M，下阶段是否被迫清洗核心平衡账目？`
-      : `球迷和股东都非常关心接下来半程的建队重心——是继续豪购冲名次，还是严控财政扶持青训？`,
+    prompt: pickTopic([
+      [opponentStory ? "rival:" + opponentStory.id : "",
+        `下个对手${opponentStory?.title}的近况是「${opponentStory?.detail}」。俱乐部会如何应对？`],
+      [fanSupport(s) < 45 ? "protest" : "", "看台上嘘声越来越响，你准备如何回应球迷的不满？"],
+      [ffpTight ? "ffp" : "", `FFP 余量仅 €${round1(s.ffpMargin)}M，下阶段是否被迫清洗核心平衡账目？`],
+      [recentCup ? "cup" : "", `本轮${recentCup?.label}对阵${recentCup?.opponent}，比分是 ${recentCup?.score}。这场比赛会改变俱乐部的投入计划吗？`],
+      [winter ? "finish" : "", "冲刺阶段，董事会和看台对投入的期待不同，你会怎么取舍？"],
+      ["youth", "接下来是继续引援冲名次，还是严控财政扶持青训？"],
+      ["wages", "你会打破薪资结构留下骨干，还是为长期经营留出余地？"],
+      ["fans", "面对看台对成绩的期待，你准备向球迷作出怎样的承诺？"],
+    ]),
     options: [
       {
         id: "q2_fans",
@@ -757,6 +803,8 @@ function answerPressConference(s, optionId: string) {
   if (opt.id === "q2_wave" && s.career) {
     s.career.reputation = clamp((s.career.reputation || 60) + 1, 0, 100);
   }
+  // 只发表玩家实际选中的回应，未选分支不能进入新闻。
+  if (ef.mediaLine) addNews(s, "event", "发布会点评", opt.label, ef.mediaLine, "info");
   if (typeof pushFanComment === "function") {
     pushFanComment(
       s,
@@ -773,7 +821,7 @@ function answerPressConference(s, optionId: string) {
   pc.log.push({ q: q.prompt, choice: opt.label, outcome: ef.outcome });
   pc.step += 1;
   if (pc.step >= pc.questions.length) {
-    pc.active = false;
+    finishPress(v, pc, "answered");
     addNews(
       s,
       "board",
@@ -792,9 +840,19 @@ function answerPressConference(s, optionId: string) {
   };
 }
 
+function finishPress(v: V40State, pc: PressConferenceState, mode: "answered" | "dismissed") {
+  pc.active = false;
+  v.lastPressResult = {
+    round: pc.round,
+    title: pc.title,
+    mode,
+    summary: pc.log.map((entry) => entry.outcome).join(" ") || "未产生额外影响",
+  };
+}
+
 function dismissPressConference(s) {
   const v = ensureV40(s);
-  if (v.press) v.press.active = false;
+  if (v.press?.active) finishPress(v, v.press, "dismissed");
   return { ok: true, message: "已委派公关官代为应对本场发布会。" };
 }
 

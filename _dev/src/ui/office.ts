@@ -160,7 +160,7 @@ function renderOfficeLaunch(s): string {
   const pendingBid = op.bids?.at(-1);
   const hasBidVote = !!(pendingBid && !pendingBid.decision);
   const pendingRequests = s.squad.filter(
-    (p) => p.exitRequest || p.payClaim || p.retirement,
+    isPendingPlayerRequest,
   ).length;
   const injuredCount = s.squad.filter((p) => p.injuredRounds > 0).length;
   const badges: string[] = [];
@@ -201,7 +201,7 @@ function renderOfficeHome(s, bag: OfficeBag): string {
   const pendingBid = op.bids?.at(-1);
   const hasBidVote = !!(pendingBid && !pendingBid.decision);
   const activeRequests = s.squad.filter(
-    (p) => p.exitRequest || p.payClaim || p.retirement,
+    isPendingPlayerRequest,
   ).length;
   const injuredCount = s.squad.filter((p) => p.injuredRounds > 0).length;
   const rosterCount = currentRoster(s).length;
@@ -276,7 +276,7 @@ function renderOfficeHome(s, bag: OfficeBag): string {
       desc: "扩建球场与基地、调控主场票价、开拓海外市场、与董事会签署多年计划。",
       footLeft: plan
         ? `多年计划执行中（+€${plan.bonus}M）`
-        : `票价：${ticketOptions[op.ticket ?? 1].label}`,
+        : `票价：${ticketLabel(op)}`,
     }),
     officeTileButton(bag.items, bag.takePage("trade:home"), {
       ico: "transfer",
@@ -676,7 +676,7 @@ function renderOfficeLeague(s, page: string, bag: OfficeBag): string {
         ? totalTeams - safeLeagueRank(totalTeams)
         : league === "中超"
           ? 3
-          : 4;
+          : EURO_PLACES[league];
   const secondZoneMax =
     league === "英冠" ? 6 : secondTier ? topZoneMax : topZoneMax + 2;
 
@@ -724,7 +724,7 @@ function renderOfficeLeague(s, page: string, bag: OfficeBag): string {
       ? `附加赛(${topZoneMax + 1}–${secondZoneMax})`
       : league === "中超"
         ? `亚冠二级(${topZoneMax + 1}–${secondZoneMax})`
-        : `欧联区(${topZoneMax + 1}–${secondZoneMax})`;
+        : `欧联竞争区(${topZoneMax + 1}–${secondZoneMax})`;
 
   return `
     ${officeCrumbBar(
@@ -1145,59 +1145,8 @@ function renderOfficeOps(s, page: string, bag: OfficeBag): string {
 
   // 4.2 主场定价与票房
   if (section === "ticket") {
-    const game = nextHomeFixture(s);
-    let pricingCard = "";
-    if (game && !operationsBlock(s)) {
-      const oppName = englishClub(game.awayId)?.display_name ?? "联赛对手";
-      bag.consumeNote(`第 ${game.rd} 轮主场`);
-      const tierCards = ticketOptions
-        .map((option, index) => {
-          const { price, capacity, attendance, revenue } = ticketForecast(
-            s,
-            s.clubId,
-            game.awayId,
-            index,
-          );
-          const pct = Math.round((attendance / capacity) * 100);
-          bag.consumeNote(`€${price} · 上座 `);
-          const isCur = (op.ticket ?? 1) === index;
-          let actionHtml = "";
-          if (isCur) {
-            bag.consumeNote("当前 · " + option.label, true);
-            actionHtml = `<span class="tag emerald" style="justify-content:center;padding:6px 8px;">当前执行 · ${esc(option.label)}票价</span>`;
-          } else {
-            const idx = bag.takeLabel("改为" + option.label + "票价", true);
-            actionHtml = officeItemButton(bag.items, idx, {
-              cls: "is-sub",
-              hideArrow: true,
-            });
-          }
-          return `<div class="office-ticket-card ${isCur ? "is-active" : ""}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-              <strong style="color:var(--navy);">${esc(option.label)}档</strong>
-              <span class="tag ${option.fans > 0 ? "emerald" : option.fans < 0 ? "rose" : ""}">支持度 ${option.fans > 0 ? "+" : ""}${option.fans}</span>
-            </div>
-            <div class="office-ticket-price mono">€${price}</div>
-            <div style="font-size:11px;color:var(--muted);" class="mono">上座 ${attendance.toLocaleString("en-US")}/${capacity.toLocaleString("en-US")}（${pct}%）</div>
-            <div class="office-meter"><div class="office-meter-fill ${isCur ? "" : "royal"}" style="width:${Math.min(100, pct)}%;"></div></div>
-            <div style="font-size:12px;color:var(--navy);font-weight:700;" class="mono">预计票房 €${revenue}M</div>
-            <div style="margin-top:auto;padding-top:4px;display:flex;flex-direction:column;">${actionHtml}</div>
-          </div>`;
-        })
-        .join("");
-
-      pricingCard = `<section class="card emerald-top">
-        <div class="card-kicker">
-          <span class="card-title" style="margin:0;">${icon("ticket")} 下一主场定价</span>
-          <span class="fold-left">${renderClubCrest(game.awayId, "xs", oppName)}<span class="tag royal">第 ${game.rd} 轮 · 对 ${esc(oppName)}</span></span>
-        </div>
-        <div class="office-ticket-grid">${tierCards}</div>
-      </section>`;
-    } else {
-      bag.consumeNote("本季没有待赛联赛主场");
-      pricingCard = `<div class="office-callout royal">${icon("ticket", "ico-sm")}<span>本季没有待赛联赛主场，可在下方查阅历史主场实收票据。</span></div>`;
-    }
-
+    // 旧档票夹翻页仍沿用办公室导航，两处定价使用相同草稿和预览。
+    const pricingCard = renderTicketControls(s);
     const books = worldClub(s, s.clubId).gates;
     const season = Number(arg) || year;
     bag.consumeNote("S" + season + " · 主场实收", true);
@@ -1211,7 +1160,7 @@ function renderOfficeOps(s, page: string, bag: OfficeBag): string {
         return `<div class="row-item sub">
           <div class="row-left">
             <strong>${renderClubCrest(e.awayId, "xs", opp)} 第 ${e.rd} 轮 · 对 ${esc(opp)}</strong>
-            <small class="mono">${e.attendance.toLocaleString("en-US")} 人 × €${e.price}</small>
+            <small class="mono">${e.attendance.toLocaleString("en-US")} 人 · 散票 €${e.price}</small>
           </div>
           <span class="tag emerald mono">€${e.revenue}M</span>
         </div>`;
@@ -1225,6 +1174,7 @@ function renderOfficeOps(s, page: string, bag: OfficeBag): string {
     return `
       ${officeCrumbBar([{ label: "建设与经营", page: "ops" }, { label: "主场定价与票房" }])}
       ${pricingCard}
+      ${renderTicketBills(s, season)}
       <section class="card navy-top">
         <div class="card-kicker">
           <span class="card-title" style="margin:0;">${icon("chart")} S${season} 主场实收票据</span>
@@ -1233,7 +1183,6 @@ function renderOfficeOps(s, page: string, bag: OfficeBag): string {
         ${entryRows ? `<div class="office-grid-2">${entryRows}</div>` : '<div class="office-empty">本赛季暂无已结算的主场票房票据。</div>'}
         ${prevIdx >= 0 || nextIdx >= 0 ? `<div class="office-btn-row" style="margin-top:9px;">${officeItemButton(bag.items, prevIdx, { cls: "is-compact is-sub", ico: "chevronLeft", hideArrow: true })}${officeItemButton(bag.items, nextIdx, { cls: "is-compact is-sub", ico: "chevronRight" })}</div>` : ""}
       </section>
-      ${renderOfficeFallback(bag)}
     `;
   }
 
@@ -1499,7 +1448,7 @@ function renderOfficeOps(s, page: string, bag: OfficeBag): string {
     officeTileButton(bag.items, bag.takePage("ops:ticket"), {
       ico: "ticket",
       tone: "emerald",
-      badge: `${ticketOptions[op.ticket ?? 1].label}票价`,
+      badge: `${ticketLabel(op)}票价`,
       badgeCls: "emerald",
       desc: "按对手与球场容量调节优惠、标准或高价档位，查阅各季主场实收票据。",
       footLeft: `球场容量 ${facilityEffect("stadium", facilityLevel(s, "stadium"))}`,
@@ -1540,7 +1489,7 @@ function renderOfficeOps(s, page: string, bag: OfficeBag): string {
         <div class="kv-box"><span>可用预算</span><strong style="color:var(--emerald);">€${usableCash(s)}M</strong></div>
         <div class="kv-box"><span>FFP 余量</span><strong style="color:${s.ffpMargin < 0 ? "var(--rose)" : "var(--navy)"};">${fmtEurSigned(s.ffpMargin)}</strong></div>
         <div class="kv-box"><span>设施总等级</span><strong>${totalLv} / ${maxLv} 级</strong></div>
-        <div class="kv-box"><span>当前票价档</span><strong>${esc(ticketOptions[op.ticket ?? 1].label)}</strong></div>
+        <div class="kv-box"><span>当前票价档</span><strong>${esc(ticketLabel(op))}</strong></div>
       </div>
     </section>
     <div class="office-card-grid">${opsTiles}</div>
@@ -1560,7 +1509,7 @@ function renderOfficeTrade(s, page: string, bag: OfficeBag): string {
   // 5.1 总览
   if (section === "home") {
     const active = s.squad.filter(
-      (p: any) => p.exitRequest || p.payClaim || p.retirement,
+      isPendingPlayerRequest,
     );
     bag.consumeNote("待处理 · ");
     const activeRows = active
@@ -1585,6 +1534,10 @@ function renderOfficeTrade(s, page: string, bag: OfficeBag): string {
       })
       .join("");
 
+    const tracking = s.squad.filter(trackingPlayerRequest).map((p) => {
+      const idx = bag.takePage("trade:player:" + encodeURIComponent(worldPersonKey(p)));
+      return officeItemButton(bag.items, idx, { cls: "is-sub" });
+    });
     const pressureBtns: string[] = [];
     if (isWindowOpen(s)) {
       for (const t of allMarketTargets(s)) {
@@ -1667,6 +1620,7 @@ function renderOfficeTrade(s, page: string, bag: OfficeBag): string {
             </section>`
           : ""
       }
+      ${tracking.length ? `<details class="card"><summary>持续跟踪中 · ${tracking.length} 人</summary>${tracking.join("")}</details>` : ""}
       <div class="office-card-grid">${tradeTiles}</div>
       ${renderOfficeFallback(bag)}
     `;
@@ -1906,6 +1860,7 @@ function renderOfficeTrade(s, page: string, bag: OfficeBag): string {
       if (!isWindowOpen(s)) bag.consumeNote("转会窗开放后可以挂牌", true);
       exitCard = `<section class="card rose-top">
         <div class="card-kicker"><span>离队申请</span><span class="tag rose">${esc(req.status)}</span></div>
+        <p class="card-desc">${esc(playerRequestHint(s, req))}</p>
         <p class="card-desc">诉求原因：${esc(Object.values(req.reasons).join("，"))}</p>
         <div class="office-btn-row">
           ${officeItemButton(bag.items, allowIdx, { cls: "is-warn", ico: "check" })}
@@ -2858,7 +2813,7 @@ function renderDirectorDesk(s): string {
   const hasBidVote = !!(op?.bids?.at(-1) && !op.bids.at(-1).decision);
   const activeRequests = unemployed
     ? 0
-    : s.squad.filter((p: any) => p.exitRequest || p.payClaim || p.retirement)
+    : s.squad.filter(isPendingPlayerRequest)
         .length;
   const injuredCount = unemployed
     ? 0
@@ -2942,17 +2897,7 @@ function renderDirectorDesk(s): string {
       contentHtml = renderOfficeHome(s, bag);
   }
 
-  const headMetrics = unemployed
-    ? `<div class="office-head-metrics mono">
-        <div class="m-box"><span>世界进度</span><strong>S${worldSeason(s)} · T${s.round}</strong></div>
-        <div class="m-box"><span>总监声望</span><strong style="color:#a9dcc3;">${s.career.reputation}</strong></div>
-        <div class="m-box"><span>公开空缺</span><strong>${vacancyCount} 个职位</strong></div>
-      </div>`
-    : `<div class="office-head-metrics mono">
-        <div class="m-box"><span>可用预算</span><strong style="color:#a9dcc3;">€${usableCash(s)}M</strong></div>
-        <div class="m-box"><span>FFP 余量</span><strong style="color:${s.ffpMargin < 0 ? "#f4b4b4" : s.ffpMargin <= 12 ? "#f2d193" : "#fff"};">${fmtEurSigned(s.ffpMargin)}</strong></div>
-        <div class="m-box"><span>总监声望</span><strong>${s.career.reputation} · ${esc(s.league)}</strong></div>
-      </div>`;
+  const headMetrics = renderClubHeadMetrics(s);
 
   return `<section class="office">
     <header>

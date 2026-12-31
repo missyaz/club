@@ -12,7 +12,8 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInContext(
   script.replace(
     "const Engine = {",
-    "const Engine = {personKey,remember,visibleFacts,eventRow,eventInput,narrateRound,attachEvent,archiveWorldFacts,",
+    "const Engine = {personKey,remember,visibleFacts,eventRow,eventInput,narrateRound,attachEvent,archiveWorldFacts,spawnEvents,maybeTriggerPressConference," +
+      "buildWorldBriefing,upcomingDraws,interpretPlayerSearch,polishAction,ticketPrices,",
   ),
   context,
 );
@@ -163,6 +164,150 @@ async function checkDirector() {
   assert(task.recentSourceIds.includes(decision.id));
   assert(!task.recentSourceIds.includes(future.id));
   assert(!w.motives.some((m) => m.source === future.id));
+
+  // 模型只提供模板和合法签表偏好。实际问题、票价反馈方向和对阵由本地确定。
+  const club = E.newGame("eng_man_red");
+  club.round = 5;
+  E.tickCupRound(club);
+  E.buildWorldBriefing(club);
+  const lead = club.director.worldBrief.items[0];
+  club.squad[0].payClaim = { name: "同位置球员" };
+  const press = E.maybeTriggerPressConference(club);
+  const topics = press.questions.map((q) => q.prompt);
+  const response = {
+    questions: ["主帅也在场，{话题}", "球迷想知道，{话题}"],
+    draws: [{ kind: "ucl", index: 2, comment: "边路较量值得关注。" }],
+    pressComments: [{ id: "q1_blame", media: "这个回答把压力推给了教练席。", fan: "看台可不想看内斗。" }],
+    agents: [{ id: E.personKey(club.squad[0]), text: "同样是主力，我们也希望得到尊重。" }],
+    stories: [
+      { id: "news0", headline: "球场观察｜{事实}", comment: "关键在于如何调整节奏。", fan: "等着看临场变化。" },
+      { id: "fake", headline: "凭空编造的头条{事实}" },
+      { id: "news1", comment: "已经签约，花费€90M" },
+    ],
+    fanLines: ["涨价让人失望。", "票价可以接受。", "期待全家一起去看球。"],
+    event: {
+      ...proposal,
+      pid: E.personKey(club.squad[0]),
+      source: "situation",
+    },
+  };
+  let directorCalls = 0;
+  let material;
+  const candidates = E.upcomingDraws(club).find((entry) => entry.cup.kind === "ucl").options;
+  context.fetch = async (_, options) => {
+    const body = JSON.parse(options.body);
+    const { task } = JSON.parse(body.messages[1].content.split("\n")[0]);
+    if (task.actions) {
+      material = task.editorial;
+      directorCalls++;
+    }
+    const content = task.actions ? JSON.stringify(response) : "{}";
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content } }] }),
+    };
+  };
+  const deep = {
+    enabled: true,
+    mode: "deep",
+    model: "fast",
+    baseUrl: "mock",
+    apiKey: "mock",
+  };
+  await E.narrateRound(club, deep);
+  assert.equal(material.press.length, 2);
+  assert(material.stories.length <= 4);
+  assert.equal(material.draws.find((d) => d.kind === "ucl").candidates.length, 3);
+  assert.equal(JSON.stringify(material).includes("hidden_injury_risk"), false);
+  assert(club.news.some((n) => n.title === "球场观察｜" + lead.title && n.text.includes(lead.detail)));
+  assert(club.news.some((n) => n.tag === "经纪人来信"));
+  assert(!club.news.some((n) => n.title.includes("凭空编造") || n.text.includes("花费€90M")));
+  assert(!club.news.some((n) => n.tag === "发布会点评"));
+  assert.equal(press.questions[0].options[0].apply.fanQuote, response.pressComments[0].fan);
+  assert.equal(press.questions[0].prompt, "主帅也在场，" + topics[0]);
+  assert.equal(press.questions[1].prompt, "球迷想知道，" + topics[1]);
+  assert.equal(club.world.aiLastLog.status, "accepted");
+  assert.equal(club.world.fanLines[1], response.fanLines[1]);
+  const saved = JSON.parse(JSON.stringify(club));
+  assert.ok(!saved.world.aiLastLog && !saved.world.fanLines);
+  const draw = E.worldCompetitions(saved).ucl.selected;
+  assert.equal(JSON.stringify(draw), JSON.stringify(candidates[2].games));
+  await E.narrateRound(saved, deep);
+  assert.equal(directorCalls, 1);
+  assert(E.answerPressConference(club, "q1_blame").ok);
+  assert(club.news.some((n) => n.text === response.pressComments[0].media));
+  assert.equal(draw.length, 12);
+  const fixtures = draw.map((g) => [g.homeId, g.awayId]);
+  // 固定事件数为零时，深度模式仍能挂载一张原创事件。
+  saved.round = 6;
+  saved.eventIntensity = "calm";
+  E.setRng(() => 0);
+  E.spawnEvents(saved);
+  assert.equal(saved.inboxEvents.filter((card) => card.isAI).length, 1);
+  E.tickCupRound(saved);
+  const games = E.worldCompetitions(saved).ucl.rounds[0];
+  assert.deepEqual(games.map((g) => [g.homeId, g.awayId]), fixtures);
+
+  // 编辑只能传递台词与白名单筛选条件。错误候选和金额不能改变游戏。
+  const local = E.newGame("eng_man_red");
+  local.round = 5;
+  const first = E.upcomingDraws(local).find((d) => d.cup.kind === "ucl").options[0].games;
+  const answers = {
+    search: { filters: { position: "前锋", maxAge: 30, minAbility: 120, limit: 800, fitOnly: "true" } },
+    coach: { text: "联赛任务也要顾及，我会给年轻人机会。", factor: 1 },
+    ticket: { text: "已经入账九百万" },
+  };
+  const ticketTasks = [];
+  context.fetch = async (_, options) => {
+    const { task } = JSON.parse(JSON.parse(options.body).messages[1].content.split("\n")[0]);
+    if (task.phase === "ticket") ticketTasks.push(task);
+    const answer = answers[task.phase] ?? { draws: [{ kind: "ucl", index: 9 }] };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
+  };
+  await E.narrateRound(local, deep);
+  assert.equal(JSON.stringify(E.worldCompetitions(local).ucl.selected), JSON.stringify(first));
+  const q = await E.interpretPlayerSearch(local, deep, "找24岁以下、预算内的契合后腰");
+  assert.deepEqual({ ...q }, { position: "后腰", maxAge: 24, affordableOnly: true, fitOnly: true });
+  const cash = local.cash;
+  const willingness = E.rotationReport(local).willingness;
+  E.setSportingPriority(local, "杯赛锻炼新人");
+  await E.polishAction(local, deep, "coach");
+  assert.equal(local.director.priorityReply.line, answers.coach.text);
+  assert.equal(E.rotationReport(local).willingness, willingness);
+  const policy = E.clubOperations(local).ticketPolicy;
+  const draft = E.ticketPrices(policy);
+  const priorPrice = policy.regularPrice;
+  const fans = local.director.fans;
+  const margin = local.ffpMargin;
+  draft.regularPrice = 50;
+  const float = E.floatTicketPrices(local, draft);
+  assert(float.ok);
+  // 同一份真实涨价草稿分别送给模拟编辑。按玩家最终可见文案判断是否采纳。
+  const samples: [string, boolean][] = [
+    [answers.ticket.text, false],
+    ["球迷欢迎涨价，欣然接受。", false],
+    ["俱乐部已确认晋级。", false],
+    ["预计上座率会下降 12%。", false],
+    ["看台担心散票涨得太快，要求公开解释。", true],
+    ["死忠组织在酝酿抗议，家庭看台也开始犹豫。", true],
+    ["当地媒体质疑这次调价的时机。", true],
+  ];
+  let expected = float.message;
+  let accepted = 0;
+  for (const [text, valid] of samples) {
+    answers.ticket = { text };
+    await E.polishAction(local, deep, "ticket", draft);
+    if (valid) expected = "反对 · " + text;
+    assert.equal(policy.lastFloatSummary, expected, text);
+    if (policy.lastFloatSummary === "反对 · " + text) accepted++;
+  }
+  assert.equal(ticketTasks.length, samples.length);
+  assert(ticketTasks.every(task => task.direction === "反对" && task.changePercent === 79));
+  assert.equal(policy.regularPrice, priorPrice);
+  assert.equal(local.director.fans, fans);
+  assert.equal(local.ffpMargin, margin);
+  assert.equal(local.cash, cash);
+  console.log("football-editor 模拟放风采纳", accepted, "拒绝", samples.length - accepted);
   console.log("剧情可见摘要、旧线召回、导演正文与危机动作筛选通过");
 }
 checkDirector().catch((error) => {

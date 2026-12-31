@@ -64,8 +64,9 @@ function schickBoard() {
   const key = "real_" + line.target.source_uid;
   const direct = structuredClone(normal);
   const displayed = E.deadlineSummary(normal, line);
-  // 竞标对手受声望匹配约束：Patrik Schick 由声望匹配的科莫领跑，不再出现巴萨跨级抬价。
+  // 声望匹配的科莫报价可见，季票到账后斯图加特也有预算竞标。
   assert.match(displayed, /科莫.*66M.*139\.5K/);
+  assert.match(displayed, /斯图加特/);
   assert(E.startNegotiation(normal, id).ok);
   assert.equal(E.deadlineSummary(normal, line), displayed);
   const pending = structuredClone(normal);
@@ -78,7 +79,7 @@ function schickBoard() {
   });
   const ordinary = E.finalizeSigning(normal);
   assert(!ordinary.ok);
-  assert.match(ordinary.message, /科莫/);
+  assert.match(ordinary.message, /斯图加特/);
   assert.equal(line.status, "lost");
   assert(!E.deadlineAction(normal, line.id, "raise").ok);
   assert.equal(finances(normal), before);
@@ -111,7 +112,7 @@ function schickBoard() {
   assert(E.startNegotiation(s, "mkt_01").ok);
   const open = JSON.stringify(s.negotiation);
   const result = E.resolveDeadlineLine(s, "hijack", true);
-  assert.match(result.message, /科莫/);
+  assert.match(result.message, /斯图加特/);
   assert.equal(JSON.stringify(s.negotiation), open);
 }
 {
@@ -154,7 +155,7 @@ function schickBoard() {
   assert.match(E.deadlineSummary(s, replacement), /科莫/);
   const before = finances(s);
   const lost = E.resolveDeadlineLine(s, replacement.id, true);
-  assert.match(lost.message, /科莫/);
+  assert.match(lost.message, /斯图加特/);
   assert.equal(focus.status, "lost");
   assert.equal(replacement.status, "lost");
   assert(!E.resolveDeadlineLine(s, focus.id, true).ok);

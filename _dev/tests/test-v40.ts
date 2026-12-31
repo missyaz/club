@@ -176,6 +176,11 @@ function fresh() {
 {
   const s = fresh();
   s.round = 5;
+  const newcomer = s.squad[0];
+  Object.assign(newcomer, {
+    origin: "transfer", signedWindow: "1-summer", signedSeason: 1,
+    cost: newcomer.market_value_m + 4,
+  });
   E.grantLeverage(s, "dirt_kickback");
   const pc = E.maybeTriggerPressConference(s);
   assert.ok(pc && pc.active && pc.questions.length === 2);
@@ -192,6 +197,15 @@ function fresh() {
   assert.equal(a2.finished, true);
   assert.equal(pc.active, false);
   assert.ok((s.fanFeed || []).length >= 2);
+  const v = E.ensureV40(s);
+  assert.equal(v.lastPressResult.mode, "answered");
+  assert.ok(pc.questions[0].prompt.includes(newcomer.name));
+  s.round = 9;
+  const winter = E.maybeTriggerPressConference(s);
+  assert.ok(!winter.questions.some((q) => q.prompt.includes(newcomer.name)));
+  assert.equal(new Set(v.askedPressTopics).size, 4);
+  E.dismissPressConference(s);
+  assert.equal(v.lastPressResult.mode, "dismissed");
   assert.ok(E.listLeverage(s).some((c) => c.code === "dirt_press_wave"));
 }
 

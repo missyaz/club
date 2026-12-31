@@ -239,6 +239,8 @@ function resolveDomesticSeason(s) {
     };
   }
   english.next.moved = moved;
+  // 在跨年替换分组前冻结终榜，杯赛报名和轮空按真实名次确定。
+  sim.orders = orders;
   season.next = next;
   season.outcome = outcome;
   return outcome;
@@ -258,78 +260,22 @@ const reservePlayers = Object.fromEntries(
   ]),
 );
 
-function domesticStarters(roster, id: string, league: string, registration?) {
-  const rules = squadRules(league);
-  const eligible = registeredPlayers(roster, id, league, registration)
-    .filter((p) => !medicallyOut(p) && !p.careerStrike)
-    .sort(byAbilityDesc);
-  // 卫星队的优先出场承诺仍受报名、伤停和首发外援人数限制。
-  if (eligible.some((p) => p.incoming?.priority))
-    eligible.sort(
-      (a, b) => Number(!!b.incoming?.priority) - Number(!!a.incoming?.priority),
-    );
-  const keeper = eligible.find((p) => p.position === "门将");
-  const players = keeper ? [keeper] : [];
-  let foreign = keeper && !localPlayer(keeper, rules, id) ? 1 : 0;
-  for (const p of eligible) {
-    if (players.length >= 11) break;
-    if (p.position === "门将") continue;
-    if (!localPlayer(p, rules, id)) {
-      if (foreign >= rules.starters) continue;
-      foreign++;
-    }
-    players.push(p);
+// 同联赛和本轮交手的球队逐人选阵；远端联赛每赛段选一次，逐场更新状态。
+function domesticSide(s, league: string, id: string, detailed = true, fallback = 110) {
+  if (CLUB_BY_ID[id]) {
+    worldClub(s, id);
+    return matchSide(s, id, league, false, detailed);
   }
-  return players;
-}
-
-function squadInfluence(players, tactic: string) {
-  const strength = players.reduce(
-    (sum, p) => sum + p.ability * 0.8 + (fitsSystem(p, tactic) ? 4 : 0),
-    0,
-  );
-  return strength / 11;
-}
-// 共用只读底库的首发。转会、旧主归档和升降级一律按当季资格重新选人。
-const openingStarters = new Map<string, { players: any[]; strength: number }>();
-
-function domesticSide(s, league: string, id: string) {
-  const c = CLUB_BY_ID[id];
-  const sim = footballWorld(s);
-  const base = s.career.director.england?.powers[id] ?? CLUB_START_POWER[id];
-  if (!c) {
-    const players = reservePlayers[id];
-    return { power: base, players, lineup: players.map(worldPersonKey) };
-  }
-  if (!openingStarters.has(id)) {
-    const players = domesticStarters(c.core_squad, id, c.league);
-    const strength = squadInfluence(players, c.current_coach.tactic);
-    openingStarters.set(id, { players, strength });
-  }
-  const first = openingStarters.get(id);
-  const roster = worldRoster(s, id);
-  const saved = sim.clubs[id]?.registration;
-  const registration =
-    saved?.season === sim.year && saved.league === league ? saved : undefined;
-  const same =
-    !registration &&
-    league === c.league &&
-    roster.length === c.core_squad.length &&
-    roster.every((p, i) => p === c.core_squad[i]);
-  const players = same
-    ? first.players
-    : domesticStarters(roster, id, league, registration);
-  const coach = sim.clubs[id] ? sim.clubs[id].coach : c.current_coach;
-  const strength =
-    same && coach?.tactic === c.current_coach.tactic
-      ? first.strength
-      : squadInfluence(players, coach?.tactic);
-  const coaching = ((coach?.ability ?? 45) - c.current_coach.ability) * 0.3;
-  // 只叠加相对开档的变化，重复读档不会再次加成。
-  const power = round1(
-    clamp(base + strength - first.strength + coaching, 85, 182),
-  );
-  return { power, players, lineup: players.map(worldPersonKey) };
+  // 旧档联赛中的虚构席位没有市场合同，保留其已有战力与射手身份。
+  const players: any[] = reservePlayers[id] ?? reservePlayers[Object.keys(reservePlayers)[0]];
+  const power = s.career.director.england?.powers[id] ?? fallback;
+  return {
+    id, league, players, lineup: players.map(worldPersonKey), power,
+    sel: { xi: players, bench: [] }, detailed: false, active: false,
+    points: 0, loadMult: 1, injuryMult: 1, tactic: "",
+    xiBase: power, coachAbility: 0, benchBonus: 0, fit: 0.5, locker: 65,
+    support: 60, form: freshClubForm(), resilience: 1, wear: 0, posPenalty: 0,
+  };
 }
 
 function domesticEnglishPowers(s) {
@@ -507,6 +453,7 @@ function startDomesticRound(s) {
   const sim = footballWorld(s);
   if (sim.migrated || s.scenario) return;
   if (!sim.domestic) installDomesticYear(s);
+  const detailed = trackedOpponents(s);
   const groups = sim.domestic.groups;
   // 待业没有托管球队，所有联赛照常进行。各联赛的随机流不消耗玩家侧随机数。
   for (const league of LEAGUES) {
@@ -516,23 +463,22 @@ function startDomesticRound(s) {
     const window = matchWindowFor({ leagueTeams: members, round: s.round });
     if (!window || group.played >= window[1]) continue;
     const schedule = domesticSchedule(members.length);
-    const sides = members.map((id) => domesticSide(s, league, id));
+    const sides = members.map((id) => detailed.has(id) ? null : domesticSide(s, league, id, false));
     const random = worldRandom(s, "league/" + league);
     for (let rd = window[0]; rd <= window[1]; rd++) {
+      const pressure = leaguePressure(s, league);
       const fixtures = schedule[rd - 1];
       for (let slot = 0; slot < fixtures.length; slot++) {
         const [home, away] = fixtures[slot];
         const h = members[home];
         const a = members[away];
-        const gap = sides[home].power - sides[away].power + 4;
-        const hg = sides[home].players.length
-          ? cupGoals(random, clamp(1.25 + gap * 0.052, 0.2, 4.2))
-          : 0;
-        const ag = sides[away].players.length
-          ? cupGoals(random, clamp(1.25 - gap * 0.052, 0.2, 4.2))
-          : 0;
-        const left = domesticGoals(sides[home], hg, random);
-        const right = domesticGoals(sides[away], ag, random);
+        const host = sides[home] ?? domesticSide(s, league, h);
+        const visitor = sides[away] ?? domesticSide(s, league, a);
+        const match = playFixture(s, host, visitor, random, undefined, pressure);
+        const { hg, ag } = match;
+        const left = domesticGoals(host, hg, random);
+        const right = domesticGoals(visitor, ag, random);
+        match.finish();
         scoreDomesticGame(group.table[h], group.table[a], hg, ag);
         domesticFixture(s, group, league, rd, slot, h, a, left, right);
       }

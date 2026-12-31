@@ -130,7 +130,7 @@ for (const club of E.CLUBS_DB.clubs.filter((c) => c.league === "中超")) {
 {
   const s = openLeague("德甲");
   assert.ok(E.promoteProspect(s).ok);
-  s.fanMood = "fervent";
+  s.director.fans = 80;
   audit(s, 4);
 }
 {
