@@ -111,6 +111,7 @@ function recordLedger(s, label, amount) {
   if (amount < 0 && label.startsWith("签入 ")) {
     for (const q of s.world?.promises || []) {
       if (
+        q.kind !== "recruit_fit" &&
         q.coach_id &&
         q.coach_id === s.coach?.coach_id &&
         q.status === "进行中" &&
@@ -180,14 +181,20 @@ function sponsorBrandBonus(s) {
     ? 1.05
     : 1;
 }
+function sponsorTargetRank(s) {
+  // 以签约时的荣誉确定对赌门槛，赛季中升降声望不追改合同。
+  return clubHonorProfile(s).attraction >= 120 ? 3 : 4;
+}
 function sponsorDealTotal(s, tier) {
   const c = clubDef(s);
+  const exposure = clubHonorProfile(s);
+  const premium = (exposure.elite ? 0.01 : 0) + exposure.attraction / 3000;
   return round1(
     c.finance.sponsor_deal_m *
       (s.world && s.world.theme === "财政寒冬" ? 0.85 : 1) *
       tier.mult *
       (1 + 0.06 * (s.staff.cfo.level - 1)) *
-      sponsorBrandBonus(s) *
+      sponsorBrandBonus(s) * (1 + premium) *
       (s && fanSupport(s) >= 80 ? 1.05 : 1),
   );
 }
@@ -213,6 +220,7 @@ function chooseSponsor(s, tierId) {
     : upfront;
   s.sponsor = {
     id: tier.id,
+    ...(tier.id === "balanced" ? { targetRank: sponsorTargetRank(s) } : {}),
     name: tier.name,
     amount: totalAmount,
     upfront,

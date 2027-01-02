@@ -144,7 +144,15 @@ function openingMatchPower(c) {
   return computeSidePower(rateLineup(team, sel, freshClubForm(), 60)).power;
 }
 
-function matchSide(s, id: string, league: string, cup: boolean, detailed = true, protect = false) {
+function matchSide(
+  s,
+  id: string,
+  league: string,
+  cup: boolean,
+  detailed = true,
+  protect = false,
+  comp: DisciplineBucket = cup ? "ucl" : "league",
+) {
   const db = CLUB_BY_ID[id];
   const sim = s.career?.sim;
   const active = id === s.clubId && !sim?.unemployed;
@@ -169,6 +177,7 @@ function matchSide(s, id: string, league: string, cup: boolean, detailed = true,
   }
   const team = {
     clubId: id, league, coach, squad: roster,
+    career: s.career, matchComp: comp,
     director: active ? s.director : undefined,
     lockerRoom: active ? s.lockerRoom : club?.locker ?? db.locker_room_stability,
   };
@@ -178,10 +187,11 @@ function matchSide(s, id: string, league: string, cup: boolean, detailed = true,
   const fans = active ? s.director.fans : club?.fans;
   const rated = rateLineup(team, sel, form, clamp((fans ?? 60) + form.heat, 0, 100));
   if (!detailed) rated.wear = form.fatigue / 100;
+  const honors = teamHonorEffects(s, sel.xi, active ? s.squad : roster, id, league, form);
   return {
-    ...rated, id, league, coach, roster, club, active, detailed, cup,
+    ...rated, id, league, coach, roster, club, active, detailed, cup, honors,
     players: sel.xi, lineup: sel.xi.map(worldPersonKey),
-    power: computeSidePower(rated).power,
+    power: computeSidePower({ ...rated, honors }).power,
     points: active ? matchPreparation(s) : 0,
     injuryMult: 1, loadMult: 1,
   };
@@ -230,12 +240,12 @@ function matchMedical(s, side) {
   return facilityLevel(s, "medical", side.id) + (staff?.medical?.level ?? 1);
 }
 
-function advanceLoad(s, side, intensity: number, penalties: boolean, swaps: Map<any, any>, random,
+function advanceLoad(s, side, intensity: number, extraTime: boolean, swaps: Map<any, any>, random,
   timeline?: MatchTimeline) {
   const { club, form, active, id } = side;
   if (!club) return;
   if (!side.detailed) {
-    form.fatigue = clamp(form.fatigue * 0.65 + intensity * 1.2, 0, 12);
+    form.fatigue = clamp(form.fatigue * 0.65 + intensity * (extraTime ? 1.6 : 1.2), 0, 12);
     return;
   }
   const staff = active ? s.staff : CLUB_BY_ID[id].staff;
@@ -254,28 +264,32 @@ function advanceLoad(s, side, intensity: number, penalties: boolean, swaps: Map<
     const starts = starters.has(p);
     const plays = starts || subs.has(p);
     // 直播与快进均按实际离场分钟计算，伤退、红牌和保护性换人不会再踢满全场。
-    const minutes = timeline && plays
-      ? broadcastMinutes(timeline, teamIndex, worldPersonKey(p), 90) / 90
+    let minutes = timeline && plays
+      ? broadcastMinutes(timeline, teamIndex, worldPersonKey(p), timeline.steps ? timeline.end : 90) / 90
       : starts ? (swaps.has(p) ? 0.7 : 1) : plays ? 0.3 : 0;
+    // 实况时间轴已含加时。后台只给常规时间结束时仍在场的人加 30 分钟，点球不重复计负荷。
+    if (!timeline && extraTime && plays && !swaps.has(p)) minutes += 1 / 3;
     const cost = minutes * fixtureLoad(p, side.tactic, intensity) * side.loadMult;
     const recovery = (midweek ? 7 : 15) + training - Math.max(0, p.age - 28) * 0.6 - (busy ? 3 : 0);
     const risk = strainRisk(p, medical) * minutes * intensity * side.injuryMult;
     const beforeFitness = p.fitness ?? 100;
-    p.fitness = clamp(Math.round((p.fitness ?? 100) + recovery - cost -
-      (penalties && plays ? 3 : 0)), 0, 100);
+    p.fitness = clamp(Math.round(beforeFitness + recovery - cost), 0, 100);
     // 只在首次跌入疲劳区时提醒，不为每次出场重复记一笔。
     if (active && beforeFitness >= 60 && p.fitness < 60)
       remember(s, "疲劳预警 · 体能降至 " + p.fitness + "，建议轮换", p, "阵容");
     p.startsInRow = starts ? (p.startsInRow ?? 0) + 1 : 0;
     p.idleGames = plays ? 0 : (p.idleGames ?? 0) + 1;
-    const change = plays ? 18 : p.idleGames >= 2 ? -14 : 0;
-    p.sharpness = clamp((p.sharpness ?? 100) + change, 0, 100);
+    // 功勋老将仅在首发时减慢锐度恢复，替补轮换和闲置扣减仍走原规则。
+    const saturated = starts && side.honors?.saturatedKeys.includes(worldPersonKey(p));
+    const change = plays ? 18 * (saturated ? 0.85 : 1) : p.idleGames >= 2 ? -14 : 0;
+    p.sharpness = round1(clamp((p.sharpness ?? 100) + change, 0, 100));
     if (p.newClubGames > 0) p.newClubGames--;
     const injured = plays && (timeline
       ? injuries.some(e => e.player === worldPersonKey(p))
       : random() < risk);
     if (injured) {
-      p.injuredRounds = medical >= 4 ? 1 : 2;
+      // 挂起比赛沿用开球时已冻结的医疗保障，读档时不重抽伤停。
+      p.injuredRounds = timeline ? timeline.teams[teamIndex].injuryLength : medical >= 4 ? 1 : 2;
       p.lastRecovery = now;
       delete p.treatment;
       if (active) {

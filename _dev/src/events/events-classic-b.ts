@@ -723,11 +723,10 @@ const classicEventsB: EventDefinition[] = [
       return false;
     }, // 仅由 delayedFlags 主动引爆
     build(s, payload) {
-      const p =
-        (payload && payload.pid && findPlayer(s, payload.pid)) ||
-        pickBestStar(s);
-      const pname =
-        (p && p.name) || (payload && payload.playerName) || "主力核心";
+      // 延迟伤病只能追溯原球员。无指名的旧旗标才允许临时挑选核心。
+      const p = payload?.pid ? findPlayer(s, payload.pid) : pickBestStar(s);
+      if (!p) return null;
+      const pname = p.name;
       const cover = !!(payload && payload.coverUp);
       const source = payload && payload.source;
       const ctx = buildTemplateCtx(s, { playerName: pname });
@@ -737,13 +736,13 @@ const classicEventsB: EventDefinition[] = [
           text = `季前商演负荷反噬！${pname} 在高强度热身与长途飞行后旧伤突然复发倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
         } else if (source === "injection") {
           text = `伏笔引爆！此前打封闭强撑上阵的 ${pname} 伤处彻底加重倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
-        } else if (source === "relapse" || (p && !p.hiddenInjury)) {
+        } else if (source === "relapse" || !p.hiddenInjury) {
           text = `伏笔引爆！${pname} 此前带伤硬撑埋下隐患，如今旧伤突然复发倒在草皮上，医疗主管 ${ctx.medicalName} 确认其需伤缺 2 个赛段！`;
         }
       }
       return {
         text,
-        args: { pid: p ? p.player_id : null, playerName: pname, cover },
+        args: { pid: p.player_id, playerName: pname, cover },
       };
     },
     options: [
@@ -794,12 +793,11 @@ const classicEventsB: EventDefinition[] = [
       return false;
     },
     build(s, payload) {
-      const p =
-        (payload && payload.pid && findPlayer(s, payload.pid)) ||
-        pickBestStar(s);
-      const pname =
-        (p && p.name) || (payload && payload.playerName) || "队内核心";
-      const bid = p ? round1(Math.max(15, p.market_value_m * 0.92)) : 30;
+      // 离队球员的合同积怨随本人离开，不能把报价和罢训转嫁给另一名球星。
+      const p = payload?.pid ? findPlayer(s, payload.pid) : pickBestStar(s);
+      if (!p) return null;
+      const pname = p.name;
+      const bid = round1(Math.max(15, p.market_value_m * 0.92));
       const ctx = buildTemplateCtx(s, {
         playerName: pname,
         reason: (payload && payload.reason) || "此前合同与定位积怨",
@@ -807,7 +805,7 @@ const classicEventsB: EventDefinition[] = [
       });
       return {
         text: fillTemplate(eventRow(29).texts[0], ctx),
-        args: { pid: p ? p.player_id : null, playerName: pname, bid },
+        args: { pid: p.player_id, playerName: pname, bid },
       };
     },
     options: [

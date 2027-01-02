@@ -147,7 +147,9 @@ function fresh(club = "eng_man_red", round = 3) {
   assert.equal(E.signIncoming(s, "simple").ok, false, "通用违约金锁禁止改租");
   E.cancelNegotiation(s);
 
-  assert.equal(E.contractAskingFactor(s, { contract_years: 1, age: 27 }), 0.68);
+  const lastYear = { age: 27, ability: 80, potential: 80, contract_years: 1 };
+  assert.equal(E.calcMarketValue(lastYear), Math.round(33 * 0.58 * 10) / 10);
+  assert.equal(E.contractAskingFactor(s, lastYear), 1, "合同年已折价，不重复打折");
   assert.equal(E.contractAskingFactor(s, { contract_years: 4, age: 21 }), 1.22);
 }
 

@@ -182,7 +182,7 @@ for (const reason of ["留队", "留队且低价", "低价", "本人拒绝", "�
   assert.ok(E.seniorSearch(s, {}).ok);
   s.round = 7;
   E.beginRound(s);
-  assert.equal(s.director.reports[0].ids.length, 3);
-  assert.equal(Object.keys(s.director.estimates).length, 3);
+  assert.equal(s.director.reports[0].ids.length, 6);
+  assert.equal(Object.keys(s.director.estimates).length, 6);
 }
 console.log("旧将回购最新经历、拒价意愿和初评冻结回放通过");

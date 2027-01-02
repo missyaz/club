@@ -15,6 +15,11 @@ function renderMedicalPreviewCard(medLv) {
     </div>`;
 }
 
+function releasePreviewValue(s, neg) {
+  const p = neg.mode === "buy" ? getTargetDef(s, neg.targetId) : findPlayer(s, neg.playerId);
+  return calcMarketValue({ ...p, contract_years: neg.years });
+}
+
 function renderNegotiationModal(s) {
   const v = Engine.negotiationView(s);
   if (!v || v.broken) return "";
@@ -138,8 +143,8 @@ function renderNegotiationModal(s) {
     const regPreview = registrationPreview(s, neg);
     const dealModeTabs = v.canLoan
       ? `<div class="fm-deal-tabs">
-          <button class="fm-deal-tab ${v.dealTab === "buy" ? "active" : ""}" data-act="neg-deal-tab" data-tab="buy">永久转会${neg.sameWindowLoanOnly ? "（本窗禁连线）" : neg.willingness?.loanOnly ? "（暂不接受）" : ""}</button>
-          <button class="fm-deal-tab ${v.dealTab === "loan" ? "active" : ""}" data-act="neg-deal-tab" data-tab="loan">租借引进 · 纯租借 €${loanPreviewTerms.fee}M</button>
+          <button type="button" class="fm-deal-tab ${v.dealTab === "buy" ? "active" : ""}" data-act="neg-deal-tab" data-tab="buy">永久转会${neg.sameWindowLoanOnly ? "（本窗禁连线）" : neg.willingness?.loanOnly ? "（暂不接受）" : ""}</button>
+          <button type="button" class="fm-deal-tab ${v.dealTab === "loan" ? "active" : ""}" data-act="neg-deal-tab" data-tab="loan">租借引进 · 纯租借 €${loanPreviewTerms.fee}M</button>
         </div>`
       : "";
     const counterCard = neg.clubCounter
@@ -333,6 +338,7 @@ function renderNegotiationModal(s) {
         </div>
         ${isBuy && neg.willingness?.tier === "caution" ? `<div class="feedback-box" style="margin-bottom:8px;">声望观望提示：对方认为本队平台略低，个人索薪上浮；承诺「绝对核心」地位或加入「解约金条款」可有效缓和溢价。</div>` : ""}
         ${contractCounterCard}
+        <p class="card-desc" data-live="wageBreakdown">${esc(wageBreakdown(s, neg).text)}</p>
         <div class="slider-row">
           <label>
             <span>周薪报价</span>
@@ -364,12 +370,13 @@ function renderNegotiationModal(s) {
         }
 
         <div class="slider-row">
-          <label><span>薪酬结构（3 档）</span><span style="font-size:10.5px;color:var(--muted);">${esc((Engine.PAY_STRUCTURE_TIERS[neg.payStructure || "standard"] || Engine.PAY_STRUCTURE_TIERS.standard).desc)}</span></label>
+          <label><span>薪酬结构（3 档）</span><span class="tag">${esc((Engine.PAY_STRUCTURE_TIERS[neg.payStructure || "standard"] || Engine.PAY_STRUCTURE_TIERS.standard).label)}</span></label>
+          <div style="font-size:10.5px;color:var(--muted);margin:-2px 0 5px;line-height:1.45;">${esc((Engine.PAY_STRUCTURE_TIERS[neg.payStructure || "standard"] || Engine.PAY_STRUCTURE_TIERS.standard).desc)}</div>
           <div class="role-grid" style="grid-template-columns:repeat(3,1fr);">
             ${Object.values(Engine.PAY_STRUCTURE_TIERS)
               .map(
                 (pt: any) =>
-                  `<button class="choice-chip ${(neg.payStructure || "standard") === pt.id ? "active" : ""}" data-act="neg-pay-structure" data-tier="${pt.id}">${esc(pt.label)}</button>`,
+                  `<button type="button" class="choice-chip ${(neg.payStructure || "standard") === pt.id ? "active" : ""}" data-act="neg-pay-structure" data-tier="${pt.id}">${esc(pt.label)}</button>`,
               )
               .join("")}
           </div>
@@ -394,18 +401,22 @@ function renderNegotiationModal(s) {
         <div class="switch-row" style="margin-top:4px;">
           <div>
             <div style="font-weight:700;color:var(--navy);">加入解约金条款</div>
-            <div style="font-size:10.5px;color:var(--muted);">提供跳槽通道，可压低 4%–8% 周薪</div>
+            <div style="font-size:10.5px;color:var(--muted);">设定对方可直接买断的解约金，换取周薪压降 4%–12%</div>
           </div>
-          <button class="sw-toggle ${neg.releaseClause ? "on" : ""}" data-act="neg-toggle" data-field="releaseClause" aria-label="解约金条款"></button>
+          <button type="button" class="sw-toggle ${neg.releaseClause ? "on" : ""}" data-act="neg-toggle" data-field="releaseClause" aria-label="解约金条款"></button>
         </div>
         ${
           neg.releaseClause
-            ? `<div class="role-grid" style="grid-template-columns:repeat(2,1fr);margin:4px 0 6px;">
-                <button class="choice-chip ${rcTier === "stepping_stone" ? "active" : ""}" data-act="neg-clause-tier" data-tier="stepping_stone">跳板 1.2× · 薪−12%</button>
-                <button class="choice-chip ${rcTier === "standard" ? "active" : ""}" data-act="neg-clause-tier" data-tier="standard">标准 1.25× · 薪−8%</button>
-                <button class="choice-chip ${rcTier === "ucl" ? "active" : ""}" data-act="neg-clause-tier" data-tier="ucl">欧冠队 1.35× · 薪−6%</button>
-                <button class="choice-chip ${rcTier === "high" ? "active" : ""}" data-act="neg-clause-tier" data-tier="high">高额 1.65× · 薪−4%</button>
-              </div>`
+            ? (() => {
+                const value = releasePreviewValue(s, neg);
+                const buttons = Object.entries(releaseTerms).map(([tier, rule]) => `
+                  <button type="button" class="choice-chip ${rcTier === tier ? "active" : ""}"
+                    data-act="neg-clause-tier" data-tier="${tier}">
+                    <span data-live="release-${tier}">解约金 €${releaseAmount(value, tier)}M</span><br>
+                    <small style="font-weight:500;opacity:.85;">${rule.label} · 薪−${rule.discount}%</small>
+                  </button>`);
+                return `<div class="role-grid" style="grid-template-columns:repeat(2,1fr);margin:4px 0 6px;">${buttons.join("")}</div>`;
+              })()
             : ""
         }
 
@@ -520,13 +531,13 @@ function renderNegotiationModal(s) {
   const clockBanner = board
     ? `<div class="neg-dl-bar">
         <div class="neg-dl-top">
-          <span class="dl-title" style="font-size:12px;">${icon("bolt", "ico-sm")} 截止日倒计时</span>
+          <span class="dl-title" style="font-size:12px;">${icon("bolt", "ico-sm")} 截止日倒计时 <span class="tag emerald" style="margin-left:4px;">谈判中已自动暂停</span></span>
           <div class="dl-clock-group">
             <span class="dl-clock-pill ${board.paused ? "is-paused" : board.hoursLeft <= 1 ? "is-urgent" : ""}" data-deal-clock>${Math.ceil(board.hoursLeft * 60)} 分钟</span>
-            <button class="mini-btn" data-act="pause-deals">${board.paused ? "继续" : "暂停"}</button>
+            <button type="button" class="mini-btn" data-act="pause-deals">${board.paused ? "继续" : "暂停"}</button>
           </div>
         </div>
-        <p class="neg-dl-tip">修改报价、条款或改租扣 30 分钟，体检扣 60 分钟；暂停时不可提交报价。</p>
+        <p class="neg-dl-tip">打开谈判室期间不会自动读秒，可安心思考；仅确认修改条款/改租扣 30 分钟，体检扣 60 分钟。</p>
       </div>`
     : "";
   return `
@@ -568,6 +579,10 @@ function renderInlineSponsorCards(s, kicker) {
       if (!t) return "";
       // 与 Engine.chooseSponsor 共用同一报价函数，避免预览与实际签约漂移。
       const total = Engine.sponsorDealTotal(s, t);
+      // 只展示本次报价锁定的名次目标，历史合同仍按签约时的条款结算。
+      const pitch = t.id === "balanced" && Engine.sponsorTargetRank(s) === 3
+        ? t.pitch.replace("前四", "前三")
+        : t.pitch;
       const up = round1(total * 0.55),
         tail = round1(total - up);
       return `
@@ -577,7 +592,7 @@ function renderInlineSponsorCards(s, kicker) {
           <span class="tag ${t.id === "risky" ? "amber" : t.id === "safe" ? "emerald" : "royal"} mono">€${total}M / 季</span>
         </div>
         <div class="card-title">${esc(t.name)}</div>
-        <p class="card-desc">${brandBonus ? `<strong style="color:var(--emerald)">上季品牌排他加成 +5%</strong> · ` : ""}首付 €${up}M + T09 尾款 €${tail}M。${esc(t.pitch)}</p>
+        <p class="card-desc">${brandBonus ? `<strong style="color:var(--emerald)">上季品牌排他加成 +5%</strong> · ` : ""}首付 €${up}M + T09 尾款 €${tail}M。${esc(pitch)}</p>
         <button class="mini-btn ${btnMap[t.id]} block" data-act="choose-sponsor" data-id="${t.id}">${ctaMap[t.id]}</button>
       </div>`;
     })
@@ -601,29 +616,19 @@ function renderHireModal(s) {
     .map((c) => {
       const canAfford = s.cash + 0.001 >= c.asking_wage_m_year;
       const highAmb = c.ambition >= 85;
-      const formCode = Engine.coachFormationCode(c);
-      const previewSel = Engine.selectBestXI(s, c);
-      const missCnt = previewSel.missingCount || 0;
-      const guestCnt = previewSel.guestCount || 0;
-      const fitTagCls = missCnt > 0 ? "rose" : guestCnt > 0 ? "amber" : "emerald";
-      const fitTagText =
-        missCnt > 0
-          ? `现阵容空缺 ${missCnt} 位${guestCnt > 0 ? ` · 客串 ${guestCnt}` : ""}`
-          : guestCnt > 0
-            ? `需客串 ${guestCnt} 位`
-            : "阵型齐整";
+      const preview = Engine.coachLineupPreview(s, c);
       return `
       <div class="card ${highAmb ? "rose-top" : "royal-top"}">
         <div class="card-kicker">
-          <span>${esc(Engine.tacticalFamily(c.tactic))} · 适配 ${Math.round(Engine.tacticFit({ ...s, coach: c }) * 100)}% · 夺权倾向 ${c.initial_power >= 55 ? "强" : c.initial_power >= 35 ? "中" : "弱"}</span>
+          <span>${esc(Engine.tacticalFamily(c.tactic))} · 夺权倾向 ${c.initial_power >= 55 ? "强" : c.initial_power >= 35 ? "中" : "弱"}</span>
           <span class="tag ${c.is_newgen ? "emerald" : "royal"} mono">年薪 €${c.asking_wage_m_year}M</span>
         </div>
         <div class="card-title">
           ${esc(c.name)}
-          <span class="tag royal mono">${esc(formCode)}</span>
-          <span class="tag ${fitTagCls}">${fitTagText}</span>
+          <span class="tag royal mono">${esc(preview.code)}</span>
           ${c.is_newgen ? '<span class="tag emerald">新生代少帅</span>' : ""}
         </div>
+        <p class="card-desc">${esc(preview.label)}</p>
         <p class="card-desc">能力 <strong class="mono">${c.ability}</strong> · 野心 <strong class="mono">${c.ambition}</strong> · 初始话语权 <strong class="mono">${c.initial_power}</strong> · 违约金 <strong class="mono">€${c.release_clause_m}M</strong>。${esc(c.archetype_hint)}</p>
         <button class="mini-btn ${canAfford ? "pri" : ""} block" ${canAfford ? "" : "disabled"} data-act="hire-coach" data-id="${c.coach_id}">
           ${canAfford ? `聘为主帅（−€${c.asking_wage_m_year}M）` : `现金不足（需 €${c.asking_wage_m_year}M）`}
@@ -1259,6 +1264,60 @@ function renderPosterModal(s) {
 /* ============================================================
  * 手机端底部抽屉：俱乐部体检卡 / 球员详情卡 / 设施升级确认卡
  * ============================================================ */
+// 体检只提供入口，升级、续约等需要支出的操作仍走原确认页。
+function diagnosticLink(item: DirectorDimension) {
+  const routes = {
+    market: ["去市场补人", 'data-act="goto-tab" data-tab="transfer" data-sub="market"'],
+    coach: ["去治理换帅", 'data-act="goto-tab" data-tab="staff"'],
+    medical: ["升级医疗", 'data-act="open-facility-sheet" data-key="medical"'],
+    renew: ["去续约", 'data-act="goto-tab" data-tab="transfer" data-sub="squad"'],
+    talk: ["去安抚", 'data-act="goto-tab" data-tab="transfer" data-sub="squad"'],
+    finance: ["查财报", 'data-act="goto-tab" data-tab="finance"'],
+  };
+  const [label, destination] = routes[item.action];
+  const attrs = item.playerId
+    ? `data-act="open-player-sheet" data-id="${esc(item.playerId)}"`
+    : destination;
+  return `<button type="button" class="mini-btn" ${attrs}>${label}</button>`;
+}
+
+function renderDiagnosticCards(s) {
+  const report = Engine.directorDiagnostics(s);
+  const lines = (texts: string[]) => texts.map(text =>
+    `<p class="card-desc">${esc(text)}</p>`,
+  ).join("");
+  const priorities = report.top.map(item => `
+    <div class="diagnostic-row">
+      <span>${esc(item.title)} · 风险 ${item.risk} 分</span>
+      ${diagnosticLink(item)}
+    </div>`).join("");
+  const dimensions = report.dimensions.map(item => `
+    <div class="diagnostic-item">
+      <div class="diagnostic-row">
+        <strong>${esc(item.title)}</strong>
+        <span class="mono">风险 ${item.risk}</span>
+      </div>
+      ${lines(item.lines)}
+    </div>`).join("");
+  return `<section class="diagnostic-card card card-tight">
+    <div class="card-title">当前拉分短板 Top 3</div>
+    ${priorities}
+    <p class="small muted">风险 0–100 分，只用于安排处理顺序，不计入战力。</p>
+    ${lines(report.labels)}
+    <details class="ui-fold">
+      <summary>当前战力 ${report.power} · 查看构成</summary>
+      <div class="fold-body">
+        <p class="small muted">按联赛中立场估算，未指定对手。状态项合计后再按比赛规则折算。</p>
+        ${lines(report.composition)}
+      </div>
+    </details>
+    <details class="ui-fold">
+      <summary>争冠竞争力体检 · 八项明细</summary>
+      <div class="fold-body">${dimensions}</div>
+    </details>
+  </section>`;
+}
+
 function renderHealthSheet(s) {
   const fc = seasonCashForecast(s);
   const wageTot = Engine.totalWage(s);
@@ -1289,6 +1348,7 @@ function renderHealthSheet(s) {
         </div>
         <div class="bar-track"><div class="bar-fill ${fc.projected < 0 ? "bad" : fc.projected < 5 ? "warn" : ""}" style="width:${clamp(Math.round(((fc.projected + 12) / 36) * 100), 6, 100)}%;"></div></div>
       </div>
+      ${renderDiagnosticCards(s)}
       <div class="card" style="background:var(--surface-sub);gap:8px;display:flex;flex-direction:column;">
         <div style="font-size:11.5px;font-weight:700;color:var(--muted);">关系与氛围（经营辅助指标）</div>
         ${meter("董事会信任", Math.round(s.trust), s.trust < 45 ? "bad" : "")}
@@ -1311,6 +1371,10 @@ function renderPlayerSheet(s) {
   const p = Engine.findPlayer(s, App.sheetPlayerId);
   if (!p) return "";
   const stage = Engine.powerStage(s);
+  const honors = Object.entries(heritage(s).awards).flatMap(([year, results]) => {
+    const titles = playerPrizeNames(results, worldPersonKey(p));
+    return titles.length ? [`S${year} · ${titles.join("、")}`] : [];
+  });
   const fits = s.coach ? p.tactic_tags.includes(s.coach.tactic) : true;
   const injured = (p.injuredRounds || 0) > 0;
   const lockedTrustee = stage >= 2 && hasTrait(p, COACH_TRUSTEE_TRAIT);
@@ -1376,9 +1440,16 @@ function renderPlayerSheet(s) {
           ${regTag ? `<span class="tag ${regTag.cls}">${esc(regTag.label)}</span>` : ""}
           ${isCap ? `<span class="tag royal">队长</span>` : ""}
           ${injured ? `<span class="tag rose">伤停 ${p.injuredRounds} 轮</span>` : ""}
+          ${Engine.playerDisciplineSummary(s, p).bans.map((b) => `<span class="tag rose">${esc(b.label)}停赛 ${b.games} 场</span>`).join("")}
+          ${Engine.playerDisciplineSummary(s, p).yellows.map((y) => `<span class="tag ${y.risk ? "amber" : ""}">${esc(y.label)}黄牌 ${y.count}/${y.limit}</span>`).join("")}
         </span></div>
       </div>
       ${alertBox}
+      ${Engine.playerHonorEffects(s, p).labels.map(label =>
+        `<p class="card-desc">${esc(label)}</p>`,
+      ).join("")}
+      <p class="card-desc">${esc(renewalEstimate(s, p))}</p>
+      ${honors.map(line => `<p class="card-desc">${esc(line)}</p>`).join("")}
       <div class="grid-2">
         <button class="mini-btn pri" ${p.incoming ? "disabled" : ""} data-act="start-renew" data-id="${esc(p.player_id)}">协商续约</button>
         <button class="mini-btn" ${canSell ? "" : "disabled"} data-act="open-sell-modal" data-id="${esc(p.player_id)}">${lockedTrustee ? "禁售" : sameWindowNew ? "同窗禁售" : "挂牌推销"}</button>
@@ -1386,6 +1457,10 @@ function renderPlayerSheet(s) {
         <button class="mini-btn" data-act="scout-gap" data-pos="${esc(p.position)}">找同位接班人</button>
       </div>
       <div class="btn-row">
+        <button class="mini-btn" data-act="ap-talk-player" data-mode="morale"
+          data-id="${esc(p.player_id)}" ${s.ap < 1 || s.apUsesThisRound.talk_player ? "disabled" : ""}>
+          安抚 · 1 AP
+        </button>
         ${!isCap && !p.incoming ? `<button class="mini-btn" style="flex:1;" data-act="captain" data-id="${esc(p.player_id)}">任命为球队队长</button>` : ""}
         ${!p.incoming && !lockedTrustee && s.squad.length > 4 ? `<button class="mini-btn danger" style="flex:1;" data-act="terminate-player" data-id="${esc(p.player_id)}">协商遣散 €${Engine.severanceCost(s, p)}M</button>` : ""}
         <button class="mini-btn" style="flex:0.7;" data-act="close-modal">关闭</button>

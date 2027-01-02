@@ -164,6 +164,12 @@ function pageHarness(
   function launch() {
     Engine.setRng(() => 0.35);
     check(location.protocol === "file:", "没有离线打开单文件");
+    // 模式说明曾在模板中直接截短，单测滚动宽度发现不了这种丢字。
+    for (const button of all(".lobby-mode-chip")) {
+      const description = button.querySelector("span");
+      check(description.textContent === button.title, "开局模式说明不完整");
+      check(description.scrollWidth <= description.clientWidth + 1, "开局模式说明溢出");
+    }
     click('[data-act=lobby-league][data-league="西乙"]');
     click("[data-act=select-club]");
     check(pick("[data-act=start-club]").textContent.includes("西乙"), "选队后底栏未更新");
@@ -174,6 +180,23 @@ function pageHarness(
     click("[data-act=start-club]");
     const s = App.state;
     check(s.clubId === "eng_man_red" && s.ap === 2, "豪门速选开局异常");
+    const tip = pick(".toast.show").getBoundingClientRect();
+    const cta = pick(".p-cta").getBoundingClientRect();
+    check(tip.bottom <= cta.top && cta.bottom <= pick(".p-tabbar").getBoundingClientRect().top,
+      "开局提示遮挡推进按钮或底栏");
+  }
+  function resumeNarrow() {
+    // 桌面窗口内收窄游戏，再立即继续存档，整个过程不派发窗口 resize。
+    openMore("settings");
+    click("[data-act=back-lobby]");
+    document.body.style.width = "390px";
+    click("[data-act=resume-save]");
+    const workspace = pick("#workspace");
+    check(getComputedStyle(pick(".p-tabbar")).display === "grid", "窄屏续档仍显示侧栏");
+    check(workspace.clientWidth <= 390 && workspace.scrollWidth <= workspace.clientWidth + 1,
+      "窄屏续档时工作台越界");
+    document.body.style.removeProperty("width");
+    check(getComputedStyle(pick(".p-tabbar")).flexDirection === "column", "宽屏侧栏未恢复");
   }
   // 办公室以独立布局替换工作台。实测标题与返回按钮未被导航、列表挡住。
   function office() {
@@ -221,12 +244,22 @@ function pageHarness(
     const before = state();
     tab("transfer");
     click('[data-act="transfer-sub"][data-sub="pitch"]');
+    for (const name of all(".pitch-slot-name")) {
+      check(name.scrollWidth <= name.clientWidth + 1, "阵型球员姓名被截断");
+    }
     check(all("[data-act=sporting-priority]").length === 5, "阵型页未显示五种战略");
     click('[data-act=sporting-priority][data-value="杯赛锻炼新人"]');
     check(App.state.director.priorityReply?.line, "主帅未回应战略指示");
     click('[data-act=sporting-priority][data-value="三线争冠"]');
     click('[data-act="transfer-sub"][data-sub="market"]');
+    const shelves = pick("[data-act=market-shelf]").parentElement;
+    check(shelves.scrollWidth <= shelves.clientWidth + 1, "转会分类超出可见区域");
+    pick("#workspace").scrollTop = 180;
     click('[data-act="market-shelf"][data-shelf="search"]');
+    check(pick("#workspace").scrollTop === 0, "切换转会分类后没有回到顶部");
+    open(".fm-search-bar details");
+    const filters = pick(".fm-search-bar details");
+    check(filters.scrollWidth <= filters.clientWidth + 1, "直查筛选项超出面板");
     const search = pick("#world-player-search");
     search.focus();
     value("#world-player-search", "Haaland");
@@ -238,6 +271,8 @@ function pageHarness(
     check(all("#world-hits .player-card").length === 40, "直查重置未恢复首屏");
     click("[data-act=world-search-more]");
     check(all("#world-hits .player-card").length === 70, "直查分页未追加球员");
+    click('[data-act="market-shelf"][data-shelf="free"]');
+    check(!pick("#workspace").textContent.includes("offer_wage_k"), "免签说明泄露字段名");
     click('[data-act="market-shelf"][data-shelf="all"]');
 
     tab("ops");
@@ -587,7 +622,9 @@ function pageHarness(
     tab("transfer");
     click("[data-act=transfer-sub][data-sub=market]");
     const players = all(".senior-report[open] .senior-player");
-    check(players.length === 3, "无条件委托报告人数 " + players.length);
+    // 页面应展示本次委托交付的全部球员，推荐上限由球探规则决定。
+    check(players.length > 0 && players.length === s.director.reports[0].ids.length,
+      "球探报告与页面人数不一致");
     const prior = players[0].textContent;
     click("[data-act=toggle-fog]");
     click("[data-act=toggle-fog]");
@@ -749,6 +786,7 @@ function pageHarness(
       App.pref.reducedMotion = false;
       App.pref.stopAtHalf = true;
       render();
+      click('[data-act=tv-mode][data-value="all"]');
       click("[data-act=tv-all]");
       check(pick("#tv-xg").textContent === "xG 0.00 – 0.00", "赛前 xG 错误");
       check(pick("#tv-log").textContent.includes(s.liveMatch.timeline.teams[0].players[0].name), "缺少首发名单");
@@ -758,6 +796,21 @@ function pageHarness(
       click('[data-act=tv-speed][data-value="4"]');
       click("[data-act=tv-pause]");
       check(s.liveMatch.speed === 4 && s.liveMatch.paused, "倍速或暂停未生效");
+      // 在一次传递中途切换三种演播和慢放，检查暂停位置及已选倍速均保持。
+      const live = s.liveMatch;
+      live.fraction = 0.37;
+      const modes = new Set<string>();
+      for (let i = 0; i < 3; i++) {
+        click("[data-act=tv-density]");
+        modes.add(live.density);
+      }
+      check(modes.has("full") && modes.has("highlights") && modes.has("clips"), "演播三档切换失败");
+      click("[data-act=tv-slow]");
+      click("[data-act=tv-analysis]");
+      check(live.slow && live.analysis && live.speed === 4, "慢放或轨迹开关覆盖了倍速");
+      check(live.paused && live.fraction === 0.37 && live.minute === 0, "切换观察方式时跳帧");
+      click("[data-act=tv-slow]");
+      click("[data-act=tv-analysis]");
     }
     const s = App.state;
     if (stage === "mobile-half") {
@@ -767,6 +820,8 @@ function pageHarness(
     }
     if (stage === "time") {
       Engine.stepBroadcast(s, s.liveMatch.timeline.seed, 44);
+      // 将含补时的第 45 分钟定位到最后 1%，仍由真实动画帧触发中场暂停。
+      s.liveMatch.fraction = 0.99;
       click("[data-act=tv-pause]");
       return;
     }
@@ -783,11 +838,13 @@ function pageHarness(
       check(App.state.liveMatch.timeline.seed === seed && App.state.liveMatch.minute === 45 &&
         App.state.liveMatch.timeline.htChoice === "protect", "离开再续播丢失比赛进度");
       Engine.stepBroadcast(App.state, seed, App.state.liveMatch.timeline.end - 1);
+      App.state.liveMatch.fraction = 0.99;
       click("[data-act=tv-pause]");
       return;
     }
     if (stage === "finish") {
       check(pick("#tv-clock").textContent.includes("终场"), "比赛未自动结束");
+      check(pick(".tv-heading").textContent.includes("终场看台"), "终场仍显示赛前看台");
       // 在页面副本上重放连续补时进球，不改动真实比赛记录。
       const copy = pick(".tv-timeline").cloneNode(true);
       const events = [90, 91, 91, 92, 93].map(minute => ({ minute, kind: "goal", side: 0, text: "破门" }));
@@ -833,6 +890,7 @@ function pageHarness(
   return {
     broadcast,
     launch,
+    resumeNarrow,
     checkClubControls,
     office,
     returnToClub,
@@ -933,6 +991,7 @@ async function main() {
       await run("returnToClub", original);
       if (width === 320 || width === 1260) await run("checkClubControls");
     }
+    await run("resumeNarrow");
     await resize(widths[0]);
     const wasOpen = await run("setup");
     // 以真实 Enter 键切换嵌套标题，检查外层不被误关及键盘焦点可见。

@@ -32,7 +32,12 @@ const script = html
     "while (spawned < targetCount",
     "s.quota = Math.max(0,targetCount-spawned); while (spawned < targetCount",
   )
-  .replace("const Engine = {", "const Engine = {totalWage,");
+  .replace(
+    "const Engine = {",
+    process.argv.includes("--follow-club")
+      ? "const Engine = {totalWage,DOMESTIC_PAIRS,"
+      : "const Engine = {totalWage,",
+  );
 require("node:vm").runInThisContext(script);
 const E = globalThis["FD_ENGINE"];
 const clubs = [
@@ -314,6 +319,38 @@ function manageWindow(s, counts, memo) {
 
 /* ---------- 回放 ---------- */
 
+// 可选的十季跟踪只观察原俱乐部。离任后按待业时钟让 AI 接管，不改考核或强行续任。
+const followClub = process.argv.includes("--follow-club");
+function clubAssets(finance, players) {
+  return finance.cash + players.reduce((n, p) => n + p.market_value_m, 0)
+    + (finance.receivables ?? []).reduce((n, item) => n + item.amount, 0)
+    - (finance.payables ?? []).reduce((n, item) => n + item.amount, 0);
+}
+
+function followAfterExit(s, logs) {
+  const last = logs.at(-1);
+  const follow = [];
+  for (let year = last.year + Number(!!last.rank); year <= 10; year++) {
+    while (s.season < year || s.round < 12) {
+      const step = E.advanceUnemployed(s);
+      assert(step.ok, step.message);
+    }
+    const sim = s.career.sim;
+    const record = sim.heritage.clubs[s.clubId].seasons[year];
+    const netAssets = clubAssets(sim.clubs[s.clubId], E.worldRoster(s, s.clubId));
+    assert(Number.isFinite(netAssets));
+    // 英格兰第三级只有轮换席位，既无赛程也无终榜，不能给它捏造排名或积分。
+    if (!record?.rank) {
+      assert(s.career.director.england.reserve.includes(s.clubId));
+      follow.push({ year, league: "英甲", netAssets });
+    } else {
+      assert(record.rank && Number.isFinite(record.points));
+      follow.push({ year, league: record.league, rank: record.rank, points: record.points, netAssets });
+    }
+  }
+  last.follow = follow;
+}
+
 function replay(seed, strategy) {
   seedRng(seed);
   const club = clubs[seed % clubs.length];
@@ -329,6 +366,7 @@ function replay(seed, strategy) {
     const row = {
       seed,
       club,
+      league: s.league,
       year,
       normal: 0,
       repeat: 0,
@@ -488,6 +526,8 @@ function replay(seed, strategy) {
       ffp: s.ffpMargin,
       wages: E.totalWage(s),
       value: s.squad.reduce((n, p) => n + p.market_value_m, 0),
+      // 只计可观察资产与已签分期，排除尚未兑现的奖金。
+      netAssets: clubAssets(s, s.squad),
       stars: s.squad.filter((p) => p.ability >= 90).length,
       size: s.squad.length,
       stop: s.gameOver?.title,
@@ -496,6 +536,7 @@ function replay(seed, strategy) {
     if (s.audit) {
       Object.assign(row, {
         rank: s.audit.finalRank,
+        points: s.table.player.pts,
         target: s.audit.target,
         trust: s.audit.newTrust,
         trustBefore: s.audit.trustBefore,
@@ -531,6 +572,7 @@ function replay(seed, strategy) {
       if (p.profile) assert(p.ability <= p.profile.limit);
     }
   }
+  if (followClub && s.gameOver) followAfterExit(s, logs);
   return logs;
 }
 
@@ -754,7 +796,52 @@ async function runReports() {
   }
 
   if (passive && managed) {
+    // 只配对相同开局且双方都完成考核的赛季，解雇后的缺失值不计零。
+    const key = (r) => [r.seed, r.club, r.year].join("/");
+    const peers = new Map<string, any>(
+      passive.rows.filter((r) => r.rank).map((r) => [key(r), r]),
+    );
+    const paired = managed.rows.filter((r) => r.rank && peers.has(key(r)));
+    function metrics(rows) {
+      const mean = (field) => rows.length
+        ? rows.reduce((n, r) => n + r[field], 0) / rows.length
+        : null;
+      return { samples: rows.length, rank: mean("rank"), points: mean("points"), netAssets: mean("netAssets") };
+    }
+    const matched = {
+      passive: metrics(paired.map((r) => peers.get(key(r)))),
+      managed: metrics(paired),
+    };
+    function decade(rows) {
+      const seasons = rows.filter(r => r.rank).concat(rows.flatMap(r =>
+        (r.follow || []).map(item => ({ seed: r.seed, club: r.club, ...item })),
+      ));
+      assert.equal(new Set(seasons.map(key)).size, count * 10);
+      const top = seasons.filter(r => E.DOMESTIC_PAIRS.some(pair => pair.top === r.league));
+      const reserve = seasons.filter(r => r.league === "英甲").length;
+      const summary = {
+        seasons: seasons.length,
+        top: top.length,
+        second: seasons.length - top.length - reserve,
+        reserve,
+        netAssets: seasons.reduce((total, r) => total + r.netAssets, 0) / seasons.length,
+      };
+      return { top, summary };
+    }
+    function compareDecade() {
+      // 去掉层级差异，不将次级联赛名次与顶级联赛混算。资产覆盖全部十季。
+      const left = decade(passive.rows);
+      const right = decade(managed.rows);
+      const index = new Map<string, any>(left.top.map(r => [key(r), r]));
+      const both = right.top.filter(r => index.has(key(r)));
+      return {
+        passive: { ...left.summary, matchedTop: metrics(both.map(r => index.get(key(r)))) },
+        managed: { ...right.summary, matchedTop: metrics(both) },
+      };
+    }
     const summary = {
+      matched,
+      decade: followClub ? compareDecade() : undefined,
       careers: count,
       clubs,
       passive: overallSummary(passive.report),

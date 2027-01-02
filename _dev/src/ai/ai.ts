@@ -242,7 +242,7 @@ function offlinePersonaReply(s, personaId, userText) {
     if (!s.coach)
       return {
         speaker: "助教团代理",
-        text: "总监，目前帅位空缺，训练场正由助教维持。请尽快在「制服组」选定正式主帅，不然战术磨合会掉队。",
+        text: "总监，目前由助教带队训练。请尽快到「更多 → 董事会与主帅关系」任命新帅，以免影响战术磨合。",
         effectText: "",
       };
     const c = s.coach;

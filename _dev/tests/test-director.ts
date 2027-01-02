@@ -53,7 +53,7 @@ function replaySearch(query) {
 }
 const seniors = replaySearch({ position: "门将", minAge: 32 });
 const reports = seniors.director.reports[0].ids;
-verifyDirector.ok(reports.length > 0 && reports.length <= 3);
+verifyDirector.ok(reports.length > 0 && reports.length <= 6);
 const candidates = reports.map((id) => gameEngine.getTargetDef(seniors, id));
 verifyDirector.equal(
   new Set(candidates.map((t) => t.source_uid)).size,

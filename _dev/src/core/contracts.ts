@@ -280,6 +280,7 @@ function finishArchivedBuyout(s, id: string, p, price: number) {
   delete p.incoming;
   p.origin = "transfer";
   p.contract_years = 4;
+  p.market_value_m = calcMarketValue(p);
   p.cost = price;
   if (owner) {
     const deal = marketDeal(
@@ -413,6 +414,7 @@ function completeBuyout(s, p, price: number) {
     });
   noteBuyout(s, p, price);
   p.contract_years = 4;
+  p.market_value_m = calcMarketValue(p);
   p.origin = "transfer";
   p.cost = price;
   delete p.incoming;

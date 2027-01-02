@@ -1729,8 +1729,7 @@ async function main() {
       ...prof,
       player_id: `free_${raw.uid}`,
       offer_wage_k: offerWage,
-      free_agent_note:
-        "自由身球员，数据库没有现行合同周薪；offer_wage_k 是游戏内一年期报价。",
+      free_agent_note: "免转会费，期望周薪按一年期合同估算。",
     };
   };
   const legacyVets = LEGACY_VETERAN_UIDS.map((uid) => {
@@ -1769,7 +1768,7 @@ async function main() {
       scouting_policy:
         "球探池、青训池、自由身老将与制服组人才市场均优先提供真实数据库人选，并与随机新生代交替供给；每局同一真实 UID 只出现一次。",
       veteran_wage_policy:
-        "自由身老将没有现行合同周薪，offer_wage_k 是按游戏内薪资结构给出的一年期报价；其余资料来自 players_men.json。",
+        "自由身老将的期望周薪按游戏内一年期合同估算，其余资料来自 players_men.json。",
     },
     leagues: TARGET_LEAGUES,
     featured_giant_club_ids: featuredGiantClubIds,

@@ -28,7 +28,7 @@ const series = [
 ];
 function bind(html: string, prior: boolean) {
   const src = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const extra = prior ? "" : "vacancyInfo,INTERVIEW_PLANS,";
+  const extra = prior ? "" : "vacancyInfo,INTERVIEW_PLANS,DOMESTIC_PAIRS,safeLeagueRank,";
   // 每个版本独立导出引擎，不让 VM 全局代理的属性访问成本混入回合耗时。
   const context: any = {};
   const instrumented = src
@@ -66,6 +66,14 @@ function group(rows) {
     "dismissed",
   ])
     out[k] = rows.reduce((n, r) => n + r[k], 0);
+  // 比率统一汇总分子、分母，不能把小样本年份和完整年份等权。
+  for (const key of [
+    "defences", "repeats", "promoted", "survived", "clubYears",
+    "financialRisk", "financialSamples", "academyRegulars", "academyDebuts",
+    "seriousDebt",
+  ]) {
+    out[key] = rows.reduce((n, r) => n + (r[key] ?? 0), 0);
+  }
   return out;
 }
 function summarize(logs) {
@@ -79,6 +87,15 @@ function summarize(logs) {
         }, {}),
       ).map(([key, data]) => [key, group(data)]),
     );
+  // 玩家当前联赛会随再就业改变，卫冕率必须直接按冠军所属联赛汇总。
+  const byTitleLeague = {};
+  for (const row of rows) {
+    for (const [league, repeated] of Object.entries(row.titleDefences ?? {})) {
+      const stat = (byTitleLeague[league] ??= { defences: 0, repeats: 0 });
+      stat.defences++;
+      stat.repeats += Number(repeated);
+    }
+  }
   return {
     seeds: logs.length,
     complete: logs.filter((r) => r.rows.length === 10 && !r.error).length,
@@ -93,15 +110,67 @@ function summarize(logs) {
       .filter((r) => r.stop)
       .map(({ seed, stop, rows }) => [seed, rows.length, stop]),
     overall: group(rows),
+    byTitleLeague,
     byYear: by("year"),
     byLeague: by("league"),
   };
+}
+// 使用结算时冻结的排名和冠军，避免把下一季阵容反推成当季结果。
+function measureWorld(E, s, year: number, row, graduates: Set<string>) {
+  const sim = s.career.sim;
+  const h = sim.heritage;
+  if (!h.awards[year]) return;
+  Object.assign(row, {
+    defences: 0, repeats: 0, promoted: 0, survived: 0,
+    financialRisk: 0, financialSamples: 0, clubYears: 0, academyRegulars: 0, academyDebuts: 0,
+    seriousDebt: 0, titleDefences: {},
+  });
+  for (const { top, lower } of E.DOMESTIC_PAIRS) {
+    const previous = h.champions[year - 1]?.[top];
+    const current = h.champions[year]?.[top];
+    if (previous && current) {
+      row.defences++;
+      row.repeats += Number(previous === current);
+      row.titleDefences[top] = previous === current;
+    }
+    for (const [id, club] of Object.entries<any>(h.clubs)) {
+      const season = club.seasons[year];
+      if (season?.league !== top || !season.rank) continue;
+      if (club.seasons[year - 1]?.league === lower) {
+        row.promoted++;
+        row.survived += Number(season.rank <= E.safeLeagueRank(season.size));
+      }
+      const finances = id === s.clubId && !sim.unemployed ? s : sim.clubs[id];
+      row.clubYears++;
+      row.academyRegulars += season.academy ?? 0;
+      // 只在首次达到 10 场联赛出场的赛季计一个新轮换，不把同一主力连续计算十年。
+      if (season.academy) {
+        for (const [key, person] of Object.entries<any>(club.people)) {
+          if (!person.youth || person.year !== year || person.season[10] < 10 || graduates.has(key)) continue;
+          graduates.add(key);
+          row.academyDebuts++;
+        }
+      }
+      // 只有积分榜席位而无独立财务账本的队伍，不能计作财务健康样本。
+      if (finances) {
+        row.financialSamples++;
+        row.financialRisk += Number(finances.cash < 0 || finances.ffpMargin < 0);
+        // 换季拨款会冲销赤字，补看终审的下窗禁令与当季工资结算缺口。
+        const account = sim.clubs[id];
+        const banned = (finances.director?.ban ?? account?.ban) === (year + 1) + "-summer";
+        const payroll = account?.payroll;
+        const shortfall = payroll?.year === year && payroll.shortfall > 0;
+        row.seriousDebt += Number(banned || shortfall);
+      }
+    }
+  }
 }
 function replay(E, club, seed, prior) {
   let x = seed;
   E.setRng(() => (x = (Math.imul(1664525, x) + 1013904223) >>> 0) / 4294967296);
   const log: any = { seed, rows: [], trace: [], gaps: [] };
   const seen = new Map();
+  const graduates = new Set<string>();
   try {
     let s = E.newGame(club);
     for (let year = 1; year <= 10; year++) {
@@ -247,6 +316,7 @@ function replay(E, club, seed, prior) {
             0,
           ) / Math.max(1, kept.length);
       }
+      if (!prior) measureWorld(E, s, year, row, graduates);
       row.ms = (performance.now() - start) / (turns + (row.idle ?? 0) + 1);
       log.rows.push(row);
       if (log.stop) break;

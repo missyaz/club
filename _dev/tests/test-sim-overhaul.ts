@@ -389,7 +389,7 @@ function fresh(club = "eng_man_red") {
   assert.equal(E.transferWillingness(s, prevWinProtected).allowed, false);
 }
 
-// 11. 买人端：黄金期（23–28 岁）即战主力拒绝「轮换/潜力」定位承诺
+// 11. 黄金期主力接受低定位需更高周薪，满足底线即通过个人条款。
 {
   const s = fresh("eng_man_red");
   s.round = 3;
@@ -420,14 +420,15 @@ function fresh(club = "eng_man_red") {
   s.market[primeStar.player_id] = { clubPatience: 3, agentPatience: 3, blacklistWindow: null, signed: false, gone: false };
   assert.equal(E.startNegotiation(s, primeStar.player_id).ok, true);
   s.negotiation.field = "contract";
-  s.negotiation.wage = 120;
-  s.negotiation.role = "轮换奇兵";
-  assert.match(E.negotiationMood(s).label, /低定位/);
-  const rej = E.submitContractOffer(s);
-  assert.equal(rej.ok, false, "26 岁黄金期主力必须拒绝轮换定位");
-  assert.match(rej.message, /黄金期主力拒绝/);
-  // 提升至「常规主力」后可通过
   s.negotiation.role = "常规主力";
+  const starterWage = E.demandedWage(s, s.negotiation);
+  s.negotiation.role = "轮换奇兵";
+  const rotationWage = E.demandedWage(s, s.negotiation);
+  assert(rotationWage > starterWage);
+  s.negotiation.wage = starterWage;
+  assert.equal(E.submitContractOffer(s).ok, false);
+  s.negotiation.wage = rotationWage;
+  assert.equal(E.negotiationMood(s).cls, "emerald");
   assert.equal(E.submitContractOffer(s).ok, true);
 }
 
@@ -496,7 +497,7 @@ function fresh(club = "eng_man_red") {
   for (const gap of [0, 5, 10, 20, 30, 60]) {
     const [left, right] = E.expectedGoals(gap);
     const [reverse, opposite] = E.expectedGoals(-gap);
-    assert(Math.abs(left - 1.32 * Math.exp(0.032 * gap)) < 1e-10);
+    assert(Math.abs(left - 1.32 * Math.exp(0.042 * gap)) < 1e-10);
     assert(Math.abs(right - reverse) < 1e-10 && Math.abs(left - opposite) < 1e-10);
     assert(right > 0 && Math.abs(left * right - 1.32 ** 2) < 1e-10);
     assert(Math.abs(E.expectedGoals(gap, 0.85)[0] - left * 0.85) < 1e-10);

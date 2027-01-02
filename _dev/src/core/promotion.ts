@@ -238,6 +238,21 @@ function restoreEnglishIdentities(s) {
   s.world.leaguePromoted[league] = promoted;
 }
 
+// 首回合由低排名队主场，次回合反向相加。决赛是中立场单场，不设客场进球优势。
+function settleEnglishPlayoff(
+  first: { hg: number; ag: number } | null,
+  last: { hg: number; ag: number; gap: number; xg: number[] },
+  random: () => number,
+) {
+  const a = last.hg + (first?.ag ?? 0);
+  const b = last.ag + (first?.hg ?? 0);
+  if (a !== b) return { a, b, winner: a > b ? 0 : 1, extra: null, pens: null };
+
+  // 加时沿用决胜场的主场修正。只消耗原有的一次平局抽签，点球数单列。
+  const { extra, pens, winner } = knockoutTiebreak(random(), last.gap, last.xg);
+  return { a: a + extra[0], b: b + extra[1], winner, extra, pens };
+}
+
 function resolveEnglishSeason(
   s,
   frozen?: { 英超: string[]; 英冠: string[]; powers: Record<string, number> },
@@ -263,8 +278,8 @@ function resolveEnglishSeason(
     const support = gateFanSupport(s, home);
     const venue = neutral ? 0 : powers[home] * fanBand(support).home;
     const gap = powers[home] - powers[away] + venue;
-    const [homeXg, awayXg] = expectedGoals(gap);
-    return [cupGoals(random, homeXg), cupGoals(random, awayXg)];
+    const xg = expectedGoals(gap);
+    return { hg: cupGoals(random, xg[0]), ag: cupGoals(random, xg[1]), gap, xg };
   }
   function rankDivision(ids: string[]) {
     const table = Object.fromEntries(
@@ -272,7 +287,7 @@ function resolveEnglishSeason(
     );
     for (const fixtures of buildSchedule(ids)) {
       for (const [home, away] of fixtures) {
-        const [h, a] = score(home, away);
+        const { hg: h, ag: a } = score(home, away);
         const left = table[home];
         const right = table[away];
         left.gf += h;
@@ -295,17 +310,16 @@ function resolveEnglishSeason(
 
   // 第 3 对第 6、第 4 对第 5。半决赛低位队先主场，决赛单场中立场。
   function knockOut(a: string, b: string, final = false) {
-    const [firstB, firstA] = final ? [0, 0] : score(b, a);
-    const [lastA, lastB] = score(a, b, final);
-    const goalsA = lastA + firstA;
-    const goalsB = lastB + firstB;
-    const tied = goalsA === goalsB;
-    const win = tied ? random() < 0.5 : goalsA > goalsB;
-    const winner = win ? a : b;
+    const first = final ? null : score(b, a);
+    const last = score(a, b, final);
+    const match = settleEnglishPlayoff(first, last, random);
+    const winner = match.winner === 0 ? a : b;
     const stage = final ? "决赛" : "半决赛总比分";
-    playoffs.push(
-      `${stage} · ${name(a)} ${goalsA}–${goalsB} ${name(b)} · ${name(winner)}${tied ? "点球" : ""}${final ? "升级" : "晋级"}`,
-    );
+    const detail = [`${stage} · ${name(a)} ${match.a}–${match.b} ${name(b)}`];
+    if (match.extra) detail.push("加时 " + match.extra.join("–"));
+    if (match.pens) detail.push("点球 " + match.pens.join("–"));
+    detail.push(name(winner) + (final ? "升级" : "晋级"));
+    playoffs.push(detail.join(" · "));
     return winner;
   }
   const semiA = knockOut(championship[2], championship[5]);

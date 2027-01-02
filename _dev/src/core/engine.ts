@@ -85,10 +85,35 @@ function lockedBudget(s) {
 function usableCash(s) {
   return round1(s.cash - lockedBudget(s));
 }
+// 预览、签约和续约共享档位表。解约金以新合同的剩余年限估价。
+const releaseTerms = {
+  stepping_stone: { multiple: 1.2, floor: 10, discount: 12, label: "较低档" },
+  standard: { multiple: 1.25, floor: 10, discount: 8, label: "标准档" },
+  ucl: { multiple: 1.35, floor: 12, discount: 6, label: "仅欧冠队" },
+  high: { multiple: 1.65, floor: 14, discount: 4, label: "高额保护" },
+};
+
+function releaseAmount(value: number, tier: string) {
+  const { multiple, floor } = releaseTerms[tier];
+  return round1(Math.max(value * multiple, floor));
+}
+
+function setContractRelease(p, neg) {
+  p.releaseClause = !!neg.releaseClause;
+  delete p.releaseClauseUclOnly;
+  if (!p.releaseClause) {
+    delete p.releasePrice;
+    return;
+  }
+  const tier = neg.releaseClauseTier || "standard";
+  p.releasePrice = releaseAmount(p.market_value_m, tier);
+  if (tier === "ucl") p.releaseClauseUclOnly = true;
+}
+
 function ensureReleasePrice(p) {
   if (!p || !p.releaseClause) return p && p.releasePrice;
   if (!(p.releasePrice > 0))
-    p.releasePrice = round1(Math.max(calcMarketValue(p) * 1.25, 10));
+    p.releasePrice = releaseAmount(calcMarketValue(p), "standard");
   return p.releasePrice;
 }
 
@@ -383,9 +408,9 @@ function isWinterClearanceTarget(t) {
 function contractAskingFactor(s, p, sellerId?: string) {
   let factor = 1;
   const years = Number(p?.contract_years);
-  if (years === 1) factor *= 0.68;
-  else if (years === 2) factor *= 0.9;
-  else if (years >= 4 && Number(p?.age || 25) <= 24) factor *= 1.22;
+  // 合同年和次年折价已计入身价，卖方只对锁定年轻人的长约额外加价。
+  if (years === 0) return 0;
+  if (years >= 4 && Number(p?.age || 25) <= 24) factor *= 1.22;
   if (sellerId && CLUB_BY_ID[sellerId]) {
     const club = worldClub(s, sellerId);
     const marks = club?.marks || [];
@@ -448,7 +473,7 @@ function sellerProtectionTier(s, t) {
       tier: "T3" as const,
       label: t.marketCategory === "loan" ? "T3 · 可租/淘金" : "T3 · 可淘金窗口",
       tagCls: "emerald",
-      // 合同年与冬窗清仓已在 contractAskingFactor / effectiveAskingFee 体现折价，此处不重复打折。
+      // 合同年折价已计入身价，冬窗清仓由 effectiveAskingFee 处理。
       mult: 1,
       maxPatience: 3,
       allowLoan: true,
@@ -530,7 +555,7 @@ function sellerProtectionTier(s, t) {
 
 function effectiveAskingFee(s, t) {
   if (!t) return 0;
-  if (t.isFreeAgent) return 0;
+  if (t.isFreeAgent || t.contract_years === 0) return 0;
   let fee = t.asking_fee_m;
   const sTier = sellerProtectionTier(s, t);
   if (sTier.mult !== 1) fee = round1(fee * sTier.mult);
@@ -558,8 +583,13 @@ function coachRejectsPlayer(s, p) {
     return true;
   return s.coach.relation < 30 && p.origin && p.origin !== "squad";
 }
-function isPlayerOut(s, p) {
-  return coachRejectsPlayer(s, p) || !!p.careerStrike || medicallyOut(p);
+function isPlayerOut(s, p, comp?: DisciplineBucket) {
+  return (
+    coachRejectsPlayer(s, p) ||
+    !!p.careerStrike ||
+    medicallyOut(p) ||
+    isSuspended(s, p, comp ?? s?.matchComp ?? "league")
+  );
 }
 function effectiveSquad(s) {
   const all = s.squad;
@@ -894,6 +924,8 @@ function newGame(
     chatLog: [],
     aiBonusUsedRound: null,
   };
+  // 仅为新生成的教练冻结偏好，返聘恢复的旧教练沿用原档。
+  freezeCoachFormations(s.coach);
   buildLeague(s);
   NEWGEN.initNewGame(s);
   ensureWorld(s, true);
@@ -1086,9 +1118,10 @@ function spawnEvents(s) {
   s.lastRoundEventCount = 0;
   if (s.round < 2 || s.round > 11) return;
 
+  deliverRecruitmentConflict(s);
   const cur = absTurn(s);
   let spawned = s.inboxEvents.filter(
-    (e) => e.eventId === "__business__",
+    (e) => e.eventId === "__business__" || e.eventId === "__route__",
   ).length;
 
   // 必发危机优先，深度模式的原创事件单独占一个位置。
@@ -1102,24 +1135,26 @@ function spawnEvents(s) {
   const intensity = s.eventIntensity || "normal";
   let targetCount = 1;
   if (intensity === "calm") {
-    if (isCalm) targetCount = roll < 0.58 ? 0 : roll < 0.94 ? 1 : 2;
-    else if (tension < 55) targetCount = roll < 0.35 ? 0 : roll < 0.88 ? 1 : 2;
-    else targetCount = roll < 0.15 ? 0 : roll < 0.72 ? 1 : 2;
-    if (quietLastRound && !targetCount && roll >= 0.15) targetCount = 1;
+    if (isCalm) targetCount = roll < 0.45 ? 0 : roll < 0.88 ? 1 : 2;
+    else if (tension < 55) targetCount = roll < 0.25 ? 0 : roll < 0.82 ? 1 : 2;
+    else targetCount = roll < 0.12 ? 0 : roll < 0.68 ? 1 : 2;
+    if (quietLastRound && !targetCount && roll >= 0.12) targetCount = 1;
   } else if (intensity === "drama") {
-    targetCount = tension >= 55 ? (roll < 0.55 ? 2 : 3) : (roll < 0.45 ? 1 : 2);
+    targetCount = tension >= 55 ? (roll < 0.4 ? 2 : 3) : (roll < 0.3 ? 1 : 2);
   } else {
+    // 降低空转回合概率，提高随机事件密度与趣味性
     if (isCalm) {
-      targetCount = roll < 0.15 ? 0 : roll < 0.85 ? 1 : 2;
+      targetCount = roll < 0.05 ? 0 : roll < 0.58 ? 1 : 2;
     } else if (tension < 55) {
-      targetCount = roll < 0.16 ? 0 : roll < 0.76 ? 1 : 2;
+      targetCount = roll < 0.06 ? 0 : roll < 0.55 ? 1 : 2;
     } else {
-      targetCount = roll < 0.4 ? 1 : 2;
+      targetCount = roll < 0.25 ? 1 : 2;
     }
   }
 
   // 必发危机事件（赞助暴雷 / 严重 FFP 突袭）无视 0 事件平静骰
   const eligible = [];
+  const profile = clubEventProfile(s);
   for (const ev of EVENTS_DATA) {
     if (ev.category === "flag") continue;
     if (!ev.rounds.includes(s.round)) continue;
@@ -1131,12 +1166,14 @@ function spawnEvents(s) {
         : !eligibleStory(s, ev)
     )
       continue;
-    if (!ev.when(s)) continue;
+    const factor = eventProfileFactor(profile, ev);
+    if (!factor || !ev.when(s)) continue;
     const w = Math.max(1, typeof ev.weight === "function" ? ev.weight(s) : 10);
     eligible.push({
       ev,
       financial,
-      w,
+      w: w * factor,
+      group: eventPool(ev),
       prio: ev.priority || 0,
     });
   }
@@ -1241,9 +1278,12 @@ function spawnEvents(s) {
       x.prio < 15 &&
       (!seriousRound(s) || ![18, 19, 21, 22, 24, 25, 26, 27].includes(x.ev.no)),
   );
+  // 池大小以该回合真正满足条件的候选为准，按主题分别统计。
+  const sizes = { common: 0, club: 0, league: 0, owner: 0 };
+  for (const item of pool) sizes[item.group]++;
   while (spawned < targetCount && pool.length > 0) {
     // 第一张卡落地后立刻重算同类权重，避免本轮第二张沿用旧的标签记录。
-    const weights = pool.map(x => x.w * storyWeight(s, x.ev));
+    const weights = pool.map(x => x.w * storyWeight(s, x.ev, sizes[x.group]));
     const sumW = weights.reduce((acc, w) => acc + w, 0);
     let r = rng() * sumW;
     let pickIdx = 0;
@@ -1411,12 +1451,16 @@ function continueMatchDay(s) {
   if (!s.gameOver) tickV35Round(s);
 
   if (s.round === 1) {
+    // 原有赞助只允许在 T09 尾款结算前更换一次。
+    const sponsorNotice = s.sponsor
+      ? `胸前赞助继续生效，尾款 €${s.sponsor.tailAmount}M 将在 T09 结算。可在 T09 前到「经营 → 商业」更换一次赞助商。`
+      : "胸前赞助已到期，请到「经营 → 商业」签署新赛季赞助合同。";
     addNews(
       s,
       "board",
       "董事会",
       seasonDirectiveTitle(s),
-      `老板风格「${s.board.owner_style}」。${s.sponsor ? `既有胸前赞助（尾款 €${s.sponsor.tailAmount}M 待 T09 结算）继续生效，你可随时在「积分财报」主动重签赞助。` : "胸前赞助已到期，请签署新赛季赞助合同。"}`,
+      `老板风格「${s.board.owner_style}」。${sponsorNotice}`,
       "info",
     );
     if (s.youthProspect) {
@@ -1425,7 +1469,7 @@ function continueMatchDay(s) {
         "youth",
         "青训营",
         `青训新星 ${s.youthProspect.name} 冒头`,
-        `${s.youthProspect.position}，${s.youthProspect.age}岁，${s.youthProspect.potential_range ? "潜力评估" : "潜力"} ${prospectPotentialText(s.youthProspect)}，可在「制服组」提拔或套现。`,
+        `${s.youthProspect.position}，${s.youthProspect.age}岁，${s.youthProspect.potential_range ? "潜力评估" : "潜力"} ${prospectPotentialText(s.youthProspect)}，可在「青训 → 青训营」安排留队或提拔。`,
         "good",
       );
     }
@@ -1679,6 +1723,7 @@ function setInterimCoach(s) {
     isInterim: true,
     hiredSeason: s.season,
   };
+  freezeCoachFormations(s.coach);
   recordCoachTerm(s, s.clubId, s.coach);
   // 对赌下课直接换帅，也要终止原主帅的未结协议。
   closeCoachAgreements(s);
@@ -1728,6 +1773,7 @@ function advanceRound(s, mode: ViewingMode = "skip", stopAtHalf = true) {
   if (s.round === 4 || s.round === 8) {
     settleIgnoredProposals(s);
     if (s.gameOver) return { ok: true, message: s.gameOver.title };
+    settleRecruitmentWindow(s);
     if (Array.isArray(s.negotiations)) {
       s.negotiations = s.negotiations.filter((n) => n?.mode !== "buy");
     }
@@ -1820,6 +1866,8 @@ function resolveEvent(s, uid, optionIndex) {
   const inst = s.inboxEvents[i];
   if (inst.eventId === "academy_trial")
     return resolveTrial(s, inst, i, optionIndex);
+  if (inst.eventId === "__route__")
+    return resolveRecruitmentConflict(s, inst, i, optionIndex);
   if (inst.eventId === "__business__")
     return resolveBusiness(s, inst, i, optionIndex);
   if (inst.eventId === "__director__")
@@ -1966,6 +2014,11 @@ for (const c of CLUBS_DB.clubs) {
 
 const Engine = {
   computeSidePower,
+  directorDiagnostics,
+  teamHonorEffects,
+  playerHonorEffects,
+  sponsorTargetRank,
+  shootoutChance,
   simulateScore,
   fanBand,
   fanSupport,
@@ -2144,6 +2197,7 @@ const Engine = {
   clubLogoSlot,
   matchWindowFor,
   EVENTS_DATA,
+  clubEventProfile,
   SCOUT_REGIONS,
   newGame,
   ensureStateV11,
@@ -2238,6 +2292,11 @@ const Engine = {
   secondaryProficiencies,
   coachFormationCode,
   formationSpec,
+  formationAnchors,
+  formationVacancy,
+  coachLineupPreview,
+  lineupSeasonTotals,
+  chooseCoachAlternative,
   FORMATIONS_MAP,
   effectiveClubRep,
   clubRepTier,
@@ -2288,6 +2347,10 @@ const Engine = {
   buildLeague,
   coachRejectsPlayer,
   isPlayerOut,
+  isSuspended,
+  playerBanMatches,
+  playerYellowCount,
+  playerDisciplineSummary,
   LEVERAGE_CAP,
   LEVERAGE_CATALOG,
   INVESTIGATE_META,

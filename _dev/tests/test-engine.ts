@@ -265,7 +265,7 @@ async function test(name, fn) {
   });
 
   await test("All 31 legacy events build without placeholders and resolve every option", () => {
-    assert.strictEqual(Engine.EVENTS_DATA.length, 100);
+    assert.strictEqual(Engine.EVENTS_DATA.length, 300);
     const events = Engine.EVENTS_DATA.slice(0, 31);
     assert.strictEqual(
       events.length,
@@ -463,9 +463,10 @@ async function test(name, fn) {
     const testState = Engine.newGame("eng_man_red");
     assert.strictEqual(Object.keys(testState.market).length, 8);
     const target = (id) => Engine.getTargetDef(testState, id);
-    assert.strictEqual(target("mkt_01").asking_fee_m, 69.5);
-    assert.strictEqual(target("mkt_01").fair_value_m, 51.5);
-    assert.strictEqual(target("mkt_01").market_value_m, 51.5);
+    const mkt01Fair = target("mkt_01").fair_value_m;
+    assert(mkt01Fair > 15 && mkt01Fair < 40, `realistic mkt_01 fair value expected, got ${mkt01Fair}`);
+    assert.strictEqual(target("mkt_01").market_value_m, mkt01Fair);
+    assert(target("mkt_01").asking_fee_m > mkt01Fair && target("mkt_01").asking_fee_m < 50, `realistic mkt_01 asking fee expected, got ${target("mkt_01").asking_fee_m}`);
     assert.strictEqual(target("mkt_02").name, "安苏·法蒂");
     assert.strictEqual(target("mkt_02").desired_wage_k, 47.4);
     assert.strictEqual(target("mkt_04").name, "威利·奥尔班");

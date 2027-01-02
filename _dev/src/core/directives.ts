@@ -126,7 +126,7 @@ const DIRECTIVES_CATALOG: DirectiveSpec[] = [
     name: "赢球重奖",
     short: "重奖冲分",
     costM: 1.5,
-    proTag: "战力+2.5 · 更衣室+3",
+    proTag: "战力+2.5 · 更衣室+4",
     conTag: "€1.5M · 胜率<50%财务不满",
     tip: "开出 €1.5M 赛段赢球奖激血性；若赛段胜率低于一半，财务股东会质疑挥霍。",
   },
@@ -136,7 +136,7 @@ const DIRECTIVES_CATALOG: DirectiveSpec[] = [
     short: "力推新星",
     costM: 0,
     proTag: "U22/新援成长+1 · 看台+3",
-    conTag: "战力-1.5 · 关系-3",
+    conTag: "战力-0.8 · 关系-3",
     tip: "指令教练组给年轻球员或本季新援更多机会，打破雪藏并讨好美资/会员老板与看台。",
   },
   {
@@ -144,9 +144,9 @@ const DIRECTIVES_CATALOG: DirectiveSpec[] = [
     name: "死磕焦点战",
     short: "焦点豪赌",
     costM: 0,
-    proTag: "赢:信任+5+舆论把柄",
+    proTag: "战力+1.0 · 赢:信任+5",
     conTag: "输:主帅权+6·看台降",
-    tip: "高调押注本赛段头号强强对话：赢球通吃信任、看台与舆论定调权；输球反被主帅借题发难。",
+    tip: "高调押注本赛段头号强强对话：提升全队斗志，赢球通吃信任、看台与舆论定调权；输球反被主帅借题发难。",
   },
   {
     id: "rotate_safe",
@@ -303,20 +303,20 @@ function consumeDirectiveModifiers(s): {
     if (usableCash(s) + 0.001 >= spec.costM) {
       s.cash = round1(s.cash - spec.costM);
       recordLedger(s, "赛段赢球重奖", -spec.costM);
-      s.lockerRoom = clamp(s.lockerRoom + 3, 0, 100);
+      s.lockerRoom = clamp(s.lockerRoom + 4, 0, 100);
       return { spec, powerDelta: 2.5, fatigueMult: 1, injuryMult: 1 };
     }
     return { spec: null, powerDelta: 0, fatigueMult: 1, injuryMult: 1 };
   }
   if (spec.id === "youth_push") {
     if (s.coach) s.coach.relation = clamp(s.coach.relation - 3, 0, 100);
-    return { spec, powerDelta: -1.5, fatigueMult: 1, injuryMult: 1 };
+    return { spec, powerDelta: -0.8, fatigueMult: 1, injuryMult: 1 };
   }
   if (spec.id === "rotate_safe") {
     return { spec, powerDelta: 0, fatigueMult: 0.5, injuryMult: 0.35 };
   }
-  // derby_bet：战力不直接修改，赛后按焦点战高风险结算
-  return { spec, powerDelta: 0.4, fatigueMult: 1, injuryMult: 1 };
+  // derby_bet：提升全队备战专注度，赛后按焦点战高风险结算
+  return { spec, powerDelta: 1.0, fatigueMult: 1, injuryMult: 1 };
 }
 
 function settleDirectiveAfterWindow(s, spec: DirectiveSpec | null, win: any) {

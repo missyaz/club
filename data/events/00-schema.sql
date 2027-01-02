@@ -6,6 +6,12 @@ CREATE TABLE event (
  priority INTEGER, weight INTEGER CHECK(weight BETWEEN 0 AND 100),
  handler TEXT CHECK(handler IN ('legacy','person','club','injury','youth','loan','former','follow'))
 ) STRICT;
+-- 缺少受众行的旧事件继续通用，原 event 十列及已有 INSERT 都保持不变。
+CREATE TABLE event_audience (
+ no INTEGER PRIMARY KEY REFERENCES event,
+ club_tags TEXT NOT NULL, league_tags TEXT NOT NULL, archetype_tags TEXT NOT NULL,
+ subject TEXT NOT NULL
+) STRICT;
 CREATE TABLE event_text (
  no INTEGER REFERENCES event, variant INTEGER, body TEXT NOT NULL,
  PRIMARY KEY(no,variant)

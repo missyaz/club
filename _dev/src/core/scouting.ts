@@ -202,6 +202,7 @@ function availableFreeAgents(s) {
     const wage = round1(
       Math.max(5, Number(raw.offer_wage_k ?? raw.wage_k ?? 15)),
     );
+    const value = calcMarketValue({ ...raw, contract_years: 0 });
     const item = {
       freeId: "free_" + (uid || raw.player_id || key),
       source_uid: raw.source_uid ?? null,
@@ -214,8 +215,10 @@ function availableFreeAgents(s) {
       ability: raw.ability,
       true_ability: raw.ability,
       potential: raw.potential ?? raw.ability,
-      market_value_m: raw.market_value_m ?? calcMarketValue(raw),
-      fair_value_m: raw.market_value_m ?? calcMarketValue(raw),
+      contract_years: 0,
+      honorPct: raw.honorPct,
+      market_value_m: value,
+      fair_value_m: value,
       asking_fee_m: 0,
       wage_k: wage,
       desired_wage_k: wage,
@@ -652,6 +655,7 @@ function makeRealPlayer(s, src: PlayerSource, opt: PlayerOptions) {
     injuredRounds: 0,
     sourceId: opt.player_id || "real_" + src.source_uid,
   };
+  if (p.contract_years !== src.contract_years) p.market_value_m = calcMarketValue(p);
   if (opt.isProspect) p.isProspect = true;
   return p;
 }
@@ -679,6 +683,7 @@ function createScoutedWonderkid(s, regionId, forceNewgen = false) {
     position: src.position,
     ...(src.pos_prof ? { pos_prof: { ...src.pos_prof } } : {}),
     age: src.age,
+    contract_years: src.contract_years,
     scouted_ability_range: "",
     true_ability: trueAb,
     potential: src.potential,
@@ -723,6 +728,21 @@ function resolveScoutTrips(s) {
     if (gem) {
       profileOf(s, gem);
       remember(s, "球探发现 · " + tr.regionName, gem);
+      if (!Array.isArray(s.director.youthDiscoveries))
+        s.director.youthDiscoveries = [];
+      s.director.youthDiscoveries.unshift({
+        targetId: gem.player_id,
+        name: gem.name,
+        position: gem.position,
+        age: gem.age,
+        region: gem.scoutRegion,
+        abilityRange: gem.scouted_ability_range,
+        potentialRange: prospectPotentialText(gem),
+        fee: gem.asking_fee_m,
+        turn: absTurn(s),
+      });
+      if (s.director.youthDiscoveries.length > 8)
+        s.director.youthDiscoveries.length = 8;
     }
     if (!gem) {
       addNews(
@@ -797,6 +817,7 @@ function promoteYouthProspect(s, years, doubleWage) {
   if (!s.youthProspect) return null;
   const p = s.youthProspect;
   p.contract_years = years || 5;
+  p.market_value_m = calcMarketValue(p);
   if (doubleWage) p.wage_k = round1(p.wage_k * 2);
   delete p.isProspect;
   p.origin = "youth";
@@ -869,7 +890,8 @@ function addSquadPlayerFromTarget(s, targetId, opt) {
     age: t.age,
     ability: t.true_ability,
     potential: t.potential,
-    market_value_m: t.market_value_m ?? t.fair_value_m,
+    honorPct: t.honorPct,
+    market_value_m: calcMarketValue({ ...t, contract_years: opt.years }),
     wage_k: opt.wage,
     contract_years: opt.years,
     role_promise: opt.role,

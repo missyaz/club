@@ -412,7 +412,7 @@ function buildVipBoxReport(s, lw) {
   const gk = best.lineup
     ?.map((id) => findPlayer(s, id))
     .find((p) => p?.position === "门将");
-  const shootout = cup && best.gf === best.ga;
+  const shootout = cup && best.gf === best.ga && best.result !== "D";
   const score = best.score || `${best.gf}-${best.ga}`;
   const arch = ownerArchetypeId(s);
   const bossLine =
@@ -445,8 +445,8 @@ function buildVipBoxReport(s, lw) {
         ? "第 68' · 防线漏人丢球，教练急忙调整阵型。"
         : "第 71' · 双方中场肉搏焦灼，比分仍是 0-0。",
     shootout
-      ? `第 120' · 常规比赛和加时战平，点球大战决出胜负：${score}。`
-      : `第 90+2' · 终场哨响，${score} ${{ W: "获胜", L: "告负", D: "握手言和" }[best.result]}。`,
+      ? `点球大战决出胜负，${score}。`
+      : `终场哨响，${score} ${{ W: "获胜", L: "告负", D: "握手言和" }[best.result]}。`,
   ];
   s.vipBoxReport = {
     season: s.season,

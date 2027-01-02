@@ -195,6 +195,7 @@ function commitWorldDeal(s, deal: WorldDeal) {
         sellOnPercent: 0,
       };
   if (!player) throw Error("买方尚未登记球员");
+  player.market_value_m = calcMarketValue(player);
   // 转会保留原有负荷，磨合从实际成交起算。多人同时更换阵容时影响全队。
   const seller = sim.clubs[deal.from];
   restoreLoad(player, seller, worldTurn(s));
@@ -336,7 +337,7 @@ function autonomousMarket(s) {
         const clearance = (sellerClub.cash < 8 || sellerClub.ffpMargin < 0 ||
           (s.round === 8 && !sellerClub.inRace)) && (p.contract_years === 1 || p.wage_k >= 100);
         const factor = (urgent ? 1.18 : 1) * (clearance ? 0.85 : 1);
-        const fee = round1(Math.max(0.5, p.market_value_m *
+        const fee = p.contract_years === 0 ? 0 : round1(Math.max(0.5, calcMarketValue(p) *
           contractAskingFactor(s, p, a) * tierMult * factor));
         if (fee > team.cash * 1.45) continue;
         const fit = team.coach && fitsSystem(p, team.coach.tactic);
@@ -393,7 +394,7 @@ function promoteWorldYouth(s, id: string, pos: string, replacement = 0) {
     ability,
     potential: ability + 12,
     wage_k: 4,
-    market_value_m: 1,
+    market_value_m: realisticDbMarketValue(17, ability, ability + 12, pos, 4),
     role_promise: "潜力新星",
     contract_years: 4,
     tactic_tags: club.coach && training > 0 ? [club.coach.tactic] : [],

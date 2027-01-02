@@ -91,8 +91,11 @@ function facilityEffect(key: FacilityId, level: number) {
   const value = level * facilityRules[key].step;
   if (key === "stadium") return 20000 + value + " 座";
   if (key === "training") return "正成长 +" + value + "%";
-  if (key === "medical")
-    return `康复 +${value * 20}%、许可复发率 −${value * 5} 个百分点`;
+  if (key === "medical") {
+    // 零级没有加成，避免把基准风险显示成负零。
+    if (value === 0) return "康复速度和伤病复发风险不变";
+    return `康复速度 +${value * 20}%，伤病复发风险降低 ${value * 5} 个百分点`;
+  }
   return "新报告误差 −" + value + "（最低 1）";
 }
 function operationDate(turn: number) {

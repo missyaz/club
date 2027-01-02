@@ -41,6 +41,10 @@ const GameStorage = {
         showExactPrice: !!saved.showExactPrice,
         aiAdvisorVisible: true,
         broadcast: ["all", "skip"].includes(saved.broadcast) ? saved.broadcast : "focus",
+        // 旧版会自动保存默认高光，显式选择的速览继续保留。
+        broadcastDensity: saved.broadcastDensity === "clips" ? "clips" :
+          saved.broadcastDensityChosen && saved.broadcastDensity === "highlights" ? "highlights" : "full",
+        broadcastDensityChosen: !!saved.broadcastDensityChosen || saved.broadcastDensity === "clips",
         stopAtHalf: saved.stopAtHalf !== false,
         reducedMotion: saved.reducedMotion ?? null,
         eventIntensity: ["calm", "normal", "drama"].includes(
@@ -54,6 +58,8 @@ const GameStorage = {
         showExactPrice: false,
         aiAdvisorVisible: true,
         broadcast: "focus",
+        broadcastDensity: "full",
+        broadcastDensityChosen: false,
         stopAtHalf: true,
         reducedMotion: null,
         eventIntensity: "normal",
@@ -171,6 +177,7 @@ const App = {
   opsSub: "infra", // 'infra' | 'biz' | 'plan'
   academySub: "camp", // 'camp' | 'scout'
   moreSub: "", // '' | 'standings' | 'finance' | 'board' | 'network' | 'settings'
+  leaderPage: "",
   boardSub: "relations", // 'relations' | 'governance'
   sheetPlayerId: "",
   sheetFacilityKey: "",
@@ -363,7 +370,7 @@ function circledNum(idx) {
   return ["①", "②", "③", "④"][idx] || `${idx + 1}.`;
 }
 
-/* ---------- 垂直错峰飘字（120ms 间隔，暖白气泡不重叠） + 顶栏下方 Toast ---------- */
+/* ---------- 操作反馈与指标变化共用一行，按可用宽度换行 ---------- */
 const DELTA_META = {
   cash: {
     label: "预算",
@@ -516,7 +523,8 @@ function renderGame() {
     !!(opCur?.bids?.at(-1) && !opCur.bids.at(-1).decision);
   const academyDot =
     (s.round === 9 && (s.director?.intake?.length || 0) > 0) ||
-    (s.director?.reports?.length || 0) > 0;
+    (s.director?.reports?.length || 0) > 0 ||
+    (s.director?.youthDiscoveries?.length || 0) > 0;
   const moreCrisis = isClubCrisis(s);
 
   let mainHtml = "";
@@ -734,8 +742,10 @@ function ensureShellLayers(root: HTMLElement) {
       <div id="app-view" class="app-view"></div>
       <div id="modal-layer" class="modal-layer"></div>
       <div id="picker-layer" class="picker-layer"></div>
-      <div id="float-layer" class="float-layer"></div>
-      <div id="toast-box" class="toast" role="status" aria-live="polite"></div>`;
+      <div class="feedback-bar">
+        <div id="float-layer" class="float-layer"></div>
+        <div id="toast-box" class="toast" role="status" aria-live="polite"></div>
+      </div>`;
   }
 }
 
@@ -1099,6 +1109,13 @@ function syncNegotiationDOM(
     "wage",
     `€${neg.wage}K / 周${showExact ? `（底线 €${v.requiredWage}K）` : ""}`,
   );
+  setTxt("wageBreakdown", wageBreakdown(App.state, neg).text);
+  if (neg.releaseClause) {
+    const value = releasePreviewValue(App.state, neg);
+    for (const tier of Object.keys(releaseTerms)) {
+      setTxt("release-" + tier, `解约金 €${releaseAmount(value, tier)}M`);
+    }
+  }
   setTxt("years", `${neg.years} 年`);
   setTxt("commission", `€${neg.commission}M`);
   setTxt("totalCash", `€${v.totalCash}M`);
@@ -1148,7 +1165,7 @@ function syncNegotiationDOM(
       const fld = btn.dataset.field;
       if (fld) btn.classList.toggle("on", !!neg[fld]);
     });
-  const mood = App.state ? Engine.negotiationMood(App.state) : null;
+  const mood = Engine.negotiationMood({ ...App.state, negotiation: preview });
   if (mood) {
     setTxt("negMoodFace", mood.face);
     setTxt("negMoodLabel", mood.label);
@@ -1249,10 +1266,12 @@ let clockBoard = null;
 let previous = 0;
 function syncDeadlineClock() {
   const board = App.state?.deadlineBoard;
+  const inModalOrNeg = !!(App.state?.negotiation || App.modal);
   const active =
     App.screen === "game" &&
     !currentBroadcast(App.state) &&
     !document.hidden &&
+    !inModalOrNeg &&
     board &&
     board.round === App.state.round &&
     !board.paused &&
@@ -1272,6 +1291,8 @@ function render(preparedPage?: string) {
   ensureShellLayers(root);
   const view = root.querySelector<HTMLElement>("#app-view");
   if (!view) return;
+  // 重绘时保留正在计时的提示节点，避免重新播放或提前清空。
+  const feedback = root.querySelector<HTMLElement>(".feedback-bar");
 
   const ws = document.getElementById("workspace");
   const prevScroll = App.resetScroll ? 0 : ws ? ws.scrollTop : 0;
@@ -1303,6 +1324,10 @@ function render(preparedPage?: string) {
   if (office && !App.resetScroll && officeScroll)
     office.scrollTop = officeScroll;
   renderModalLayer(root);
+  // 主界面在滚动区与推进栏之间显示反馈，弹窗和全屏演播室各自在底部留位。
+  const feedbackHost =
+    root.querySelector(".modal-sheet") ?? view.querySelector(".workspace-wrap") ?? root;
+  feedbackHost.append(feedback);
   enhanceSelects(root);
   if (activePickerSelect && !activePickerSelect.isConnected) {
     closeSelectPicker();
@@ -1763,12 +1788,18 @@ function bindEvents() {
     if (act === "goto-tab") {
       const targetTab = el.dataset.tab || "inbox";
       App.modal = null;
+      App.desk = "";
       if (targetTab === "staff") {
         App.tab = "more";
         App.moreSub = "board";
         App.boardSub = "governance";
       } else if (targetTab === "club") {
-        App.tab = "ops";
+        if (el.dataset.sub === "hr") {
+          App.tab = "academy";
+          App.academySub = "camp";
+        } else {
+          App.tab = "ops";
+        }
       } else if (targetTab === "finance") {
         App.tab = "more";
         App.moreSub = "finance";
@@ -1804,10 +1835,17 @@ function bindEvents() {
       render();
       return;
     }
+    if (act === "leader-page") {
+      App.leaderPage = el.dataset.page || "";
+      App.resetScroll = true;
+      render();
+      return;
+    }
     if (act === "more-sub") {
       App.modal = null;
       App.tab = "more";
       App.moreSub = el.dataset.sub || "";
+      App.leaderPage = "";
       App.resetScroll = true;
       render();
       return;
@@ -1859,6 +1897,8 @@ function bindEvents() {
     }
     if (act === "market-shelf") {
       App.marketShelf = el.dataset.shelf || "all";
+      // 切换市场分类和切换阵容子页一样从顶部开始，原地筛选仍保留位置。
+      App.resetScroll = true;
       render();
       return;
     }
@@ -1981,12 +2021,16 @@ function bindEvents() {
       return;
     }
     if (act === "focus-decision" && s && s.inboxEvents.length > 0) {
+      App.modal = null;
+      App.desk = "";
       App.tab = "inbox";
       App.focusEventUid = s.inboxEvents[0].uid;
       render();
       return;
     }
     if (act === "focus-listing" && s && s.listing) {
+      App.modal = null;
+      App.desk = "";
       App.tab = "transfer";
       App.transferSub = "listed";
       App.resetScroll = true;
@@ -2123,7 +2167,8 @@ function bindEvents() {
     if (act === "ap-talk-player") {
       const sel =
         document.querySelector<HTMLSelectElement>("#ap-player-select");
-      const pid = sel ? sel.value : App.talkPlayerId;
+      // 体检直达的详情卡优先约谈当前球员，不沿用旧列表中的选项。
+      const pid = el.dataset.id ?? sel?.value ?? App.talkPlayerId;
       App.talkPlayerId = pid;
       runAction(() => Engine.apTalkPlayer(s, pid, el.dataset.mode));
       return;
@@ -2456,12 +2501,13 @@ function bindEvents() {
       return;
     }
     if (act === "neg-deal-tab") {
-      runAction(
-        () => Engine.setNegotiationField(s, "dealTab", el.dataset.tab),
-        {
-          silent: true,
-        },
-      );
+      const res = Engine.setNegotiationField(s, "dealTab", el.dataset.tab);
+      if (res && res.ok) {
+        GameStorage.save(s);
+        render();
+      } else if (res && res.message) {
+        showToast(res.message, "bad");
+      }
       return;
     }
     if (act === "neg-suspend") {
@@ -3253,8 +3299,9 @@ function boot() {
     if (!b) return;
     const s = App.state;
     const now = Date.now();
-    const ms = Math.max(0, now - previous);
+    const ms = Math.max(0, now - previous) * 0.25;
     previous = now;
+    if (ms <= 0) return;
     const before = Math.ceil(b.hoursLeft * 60);
     const openBefore = b.lines.filter((l) => l.status === "open").length;
     Engine.elapsedDeadline(s, ms);

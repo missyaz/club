@@ -68,8 +68,12 @@ function fresh() {
   assert(plain.includes(candidate.name));
   assert(plain.includes(candidate.tactic));
   assert(plain.includes("年薪 €" + candidate.asking_wage_m_year + "M"));
-  const fit = Math.round(E.tacticFit({ ...s, coach: candidate }) * 100);
-  assert(plain.includes(fit + "%"));
+  // 选帅卡只展示首选阵型的等级、十个百分点区间与缺口。
+  const preview = E.coachLineupPreview(s, candidate);
+  const low = Math.min(90, Math.floor(preview.fitPct / 10) * 10);
+  assert(plain.includes(`班底契合：${preview.rating}（约 ${low}%–${low + 10}%）`));
+  assert(plain.includes(preview.gaps.join("/")));
+  assert(plain.includes(preview.code));
   assert(plain.includes("若有尚未查出的内鬼，密谈有 85% 概率在两回合后泄密"));
   const standard = reload(s);
   for (const state of [s, infiltrated]) {

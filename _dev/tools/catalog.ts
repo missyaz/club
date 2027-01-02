@@ -137,6 +137,14 @@ module.exports = function catalog(
       const isLegacy = row.handler === "legacy";
       const legacy = legacySpecs[row.id];
       check(isLegacy === !!legacy, "事件处理器与旧回调表不匹配");
+      // 仅打包实际声明的条件，旧事件不附加默认过滤器。
+      const audience = db.prepare("SELECT * FROM event_audience WHERE no=?").get(n);
+      if (audience) {
+        for (const key of ["club_tags", "league_tags", "archetype_tags"]) {
+          if (audience[key]) row[key] = audience[key].split(",");
+        }
+        if (audience.subject) row.subject = audience.subject;
+      }
       row.rounds = JSON.parse(row.rounds);
       check(
         Array.isArray(row.rounds) && row.rounds.some((x) => x >= 2 && x <= 11),
@@ -161,9 +169,11 @@ module.exports = function catalog(
         );
       else
         check(
-          found.every((k) => k === "{player}") &&
-            found.length <= 1 &&
-            (row.handler !== "club" || found.length === 0),
+          row.subject === "market"
+            ? found.length === 1 && found[0] === "{target}"
+            : found.every((k) => k === "{player}") &&
+              found.length <= 1 &&
+              (row.handler !== "club" || found.length === 0),
           "模板参数不合法",
         );
       row.options = db

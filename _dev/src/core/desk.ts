@@ -336,6 +336,7 @@ function leagueDesk(s, page: string, add: DeskAdd) {
   const sim = footballWorld(s);
   const league = page.split(":")[1];
   if (!league) {
+    add("球员榜", null, "history:leaders");
     if (sim.migrated) add("旧档仅保留已记录的联赛，本季结束后开启全部联赛。");
     for (const l of LEAGUES) {
       if (!sim.migrated || l === s.league) add(l, null, "league:" + l);

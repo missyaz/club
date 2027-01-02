@@ -86,12 +86,19 @@ assert.equal(dortmund.scenarioResult.won, false);
     s.round = event.rounds[0];
     assert.ok(event.when(s));
     const out = event.build(s);
+    // 两笔收入以各自成交前的当前身价计算，逐笔核对 FFP 入账。
+    const p = E.findPlayer(s, out.args.pid);
+    const raw = no === 7 ? Math.max(12, p.market_value_m * 1.25) : Math.max(6, p.market_value_m * 0.9);
+    const fee = Math.round(raw * 10) / 10;
+    assert.equal(out.args.sellFee ?? out.args.fee, fee);
+    const margin = s.ffpMargin;
     E.pushEventInstance(s, event, out, false);
     assert.ok(E.resolveEvent(s, s.inboxEvents.at(-1).uid, index).ok);
+    assert.equal(s.ffpMargin, Math.round((margin + fee) * 10) / 10);
     assert.equal(s.scenarioProgress.highWageSale, out.args.pid);
     assert.match(s.world.facts.at(-2).text, /出售 €/);
   }
-  assert.equal(s.ffpMargin, 30.9);
+  assert.ok(s.ffpMargin > 0);
   assert.ok(E.totalWage(s) <= s.wageCap);
   const legacy = JSON.parse(JSON.stringify(s));
   delete legacy.scenarioProgress.highWageSale;

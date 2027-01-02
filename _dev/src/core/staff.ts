@@ -466,6 +466,7 @@ function hireCoach(s, coachId, graduate?: CoachCandidate) {
     isInterim: false,
     hiredSeason: s.season,
   };
+  freezeCoachFormations(s.coach);
   // 任期从实际签约的回合开始，同一回合换帅也要保留两段履历。
   breakLosingStreak(s, s.clubId, true);
   recordCoachTerm(s, s.clubId, s.coach);

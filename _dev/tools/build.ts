@@ -173,6 +173,7 @@ const dataJs = read("_dev/src/core/data-base.ts")
   .replace("/*__POS_PROF__*/ null", () => posProfJson);
 const newgenJs = read("_dev/src/world/newgen.ts");
 const directory = require("./catalog.ts")();
+require("./validate-events.ts").validateEvents(directory);
 // 按运行时依赖顺序拼接，避免目录顺序影响全局脚本初始化。
 const eventsJs = [
   "world/world",
@@ -232,6 +233,11 @@ const engineJs = [
   "proposals",
   "intrigue-v35",
   "directives",
+  "recruitment",
+  "diagnostics",
+  "match-shape",
+  "match-trajectory",
+  "forward",
   "engine",
 ]
   .map((name) => read("_dev/src/core/" + name + ".ts"))
@@ -382,12 +388,22 @@ const safeScript = (src: string, removeComments = false): string =>
     })
     .outputText.replace(/<\/script>/gi, "<\\/script>");
 
+// 标签页图标随单文件一起交付，离线打开和静态服务都无需另取 favicon.ico。
+const pitchIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="6" fill="#2d4c41"/>
+  <g fill="none" stroke="#fcfaf6" stroke-width="2">
+    <path d="M4 6h24v20H4z M16 6v20"/>
+    <circle cx="16" cy="16" r="5"/>
+  </g>
+</svg>`;
+
 const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#2d4c41" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(pitchIcon)}" />
   <title>足球总监模拟器 · FM27 暖砂森绿护眼版</title>
   <style>
 ${css}

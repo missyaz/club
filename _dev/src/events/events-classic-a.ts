@@ -39,8 +39,73 @@ function pickCoachDisputeTarget(s) {
             stableUnitHash(`${seed}|${a.player_id}`) * 15),
       )[0];
   }
-  const fallback = TARGET_BY_ID.mkt_01;
-  return fallback && isTargetAvailable(s, fallback.player_id) ? fallback : null;
+  return null;
+}
+
+// 从当前可转会名单里按剧情挑人。按窗口和身份打破同分，不额外消耗比赛随机流。
+function classicTransferPick(s, accepts, rank, fraction = 1) {
+  const budget = usableCash(s);
+  const seed = s.clubId + "|" + currentWindowKey(s);
+  let best = null;
+  let high = -Infinity;
+  for (const t of availableTargets(s)) {
+    if (t.isFreeAgent || !accepts(t)) continue;
+    const score = rank(t) + stableUnitHash(seed + "|" + t.player_id);
+    if (score <= high) continue;
+    const fee = effectiveAskingFee(s, t);
+    if (round1(fee * fraction) > budget || !transferWillingness(s, t).allowed) continue;
+    high = score;
+    best = { t, fee };
+  }
+  return best;
+}
+
+function medicalTransferPick(s) {
+  // 优先已有伤病风险的强锋，至少要付得出医检后的七折报价。
+  return classicTransferPick(
+    s,
+    t => t.position === "前锋",
+    t => t.true_ability + (t.hidden_injury_risk ? 100 : 0),
+    0.7,
+  );
+}
+
+function medicalTransferId(args) {
+  if (args.targetId) return args.targetId;
+  // 旧医检卡只存名字与报价；新卡若失效不能转签原本写死的球员。
+  const original = TARGET_BY_ID.mkt_07;
+  return original && args.targetName === original.name && args.origFee != null
+    ? original.player_id
+    : null;
+}
+
+// 卡片保留报价快照，读档或进入下一轮后都不能用市场新价格替换已展示的选择。
+function classicOffer(t, fee: number) {
+  return {
+    targetId: t.player_id,
+    age: t.age,
+    wage: t.desired_wage_k,
+    role: t.desired_role,
+    fee,
+  };
+}
+
+function scoutingDilemma(s) {
+  const prospect = classicTransferPick(
+    s,
+    t => t.age <= 23 && t.potential > t.true_ability,
+    t => t.potential,
+  );
+  if (!prospect) return null;
+  const veteran = classicTransferPick(s, t => t.age >= 29, t => t.true_ability);
+  return veteran ? { prospect, veteran } : null;
+}
+
+function dilemmaOffer(args, key: "wonder" | "veteran") {
+  if (Object.keys(args).length) return args[key];
+  // #10 的旧存档卡片 args 固定为 {}，只在这里恢复它原来指名的两人。
+  const t = key === "wonder" ? TARGET_BY_ID.mkt_02 : TARGET_BY_ID.mkt_04;
+  return t && classicOffer(t, t.asking_fee_m);
 }
 
 const classicEventsA: EventDefinition[] = [
@@ -58,7 +123,9 @@ const classicEventsA: EventDefinition[] = [
       );
     },
     build(s) {
-      const t = pickCoachDisputeTarget(s) || TARGET_BY_ID.mkt_01;
+      // 候选可能在筛选后成交，失效时让调度器从剩余候选中重抽。
+      const t = pickCoachDisputeTarget(s);
+      if (!t) return null;
       const fairFee = round1(
         Math.max(1, Number(t.fair_value_m || t.market_value_m || t.asking_fee_m)),
       );
@@ -85,17 +152,15 @@ const classicEventsA: EventDefinition[] = [
     options: [
       {
         label: (s, a) => {
-          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          const askFee = a.askFee;
           return `咬牙批钱买下（€${askFee}M）`;
         },
         hint: (s, a) => {
-          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
-          const wage = a?.wage ?? TARGET_BY_ID.mkt_01.desired_wage_k;
+          const { askFee, wage } = a;
           return `现金 −${askFee}M、周薪 +${wage}K；关系 +8、话语权 +10`;
         },
         can: (s, a) => {
-          const tid = a?.targetId || "mkt_01";
-          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          const { targetId: tid, askFee } = a;
           const m = s.market[tid];
           return (
             usableCash(s) >= askFee &&
@@ -106,8 +171,9 @@ const classicEventsA: EventDefinition[] = [
           );
         },
         resolve(s, a) {
-          const tid = a?.targetId || "mkt_01";
-          const t = getTargetDef(s, tid) || TARGET_BY_ID.mkt_01;
+          const tid = a.targetId;
+          const t = getTargetDef(s, tid);
+          if (!t) return { text: eventRow(1).texts[1], tone: "neutral" };
           const askFee = a?.askFee ?? t.asking_fee_m;
           const wage = a?.wage ?? t.desired_wage_k;
           const role = a?.role ?? t.desired_role;
@@ -142,7 +208,7 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(1).options[1].label,
         hint: (s, a) => {
-          const askFee = a?.askFee ?? TARGET_BY_ID.mkt_01.asking_fee_m;
+          const askFee = a.askFee;
           return `省下 €${askFee}M，老板信任 +4；主帅关系 −12`;
         },
         resolve(s) {
@@ -197,6 +263,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const t = bestAvailableTarget(s);
+      if (!t) return null;
       const fee = effectiveAskingFee(s, t);
       const bumpWage = round1(t.desired_wage_k * 1.3);
       const ctx = buildTemplateCtx(s, { targetName: t.name, bumpWage });
@@ -291,19 +358,21 @@ const classicEventsA: EventDefinition[] = [
       return (
         isWindowOpen(s) &&
         !!s.coach &&
-        s.market.mkt_07 &&
-        isTargetAvailable(s, "mkt_07") &&
-        usableCash(s) >= 18
+        usableCash(s) >= 18 &&
+        !!medicalTransferPick(s)
       );
     },
     build(s) {
-      const t = TARGET_BY_ID.mkt_07;
+      const pick = medicalTransferPick(s);
+      if (!pick) return null;
+      const { t, fee } = pick;
       const ctx = buildTemplateCtx(s, { targetName: t.name });
       return {
         text: fillTemplate(eventRow(3).texts[0], ctx),
         args: {
-          discountFee: round1(t.asking_fee_m * 0.7),
-          origFee: t.asking_fee_m,
+          targetId: t.player_id,
+          discountFee: round1(fee * 0.7),
+          origFee: fee,
           targetName: t.name,
           wage: t.desired_wage_k,
           role: t.desired_role,
@@ -327,11 +396,14 @@ const classicEventsA: EventDefinition[] = [
         label: eventRow(3).options[1].label,
         hint: (s, a) =>
           `现金 −${a.discountFee}M（原 ${a.origFee}M）拿下强锋；医疗组建议继续观察`,
-        can: (s, a) =>
-          usableCash(s) >= a.discountFee && isTargetAvailable(s, "mkt_07"),
+        can: (s, a) => {
+          const id = medicalTransferId(a);
+          return !!id && usableCash(s) >= a.discountFee && isTargetAvailable(s, id);
+        },
         resolve(s, a) {
+          const id = medicalTransferId(a);
           if (
-            !signTargetDirect(s, "mkt_07", {
+            !id || !signTargetDirect(s, id, {
               fee: a.discountFee,
               wage: a.wage,
               years: 3,
@@ -345,7 +417,7 @@ const classicEventsA: EventDefinition[] = [
             "injury_bomb",
             2,
             clamp(0.82 - 0.14 * s.staff.medical.level, 0.35, 0.8),
-            { pid: "mkt_07", playerName: a.targetName },
+            { pid: id, playerName: a.targetName },
           );
           return {
             text: `你把核磁片拍在桌上，以 €${a.discountFee}M 签下 ${a.targetName}。膝盖能不能撑过下半程，只有时间知道。`,
@@ -356,11 +428,14 @@ const classicEventsA: EventDefinition[] = [
       {
         label: eventRow(3).options[2].label,
         hint: (s, a) => `现金 −${a.origFee}M、短期关系 +5；尚需复查`,
-        can: (s, a) =>
-          usableCash(s) >= a.origFee && isTargetAvailable(s, "mkt_07"),
+        can: (s, a) => {
+          const id = medicalTransferId(a);
+          return !!id && usableCash(s) >= a.origFee && isTargetAvailable(s, id);
+        },
         resolve(s, a) {
+          const id = medicalTransferId(a);
           if (
-            !signTargetDirect(s, "mkt_07", {
+            !id || !signTargetDirect(s, id, {
               fee: a.origFee,
               wage: a.wage,
               years: 3,
@@ -370,10 +445,10 @@ const classicEventsA: EventDefinition[] = [
           )
             return { text: eventRow(3).texts[3], tone: "bad" };
           if (s.coach) s.coach.relation = clamp(s.coach.relation + 5, 0, 100);
-          const p = findPlayer(s, "mkt_07");
+          const p = findPlayer(s, id);
           if (p) p.coverUpScandal = true;
           addDelayedFlag(s, "injury_bomb", 2, 0.85, {
-            pid: "mkt_07",
+            pid: id,
             playerName: a.targetName,
             coverUp: true,
           });
@@ -594,6 +669,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const p = pickContractStar(s);
+      if (!p) return null;
       const askWage = round1(
         Math.max(p.wage_k * (s.lockerRoom < 50 ? 1.8 : 1.65), p.wage_k + 75),
       );
@@ -697,6 +773,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const p = pickStrikePlayer(s);
+      if (!p) return null;
       const ctx = buildTemplateCtx(s, {
         playerName: p.name,
         role: p.role_promise,
@@ -777,6 +854,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const p = pickVeteran(s);
+      if (!p) return null;
       const ctx = buildTemplateCtx(s, {
         playerName: p.name,
         age: p.age,
@@ -850,49 +928,55 @@ const classicEventsA: EventDefinition[] = [
   {
     ...eventMeta(10),
     when(s) {
-      return (
-        isWindowOpen(s) &&
-        !!s.coach &&
-        isTargetAvailable(s, "mkt_02") &&
-        isTargetAvailable(s, "mkt_04") &&
-        usableCash(s) >= TARGET_BY_ID.mkt_04.asking_fee_m
-      );
+      return isWindowOpen(s) && !!s.coach && !!scoutingDilemma(s);
     },
     build(s) {
-      const a = TARGET_BY_ID.mkt_02,
-        b = TARGET_BY_ID.mkt_04;
+      const pair = scoutingDilemma(s);
+      if (!pair) return null;
+      const { prospect, veteran } = pair;
+      const a = prospect.t;
+      const b = veteran.t;
       const ctx = buildTemplateCtx(s, {
         wonderkid: a.name,
         wonderAge: a.age,
-        wonderFee: a.asking_fee_m,
+        wonderFee: prospect.fee,
         wonderPotential: a.potential,
         veteran: b.name,
         veteranAge: b.age,
-        veteranFee: b.asking_fee_m,
+        veteranFee: veteran.fee,
         veteranPosition: b.position,
       });
       return {
         text: fillTemplate(eventRow(10).texts[0], ctx),
-        args: {},
+        args: {
+          wonder: classicOffer(a, prospect.fee),
+          veteran: classicOffer(b, veteran.fee),
+        },
       };
     },
     options: [
       {
-        label: (s, a) =>
-          `力挺球探：€${TARGET_BY_ID.mkt_02.asking_fee_m}M 签下 ${TARGET_BY_ID.mkt_02.age} 岁新星`,
-        hint: (s, a) =>
-          `现金 −${TARGET_BY_ID.mkt_02.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_02.desired_wage_k}K，未来资产飙升、话语权 −5；主帅关系 −8`,
-        can: (s) =>
-          usableCash(s) >= TARGET_BY_ID.mkt_02.asking_fee_m &&
-          isTargetAvailable(s, "mkt_02"),
-        resolve(s) {
-          const t = TARGET_BY_ID.mkt_02;
+        label: (s, a) => {
+          const offer = dilemmaOffer(a, "wonder");
+          return `力挺球探：€${offer.fee}M 签下 ${offer.age} 岁新星`;
+        },
+        hint: (s, a) => {
+          const offer = dilemmaOffer(a, "wonder");
+          return `现金 −${offer.fee}M、周薪 +${offer.wage}K，未来资产飙升、话语权 −5；主帅关系 −8`;
+        },
+        can: (s, a) => {
+          const offer = dilemmaOffer(a, "wonder");
+          return usableCash(s) >= offer.fee && isTargetAvailable(s, offer.targetId);
+        },
+        resolve(s, a) {
+          const offer = dilemmaOffer(a, "wonder");
+          const t = getTargetDef(s, offer.targetId);
           if (
-            !signTargetDirect(s, "mkt_02", {
-              fee: t.asking_fee_m,
-              wage: t.desired_wage_k,
+            !t || !signTargetDirect(s, offer.targetId, {
+              fee: offer.fee,
+              wage: offer.wage,
               years: 5,
-              role: t.desired_role,
+              role: offer.role,
               skipRelation: true,
             })
           )
@@ -909,21 +993,27 @@ const classicEventsA: EventDefinition[] = [
         },
       },
       {
-        label: (s, a) =>
-          `力挺主帅：€${TARGET_BY_ID.mkt_04.asking_fee_m}M 签下 ${TARGET_BY_ID.mkt_04.age} 岁即战力老将`,
-        hint: (s, a) =>
-          `现金 −${TARGET_BY_ID.mkt_04.asking_fee_m}M、周薪 +${TARGET_BY_ID.mkt_04.desired_wage_k}K，立竿见影补强、关系 +10；话语权 +7`,
-        can: (s) =>
-          usableCash(s) >= TARGET_BY_ID.mkt_04.asking_fee_m &&
-          isTargetAvailable(s, "mkt_04"),
-        resolve(s) {
-          const t = TARGET_BY_ID.mkt_04;
+        label: (s, a) => {
+          const offer = dilemmaOffer(a, "veteran");
+          return `力挺主帅：€${offer.fee}M 签下 ${offer.age} 岁即战力老将`;
+        },
+        hint: (s, a) => {
+          const offer = dilemmaOffer(a, "veteran");
+          return `现金 −${offer.fee}M、周薪 +${offer.wage}K，立竿见影补强、关系 +10；话语权 +7`;
+        },
+        can: (s, a) => {
+          const offer = dilemmaOffer(a, "veteran");
+          return usableCash(s) >= offer.fee && isTargetAvailable(s, offer.targetId);
+        },
+        resolve(s, a) {
+          const offer = dilemmaOffer(a, "veteran");
+          const t = getTargetDef(s, offer.targetId);
           if (
-            !signTargetDirect(s, "mkt_04", {
-              fee: t.asking_fee_m,
-              wage: t.desired_wage_k,
+            !t || !signTargetDirect(s, offer.targetId, {
+              fee: offer.fee,
+              wage: offer.wage,
               years: 3,
-              role: t.desired_role,
+              role: offer.role,
               skipRelation: true,
             })
           )
@@ -969,6 +1059,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const p = pickKeyMid(s);
+      if (!p) return null;
       const ctx = buildTemplateCtx(s, { playerName: p.name });
       return {
         text: fillTemplate(eventRow(11).texts[0], ctx),
@@ -1054,6 +1145,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const p = s.youthProspect;
+      if (!p) return null;
       const sellFee = round1(prospectSaleValue(p) * 0.96);
       const ctx = buildTemplateCtx(s, {
         kidName: p.name,
@@ -1305,6 +1397,7 @@ const classicEventsA: EventDefinition[] = [
     },
     build(s) {
       const p = pickBestStar(s);
+      if (!p) return null;
       const ctx = buildTemplateCtx(s, { playerName: p.name });
       return {
         text: fillTemplate(eventRow(15).texts[0], ctx),

@@ -35,6 +35,21 @@ function bootWechat() {
   let options: CareerOptions;
   let query: SeniorQuery = {};
   let bosmanBid = { bonus: 0, wage: 0, role: "轮换奇兵" };
+  // 体检里的跳转同步切换主导航，明细页返回时落在正确的栏目。
+  function openDiagnosticAction(item: DirectorDimension) {
+    const destinations = {
+      market: ["球探", ""],
+      coach: ["治理", "主帅"],
+      medical: ["办公桌", "office/ops:build"],
+      renew: ["阵容", item.playerId ? "球员" : ""],
+      talk: ["阵容", item.playerId ? "球员" : ""],
+      finance: ["治理", "财报"],
+    };
+    const [nextTab, nextDetail] = destinations[item.action];
+    tab = nextTab;
+    navigate(nextDetail, item.playerId);
+  }
+
   function navigate(next: string, id = "") {
     // 查看球队、剧本或职位后返回原页，方便继续比较相邻球队。
     if (!s && !detail && next) lobbyOffset = offset;
@@ -42,7 +57,7 @@ function bootWechat() {
     selectedId = id;
     offset = 0;
   }
-  type Item = { label: string; run?: () => any };
+  type Item = { label: string; run?: () => any; controls?: Item[] };
   let buttons: Item[] = [];
   function readSlot(name: string) {
     const data = JSON.parse(files.readFileSync(dir + "/" + name, "utf8"));
@@ -166,6 +181,7 @@ function bootWechat() {
     }
     function sponsors() {
       for (const t of SPONSOR_TIERS) {
+        if (t.id === "balanced") add(`联赛前 ${sponsorTargetRank(s)} 奖 €8M，夺冠奖 €18M，取最高档`);
         add("赞助 · " + t.name + " €" + sponsorDealTotal(s, t) + "M", () =>
           chooseSponsor(s, t.id),
         );
@@ -322,12 +338,33 @@ function bootWechat() {
     }
     const live: MatchBroadcast = review ?? s?.liveMatch;
     if (live) {
-      const t = live.timeline;
-      const m = live.minute;
+      const { t, minute: m, step, shootout } = visibleBroadcast(live);
       const stats = matchSnapshot(t, m);
       const replay = live === review;
-      add(t.competition + " " + t.label + " · " + minuteLabel(m) + " " + t.focus);
-      add(t.teams[0].name + " " + stats.score.join(" – ") + " " + t.teams[1].name);
+      const addStats = () => {
+        add("xG " + stats.xg.map(n => n.toFixed(2)).join(" / "));
+        add("控球 " + stats.possession.join("% / ") + "%　射门 " + stats.shots.join(" / "));
+        add("射正 " + stats.target.join(" / ") + "　扑救 " + stats.saves.join(" / "));
+        if (stats.blocked) {
+          add("被封堵 " + stats.blocked.join(" / ") + "　中框 " + stats.post.join(" / "));
+          add("角球 " + stats.corners.join(" / ") + "　越位 " + stats.offside.join(" / "));
+          add("犯规 " + stats.fouls.join(" / "));
+          add("黄牌 " + stats.yellow.join(" / ") + "　红牌 " + stats.red.join(" / "));
+        }
+        add("体能 " + stats.fitness.join("% / ") + "%　换人 " + stats.changes.join(" / "));
+      };
+      const clock = step?.kind === "shootout"
+        ? "点球大战 · 第" + shootout.round + "轮"
+        : (t.extra ? broadcastPeriod(t, m, step) + " " : "") + minuteLabel(m, t.firstAdded, t.extra);
+      add(t.competition + " " + t.label + " · " + clock + " " + t.focus);
+      const penaltyScore = shootout ? "　点球 " + shootout.score : "";
+      add(t.teams[0].name + " " + stats.score.join(" – ") + " " + t.teams[1].name + penaltyScore);
+      const addKicks = () => {
+        if (!shootout) return;
+        for (const kick of shootout.history.slice().reverse()) {
+          add("点球第" + kick.round + "轮 · " + t.teams[kick.side].name + " " + kick.text);
+        }
+      };
       // 结算和回放共享只读摘要。切到下一场时才释放本场的本地游标。
       if (live.phase === "settled") {
         const result = t.ftState.settlement;
@@ -346,10 +383,18 @@ function bootWechat() {
           add("已写入长期记忆 · 中场" + result.decision);
         }
         for (const note of t.ftState.highlights) add(note);
+        addKicks();
+        addStats();
+        if (t.ftState.players) {
+          t.teams.forEach((team, side) => {
+            add(team.name + " · 球员评分");
+            for (const line of broadcastPlayerLines(t, side)) add(line);
+          });
+        }
         return list;
       }
       // 画布占用整行，触摸仍按原生页的行号定位。中场优先展示四个按钮。
-      if (canPaintPitch && live.phase !== "halftime") {
+      if (canPaintPitch && !reducePitchMotion && live.phase !== "halftime") {
         for (let i = 0; i < pitchRows; i++) add("");
       }
       if (live.phase === "idle") {
@@ -372,13 +417,40 @@ function bootWechat() {
         add(live.paused ? "继续观赛" : "暂停观赛", () => {
           live.paused = !live.paused;
         });
-        add("倍速 · " + live.speed + "×", () => {
+        add("倍速 · " + pitchSpeed(live) + "×", () => {
           live.speed = live.speed === 1 ? 2 : live.speed === 2 ? 4 : 1;
           if (!replay) s.matchDay.speed = live.speed;
         });
+        // 观看选项共用一行，避免把窄屏的暂停和直达终场按钮挤出首屏。
+        const controls: Item[] = [];
+        if (t.steps?.length) {
+          const density = live.density ?? "full";
+          controls.push({
+            label: pitchModeLabel(live) + " ↻",
+            run() {
+              live.density = nextDensity[density];
+            },
+          });
+        }
+        controls.push({
+          label: "慢放 " + (live.slow ? "开" : "关"),
+          run() {
+            live.slow = !live.slow;
+          },
+        });
+        if (canPaintPitch && !reducePitchMotion && t.steps?.length) {
+          controls.push({
+            label: "轨迹 " + (live.analysis ? "开" : "关"),
+            run() {
+              live.analysis = !live.analysis;
+            },
+          });
+        }
+        list.push({ label: "演播", controls });
         add("直达终场", () => {
           if (!replay) return finishWatchedMatch(live, true);
-          live.minute = t.end;
+          // 可见时间轴在加时前隐藏真实终场分钟，直接跳转应使用完整的比赛记录。
+          live.minute = live.timeline.end;
           live.phase = "settled";
           live.paused = true;
         });
@@ -392,13 +464,20 @@ function bootWechat() {
           s.matchDay.stopAtHalf = live.stopAtHalf = !live.stopAtHalf;
         });
       }
-      add(localComment(t, m, stats));
-      add("xG " + stats.xg.map(n => n.toFixed(2)).join(" / "));
-      add("控球 " + stats.possession.join("% / ") + "%　射门 " + stats.shots.join(" / "));
-      add("射正 " + stats.target.join(" / ") + "　扑救 " + stats.saves.join(" / "));
-      add("体能 " + stats.fitness.join("% / ") + "%　换人 " + stats.changes.join(" / "));
-      for (const event of t.events.filter(e => e.minute <= m).reverse())
-        add(minuteLabel(event.minute) + " " + event.text);
+      add(localComment(t, m, stats, step));
+      if (canPaintPitch && live.phase !== "halftime") {
+        add("减少动态效果 · " + (reducePitchMotion ? "开" : "关"), () => {
+          reducePitchMotion = !reducePitchMotion;
+          // 文本计时器和动画帧使用不同的时间原点，切换时保留比赛游标。
+          frameTime = undefined;
+          offset = 0;
+        });
+      }
+      addStats();
+      addKicks();
+      for (const event of t.events.filter(e => e.minute <= m).reverse()) {
+        add(minuteLabel(event.minute, event.added, t.extra) + " " + event.text);
+      }
       return list;
     }
     const vip = pendingVip(s);
@@ -529,14 +608,9 @@ function bootWechat() {
     if (detail === "主帅") {
       go("‹ 返回治理", "");
       if (s.coach) {
-        add(
-          s.coach.name +
-            " · " +
-            s.coach.tactic +
-            " · 适配 " +
-            Math.round(tacticFit(s) * 100) +
-            "%",
-        );
+        const preview = coachLineupPreview(s);
+        add(`${s.coach.name} · ${s.coach.tactic} · ${preview.code}`);
+        add(preview.label);
         add("与主帅续约", () => extendCoach(s));
         add("公开力保主帅", () => backCoach(s));
         for (const [key, label] of Object.entries({
@@ -552,20 +626,21 @@ function bootWechat() {
         );
       }
       for (const c of coachMarket(s).slice(0, 3)) {
-        const fit = Math.round(tacticFit({ ...s, coach: c }) * 100);
+        const preview = coachLineupPreview(s, c);
         add(
           c.name +
             " · " +
             tacticalFamily(c.tactic) +
-            " · 适配 " +
-            fit +
-            "% · 权力倾向 " +
+            " · " +
+            preview.code +
+            " · 权力倾向 " +
             (c.initial_power >= 55
               ? "强"
               : c.initial_power >= 35
                 ? "中"
                 : "弱"),
         );
+        add(preview.label);
         if (!s.coach)
           add("立即签约 €" + c.asking_wage_m_year + "M", () =>
             hireCoach(s, c.coach_id),
@@ -796,8 +871,30 @@ function bootWechat() {
       }
       return list;
     }
+    if (detail === "体检") {
+      const diagnostic = directorDiagnostics(s);
+      const actions = {
+        market: "补人", coach: "换帅", medical: "升级医疗",
+        renew: "续约", talk: "安抚", finance: "查财报",
+      };
+      go("‹ 返回战力与赛程负荷", "战力");
+      add("当前拉分短板 Top 3 · 风险 0–100，不计入战力");
+      for (const item of diagnostic.top) {
+        add(item.title + " · 风险 " + item.risk);
+        if (canSwitch(s)) add("去" + actions[item.action], () => openDiagnosticAction(item));
+      }
+      add(`当前战力 ${diagnostic.power} · 联赛中立场，无指定对手`);
+      for (const line of diagnostic.composition) add(line);
+      for (const label of diagnostic.labels) add(label);
+      for (const item of diagnostic.dimensions) {
+        add(item.title + " · 风险 " + item.risk);
+        for (const line of item.lines) add(line);
+      }
+      return list;
+    }
     if (detail === "战力") {
       go("‹ 返回完整战报", "战报");
+      go("争冠竞争力体检 · 战力构成与短板", "体检");
       const power = powerBreakdown(s);
       add("当前战力 " + power.power);
       add("基准 " + round1(power.basePower) + " · 状态 " + round1(power.softRate * 100) + "%");
@@ -813,14 +910,9 @@ function bootWechat() {
       for (const p of report.warnings)
         add(p.name + " · " + p.reason + " · 体能 " + p.fitness + " / 锐度 " + p.sharpness);
       add("首发基础 " + power.base + " · 替补加成 " + power.benchBonus);
-      add(
-        "主帅能力 " +
-          power.coachAbility +
-          " · 适配 " +
-          Math.round(power.fit * 100) +
-          "%",
-      );
-      add("更衣室 " + power.locker + " · 错位 " + power.posPenalty);
+      const totals = lineupSeasonTotals(s);
+      add(`本季首发 ${totals.lineups} 套组合 · 用过 ${totals.formations} 种阵型`);
+      add(`主帅能力 ${power.coachAbility} · 更衣室 ${power.locker}`);
       if (s.lastWindow) add("上赛段疲劳 −" + s.lastWindow.fatiguePenalty);
       return list;
     }
@@ -900,6 +992,8 @@ function bootWechat() {
             "M",
         );
         add(s.audit.boardComment);
+        const summary = seasonPowerSummary(s);
+        if (summary) add(summary);
         careerGoals();
       }
       if (s.scenarioResult)
@@ -993,6 +1087,11 @@ function bootWechat() {
         const club = n.field === "club",
           key = club ? "fixedFee" : "wage";
         add((club ? "转会费 €" : "周薪 €") + n[key] + (club ? "M" : "K"));
+        if (!club) {
+          add(wageBreakdown(s, n).text);
+          const mood = negotiationMood(s);
+          if (mood) add(mood.label + " · " + mood.hint);
+        }
         for (const factor of [0.9, 1.1])
           add(factor > 1 ? "加价 10%" : "降价 10%", () =>
             setNegotiationField(s, key, round1(n[key] * factor)),
@@ -1674,6 +1773,8 @@ function bootWechat() {
         add("试探续约 · 1 AP", () => apTalkPlayer(s, selectedId, "probe"));
         add("安抚球员 · 1 AP", () => apTalkPlayer(s, selectedId, "soothe"));
         add("身价 €" + p.market_value_m + "M · 周薪 €" + p.wage_k + "K");
+        for (const label of playerHonorEffects(s, p).labels) add(label);
+        add(renewalEstimate(s, p));
         if (p.stats?.season === s.season)
           add(
             "出场 " +
@@ -1742,6 +1843,7 @@ function bootWechat() {
         add(p.name + " · " + status + price);
       }
     } else {
+      go("争冠竞争力体检 · 战力构成与短板", "体检");
       go("青训中心", "青训");
       go("本季引援评价", "引援");
       const roster = s.director.internationals;
@@ -1770,36 +1872,44 @@ function bootWechat() {
   const footer = info.safeArea?.bottom ?? H;
   const startY = top + 68;
   const rows = Math.floor((footer - startY - 100) / 44);
-  // 只在支持离屏画布时绘制动画。老设备仍由同一个时间轴逐分钟播报。
+  // 老设备按秒刷新文字，和动画模式共用动作时钟。
   const canPaintPitch = typeof ctx.drawImage === "function" && typeof requestAnimationFrame === "function";
+  let reducePitchMotion = false;
+  // 微信新端显式申请 2D 离屏画布，旧端沿用第二张 createCanvas，不依赖浏览器对象。
+  const offscreen = () => typeof wx.createOffscreenCanvas === "function"
+    ? wx.createOffscreenCanvas({ type: "2d", width: 1080, height: 700 })
+    : wx.createCanvas();
   const pitchRows = Math.max(2, Math.min(rows - 6, Math.ceil((W - 24) * 700 / 1080 / 44)));
   const pitchWidth = Math.min(W - 24, (pitchRows * 44 - 15) * 1080 / 700);
-  const pitchY = startY + 88;
+  let pitchY = startY + 88;
   let review: MatchBroadcast | null = null;
   let surface;
   let paintPitch: ReturnType<typeof pitchRenderer>;
   let activeView: MatchBroadcast;
   let activeTimeline: MatchTimeline;
-  let fraction = 0;
-  let frameTime = 0;
+  let frameTime: number;
+  let clockView: MatchBroadcast;
   function drawPitch(view: MatchBroadcast) {
-    if (!canPaintPitch || offset !== 0 || view.phase === "halftime" || view.phase === "settled") return;
+    if (!canPaintPitch || reducePitchMotion || offset !== 0 ||
+        view.phase === "halftime" || view.phase === "settled") return;
     // 中场决策只替换时间轴，播放游标仍在 45′，旧画布的同分钟缓存不能复用。
     if (activeView !== view || activeTimeline !== view.timeline) {
       activeView = view;
       activeTimeline = view.timeline;
-      fraction = 0;
-      surface ??= wx.createCanvas();
+      surface ??= offscreen();
       paintPitch = pitchRenderer(surface, {
-        createCanvas: () => wx.createCanvas(),
+        createCanvas: offscreen,
         pixels: Math.round(pitchWidth * Math.min(2, info.pixelRatio)),
       });
     }
-    paintPitch(view.timeline, view.minute, fraction);
+    paintPitchFrame(paintPitch, view);
     const h = pitchWidth * 700 / 1080;
     ctx.drawImage(surface, (W - pitchWidth) / 2, pitchY, pitchWidth, h);
-    const momentum = view.timeline.momentum;
-    const unit = pitchWidth / momentum.length;
+    // 与网页同样等到加时开球才扩展动量刻度。
+    const { momentum, extra } = view.timeline;
+    const minute = view.minute + Number(!!view.fraction || pitchKickoff(view));
+    const span = extra && minute <= extra.regulationEnd ? extra.regulationEnd : momentum.length;
+    const unit = pitchWidth / span;
     ctx.fillStyle = "#173731";
     ctx.fillRect((W - pitchWidth) / 2, pitchY + h, pitchWidth, 14);
     for (let i = 0; i < view.minute; i++) {
@@ -1816,46 +1926,51 @@ function bootWechat() {
     }
     return result;
   }
-  function nextMinute(live: MatchBroadcast) {
-    const t = live.timeline;
-    if (review) {
-      live.minute++;
-      if (live.minute === t.end) {
+  // 一帧可经过多个动作或分钟。业务结算与存档只在所有余秒处理完毕后执行一次。
+  function advanceWechatMatch(live: MatchBroadcast, now: number) {
+    const previous = frameTime ?? now;
+    now = Math.max(previous, now);
+    const seconds = (now - previous) / 1000;
+    frameTime = now;
+    const before = activePitchCursor(live)?.signal;
+    const timeline = live.timeline;
+    const replay = live === review;
+    if (advanceBroadcastFrame(s, live, seconds, replay)) {
+      if (replay && live.minute === timeline.end) {
         live.paused = true;
         live.phase = "settled";
-      }
-    } else {
-      stepBroadcast(s, t.seed, live.minute + 1);
-      if (live.phase === "halftime") {
-        if (live.stopAtHalf) live.paused = true;
-        else chooseInterval(s, t.seed, "quiet");
-        offset = 0;
-      }
-      if (live.phase === "full_time") {
+      } else if (live.phase === "full_time") {
         finishWatchedMatch(live, false);
       }
-      if (live.minute % 5 === 0 || live.phase === "settled") save();
+      const interval = live.phase === "halftime" || timeline !== live.timeline;
+      if (interval) {
+        offset = 0;
+      }
+      if (!replay && (interval || live.minute % 5 === 0 || live.phase === "settled")) save();
+      draw();
+    } else if (activePitchCursor(live)?.signal !== before) {
+      draw();
+    } else {
+      drawPitch(live);
+      scheduleFrame(live);
     }
-    draw();
   }
   // 比赛时按帧推进，离开演播页面后不再调度下一帧。
   let frameQueued = false;
   function matchFrameTick(now: number) {
     frameQueued = false;
     const live = review ?? s?.liveMatch;
-    if (!visible || !live || live.paused) return;
-    fraction += clamp((now - frameTime) / 1000, 0, 0.05) * live.speed * 1.25;
-    frameTime = now;
-    if (fraction >= 1) {
-      fraction--;
-      nextMinute(live);
-    } else {
-      drawPitch(live);
-      scheduleFrame(live);
-    }
+    if (!visible || !live || live.paused || reducePitchMotion) return;
+    advanceWechatMatch(live, now);
   }
   function scheduleFrame(live: MatchBroadcast) {
-    if (canPaintPitch && !frameQueued && !live.paused) {
+    // 暂停、切后台和切换场次期间不消耗比赛时间。
+    if (clockView !== live || live.paused) frameTime = undefined;
+    clockView = live;
+    if (live.paused) return;
+    if (!canPaintPitch || reducePitchMotion) {
+      frameTime ??= Date.now();
+    } else if (!frameQueued) {
       frameQueued = true;
       requestAnimationFrame(matchFrameTick);
     }
@@ -1946,7 +2061,7 @@ function bootWechat() {
     const all: Item[] = [];
     for (const item of entries(s, tab, detail, selectedId, vipTime)) {
       // 可点击项始终保持一整行，避免翻页后的半截按钮触发错误交易。
-      if (item.run) {
+      if (item.run || item.controls) {
         all.push(item);
         continue;
       }
@@ -1967,12 +2082,27 @@ function bootWechat() {
     const buttons = all.slice(offset, offset + rows);
     buttons.forEach((item, i) => {
       const y = startY + i * 44;
+      if (item.controls) {
+        // 绘制与触摸使用相同的列宽，行高仍由原生翻页布局统一管理。
+        const width = (W - 24) / item.controls.length;
+        item.controls.forEach((control, column) => {
+          const x = 12 + column * width;
+          ctx.fillStyle = "#285344";
+          ctx.fillRect(x, y, width - 3, 39);
+          ctx.fillStyle = "white";
+          ctx.fillText(control.label, x + 7, y + 25, width - 17);
+        });
+        return;
+      }
       ctx.fillStyle = item.run ? "#285344" : "#e5deca";
       ctx.fillRect(12, y, W - 24, 39);
       label(item.label, 24, y + 25, item.run ? "white" : "#244b40");
     });
     const viewer = review ?? s?.liveMatch;
     if (viewer) {
+      // 赛名或队名折行时，按实际预留的首个空行定位，不覆盖比分或播放按钮。
+      const start = all.findIndex(item => item.label === "");
+      if (start >= 0) pitchY = startY + start * 44;
       drawPitch(viewer);
       scheduleFrame(viewer);
     }
@@ -2029,9 +2159,8 @@ function bootWechat() {
     if (!visible) return;
     const viewer = review ?? s?.liveMatch;
     if (viewer) {
-      if (!canPaintPitch && !viewer.paused) {
-        for (let i = 0; i < viewer.speed && !viewer.paused && viewer.phase !== "settled"; i++)
-          nextMinute(viewer);
+      if ((!canPaintPitch || reducePitchMotion) && !viewer.paused) {
+        advanceWechatMatch(viewer, Date.now());
       }
       return;
     }
@@ -2071,7 +2200,10 @@ function bootWechat() {
       else return;
     } else {
       if (x < 12 || x > W - 12 || (y - startY) % 44 >= 39) return;
-      const item = buttons[Math.floor((y - startY) / 44)];
+      const row = buttons[Math.floor((y - startY) / 44)];
+      const item = row?.controls
+        ? row.controls[Math.floor((x - 12) / ((W - 24) / row.controls.length))]
+        : row;
       if (!item?.run) return;
       const previousDetail = detail;
       const result = item.run();
@@ -2100,6 +2232,7 @@ function bootWechat() {
   wx.onHide(() => {
     tick();
     visible = false;
+    frameTime = undefined;
     save();
   });
   wx.onShow(() => {

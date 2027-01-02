@@ -30,13 +30,14 @@ function replay(
   due: number,
   act: (s, triggered: boolean) => any,
   happened: (s) => boolean,
-  verify: (s, info) => void,
+  verify: (s, info, control) => void,
 ) {
   E.setRng(() => 0.01);
   const base = E.newGame("eng_man_red");
   base.cash = 500;
   base.wageCap = 10000;
   base.round = start;
+  let control;
   for (const triggered of [false, true]) {
     const s = JSON.parse(JSON.stringify(base));
     const info = act(s, triggered);
@@ -53,7 +54,8 @@ function replay(
     s.round = due;
     E.beginRound(s);
     assert.equal(happened(s), triggered, id);
-    if (triggered) verify(s, info);
+    if (triggered) verify(s, info, control);
+    else control = s;
     const saved = JSON.stringify(s);
     E.beginRound(s);
     assert.ok(JSON.stringify(s) === saved, id + " 重复结算");
@@ -135,15 +137,26 @@ replay(
   2,
   5,
   (s, trigger) => {
-    // 世界赛程与巡回剧情各有一条随机流，避免普通比赛伤病混入三人拉伤的断言。
+    // 固定世界赛程与巡回剧情，让两个分支经历相同的普通比赛。
     s.career.sim.seed = 1;
     s.newgenSeed = 1;
     success(E.selectTour(s, 3));
     assert.equal(s.director.tour.story, 0);
     success(E.settleTour(s, trigger));
   },
-  news("肌肉拉伤"),
-  (s) => assert.equal(s.squad.filter((p) => p.injuredRounds === 2).length, 3),
+  news("三名主力肌肉拉伤"),
+  (s, _, control) => {
+    // 同轮比赛也可能伤人。保留对照组的伤停，只允许额外三名可出场主力各伤停两轮。
+    const injuries = (team) => new Map(team.squad.map(p => [p.player_id, p.injuredRounds]));
+    const expected = injuries(control);
+    const starters = E.selectBestXI(control).xi.slice(0, 3);
+    assert.equal(starters.length, 3);
+    for (const p of starters) {
+      assert(!p.injuredRounds);
+      expected.set(p.player_id, 2);
+    }
+    assert.deepEqual(injuries(s), expected);
+  },
 );
 
 replay(

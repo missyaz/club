@@ -142,7 +142,7 @@ function renderLobby() {
     <section class="lobby-section">
       <div class="lobby-section-head">
         <span class="lobby-section-title">豪门速选 · TOP ${giantClubs.length}</span>
-        <span class="lobby-section-sub">单击选中 · 双击直接执教</span>
+        <span class="lobby-section-sub">选队后点「签约上任」<span class="giant-shortcut"> · 双击直接执教</span></span>
       </div>
       <div class="giants-grid">
         ${giantClubs
@@ -210,7 +210,7 @@ function renderLobby() {
           .map(
             (m) => `<button type="button" class="lobby-mode-chip" data-act="lobby-career-mode" data-mode="${m.id}" title="${esc(m.description)}">
               <strong>${esc(m.name)}</strong>
-              <span>${esc(m.description.slice(0, 14))}…</span>
+              <span>${esc(m.description)}</span>
             </button>`,
           )
           .join("")}
@@ -406,6 +406,50 @@ function renderTopHeader(s) {
  * ============================================================ */
 // 探索费用只看已签的合作合同。候选池用尽后仍可发掘新生代。
 function youthExploreCard(s) {
+  const pending = Array.isArray(s.pendingScoutTrips) ? s.pendingScoutTrips : [];
+  const discoveries = Array.isArray(s.director?.youthDiscoveries)
+    ? s.director.youthDiscoveries.filter((d) => {
+        const t = Engine.getTargetDef(s, d.targetId);
+        return !!t;
+      })
+    : [];
+  const pendingHtml = pending.length
+    ? `<div class="office-callout" style="margin-bottom:8px;">
+        ${icon("compass", "ico-sm")}
+        <span><strong>考察在途（${pending.length} 支）：</strong>${pending
+          .map((tr) => `${esc(tr.regionName)}（下回合交付 1 名新星）`)
+          .join("、")}</span>
+      </div>`
+    : "";
+  const discoveryHtml = discoveries.length
+    ? `<div style="margin-top:9px;display:flex;flex-direction:column;gap:6px;">
+        <div class="between" style="font-size:11.5px;">
+          <strong style="color:var(--navy);">已带回的青训淘金人选（${discoveries.length}）</strong>
+          <button type="button" class="mini-btn" data-act="goto-tab" data-tab="transfer" data-sub="market">去转会市场查看 →</button>
+        </div>
+        ${discoveries
+          .map((d) => {
+            const avail = Engine.isTargetAvailable(s, d.targetId);
+            const t = Engine.getTargetDef(s, d.targetId);
+            const signed = !!s.market?.[d.targetId]?.signed;
+            const fee = t ? Engine.effectiveAskingFee(s, t) : d.fee;
+            return `<div class="row-item sub">
+              <div class="row-left">
+                <strong>${esc(d.name)} <span class="tag emerald">${esc(d.region)}</span></strong>
+                <small class="mono">${d.age}岁 · ${esc(d.position)} · 能力 ${esc(d.abilityRange)} · 潜 ${esc(d.potentialRange)} · €${fee}M</small>
+              </div>
+              ${
+                signed
+                  ? `<span class="tag emerald">已签约</span>`
+                  : avail && Engine.isWindowOpen(s)
+                    ? `<button type="button" class="mini-btn pri" data-act="start-buy" data-id="${esc(d.targetId)}">谈判</button>`
+                    : `<span class="tag">${avail ? "待开窗" : "已离场"}</span>`
+              }
+            </div>`;
+          })
+          .join("")}
+      </div>`
+    : "";
   const grid = SCOUT_REGIONS.map((region) => {
     const info = scoutTripQuote(s, region);
     const price = info.partnerDiscount
@@ -420,10 +464,12 @@ function youthExploreCard(s) {
     </button>`;
   }).join("");
   return `<section class="card royal-top youth-explore">
-    <div class="card-kicker"><strong class="card-title">青少年探索</strong>
+    <div class="card-kicker"><strong class="card-title">青少年探索（淘金）</strong>
     <span>${s.world.contracts.partner ? "合作减免 €1M" : "每区 1 AP"}</span></div>
-    <p>下回合带回 1 名 18–23 岁新星。真实候选用尽后由新生代补充。</p>
+    <p>派遣球探赴海外大区挖掘 18–23 岁新星：<b>下回合自动带回并展示在下方</b>，同时上架「阵容 → 转会市场」顶部。</p>
+    ${pendingHtml}
     <div class="youth-grid">${grid}</div>
+    ${discoveryHtml}
   </section>`;
 }
 
@@ -440,14 +486,14 @@ function coachContactCard(s) {
     : coachMarket(s).slice(0, 3);
   const cards = candidates
     .map((c) => {
-      const fit = Math.round(tacticFit({ ...s, coach: c }) * 100);
+      const preview = Engine.coachLineupPreview(s, c);
       const action = locked
         ? '<b class="coach-lock">已锁定意向主帅</b>'
         : `<button type="button" class="mini-btn" data-act="backup" data-id="${esc(c.coach_id)}" ${s.ap < 1 ? "disabled" : ""}>${s.ap < 1 ? "AP 不足" : "密谈锁定 · 1 AP"}</button>`;
       return `<div class="coach-option ${locked ? "is-locked" : ""}">
       <strong>${esc(c.name)}</strong>
-      <span class="coach-tactic">${esc(c.tactic)} · ${esc(Engine.coachFormationCode(c))}</span>
-      <span>阵容适配 <b class="mono">${fit}%</b></span>
+      <span class="coach-tactic">${esc(c.tactic)} · ${esc(preview.code)}</span>
+      <span>${esc(preview.label)}</span>
       <span>能力 ${c.ability} · 年薪 €${c.asking_wage_m_year}M</span>
       ${action}
     </div>`;
@@ -880,7 +926,7 @@ function renderBoardCouncilStrip(s) {
   const votesFor = Engine.hearingVotesFor(seats);
   const lobbyUsed = !!s.apUsesThisRound?.lobby_seat;
 
-  return `<div class="card navy-top">
+  return `<div class="card navy-top governance-card">
     <div class="card-kicker" style="margin-bottom:5px;">
       <span>${icon("users", "ico-sm")} 5 席圆桌票仓</span>
       <span style="display:inline-flex;gap:4px;align-items:center;">
@@ -1370,7 +1416,7 @@ function renderInboxTab(s) {
       <div class="card royal-top">
         <div class="card-kicker"><span>T02 备战评估 · 免强制选帅</span><span class="tag royal">${esc(s.coach.tactic)} · ${esc(Engine.coachFormationCode(s.coach))}</span></div>
         <div class="card-title">${icon("users")} 现任主帅备忘 · ${esc(s.coach.name)}</div>
-        <p class="card-desc">当前体系契合度 <strong class="mono">${w.fitPct}%</strong>，主帅建议夏窗优先补强「<strong>${esc(w.weakPos)}</strong>」。确认主帅后选择季前巡回。</p>
+        <p class="card-desc">${esc(Engine.coachLineupPreview(s).label)}。主帅建议夏窗优先补强「<strong>${esc(w.weakPos)}</strong>」。确认主帅后选择季前巡回。</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${!s.coachExtendedThisSeason && !s.coach.isInterim ? `<button class="mini-btn pri" data-act="extend-coach">提前续约+2年 (€3M)</button>` : ""}
           <button class="mini-btn warn" data-act="fire-coach">主动换帅 (违约金 €${s.coach.release_clause_m || 0}M)</button>
@@ -1857,7 +1903,7 @@ function renderInboxTab(s) {
       <button type="button" class="brief-card" data-act="goto-tab" data-tab="transfer" data-sub="pitch">
         <span class="b-k">阵容健康</span>
         <span class="b-v">伤病 ${injuredCnt} · 合同年 ${contractYrCnt}</span>
-        <span class="b-s">战力 ${Engine.teamPower(s)} · 契合 ${Math.round(Engine.tacticFit(s) * 100)}%</span>
+        <span class="b-s">战力 ${Engine.teamPower(s)} · 班底契合 ${Engine.coachLineupPreview(s).rating}</span>
       </button>
       <button type="button" class="brief-card" data-act="goto-tab" data-tab="ops" data-sub="${buildingCnt ? "infra" : "biz"}">
         <span class="b-k">球场与工程</span>

@@ -22,8 +22,12 @@ const origins = [
   "旧伤复健",
 ];
 function facilityWeight(s) {
+  // 仅影响青训选材时高潜力档位的抽样权重，不抬高已生成球员的能力或潜力。
+  const exposure = clubHonorProfile(s);
+  const appeal = 1 + (exposure.elite ? 0.03 : 0) + exposure.attraction / 1200;
   return (
     [0, 0.7, 0.9, 1, 1.3, 1.6][s.world?.level || 1] *
+    appeal *
     (s.world?.theme === "黄金一代" ? 1.25 : 1)
   );
 }
@@ -358,6 +362,7 @@ function academyAction(s, act, index) {
       p.signedSeason = s.season;
       p.origin = "youth";
       p.contract_years = 5;
+      p.market_value_m = calcMarketValue(p);
       delete p.isProspect;
       if (act === "keep") w.youth.push(p);
       else {

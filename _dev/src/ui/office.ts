@@ -388,6 +388,7 @@ function renderOfficeLeague(s, page: string, bag: OfficeBag): string {
           <span class="tag royal mono">${LEAGUES.length} 联赛</span>
         </div>
         <p class="card-desc">选择任意国家联赛查看实时积分榜、各队主帅与阵容档案，点击赛果可复盘首发与进球。</p>
+        ${officeItemButton(bag.items, bag.takePage("history:leaders"), { ico: "trophy", cls: "is-compact" })}
         <div class="office-league-grid">${leagueBtns}</div>
       </section>
       <section class="card amber-top">
@@ -2219,7 +2220,7 @@ function renderOfficeHealth(s, page: string, bag: OfficeBag): string {
         <span class="card-title" style="margin:0;">${icon("clipboard")} 联赛大名单管理</span>
         <span class="tag ${locked ? "amber" : "emerald"}">${locked ? "已锁定" : "窗口可调"}</span>
       </div>
-      <p class="card-desc">正式比赛仅从已报名且未伤停球员中选人。医疗中心等级越高，康复越快且许可复发率越低。</p>
+      <p class="card-desc">正式比赛仅从已报名且未伤停球员中选人。医疗中心等级越高，康复越快，伤病复发风险越低。</p>
       ${officeTileButton(bag.items, rosterIdx, {
         ico: "clipboard",
         tone: "royal",
@@ -2241,6 +2242,10 @@ function renderOfficeHealth(s, page: string, bag: OfficeBag): string {
 function renderOfficeHistory(s, page: string, bag: OfficeBag): string {
   const h = heritage(s);
   const [, section, arg, season] = page.split(":");
+  if (section === "leaders" || section === "profile") {
+    return officeCrumbBar([{ label: "历史馆", page: "history" }, { label: "球员榜" }]) +
+      renderPlayerBoard(s, page, true);
+  }
   const year = Number(season) || h.year;
   const id =
     section === "league" || section === "awards" ? s.clubId : arg || s.clubId;
@@ -2317,7 +2322,7 @@ function renderOfficeHistory(s, page: string, bag: OfficeBag): string {
   // 7.2 年度颁奖
   if (section === "awards") {
     bag.consumeNote(`S${year} 年度颁奖`, true);
-    const pager = renderSeasonPager("history:awards:world");
+    const pager = renderSeasonPager("history:awards:" + (arg && arg !== "world" ? arg : s.league));
     const results = h.awards[year];
     if (!results) {
       bag.consumeNote("本季排名终审后颁奖", true);
@@ -2331,38 +2336,34 @@ function renderOfficeHistory(s, page: string, bag: OfficeBag): string {
         ${renderOfficeFallback(bag)}
       `;
     }
-    bag.consumeNote(`${results.count} 名有正式出场记录`);
-    bag.consumeNote("最佳总监按本人任内");
-    bag.consumeNote("年度最佳阵容 · 4-3-3", true);
-    const consumeWinner = (label: string, w: any) => {
-      bag.consumeNote(label + " · " + (w?.name ?? "空缺"));
-      if (w?.reason) bag.consumeNote(w.reason, true);
-    };
-    consumeWinner("金球奖", results.gold);
-    consumeWinner("金童奖", results.youth);
-    consumeWinner("最佳总监", results.director);
-    for (const p of results.eleven) consumeWinner(historyRoles[p.role], p);
-
-    const awardCard = (title: string, tone: string, w: any) => `<section class="card ${tone}">
-      <div class="card-kicker"><span>${title}</span>${w?.score ? `<span class="tag amber mono">${w.score} 分</span>` : '<span class="tag">空缺</span>'}</div>
-      <div class="card-title" style="font-size:15px;">${icon("award")} ${esc(w?.name ?? "空缺")}</div>
-      ${w?.reason ? `<p class="card-desc" style="margin:0;">${esc(w.reason)}</p>` : ""}
-    </section>`;
-
+    // 读取同一年度快照，切换联赛或历史赛季时不再计算奖项。
+    const selected = arg && arg !== "world" ? arg : s.league;
+    const options = LEAGUES.map(league =>
+      `<button type="button" class="mini-btn ${league === selected ? "pri" : ""}"
+        data-act="office-page" data-page="history:awards:${esc(league)}:${year}">${esc(league)}</button>`,
+    ).join("");
+    const groups = seasonAwardGroups(results, selected).map((group, index) => {
+      const cards = group.items.map(({ label, winner }) => `
+        <div class="award-item">
+          <div class="card-kicker">${esc(label)}${winner?.score != null ? `<span class="mono">${winner.score} 分</span>` : ""}</div>
+          <strong>${esc(winner?.name ?? "暂无评选记录")}</strong>
+          ${winner?.reason ? `<p class="card-desc">${esc(winner.reason)}</p>` : ""}
+        </div>`).join("");
+      return `<section class="card ${index === 0 ? "amber-top" : "royal-top"}">
+        <div class="card-title">${esc(group.title)}</div>
+        ${index === 1 ? `<div class="leader-filters">${options}</div>` : ""}
+        <div class="award-grid">${cards || '<p class="card-desc">暂无评选记录</p>'}</div>
+      </section>`;
+    });
     return `
       ${officeCrumbBar([{ label: "历史馆", page: "history" }, { label: `S${year} 年度颁奖` }])}
       <section class="card violet-top">
-        <div class="card-kicker"><span class="card-title" style="margin:0;">${icon("trophy")} S${year} 足坛年度颁奖</span><span class="tag violet mono">${results.count} 名候选球员</span></div>
-        <p class="card-desc">金童限季初未满 21 岁，按实际位置评分；最佳总监按任内战绩、合约目标、奖杯、交易和财政合规评选。</p>
+        <div class="card-title">${icon("trophy")} S${year} 足坛年度颁奖 · ${results.count} 名候选球员</div>
+        <p class="card-desc">金球奖按个人表现 50%、团队战绩 35%、能力 15% 评选。金童限季初未满 21 岁。</p>
         ${pager}
       </section>
-      <div class="office-card-grid cols-3">
-        ${awardCard("金球奖", "amber-top", results.gold)}
-        ${awardCard("金童奖", "emerald-top", results.youth)}
-        ${awardCard("最佳总监", "violet-top", results.director)}
-      </div>
-      ${renderXiBoard("S" + year + " 年度最佳阵容 · 4-3-3", results.eleven)}
-      ${renderOfficeFallback(bag)}
+      ${groups.join("")}
+      ${renderXiBoard("S" + year + " 年度最佳阵容 · 4-3-3", results.eleven ?? [])}
     `;
   }
 
@@ -2390,6 +2391,9 @@ function renderOfficeHistory(s, page: string, bag: OfficeBag): string {
         badge: `${LEAGUES.length} 联赛`,
         badgeCls: "royal",
         desc: "按国家赛事检索历届冠军与任意俱乐部历史档案。",
+      }),
+      officeTileButton(bag.items, bag.takePage("history:leaders"), {
+        ico: "trophy", tone: "royal", desc: "按联赛查看射手、助攻、制造进球、零封和出场榜。",
       }),
       officeTileButton(bag.items, bag.takePage("history:awards"), {
         ico: "award",
@@ -2459,6 +2463,13 @@ function renderOfficeHistory(s, page: string, bag: OfficeBag): string {
       </section>
       ${startNote}
       <div class="office-card-grid">${tiles}</div>
+      ${(s.career.director.personalHonors ?? []).length ? `
+        <section class="card amber-top">
+          <div class="card-title">我的总监荣誉</div>
+          ${s.career.director.personalHonors.map(item =>
+            `<p class="card-desc">S${item.year} · ${esc(historyName(item.clubId))} · ${esc(item.title)} · ${esc(item.reason)}</p>`,
+          ).join("")}
+        </section>` : ""}
       ${renderOfficeFallback(bag)}
     `;
   }
@@ -2522,6 +2533,10 @@ function renderOfficeHistory(s, page: string, bag: OfficeBag): string {
         <section class="card amber-top">
           <div class="card-kicker"><span>队史荣誉陈列柜</span><span class="tag amber mono">${clubTrophies.length} 座</span></div>
           ${clubTrophies.length ? `<div class="stack-col">${clubTrophies.join("")}</div>` : '<div class="office-empty">尚未收获联赛冠军奖杯。</div>'}
+          ${(club.milestones ?? []).filter(b => b.year === year).map(b => {
+            bag.consumeNote("荣誉 · " + b.title, true);
+            return `<span class="tag amber">${esc(b.title)}</span>`;
+          }).join(" ")}
         </section>
         <section class="card royal-top">
           <div class="card-kicker"><span>S${year} 各国联赛冠军</span><span class="tag mono">${yearChamps.length} 项</span></div>
@@ -2805,7 +2820,8 @@ function renderDirectorDesk(s): string {
         : section;
   const title = unemployed ? "求职中心" : "总监办公室";
 
-  deskItems = directorDesk(s, rawPage);
+  // 球员榜自带可回退的筛选路径，H5 表格无需重复生成微信逐行菜单。
+  deskItems = /^history:(leaders|profile)(:|$)/.test(page) ? [] : directorDesk(s, rawPage);
   const bag = new OfficeBag(deskItems);
 
   // 实时红点 / 计数徽标

@@ -73,6 +73,7 @@ function fixture(s, rd: number, left, right = side([])) {
   assert.equal(club.coaches[0].until, 3);
   E.recordClubTransfer(s, a, s.clubId, rival, 40);
   E.recordClubTransfer(s, b, "", s.clubId, 10);
+  assert.equal(s.director.tacticalDivergence, 0, "不能用残缺的历史转会记录判定战术分歧");
   E.recordClubTransfer(s, junior, s.clubId, "", 18);
   assert.equal(club.sales[1].fee, 40);
   assert.equal(h.clubs[rival].buys[1].fee, 40);

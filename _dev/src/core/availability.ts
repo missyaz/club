@@ -171,6 +171,186 @@ function draftRegistration(s): string[] {
 function medicallyOut(p) {
   return p.injuredRounds > 0 && !p.treatment?.cleared;
 }
+
+type DisciplineBucket = "league" | "domestic_cup" | "ucl" | "uel";
+interface DisciplineTable {
+  y: Record<string, number>;
+  ban: Record<string, number>;
+}
+
+const DISCIPLINE_YELLOW_LIMIT: Record<DisciplineBucket, number> = {
+  league: 5,
+  domestic_cup: 2,
+  ucl: 3,
+  uel: 3,
+};
+
+const DISCIPLINE_LABELS: Record<DisciplineBucket, string> = {
+  league: "联赛",
+  domestic_cup: "国内杯",
+  ucl: "欧冠",
+  uel: "欧联",
+};
+
+function disciplineStore(s, create = false): Partial<Record<DisciplineBucket, DisciplineTable>> | null {
+  const sim = s?.career?.sim;
+  if (!sim) return null;
+  if (!sim.discipline) {
+    if (!create) return null;
+    sim.discipline = {};
+  }
+  return sim.discipline;
+}
+
+function disciplineBucketState(s, bucket: DisciplineBucket, create = false): DisciplineTable | null {
+  const store = disciplineStore(s, create);
+  if (!store) return null;
+  if (!store[bucket]) {
+    if (!create) return null;
+    store[bucket] = { y: {}, ban: {} };
+  }
+  return store[bucket];
+}
+
+function playerBanMatches(s, p, bucket: DisciplineBucket = "league"): number {
+  if (!p) return 0;
+  const table = disciplineBucketState(s, bucket, false);
+  if (!table) return 0;
+  return table.ban[worldPersonKey(p)] || 0;
+}
+
+function playerYellowCount(s, p, bucket: DisciplineBucket = "league"): number {
+  if (!p) return 0;
+  const table = disciplineBucketState(s, bucket, false);
+  if (!table) return 0;
+  return table.y[worldPersonKey(p)] || 0;
+}
+
+function playerDisciplineSummary(s, p) {
+  const bans: { bucket: DisciplineBucket; label: string; games: number }[] = [];
+  const yellows: { bucket: DisciplineBucket; label: string; count: number; limit: number; risk: boolean }[] = [];
+  for (const bucket of ["league", "domestic_cup", "ucl", "uel"] as DisciplineBucket[]) {
+    const games = playerBanMatches(s, p, bucket);
+    if (games > 0) bans.push({ bucket, label: DISCIPLINE_LABELS[bucket], games });
+    const count = playerYellowCount(s, p, bucket);
+    const limit = DISCIPLINE_YELLOW_LIMIT[bucket];
+    if (count > 0) yellows.push({ bucket, label: DISCIPLINE_LABELS[bucket], count, limit, risk: count >= limit - 1 });
+  }
+  return { bans, yellows };
+}
+
+function isSuspended(s, p, bucket: DisciplineBucket = "league"): boolean {
+  return playerBanMatches(s, p, bucket) > 0;
+}
+
+function resetSeasonDiscipline(s) {
+  const store = disciplineStore(s, false);
+  if (!store) return;
+  for (const bucket of ["league", "domestic_cup", "ucl", "uel"] as DisciplineBucket[]) {
+    const table = store[bucket];
+    if (!table) continue;
+    // 新赛季黄牌累计清零；未服完的直红停赛跨季最多保留 1 场，杯赛停赛随新赛季重置。
+    table.y = {};
+    if (bucket !== "league") {
+      table.ban = {};
+    } else {
+      const nextBan: Record<string, number> = {};
+      for (const [key, count] of Object.entries(table.ban)) {
+        if (count > 1) nextBan[key] = 1;
+      }
+      table.ban = nextBan;
+    }
+  }
+}
+
+function applyMatchDiscipline(
+  s,
+  side,
+  bucket: DisciplineBucket,
+  timeline?: MatchTimeline,
+  teamIndex?: number,
+) {
+  if (!side?.club || !side.detailed) return;
+  const table = disciplineBucketState(s, bucket, true);
+  if (!table) return;
+  const playedKeys = new Set<string>(side.lineup || []);
+  if (timeline && teamIndex != null && teamIndex >= 0) {
+    for (const e of timeline.events) {
+      if (e.side === teamIndex && e.incoming) playedKeys.add(e.incoming);
+    }
+  }
+  // 1. 本场未登场的停赛球员自动服刑 1 场。
+  for (const p of side.roster || []) {
+    const key = worldPersonKey(p);
+    const left = table.ban[key] || 0;
+    if (left > 0 && !playedKeys.has(key)) {
+      if (left <= 1) delete table.ban[key];
+      else table.ban[key] = left - 1;
+    }
+  }
+  // 2. 仅从真实时间轴入账本场红黄牌，不额外消耗后台模拟的随机流。
+  if (!timeline || teamIndex == null || teamIndex < 0) return;
+  const limit = DISCIPLINE_YELLOW_LIMIT[bucket];
+  const compLabel = DISCIPLINE_LABELS[bucket];
+  const byKey = new Map<string, any>((side.roster || []).map((p) => [worldPersonKey(p), p]));
+  const reds = new Map<string, boolean>(); // key -> isDirectRed
+  const yellows = new Map<string, number>();
+  for (const e of timeline.events) {
+    if (e.side !== teamIndex || !e.player) continue;
+    if (e.kind === "red") {
+      const direct = !/两黄/.test(e.text || "") &&
+        !timeline.notes?.some((n) => n.includes(byKey.get(e.player)?.name || "___") && n.includes("两黄"));
+      reds.set(e.player, direct);
+    } else if (e.kind === "yellow") {
+      yellows.set(e.player, (yellows.get(e.player) || 0) + 1);
+    }
+  }
+  for (const [key, isDirect] of reds.entries()) {
+    const games = isDirect ? 2 : 1;
+    table.ban[key] = (table.ban[key] || 0) + games;
+    const p = byKey.get(key);
+    if (side.active && p) {
+      const reason = isDirect ? "直接红牌" : "两黄变一红";
+      remember(s, `${compLabel}停赛 · ${reason}停赛 ${games} 场`, p, "纪律");
+      addNews(
+        s,
+        "match",
+        "纪律停赛",
+        `${p.name} ${compLabel}停赛 ${games} 场`,
+        `${p.name} 因${reason}被罚下，将缺席接下来 ${games} 场${compLabel}。`,
+        "warn",
+      );
+    }
+  }
+  for (const [key, count] of yellows.entries()) {
+    // 同场两黄变一红的黄牌不再额外叠加进赛季黄牌累计。
+    if (reds.has(key) && count >= 2) continue;
+    const prev = table.y[key] || 0;
+    const total = prev + count;
+    const p = byKey.get(key);
+    if (total >= limit) {
+      table.y[key] = total % limit;
+      if (table.y[key] === 0) delete table.y[key];
+      table.ban[key] = (table.ban[key] || 0) + 1;
+      if (side.active && p) {
+        remember(s, `${compLabel}累计 ${limit} 张黄牌，停赛 1 场`, p, "纪律");
+        addNews(
+          s,
+          "match",
+          "累计黄牌停赛",
+          `${p.name} ${compLabel}停赛 1 场`,
+          `${p.name} 本季${compLabel}累计吃到 ${limit} 张黄牌，下一场${compLabel}自动停赛。`,
+          "warn",
+        );
+      }
+    } else {
+      table.y[key] = total;
+      if (side.active && p && total === limit - 1 && prev < limit - 1) {
+        remember(s, `${compLabel}已累计 ${total}/${limit} 张黄牌，再吃 1 黄将停赛`, p, "纪律");
+      }
+    }
+  }
+}
 function injuryPlan(s, p, plan: string) {
   const left = p.injuredRounds;
   const history = p.profile?.injuries ?? 0;
@@ -346,6 +526,19 @@ function healthDesk(s, page: string, add: DeskAdd) {
     return;
   }
   add("联赛报名 · " + currentRoster(s).length + " 人", null, "health:roster");
+  const suspended = s.squad
+    .map((p) => ({ p, d: playerDisciplineSummary(s, p) }))
+    .filter((x) => x.d.bans.length > 0 || x.d.yellows.some((y) => y.risk));
+  if (suspended.length) {
+    add("纪律停赛与黄牌预警 · " + suspended.length + " 人");
+    for (const { p, d } of suspended) {
+      const parts = [
+        ...d.bans.map((b) => `${b.label}停赛 ${b.games} 场`),
+        ...d.yellows.filter((y) => y.risk).map((y) => `${y.label}黄牌 ${y.count}/${y.limit}`),
+      ];
+      add(p.name + " · " + parts.join(" / "));
+    }
+  }
   const injured = s.squad.filter((p) => p.injuredRounds > 0);
   if (!injured.length) add("目前没有伤员");
   for (const p of injured) {

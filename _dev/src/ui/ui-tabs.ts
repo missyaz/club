@@ -29,6 +29,9 @@ function renderRotationReport(s, power) {
     <p class="small muted">基准 ${round1(power.basePower)} · 状态 ${round1(power.softRate * 100)}% ·
       体能与锐度${round1(power.physical) ? "扣 " + round1(power.physical) + " 分" : "无折损"}</p>
     ${power.nearLimit ? '<p class="tag amber">状态已近上限 · 可补强阵容或升级教练组</p>' : ""}
+    <button type="button" class="mini-btn block" data-act="open-modal" data-modal="health">
+      争冠竞争力体检 · 查看战力构成与短板
+    </button>
     ${warning ? `<details class="ui-fold"><summary>体能与锐度预警 · ${report.warnings.length} 人</summary>
       <div class="fold-body">${warning}</div></details>` : ""}
   </section>`;
@@ -38,7 +41,8 @@ function renderSquadRadar(s) {
   const sel = Engine.selectBestXI(s);
   const form = sel.formation || Engine.formationSpec(s.coach);
   const pb = Engine.powerBreakdown(s);
-  const fitPct = Math.round(Engine.tacticFit(s) * 100);
+  const preview = Engine.coachLineupPreview(s, s.coach, sel);
+  const totals = Engine.lineupSeasonTotals(s);
   const byId = new Map<string, any>(s.squad.map((p) => [p.player_id, p]));
   const cslForeign =
     s.league === "中超"
@@ -74,7 +78,6 @@ function renderSquadRadar(s) {
     const isAging = p.age >= 32 || p.contract_years <= 1;
     const effAb =
       sl.effectiveAbility != null ? sl.effectiveAbility : p.ability;
-    const drop = isGuest ? Math.max(0, p.ability - effAb) : 0;
     const flags = [];
     if (isGuest)
       flags.push(`<span class="pflag warn">客串</span>`);
@@ -87,14 +90,10 @@ function renderSquadRadar(s) {
     else if (fits)
       flags.push(`<span class="pflag ok">契合</span>`);
     const slotTip = isGuest
-      ? `${p.name} · ${p.position} ${p.age}岁 · 客串${sl.label}（能力 ${p.ability} → ${effAb}）`
+      ? `${p.name} · ${p.position} ${p.age}岁 · 客串${sl.label}`
       : `${p.name} · ${p.position} ${p.age}岁 · 能力 ${p.ability} · 点看详情`;
-    const abHtml =
-      isGuest && drop > 0
-        ? `${effAb}<span class="pitch-slot-drop">−${drop}</span>`
-        : `${effAb}`;
     return `<button type="button" class="pitch-slot ${isGuest || isAging ? "is-oop" : ""}" data-act="open-player-sheet" data-id="${esc(p.player_id)}" title="${esc(slotTip)}">
-      <div class="pitch-slot-top"><span class="pitch-slot-role">${esc(sl.label)}</span><span class="pitch-slot-ab">${abHtml}</span></div>
+      <div class="pitch-slot-top"><span class="pitch-slot-role">${esc(sl.label)}</span><span class="pitch-slot-ab">${effAb}</span></div>
       <div class="pitch-slot-name">${esc(p.name)}</div>
       <div class="pitch-slot-flags">${flags.slice(0, 1).join("") || `<span class="pflag">${p.age}岁</span>`}</div>
     </button>`;
@@ -112,7 +111,7 @@ function renderSquadRadar(s) {
     addGap(
       "门将",
       "门将位空缺",
-      "当前无具备门将熟练度的可用球员，门将位空缺（实战扣 6 分且拉低首发均值）",
+      "当前无具备门将熟练度的可用球员，门将位空缺会拉低首发均值",
       true,
     );
   }
@@ -124,7 +123,7 @@ function renderSquadRadar(s) {
         targetPos,
         `${form.code}「${sl.label}」位${p ? "客串上阵" : "人员空缺"}`,
         p
-          ? `${p.name}（${p.position}）以 ${sl.proficiency}/20 熟练度客串 ${sl.label}，能力 ${p.ability} → ${sl.effectiveAbility}（−${sl.abilityPenalty}），位置扣 1.5 分`
+          ? `${p.name}（${p.position}）以 ${sl.proficiency}/20 熟练度客串 ${sl.label}`
           : `阵中无具备${targetPos}熟练度的可用球员，该位置空缺并拉低战力`,
         true,
       );
@@ -173,7 +172,9 @@ function renderSquadRadar(s) {
     <div class="card card-tight pitch-summary-bar">
       <div>
         <div class="small muted">当前阵型 ${esc(form.code)}${s.coach ? ` · ${esc(s.coach.tactic)}` : ""}</div>
-        <strong style="color:var(--navy);">战力 ${pb.power} · 契合 ${fitPct}% · 均龄 ${avgAge}岁</strong>
+        <strong style="color:var(--navy);">战力 ${pb.power} · 契合 ${preview.rating} · 均龄 ${avgAge}岁</strong>
+        <div class="small muted">本季首发 ${totals.lineups} 套组合 · 用过 ${totals.formations} 种阵型</div>
+        ${form.code !== Engine.coachFormationCode(s.coach) ? `<div class="small muted">主帅从首选 ${esc(Engine.coachFormationCode(s.coach))} 变阵，减少缺编与客串</div>` : ""}
       </div>
       <span class="tag ${sel.missingCount || gaps[0]?.crit ? "amber" : "emerald"}">${sel.missingCount ? `缺 ${sel.missingCount} 位` : gaps[0] ? `${esc(gaps[0].pos)} 待补` : "阵型齐整"}</span>
     </div>
@@ -468,13 +469,18 @@ function renderTransferTab(s) {
         }
 
         const spList = Engine.secondaryProficiencies(p);
+        const disc = Engine.playerDisciplineSummary(s, p);
+        const discTags = [
+          ...disc.bans.map((b) => `<span class="tag rose">${esc(b.label)}停赛${b.games}</span>`),
+          ...disc.yellows.filter((y) => y.risk).map((y) => `<span class="tag amber">${esc(y.label)}${y.count}/${y.limit}黄</span>`),
+        ].join("");
         const review =
           p.signedSeason === s.season && p.origin === "transfer"
             ? Engine.signingReview(s, p)
             : null;
 
         return `
-        <div class="m-player-card ${injured || rejected || p.careerStrike ? "danger-row" : ""}">
+        <div class="m-player-card ${injured || rejected || p.careerStrike || disc.bans.length ? "danger-row" : ""}">
           <button type="button" class="m-player-main" data-act="open-player-sheet" data-id="${esc(p.player_id)}">
             <div class="list-main">
               <div class="list-title">
@@ -483,6 +489,7 @@ function renderTransferTab(s) {
                 ${badgeHtml}
                 ${sameWindowNew ? `<span class="tag royal">本窗新援</span>` : ""}
                 ${injured ? `<span class="tag rose">伤${p.injuredRounds}</span>` : ""}
+                ${discTags}
                 ${s.director.captain === p.player_id ? `<span class="tag royal">队长</span>` : ""}
               </div>
               <div class="list-sub mono">${p.age}岁 · 剩${p.contract_years}年 · 潜 ${potentialText} · €${p.market_value_m}M${fits ? "" : " · 待磨合"}</div>
@@ -649,7 +656,10 @@ function renderTransferTab(s) {
               <div class="pc-stat"><span>位置 / 年龄</span><strong>${esc(f.position)} ${f.age}岁</strong></div>
               <div class="pc-stat"><span>能力 / 潜力</span><strong>${f.ability} / ${f.potential}</strong></div>
               <div class="pc-stat"><span>期望周薪</span><strong>€${marketWage(s, f.desired_wage_k)}K</strong></div>
-              <div class="pc-stat"><span>同位主力</span><strong>${cmp?.incumbent ? `${esc(cmp.incumbent.name.slice(0, 5))}(${cmp.incumbent.ability})` : "缺口"}</strong></div>
+              <div class="pc-stat">
+                <span>同位主力</span>
+                <strong>${cmp?.incumbent ? `${esc(cmp.incumbent.name)} (${cmp.incumbent.ability})` : "缺口"}</strong>
+              </div>
             </div>
             <div class="pc-foot">
               <div class="pc-foot-aux"><span class="pc-note">${esc(f.freeNote || f.marketReason || "零转会费直签")}</span></div>
@@ -700,7 +710,7 @@ function renderTransferTab(s) {
               ${filterToggle("excludeUntouchable", "排除T1核心")}
               <button class="mini-btn" data-act="world-search-reset">重置筛选</button>
             </div>
-            <details>
+            <details data-fold="world-search-filters">
               <summary>更多筛选与排序</summary>
               <div class="grid-2">
                 ${numberField("minAge", "最小年龄")}
@@ -1021,7 +1031,10 @@ function renderTransferTab(s) {
       <div class="fold-body">${youthExploreCard(s)}</div>
     </details>`;
 
-    body = `${marketBudgetBar}${proposalDeck}${waiting}<div class="filter-strip">${shelfPills}</div>${stageNotice}${shelfContent}${seniorPanel(s, "market")}${youthExploreFold}`;
+    body = `
+      ${marketBudgetBar}${proposalDeck}${waiting}
+      <div class="filter-strip market-shelves">${shelfPills}</div>
+      ${stageNotice}${shelfContent}${seniorPanel(s, "market")}${youthExploreFold}`;
   } else {
     // 报价与租借子页（内嵌返回转会市场按钮，保持 3 段顶部切换清爽）
     const backMarketStrip = `
@@ -1409,7 +1422,7 @@ function renderFactionPoliticsCard(s): string {
   const used = v40.factionActRound === Engine.absTurn(s);
   const disBase = used || s.ap < 1 || s.gameOver || s.round >= 12;
 
-  return `<div class="card violet-top">
+  return `<div class="card violet-top governance-card">
     <div class="card-kicker" style="margin-bottom:5px;">
       <span>${icon("users", "ico-sm")} 更衣室三派系政治</span>
       <span class="tag ${ov.hasMajority ? "emerald" : "violet"}">${ov.hasMajority ? "多数派生效 · 主帅权−2/轮" : `挺总监 ${ov.directorCount}/3`}</span>
@@ -1439,8 +1452,14 @@ function renderFactionPoliticsCard(s): string {
             <div class="mono" style="font-size:10.5px;color:var(--muted);">${f.count}人 · ${esc(f.leaderName)}${f.hasCaptain ? " (队长)" : ""}</div>
             ${
               isTrustee
-                ? `<button type="button" class="mini-btn warn" style="width:100%;margin-top:4px;font-size:10.5px;" ${dis ? "disabled" : ""} title="暗中策反 1 名主帅嫡系脱离阵营，成功主帅话语权−8" data-act="faction-split">${used ? "本轮已操作" : "分化嫡系 · 1AP"}</button>`
-                : `<button type="button" class="mini-btn pri" style="width:100%;margin-top:4px;font-size:10.5px;" ${dis ? "disabled" : ""} title="拉拢该派系倒向总监，凑齐2派激活更衣室多数派" data-act="faction-court" data-name="${esc(f.name)}">${used ? "本轮已操作" : f.stance === "director" ? "巩固誓言 · 1AP" : "拉拢站队 · 1AP"}</button>`
+                ? `<button type="button" class="mini-btn warn" ${dis ? "disabled" : ""}
+                    title="暗中策反 1 名主帅嫡系脱离阵营，成功主帅话语权−8" data-act="faction-split">
+                    ${used ? "本轮已操作" : "分化嫡系 · 1AP"}
+                  </button>`
+                : `<button type="button" class="mini-btn pri" ${dis ? "disabled" : ""}
+                    title="拉拢该派系倒向总监，凑齐2派激活更衣室多数派" data-act="faction-court" data-name="${esc(f.name)}">
+                    ${used ? "本轮已操作" : f.stance === "director" ? "巩固誓言 · 1AP" : "拉拢站队 · 1AP"}
+                  </button>`
             }
           </div>`;
         })
@@ -2469,7 +2488,14 @@ function renderMoreTab(s) {
       <strong>${esc(titleMap[sub] || "详情")}</strong>
     </div>`;
 
-  if (sub === "standings") return backBar + renderFinanceTab(s, "table");
+  if (sub === "standings") {
+    const players = App.leaderPage;
+    const tabs = `<div class="leader-filters">
+      <button class="mini-btn ${players ? "" : "pri"}" data-act="leader-page" data-page="">联赛积分榜</button>
+      <button class="mini-btn ${players ? "pri" : ""}" data-act="leader-page" data-page="history:leaders">球员榜</button>
+    </div>`;
+    return backBar + tabs + (players ? renderPlayerBoard(s, players) : renderFinanceTab(s, "table"));
+  }
   if (sub === "finance") return backBar + renderFinanceTab(s, "fin");
   if (sub === "settings") return backBar + renderFinanceTab(s, "settings");
   if (sub === "network") {
@@ -2546,6 +2572,56 @@ function renderMoreTab(s) {
     </div>`;
 
   return backBar + bSeg + relCard + talkCard + careerPanel(s);
+}
+
+// 积分榜和办公室共用同一个球员表格，路径区分各自的返回位置。
+function renderPlayerBoard(s, page: string, inOffice = false) {
+  const act = inOffice ? "office-page" : "leader-page";
+  const button = (label: string, target: string, active = false) =>
+    `<button type="button" class="mini-btn ${active ? "pri" : ""}" data-act="${act}" data-page="${esc(target)}">${esc(label)}</button>`;
+  if (page.startsWith("history:profile:")) {
+    const archive = playerArchive(s, page);
+    return `<section class="card royal-top player-archive">
+      <div class="card-kicker">球员档案 ${button("返回球员榜", archive.back)}</div>
+      ${archive.lines.map(line => `<p class="card-desc">${esc(line)}</p>`).join("")}
+    </section>`;
+  }
+  const board = playerBoard(s, page);
+  const filters = board.options.map(group =>
+    `<div class="leader-filters">${group.map(item => button(item.label, item.page, item.active)).join("")}</div>`,
+  ).join("");
+  const labels = { goals: "进球", assists: "助攻", combined: "球+助", clean: "零封", games: "球/助/零" };
+  // 积分榜内的本队球员沿用现有详情抽屉，离队或其他俱乐部球员仍可查历史档案。
+  const own = new Map(s.squad.map(p => [worldPersonKey(p), p.player_id] as const));
+  const rows = board.rows.map(p => {
+    const count = board.metric === "games" ? `${p.goals}/${p.assists}/${p.clean}` : p.value;
+    const id = !inOffice && own.get(p.key);
+    const action = id
+      ? `data-act="open-player-sheet" data-id="${esc(id)}"`
+      : `data-act="${act}" data-page="${esc(p.page)}"`;
+    return `<tr class="${p.mine ? "me" : ""}" ${action}>
+      <td>${p.rank}</td>
+      <td><button type="button" class="leader-name">${esc(p.name)}</button></td>
+      <td>${esc(p.club)}</td><td class="num">${p.games}</td>
+      <td class="num"><strong>${count}</strong></td><td class="num">${p.rate}</td>
+    </tr>`;
+  }).join("");
+  return `<div class="leader-stack">
+    <section class="card royal-top">
+      <div class="card-kicker">${esc(board.title)}<span>仅联赛 · 点击查看档案</span></div>
+      ${filters}
+      ${board.metric === "clean" ? '<small>仅统计门将，单季至少出场 3 场且达到已赛轮次的 40%（向下取整）。</small>' : ""}
+    </section>
+    <section class="card standings-card">
+      <table class="standings-table player-table">
+        <thead><tr><th>#</th><th>球员</th><th>球队</th><th class="num">场</th>
+          <th class="num">${labels[board.metric]}</th><th class="num">${board.metric === "games" ? "场均造球" : "场均"}</th>
+        </tr></thead>
+        <tbody>${rows || '<tr><td colspan="6">暂无符合条件的联赛出场记录</td></tr>'}</tbody>
+      </table>
+    </section>
+    ${board.more ? button("再显示 25 人", board.more) : ""}
+  </div>`;
 }
 
 /* ============================================================
@@ -2658,7 +2734,7 @@ function renderFinanceTab(s, forcedSub?: string) {
   } else if (sub === "fin") {
     const pb = Engine.powerBreakdown(s);
     const benchSigned = `${pb.benchBonus >= 0 ? "+" : ""}${pb.benchBonus.toFixed(1)}`;
-    const posSigned = `${pb.posPenalty >= 0 ? "+" : ""}${pb.posPenalty.toFixed(1)}`;
+    const lineup = Engine.coachLineupPreview(s);
     const canSpon = Engine.canChangeSponsor(s);
     const sponsorVal = s.sponsor ? `€${s.sponsor.amount}M / 季` : "已到期";
     const ledger = (s.ledger || []).slice().reverse().slice(0, 10);
@@ -2693,11 +2769,11 @@ function renderFinanceTab(s, forcedSub?: string) {
           </div>
 
           <div class="card emerald-top">
-            <div class="card-kicker"><span>战力构成 · ${esc(Engine.formationSpec(s.coach).code)}</span><span class="tag emerald mono">${pb.power} 分</span></div>
+            <div class="card-kicker"><span>战力构成 · ${esc(lineup.code)}</span><span class="tag emerald mono">${pb.power} 分</span></div>
             <div class="pulse-kpis mono">
               <div class="pulse-kpi"><span>首发均值</span><strong>${pb.base}</strong></div>
-              <div class="pulse-kpi"><span>替补/位置</span><strong>${benchSigned}/${posSigned}</strong></div>
-              <div class="pulse-kpi"><span>战术契合</span><strong>${Math.round(pb.fit * 100)}%</strong></div>
+              <div class="pulse-kpi"><span>替补加成</span><strong>${benchSigned}</strong></div>
+              <div class="pulse-kpi"><span>班底契合</span><strong>${lineup.rating}</strong></div>
               <div class="pulse-kpi"><span>主帅加成</span><strong>+${round1(pb.coachAbility * 0.85)}</strong></div>
             </div>
             <details class="ui-fold" style="margin-top:6px;">
@@ -2706,7 +2782,7 @@ function renderFinanceTab(s, forcedSub?: string) {
                 <p class="card-desc mono" style="margin:0;color:var(--text);">
                   基准 ${round1(pb.basePower)} = 首发 + 替补 + 主帅能力 × 0.85。<br>
                   战术、士气、动量和备战共 ${round1(pb.softRate * 100)}%，比赛另计主场和战意，合计限 −10% 至 +8%。<br>
-                  再扣体能与锐度 ${round1(pb.physical)} 分（最多 12%），位置修正 ${posSigned} 分（最多扣 10 分）。
+                  再扣体能与锐度 ${round1(pb.physical)} 分（最多 12%），位置修正最多扣 10 分，详见体检卡。
                 </p>
               </div>
             </details>

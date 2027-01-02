@@ -36,7 +36,8 @@ function effectiveClubRep(s) {
   const dirRep = Number(s.career?.reputation ?? 60);
   const dirMod = clamp(Math.round((dirRep - 60) * 12), -250, 350);
   const titles = Math.min(2, Number(s.career?.titles || 0));
-  const achieveMod = titles * 150;
+  // 只取总监履历与俱乐部近期荣誉中较强的信号，避免同一座冠军重复抬价。
+  const achieveMod = Math.max(titles * 150, clubHonorProfile(s).attraction);
   return clamp(Math.round(base + compMod + dirMod + achieveMod), 3000, 9500);
 }
 
@@ -48,16 +49,12 @@ function clubRepTier(rep: number) {
 }
 
 function effectivePlayerRenown(p) {
-  if (p && typeof p.renown === "number" && p.renown > 0) {
-    return clamp(Math.round(p.renown), 500, 9800);
-  }
+  // 荣誉只作用于原始声望，跨季更新时不会把上一年的涨幅滚入本金。
   const ab = Number(p?.true_ability ?? p?.ability ?? 65);
   const pa = Number(p?.potential ?? ab);
-  return clamp(
-    Math.round((ab - 40) * 145 + Math.max(0, pa - ab) * 28),
-    1800,
-    8800,
-  );
+  const base = p?.renown > 0 ? p.renown :
+    clamp((ab - 40) * 145 + Math.max(0, pa - ab) * 28, 1800, 8800);
+  return clamp(Math.round(base * (1 + (p?.honorPct ?? 0) / 100)), 500, 9800);
 }
 
 function playerRenownMeta(p) {

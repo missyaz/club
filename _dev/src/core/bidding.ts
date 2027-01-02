@@ -34,7 +34,8 @@ function seniorTarget(s, p, id: string, extra?: any) {
   const playerId = "senior_" + encodeURIComponent(key) + "_" + id;
   const premium = p.role_promise === "绝对核心" ? 1.25 : 1;
   const contractMult = contractAskingFactor(s, p, id);
-  const asking = round1(Math.max(1, p.market_value_m * premium * contractMult));
+  const value = calcMarketValue(p);
+  const asking = contractMult === 0 ? 0 : round1(Math.max(1, value * premium * contractMult));
   return {
     player_id: playerId,
     worldKey: key,
@@ -55,8 +56,9 @@ function seniorTarget(s, p, id: string, extra?: any) {
     traits: (p.traits || []).slice(),
     tactic_tags: (p.tactic_tags || []).slice(),
     hidden_injury_risk: !!p.hiddenInjury || (p.traits || []).includes("伤病隐患"),
-    fair_value_m: p.market_value_m,
-    market_value_m: p.market_value_m,
+    honorPct: p.honorPct,
+    fair_value_m: value,
+    market_value_m: value,
     asking_fee_m: asking,
     desired_wage_k: p.wage_k,
     desired_role: p.role_promise,
@@ -651,7 +653,7 @@ function searchWorldPlayers(s, q: WorldPlayerQuery = {}) {
       const mult =
         (p.role_promise === "绝对核心" ? 1.25 : 1) *
         contractAskingFactor(s, p, clubId);
-      const askEst = round1(Math.max(1, (p.market_value_m || 1) * mult));
+      const askEst = mult === 0 ? 0 : round1(Math.max(1, calcMarketValue(p) * mult));
       if (askEst > budget || (q.maxFee && askEst > q.maxFee)) continue;
       const target = { ...p, sourceClub: clubId };
       if (q.excludeUntouchable || q.loanOnly) {

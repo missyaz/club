@@ -159,7 +159,11 @@ function initialRosterAtYear(s, id: string): any[] {
         if (p.retirement.year < sim.year) continue;
       }
     }
-    if (years) p.market_value_m = calcMarketValue(p);
+    if (years) {
+      const bonus = sim.heritage?.awards[sim.year - 1]?.bonuses?.[worldPersonKey(p)];
+      if (bonus) Object.assign(p, { honorPct: bonus });
+      p.market_value_m = calcMarketValue(p);
+    }
     players.push(p);
   }
   cache.clubs.set(id, players);
@@ -431,6 +435,7 @@ function openWorldYear(s) {
   sim.year++;
   sim.turn = 1;
   delete sim.migrated;
+  resetSeasonDiscipline(s);
   settleWorldOffseason(s);
   supportDepletedSquads(s);
 }

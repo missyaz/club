@@ -116,11 +116,13 @@ const input = (name, value) => {
 const submit = () => handlers.submit({ target: form, preventDefault() {} });
 
 // 同一份西乙名单，非卫星时优先找适配现帅的即战力，友好达 20 后先推荐卫星 U21。
+// 选取当前存在可售、非战术适配 U21 的俱乐部，隔离关系值边界。
+const satellite = "巴拉多利德";
 function priorityReport(relation: number) {
   const state = E.newGame("eng_man_red");
   state.round = 7;
   state.director.fog = false;
-  state.director.relations["阿尔梅利亚"] = relation;
+  state.director.relations[satellite] = relation;
   state.coach.tactic = "高位逼抢";
   assert.ok(E.seniorSearch(state, { league: "西乙" }).ok);
   state.round = 8;
@@ -130,7 +132,7 @@ function priorityReport(relation: number) {
 const regular = priorityReport(19);
 const priority = priorityReport(20);
 assert.ok(regular.every((p) => E.fitsSystem(p, "高位逼抢")));
-assert.equal(priority[0].source_club_name, "阿尔梅利亚");
+assert.equal(priority[0].source_club_name, satellite);
 assert.ok(priority[0].age <= 21 && !E.fitsSystem(priority[0], "高位逼抢"));
 assert.ok(priority[0].true_ability < regular[0].true_ability);
 assert.equal(priority[1].player_id, regular[0].player_id);
@@ -214,10 +216,12 @@ async function replay() {
   assert.ok(filter.open);
   assert.equal(String(fields.fee.value), "0");
   const ids = d.reports[1].ids;
-  assert.equal(ids.length, 3);
+  // 分层推荐已扩至六人，卡片必须逐个对应且不得重复。
+  assert.equal(ids.length, 6);
+  assert.equal(new Set(ids).size, ids.length);
   const market = panel("market");
   assert.match(market, /class="senior-report"[^>]+open>/);
-  assert.equal(market.match(/class="senior-player"/g).length, 3);
+  assert.equal(market.match(/class="senior-player"/g).length, ids.length);
   const [id, second] = ids;
   const t = E.getTargetDef(s, id);
   const card = () => E.seniorPlayer(s, id);

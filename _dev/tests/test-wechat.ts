@@ -113,7 +113,7 @@ function boot(hasFrames = false) {
 function tap(x, y) {
   touch({ changedTouches: [{ clientX: x, clientY: y }] });
 }
-function select(label) {
+function select(label, x = 60) {
   // 与真机一样只通过触摸翻页，不调用游戏引擎完成动作。
   const find = () => [...labels.keys()].find((k) => k.startsWith(label));
   let key = find();
@@ -127,7 +127,7 @@ function select(label) {
   }
   assert(key, label + " 不在页面 " + JSON.stringify([...labels.keys()]));
   const y = labels.get(key);
-  tap(60, y);
+  tap(x, y);
   return y;
 }
 function visibleText(prefix) {
@@ -399,10 +399,41 @@ checkLongCareerRestore();
   select("继续生涯");
   select("逐场观赛");
   select("实时观赛");
+  assert(visibleText("全场 1×"), "首次观赛应全场恒速 1×");
   select("倍速");
   select("倍速");
+  // 三个触摸区域共用一行。暂停在动作中途，切换观察方式不能重置进度或覆盖原倍速。
+  animation(now);
+  now += 50;
+  animation(now);
+  select("暂停观赛");
+  const stopped = readSaved().liveMatch;
+  assert(stopped.fraction > 0);
+  select("全场 4×");
+  select("快看 8×");
+  select("速览 24×");
+  select("慢放 关", 190);
+  select("轨迹 关", 310);
+  const watched = readSaved().liveMatch;
+  assert.equal(watched.density, "full");
+  assert(visibleText("倍速 · 2×") && visibleText("全场 2×"), "显示的速度应计入慢放倍率");
+  assert(watched.slow && watched.analysis && watched.paused);
+  assert.equal(watched.speed, 4);
+  assert.equal(watched.fraction, stopped.fraction);
+  select("慢放 开", 190);
+  select("轨迹 开", 310);
+  select("继续观赛");
+  // 恢复前台后的首帧只重建时钟起点，后台两分钟不计入比赛。
+  hide();
+  now += 120000;
+  show();
+  animation(now);
+  select("暂停观赛");
+  assert.equal(readSaved().liveMatch.fraction, stopped.fraction);
+  select("继续观赛");
   const playUntil = (button: string) => {
-    for (let i = 0; i < 230 && !visibleText(button); i++) {
+    // 4 倍速逐帧走完每个动作，单个半场最多容纳 10 分钟的 1 倍速内容。
+    for (let i = 0; i < 3000 && !visibleText(button); i++) {
       now += 50;
       animation(now);
     }
@@ -427,6 +458,12 @@ checkLongCareerRestore();
   storage.clear();
   writes.length = 0;
 }
+// 时钟专项也经过真实触摸、半场、终场和重播。完整回归继续验证整季经营与转职。
+if (process.argv.includes("--studio")) {
+  console.log("微信演播室检查通过", { frames, pitchSetups });
+  process.exit(0);
+}
+
 // 错误输入只显示读档失败，不自动另开新档。
 for (const raw of ["{", JSON.stringify({ round: 9 })]) {
   storage.set(first, raw);
@@ -475,8 +512,8 @@ select("周薪上限");
 select("派遣一线队球探 · 中卫");
 hide();
 const before = readSaved();
-// 固定能在真实终审达标的赛程，留任和跳槽均从这一份档案回放。
-before.career.sim.seed = 7;
+// 本赛程中曼联终审前四且收到邀约，用同一份档案核对留任和跳槽后的国脚名单。
+before.career.sim.seed = 100;
 storage.set(first, JSON.stringify(before));
 boot();
 select("继续生涯");
@@ -498,7 +535,12 @@ for (let i = 0; i < 70; i++) {
     if (!watched) {
       select("实时观赛");
       select("倍速");
-      for (let n = 0; n < 23; n++) clock();
+      // 老设备只有秒级定时器，使用与画布相同的时钟，等待真实中场按钮出现。
+      for (let n = 0; n < 300 && !visibleText("信任主帅"); n++) {
+        now += 1000;
+        clock();
+      }
+      assert(visibleText("信任主帅"));
       assert.equal(readSaved().liveMatch.phase, "halftime");
       select("信任主帅");
       select("直达终场");
@@ -561,9 +603,17 @@ for (let i = 0; i < 70; i++) {
     legacyIntake = true;
   } else if (s.round === 3 && !signed) {
     const id =
+      s.director.reports[0].ids.find((cid) => {
+        const cand = seasonEngine.getTargetDef(s, cid);
+        return (
+          seasonEngine.canLoanInTarget(cand) &&
+          seasonEngine.sellerProtectionTier(s, cand).allowInstallments
+        );
+      }) ||
       s.director.reports[0].ids.find((cid) =>
         seasonEngine.canLoanInTarget(seasonEngine.getTargetDef(s, cid)),
-      ) || s.director.reports[0].ids[0];
+      ) ||
+      s.director.reports[0].ids[0];
     const reportTarget = seasonEngine.getTargetDef(s, id);
     // 首次查看普通目标后立即重启，不经过 onHide 或下一次操作的保存。
     const target = seasonEngine.availableTargets(s).find((p) =>

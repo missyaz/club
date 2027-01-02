@@ -390,7 +390,7 @@ function playCupStage(s, cup: CupBracket, stage: number, settle: boolean) {
       const world = worldCompetitions(s);
       const threeFronts = world.ucl.teams.includes(id) || world.uel.teams.includes(id);
       const detailed = managed || league === s.league || threeFronts || sim.clubs[id].reputation >= 8000;
-      return matchSide(s, id, league, true, detailed);
+      return matchSide(s, id, league, true, detailed, false, cup.kind);
     };
     const host = prepare(g.homeId);
     const guest = prepare(g.awayId);
@@ -561,6 +561,9 @@ function generateDeadlineBoard(s) {
   )
     return s.deadlineBoard;
   const r = seasonRandom(s, "deadline-" + s.round);
+  if (!Array.isArray(s.director.recentDeadlinePids))
+    s.director.recentDeadlinePids = [];
+  const recentSet = new Set<string>(s.director.recentDeadlinePids);
   const availAll = allMarketTargets(s).filter((t) =>
     isTargetAvailable(s, t.player_id),
   );
@@ -569,14 +572,62 @@ function generateDeadlineBoard(s) {
     (t) =>
       t.marketCategory !== "loan" && !isWindowTransferred(s, marketPerson(t)),
   );
-  const avail = availBuy.length
-    ? availBuy
-    : availWilling.length
-      ? availWilling
-      : availAll;
-  const focus = avail.length
-    ? avail[Math.floor(r() * avail.length)]
-    : NEWGEN.makeScoutProspect(s, "eredivisie");
+  // 从全库各俱乐部真实阵容动态抽选适配声望与实力的截胡目标，避免反复出现法蒂/奥尔班或低级联赛球员
+  const clubRepForDl = effectiveClubRep(s);
+  const clubAvgAb =
+    s.squad && s.squad.length
+      ? s.squad
+          .slice()
+          .sort((a, b) => b.ability - a.ability)
+          .slice(0, 11)
+          .reduce((acc, p) => acc + (p.ability || 65), 0) /
+        Math.min(11, s.squad.length)
+      : 72;
+  const minHijackAb = Math.max(60, Math.round(clubAvgAb - 9));
+  const budgetCap = Math.max(15, round1(usableCash(s) * 1.5));
+  const worldCands: any[] = [];
+  for (const { clubId } of worldClubList(s)) {
+    if (clubId === s.clubId) continue;
+    const cDef = CLUB_BY_ID[clubId];
+    if (!cDef) continue;
+    const repDiff = (cDef.reputation || 6000) - clubRepForDl;
+    if (repDiff > 1300 || repDiff < -1600) continue;
+    for (const p of worldRoster(s, clubId)) {
+      if (p.incoming || p.retired || p.age < 19 || p.age > 30) continue;
+      if ((p.ability || 0) < minHijackAb) continue;
+      if (p.market_value_m > budgetCap) continue;
+      const key = worldPersonKey(p);
+      if (recentSet.has(key) || isWindowTransferred(s, key)) continue;
+      if (alreadyRegistered(s, p)) continue;
+      worldCands.push({ p, clubId });
+    }
+  }
+  const freshStatic = availBuy.filter((t) => !recentSet.has(marketPerson(t)));
+  let focus: any = null;
+  if (worldCands.length >= 6 && r() < 0.78) {
+    const pickEntry = worldCands[Math.floor(r() * worldCands.length)];
+    const rawFocus = seniorTarget(s, pickEntry.p, pickEntry.clubId);
+    const pubId = publishTarget(s, rawFocus);
+    focus = getTargetDef(s, pubId) || rawFocus;
+  } else if (freshStatic.length) {
+    focus = freshStatic[Math.floor(r() * freshStatic.length)];
+  } else if (availBuy.length) {
+    focus = availBuy[Math.floor(r() * availBuy.length)];
+  } else if (availWilling.length) {
+    focus = availWilling[Math.floor(r() * availWilling.length)];
+  } else if (availAll.length) {
+    focus = availAll[Math.floor(r() * availAll.length)];
+  } else {
+    focus = NEWGEN.makeScoutProspect(s, "eredivisie");
+  }
+  if (focus) {
+    const fKey = marketPerson(focus);
+    if (fKey) {
+      s.director.recentDeadlinePids.unshift(fKey);
+      if (s.director.recentDeadlinePids.length > 16)
+        s.director.recentDeadlinePids.length = 16;
+    }
+  }
   const focusFee = round1(
     Math.max(
       8,
@@ -601,7 +652,7 @@ function generateDeadlineBoard(s) {
     s,
     r() < 0.5 ? "south_america" : "primeira",
   );
-  const blindFair = round1(Math.max(8, Number(blindRaw.market_value_m) || 16));
+  const blindFair = calcMarketValue(blindRaw);
   const blindFee = round1(blindFair * 0.5);
   const clubRepNow = effectiveClubRep(s);
   const blindCap = clubRepNow >= 8000 ? 88 : clubRepNow >= 6800 ? 82 : 76;
@@ -664,6 +715,7 @@ function generateDeadlineBoard(s) {
         source_club_name: focus.source_club_name,
         nation: focus.nation,
         renown: focus.renown,
+        honorPct: focus.honorPct,
         name: focus.name,
         position: focus.position,
         ...(focus.pos_prof ? { pos_prof: { ...focus.pos_prof } } : {}),
@@ -843,7 +895,8 @@ function resolveDeadlineLine(s, lineId, accept) {
       age: t.age,
       ability: t.ability,
       potential: t.potential,
-      market_value_m: t.market_value_m,
+      honorPct: t.honorPct,
+      market_value_m: calcMarketValue({ ...t, contract_years: terms.years }),
       wage_k: terms.wage,
       contract_years: terms.years,
       role_promise: terms.role,
@@ -1035,7 +1088,7 @@ function generateBosmanTargets(s) {
       age,
       ability,
       potential,
-      market_value_m: round1(Math.max(12, (ability - 60) * 1.9)),
+      market_value_m: realisticDbMarketValue(age, ability, potential, raw.position, 0),
       wage_k: wageK,
       signingBonusM,
       tactic_tags: (raw.tactic_tags || ["高位逼抢"]).slice(),
@@ -1235,7 +1288,7 @@ function arrivePendingBosman(s) {
       age: b.age,
       ability: b.ability,
       potential: b.potential,
-      market_value_m: b.market_value_m,
+      market_value_m: calcMarketValue({ ...b, contract_years: 3 }),
       wage_k: b.wage_k,
       contract_years: 3,
       role_promise: b.role || (b.ability >= 82 ? "常规主力" : "轮换奇兵"),

@@ -3,7 +3,10 @@
  * ============================================================ */
 /* ---------- 赛季审计与下赛季 ---------- */
 function calcMarketValue(p) {
-  return NEWGEN.marketValue(p.age, p.ability, prospectPotentialBasis(p));
+  return NEWGEN.marketValue(
+    p.age, p.ability ?? p.true_ability, prospectPotentialBasis(p),
+    p.position, p.contract_years, p.honorPct,
+  );
 }
 
 // S-03：跳槽邀约按声望档位分层——声望越高，可选择的高声望俱乐部越多（动态覆盖全库 172 队）。
@@ -105,6 +108,9 @@ function runAudit(s) {
   const trustBefore = s.trust;
   let trustDelta = 0;
   const notes = [];
+  // 用结算前的联赛战报复盘，防止夏窗换人后重算旧赛季。
+  const review = seasonPowerSummary(s);
+  if (review) notes.push(review);
   let ffpPenalty = 0;
 
   if (s.career.director.skills.finance) s.ffpMargin = round1(s.ffpMargin + 3);
@@ -150,7 +156,8 @@ function runAudit(s) {
   // 先完成财务扣分，再按最终名次结算升降级；读档和留任复用本次结果。
   const promotion = resolveDomesticSeason(s);
   const finalRank = playerRank(s);
-  if (s.sponsor?.id === "balanced" && finalRank <= 4)
+  // 已签合同不受之后夺冠或换帅影响，旧档沿用原来的前四条款。
+  if (s.sponsor?.id === "balanced" && finalRank <= (s.sponsor.targetRank ?? 4))
     tourRevenue(s, finalRank === 1 ? 18 : 8, "赞助成绩对赌");
   settlePersonalTerms(s, finalRank);
   closeIncoming(s, finalRank);
@@ -596,7 +603,10 @@ function ageSquad(s) {
           if (freePool.length > 40) freePool.pop();
         }
       }
-    } else if (p.contract_years <= 0) p.contract_years = 1;
+    } else if (p.contract_years <= 0) {
+      p.contract_years = 1;
+      p.market_value_m = calcMarketValue(p);
+    }
   }
   return leaving;
 }
@@ -638,6 +648,10 @@ function nextSeason(s) {
   delete s.world.growthPlan;
   s.season += 1;
   openWorldYear(s);
+  // 阵容组合只统计本季正式比赛，首场变阵重新提示。
+  s.director.seasonLineupKeys = [];
+  s.director.seasonFormations = [];
+  delete s.director.lastFormation;
   delete s.director.tour;
   delete s.director.intake;
   s.director.hearing = null;

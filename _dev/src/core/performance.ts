@@ -31,19 +31,21 @@ function recordFixture(s, rd: number | string, goals: number, selection?, substi
   const xi = selection?.xi ?? selectBestXI(s, league).xi;
   // 联赛轮次是数字，杯赛使用独立的字符串标识。
   if (typeof rd === "number") recordLeagueStarts(s, xi);
-  const rng = seasonRandom(s, "fixture-" + rd);
+  const comp: DisciplineBucket = league
+    ? "league"
+    : String(rd).startsWith("national-")
+      ? "domestic_cup"
+      : (s.cupRun?.kind === "uel" ? "uel" : "ucl");
   for (const p of league ? currentRoster(s) : s.squad) {
-    if (isPlayerOut(s, p)) continue;
+    if (isPlayerOut(s, p, comp)) continue;
     if (p.stats?.season !== s.season)
       p.stats = { season: s.season, games: 0, goals: 0, assists: 0 };
     p.stats.available = (p.stats.available ?? 0) + 1;
     if (p.terms) p.terms.available++;
   }
-  const participants = planned ? [...xi, ...substitutes] : xi;
-  const outfield = participants.filter(p => p.position !== "门将");
-  const shots = outfield.length ? outfield : participants;
+  const participants = [...xi, ...substitutes];
   const scorers = [];
-  for (const p of [...xi, ...substitutes]) {
+  for (const p of participants) {
     p.stats.games++;
     if (p.stats.games === 25 && p.terms) {
       if (p.terms.extend) {
@@ -56,16 +58,28 @@ function recordFixture(s, rd: number | string, goals: number, selection?, substi
       }
     }
   }
-  for (let i = 0; i < goals && shots.length; i++) {
-    // 射手由时间轴指定，旧档和独立统计调用仍可按赛季种子分配。
-    const scorer = planned ? participants.find(p => p.player_id === planned[i].goal)
-      : shots[Math.floor(rng() * shots.length)];
+  function credit(scorer, passer) {
     scorer.stats.goals++;
-    const teammates = shots.filter(p => p !== scorer);
-    const passer = planned ? teammates.find(p => p.player_id === planned[i].assist)
-      : teammates[Math.floor(rng() * teammates.length)];
     if (passer) passer.stats.assists++;
     scorers.push({ goal: scorer.player_id, assist: passer?.player_id });
+  }
+  if (planned) {
+    // 实况射手可能已在进球后离场，按实际登场名单查找；无助攻不补抽，门将长传也能记助攻。
+    const byId = new Map<string, any>(participants.map(p => [p.player_id, p]));
+    for (const event of planned) {
+      const passer = event.assist && event.assist !== event.goal ? byId.get(event.assist) : undefined;
+      credit(byId.get(event.goal), passer);
+    }
+  } else {
+    // 仅旧档和无时间轴的独立统计使用赛季种子分配射手。
+    const rng = seasonRandom(s, "fixture-" + rd);
+    const outfield = xi.filter(p => p.position !== "门将");
+    const shots = outfield.length ? outfield : xi;
+    for (let i = 0; i < goals && shots.length; i++) {
+      const scorer = shots[Math.floor(rng() * shots.length)];
+      const teammates = shots.filter(p => p !== scorer);
+      credit(scorer, teammates[Math.floor(rng() * teammates.length)]);
+    }
   }
   return {
     lineup: xi.map((p) => p.player_id),

@@ -272,7 +272,7 @@ function settleFormer(s, id: string, buy: boolean) {
     }
     p.destination = p.resale.bidder;
     p.contract_years = 3;
-    p.market_value_m = offer;
+    p.market_value_m = calcMarketValue(p);
     const portion = round1(offer * share);
     // 原队只入分成；成交纪录按第三方之间的固定总价分别记给买卖双方。
     if (bidder && member) {

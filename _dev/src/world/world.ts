@@ -157,6 +157,11 @@ function rememberSettlement(s, q, p = null) {
 }
 // 离任失效，重新上任不恢复旧约。
 function closeCoachAgreements(s) {
+  // 离任时清除当任主帅的引援分歧，不能让接任者背负旧账。
+  if (s.director?.recruitment?.coachId !== s.coach?.coach_id && s.director?.recruitment) {
+    delete s.director.recruitment;
+    s.director.tacticalDivergence = 0;
+  }
   for (const q of s.world.promises) {
     if (
       !q.coach_id ||
@@ -192,7 +197,8 @@ function coachEvidence(s, source) {
 function settlePromises(s) {
   closeCoachAgreements(s);
   for (const q of s.world.promises) {
-    if (q.status !== "进行中" || absTurn(s) < q.due) continue;
+    // 补强承诺在关窗时按实际签约人单独结算，不计入青训协议。
+    if (q.kind === "recruit_fit" || q.status !== "进行中" || absTurn(s) < q.due) continue;
     if (q.coach_id) {
       const result = s.history.find((h) => h.season === q.season);
       const promoted = s.world.facts.filter(
@@ -442,6 +448,7 @@ function coachAcademyPicks(s) {
   closeCoachAgreements(s);
   for (const q of s.world.promises) {
     if (
+      q.kind === "recruit_fit" ||
       !q.coach_id ||
       q.status !== "进行中" ||
       q.season + 1 !== s.season ||

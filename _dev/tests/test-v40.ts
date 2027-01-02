@@ -374,6 +374,18 @@ function fresh() {
   s.cash = 100;
   assert(E.advanceRound(s, "all").ok);
   let paid = 0;
+  let improved = 0;
+  const outcomes = new Set(["goal", "miss", "save", "blocked", "post"]);
+  // 扑救事件记在门将一方，其余射门结果记在进攻方。全场 xG 只汇总各自实际发生的机会。
+  function checkChances(timeline) {
+    const total = [0, 0];
+    for (const e of timeline.events) {
+      if (!outcomes.has(e.kind)) continue;
+      total[e.kind === "save" ? 1 - e.side : e.side] += e.xg;
+    }
+    assert(timeline.xg.every((v, i) => Math.abs(v - total[i]) < 1e-10), timeline.label);
+    return timeline.events.find(e => e.minute > 45 && !e.penalty && outcomes.has(e.kind));
+  }
   while (s.liveMatch) {
     const live = s.liveMatch;
     const source = live.timeline;
@@ -391,12 +403,24 @@ function fresh() {
     assert.deepEqual(t.events.filter(e => e.minute <= 45), source.events.filter(e => e.minute <= 45));
     assert.deepEqual(E.matchSnapshot(t, 45).score, source.htState.score);
     assert(E.matchSnapshot(t, 45).xg.every((v, i) => Math.abs(v - source.htState.xg[i]) < 1e-10));
-    assert(t.xg[side] >= source.xg[side] && t.xg[1 - side] <= source.xg[1 - side]);
+    // 首次非点球射门之后，赛况可能分叉。仅比较同一时刻、同一人、同一位置出脚的机会。
+    const before = checkChances(source);
+    const after = checkChances(t);
+    if (before && after && before.step === after.step) {
+      const a = source.steps[before.step - 1];
+      const b = t.steps[after.step - 1];
+      if (a.minute === b.minute && a.side === b.side && a.player === b.player && a.x === b.x && a.y === b.y) {
+        const gain = (after.xg - before.xg) * (a.side === side ? 1 : -1);
+        assert(gain >= 0, t.label + " 同一射门的奖金加成方向错误");
+        if (gain > 0) improved++;
+      }
+    }
     const score = t.ftState.score;
     if (score[side] > score[1 - side]) paid++;
     assert(E.closeBroadcast(s, t.seed, true).ok);
     assert(!E.closeBroadcast(s, t.seed, true).ok);
   }
+  assert(improved > 0, "奖金至少应使一次可比射门的 xG 向本队有利的方向变化");
   const bonuses = s.ledger.filter(row => row.label.startsWith("中场承诺赢球奖"));
   assert(paid > 0 && bonuses.length === paid);
   assert(bonuses.every(row => row.amount === -1));

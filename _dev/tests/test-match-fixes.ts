@@ -17,8 +17,8 @@ function setup() {
 
 // 固定种子验证两项杯赛的出场、分账和单轮双赛。
 const cup = setup();
-// 该赛程中欧战打进决赛，国内杯赛止步首场，便于核对两条账目。
-cup.career.sim.seed = 4;
+// 这组赛程在执行加时和逐球决胜后可打满欧战六场，覆盖半决赛和决赛的多线结算。
+cup.career.sim.seed = 333;
 const starters = E.selectBestXI(cup).xi;
 const player = starters[0];
 const years = player.contract_years;
@@ -26,7 +26,7 @@ player.terms = { games: true, extend: true, available: 0 };
 player.stats = { season: 1, games: 24, goals: 0, assists: 0 };
 const startCash = cup.cash;
 let goals = 0;
-for (const round of [6, 7, 9, 9, 10, 11]) {
+for (const round of [6, 7, 8, 9, 9, 10, 11]) {
   cup.round = round;
   // 欧战生死战应覆盖同轮联赛中的关注场次。
   cup.lastWindow = {
@@ -34,6 +34,7 @@ for (const round of [6, 7, 9, 9, 10, 11]) {
     results: [{ round: 32, vipStage: "争冠关键战", gf: 7, ga: 0, result: "W" }],
   };
   const node = E.tickCupRound(cup);
+  if (round === 8 && !node) continue;
   assert.equal(node.lineup.length, 11);
   assert.equal(node.scorers.length, node.gf);
   for (const { goal, assist } of node.scorers) {
@@ -43,7 +44,7 @@ for (const round of [6, 7, 9, 9, 10, 11]) {
     assert.notEqual(goal, assist);
   }
   goals += node.gf;
-  const local = cup.domesticCupRun.nodes.find((n) => n.round === round && n.result);
+  const local = round === 8 ? null : cup.domesticCupRun.nodes.find((n) => n.round === round && n.result);
   if (local) goals += local.gf;
   assert.equal(player.contract_years, years + 1);
   const receipts = E.clubOperations(cup).ticketLedger.reduce((sum, b) => sum + b.cashReceived, 0);
@@ -64,9 +65,20 @@ assert.equal(
   cup.squad.reduce((v, p) => v + (p.stats?.goals || 0), 0),
   goals,
 );
+// 点球和门框补射没有最后一传。逐人核对两项杯赛的实际助攻者，不为每粒进球补造助攻。
+const cupAssists = [...cup.cupRun.nodes, ...cup.domesticCupRun.nodes]
+  .flatMap(n => n.scorers || [])
+  .filter(e => !!e.assist);
+assert(cupAssists.length > 0 && cupAssists.length < goals);
+for (const p of cup.squad) {
+  assert.equal(
+    p.stats?.assists || 0,
+    cupAssists.filter(e => e.assist === p.player_id).length,
+  );
+}
 assert.equal(
   cup.squad.reduce((v, p) => v + (p.stats?.assists || 0), 0),
-  goals,
+  cupAssists.length,
 );
 const loaded = JSON.parse(JSON.stringify(cup));
 assert.equal(E.tickCupRound(loaded), null);

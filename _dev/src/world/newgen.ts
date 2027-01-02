@@ -1235,41 +1235,7 @@ const NEWGEN = (() => {
     );
     return { lo: lo, hi: hi };
   }
-  function marketValue(age, ability, potential) {
-    const ab = Number(ability) || 0;
-    const pot = Math.max(ab, Number(potential) || ab);
-    const abVal =
-      Math.pow(Math.max(0, ab - 60), 1.75) * 0.23 +
-      Math.max(0.2, Math.min(4, (ab - 48) * 0.22));
-    const gap = Math.max(0, pot - ab);
-    const gapFactor = Math.min(1, gap / 18);
-    let potVal = 0;
-    if (pot > 70 && gap > 0) {
-      if (pot <= 80) {
-        potVal = Math.pow(pot - 70, 1.35) * 0.08 * gapFactor;
-      } else if (pot <= 88) {
-        potVal =
-          (Math.pow(10, 1.35) * 0.08 + Math.pow(pot - 80, 1.55) * 0.36) *
-          gapFactor;
-      } else {
-        potVal =
-          (Math.pow(10, 1.35) * 0.08 +
-            Math.pow(8, 1.55) * 0.36 +
-            Math.pow(pot - 88, 1.45) * 1.15) *
-          gapFactor;
-      }
-    }
-    let v = abVal + potVal;
-    if (age <= 21) {
-      const youngBoost = Math.max(
-        Math.max(0, Math.min(1, (pot - 80) / 10)),
-        Math.max(0, Math.min(1, (ab - 66) / 8)),
-      );
-      v *= 1 + 0.25 * youngBoost;
-    } else if (age >= 31) v *= 0.55;
-    else if (age >= 29) v *= 0.8;
-    return round1(Math.max(0.3, v));
-  }
+  const marketValue = realisticDbMarketValue;
   function roleFor(age, ability, potential) {
     if (age <= 21 && potential >= 82) return "未来之星";
     if (ability >= 80) return "绝对核心";
@@ -1386,6 +1352,7 @@ const NEWGEN = (() => {
         ),
       );
     const posProf = makeSecondaryProf(s, id, position);
+    const years = kind === "youth" ? 1 : randInt(r, 2, 4);
     return {
       player_id: id,
       source_uid: id,
@@ -1398,9 +1365,9 @@ const NEWGEN = (() => {
       age: age,
       ability: ability,
       potential: potential,
-      market_value_m: marketValue(age, ability, visiblePotential),
+      market_value_m: marketValue(age, ability, visiblePotential, position, years),
       wage_k: wage,
-      contract_years: kind === "youth" ? 1 : randInt(r, 2, 4),
+      contract_years: years,
       role_promise: roleFor(age, ability, visiblePotential),
       tactic_tags: tags,
       traits: traits,
@@ -1509,14 +1476,8 @@ const NEWGEN = (() => {
         Math.max(2, 2.2 + Math.max(0, ability - 62) * 0.16 + r() * 1.4),
       );
       const tactic = pick(r, TACTICS);
-      const fPool =
-        {
-          三中卫翼卫: ["3-5-2", "3-4-3", "5-3-2"],
-          高位逼抢: ["4-2-3-1", "4-3-3"],
-          传控渗透: ["4-3-3", "4-2-3-1", "4-1-4-1"],
-          快速防反: ["4-4-2", "4-1-4-1", "5-3-2"],
-          边路传中: ["4-4-2", "4-3-3"],
-        }[tactic] || ["4-3-3"];
+      // 新生代主帅从实战用的同一偏好池抽首选；冻结副本，后续扩池不改写老帅。
+      const fPool = TACTIC_FORMATION_POOL[tactic] || ["4-3-3"];
       list.push({
         coach_id: id,
         source_uid: id,
@@ -1535,6 +1496,7 @@ const NEWGEN = (() => {
         age: randInt(r, 34, 54),
         tactic,
         formation: pick(r, fPool),
+        formationPool: fPool.slice(),
         ability: ability,
         ambition: randInt(r, 55, 92),
         initial_power: randInt(r, 38, 58),

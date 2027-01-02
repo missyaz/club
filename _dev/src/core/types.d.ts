@@ -40,6 +40,10 @@ interface GeneratedPlayer extends PlayerIdentity {
 }
 // 事件选项允许固定文案或按存档生成文案，can 仅在存在条件时提供。
 interface EventDefinition {
+  club_tags?: string[];
+  league_tags?: string[];
+  archetype_tags?: string[];
+  subject?: string;
   id: string;
   no: number;
   category: string;
@@ -50,7 +54,7 @@ interface EventDefinition {
   priority?: number;
   weight: number | ((state: any) => number);
   when(state: any): boolean;
-  build(state: any, payload?: any): { text: string; args?: any };
+  build(state: any, payload?: any): { text: string; args?: any } | null;
   options: {
     label: string | ((state: any, args: any) => string);
     hint: string | ((state: any, args: any) => string);
@@ -201,6 +205,7 @@ interface DbClubRecord {
     archetype_hint: string;
     tactic: string;
     formation?: string;
+    formationPool?: string[];
     ability: number;
     ambition: number;
     power: number;
@@ -253,6 +258,7 @@ interface CoachCandidate {
   archetype_hint: string;
   tactic: string;
   formation?: string;
+  formationPool?: string[];
   ability: number;
   ambition: number;
   initial_power: number;

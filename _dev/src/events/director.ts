@@ -7,9 +7,85 @@ function eventMeta(no) {
   const row = eventRow(no);
   return { ...row, weight: () => row.weight };
 }
+// 每轮只生成一次画像。升级名单往往只含对手，本队用上季实际联赛补证。
+function clubEventProfile(s) {
+  const reputation = effectiveClubRep(s);
+  const repTier = reputation >= 8100 ? "giant" : reputation >= 7000 ? "euro"
+    : reputation >= 6000 ? "mid" : "relegation";
+  const sim = s.career.sim;
+  const past = sim?.heritage?.clubs[s.clubId]?.seasons[sim.year - 1];
+  const promoted = !!s.world?.leaguePromoted?.[s.league]?.[s.clubId] ||
+    DOMESTIC_PAIRS.some(pair => pair.top === s.league && pair.lower === past?.league);
+  const senior = s.squad.slice().sort(byAbilityDesc).slice(0, 16);
+  const age = senior.length ? senior.reduce((n, p) => n + p.age, 0) / senior.length : 26;
+  const rank = s.rank || past?.rank || s.history.at(-1)?.finalRank;
+  return {
+    league: s.league,
+    repTier,
+    promoted,
+    archetype: ownerArchetypeId(s),
+    ageProfile: age < 24.5 ? "young" : age > 27.5 ? "aging" : "balanced",
+    rankZone: !rank ? "mid" : rank <= 2 ? "title" : rank <= 6 ? "europe"
+      : rank <= 14 ? "mid" : "relegation",
+  };
+}
+
+function eventProfileFactor(profile, ev: EventDefinition) {
+  if (ev.league_tags && !ev.league_tags.includes(profile.league)) return 0;
+  if (ev.archetype_tags && !ev.archetype_tags.includes(profile.archetype)) return 0;
+  if (ev.club_tags) {
+    const zone = { mid: "midtable", relegation: "danger" }[profile.rankZone] || profile.rankZone;
+    const tags = [profile.repTier, profile.ageProfile, zone];
+    if (profile.promoted) tags.push("promoted");
+    if (!ev.club_tags.some(tag => tags.includes(tag))) return 0;
+  }
+  if (ev.archetype_tags || ev.league_tags) return 3;
+  return ev.club_tags ? 2.8 : 1;
+}
+
+// 专属主题独立计算可抽数量，不会被大量通用故事挤成大池。
+function eventPool(ev: EventDefinition) {
+  if (ev.archetype_tags) return "owner";
+  if (ev.league_tags) return "league";
+  return ev.club_tags ? "club" : "common";
+}
+function eventDecay(count: number, poolSize: number) {
+  return poolSize <= 30
+    ? Math.max(0.2, 0.35 ** count)
+    : Math.max(0.05, 0.15 ** count);
+}
+
+function eventSubjectGroup(s, subject: string) {
+  switch (subject) {
+    case "keeper":
+      return s.squad.filter(p => p.position === "门将");
+    case "veteran":
+      return s.squad.filter(p => p.age >= 30);
+    case "prospect":
+      return s.squad.filter(p => p.age <= 23);
+    case "reserve": {
+      const starters = new Set(selectBestXI(s).xi);
+      return s.squad.filter(p => !starters.has(p) && !isPlayerOut(s, p));
+    }
+    case "star":
+      return s.squad.slice().sort(byAbilityDesc).slice(0, 3);
+    case "captain":
+      return s.squad.filter(p => p.player_id === s.director.captain);
+    case "saturated":
+      return s.squad.filter(p => playerHonorEffects(s, p).saturated);
+    case "honors": {
+      const contenders = s.squad.filter(p => playerHonorEffects(s, p).sought);
+      return contenders.length >= 2 ? contenders : [];
+    }
+    case "former":
+      return s.world.former.filter(p => !p.retired);
+  }
+}
 function storyGroup(s, row) {
   const w = s.world;
   const n = row.no;
+  const filtered = row.subject && eventSubjectGroup(s, row.subject);
+  if (filtered) return filtered;
   switch (row.handler) {
     case "former":
       return w.former.filter((p) =>
@@ -53,6 +129,10 @@ function storyPerson(s, id) {
 }
 function storyAllowed(s, row) {
   const n = row.no;
+  if (row.subject === "divergence") return !!s.coach && s.director.tacticalDivergence > 0;
+  if (row.subject === "defending") return clubHonorProfile(s).defending;
+  if (row.subject === "winners") return teamHonorEffects(s).nChamp >= 3;
+  if (row.subject === "market") return isWindowOpen(s);
   if (row.handler === "follow") return false;
   if (n === 34 || n === 54) return s.receivables.length > 0;
   if (n === 33)
@@ -378,6 +458,9 @@ function makeStory(row): EventDefinition {
     ...eventMeta(n),
     when: (s) => storyAllowed(s, row),
     build(s, payload = {}) {
+      // 人物和转会目标在抽中后才绑定，池子为空就把该名额还给调度器。
+      const target = row.subject === "market" ? bestAvailableTarget(s) : null;
+      if (row.subject === "market" && !target) return null;
       const people = storyGroup(s, row);
       // 同一题材优先抽取有明确动机的当事人，避免仅替换姓名。
       const tickets = people.flatMap((p) => {
@@ -403,7 +486,9 @@ function makeStory(row): EventDefinition {
         : tickets.length
           ? pickOne(tickets)
           : null;
+      if (!p && (payload.pid || row.texts[0].includes("{player}"))) return null;
       const args = {
+        targetId: target?.player_id,
         pid: p?.player_id,
         cost: storyCost(s, n, p),
         source: payload.source,
@@ -427,7 +512,7 @@ function makeStory(row): EventDefinition {
         text:
           context +
           "，" +
-          fillTemplate(row.texts[0], { player: p?.name || "球员" }) +
+          fillTemplate(row.texts[0], { player: p?.name, target: target?.name }) +
           voice,
         args,
       };
@@ -508,6 +593,11 @@ function eligibleStory(s, ev, pid = null) {
 function noteStory(s, ev, args) {
   const h = s.world.history,
     t = absTurn(s);
+  // 次数跨赛季、跨任职保留。老档已触发过的卡至少记一次。
+  if (ev.no) {
+    const counts = s.career.director.eventCounts ??= {};
+    counts[ev.id] = (counts[ev.id] ?? Number(h[ev.id] != null)) + 1;
+  }
   h[ev.id] = h[fingerprint(s, ev)] = t;
   if (ev.tag) h["tag:" + ev.tag] = t;
   if (args.pid) {
@@ -517,9 +607,9 @@ function noteStory(s, ev, args) {
     h["person:" + person] = t;
   }
 }
-function storyWeight(s, ev) {
-  const last = s.world.history[ev.id];
-  const novelty = last == null ? 2 : absTurn(s) - last < 18 ? 0.3 : 1;
+function storyWeight(s, ev, poolSize: number) {
+  const count = s.career.director.eventCounts?.[ev.id] ?? Number(s.world.history[ev.id] != null);
+  const novelty = eventDecay(count, poolSize);
   const fav = {
     黄金一代: "青训",
     财政寒冬: "财政",
@@ -548,6 +638,7 @@ function dueStories(s, limit = 2) {
     )
       continue;
     const out = ev.build(s, q);
+    if (!out) continue;
     pushEventInstance(s, ev, out, true);
     closeThread(s, q, "进入决策");
     count++;

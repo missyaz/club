@@ -15,6 +15,21 @@ const SLOT_BASE = {
   ST: { key: "ST", label: "前锋", scoutPos: "前锋", accepts: ["前锋"], adjacent: ["边锋", "中场"] },
 };
 
+// 站位与球场行序分开定义。选人、阵容页和比赛画布始终共享同一套槽位编号。
+function formationTemplate(
+  code: string,
+  name: string,
+  roles: (keyof typeof SLOT_BASE)[],
+  lines: number[][],
+) {
+  return {
+    code,
+    name,
+    slots: roles.map(role => SLOT_BASE[role]),
+    rows: lines.map(indices => ({ style: "l-" + indices.length, indices })),
+  };
+}
+
 const FORMATIONS_MAP = {
   "4-3-3": {
     code: "4-3-3",
@@ -144,6 +159,31 @@ const FORMATIONS_MAP = {
       { style: "l-1", indices: [0] },
     ],
   },
+  "4-2-2-2": formationTemplate(
+    "4-2-2-2", "双前腰双前锋",
+    ["GK", "CB", "CB", "FB", "FB", "DM", "DM", "AM", "AM", "ST", "ST"],
+    [[9, 10], [7, 8], [5, 6], [3, 1, 2, 4], [0]],
+  ),
+  "4-3-1-2": formationTemplate(
+    "4-3-1-2", "菱形中场",
+    ["GK", "CB", "CB", "FB", "FB", "DM", "CM", "CM", "AM", "ST", "ST"],
+    [[9, 10], [8], [6, 5, 7], [3, 1, 2, 4], [0]],
+  ),
+  "4-3-2-1": formationTemplate(
+    "4-3-2-1", "圣诞树",
+    ["GK", "CB", "CB", "FB", "FB", "DM", "CM", "CM", "AM", "AM", "ST"],
+    [[10], [8, 9], [6, 5, 7], [3, 1, 2, 4], [0]],
+  ),
+  "3-4-1-2": formationTemplate(
+    "3-4-1-2", "前腰串联双锋",
+    ["GK", "CB", "CB", "CB", "WB", "WB", "DM", "CM", "AM", "ST", "ST"],
+    [[9, 10], [8], [4, 6, 7, 5], [1, 2, 3], [0]],
+  ),
+  "5-4-1": formationTemplate(
+    "5-4-1", "五后卫单箭头",
+    ["GK", "CB", "CB", "CB", "WB", "WB", "WM", "DM", "CM", "WM", "ST"],
+    [[10], [6, 7, 8, 9], [4, 1, 2, 3, 5], [0]],
+  ),
 };
 
 const TACTIC_DEFAULT_FORMATION: Record<string, string> = {
@@ -155,10 +195,10 @@ const TACTIC_DEFAULT_FORMATION: Record<string, string> = {
 };
 
 const TACTIC_FORMATION_POOL: Record<string, string[]> = {
-  三中卫翼卫: ["3-5-2", "3-4-3", "5-3-2"],
-  高位逼抢: ["4-2-3-1", "4-3-3"],
-  传控渗透: ["4-3-3", "4-2-3-1", "4-1-4-1"],
-  快速防反: ["4-4-2", "4-1-4-1", "5-3-2", "4-2-3-1"],
+  三中卫翼卫: ["3-5-2", "3-4-3", "5-3-2", "3-4-1-2", "5-4-1"],
+  高位逼抢: ["4-2-3-1", "4-3-3", "4-2-2-2", "4-3-2-1"],
+  传控渗透: ["4-3-3", "4-2-3-1", "4-1-4-1", "4-3-1-2", "4-3-2-1", "3-4-1-2"],
+  快速防反: ["4-4-2", "4-1-4-1", "5-3-2", "4-2-3-1", "4-2-2-2", "4-3-1-2", "5-4-1"],
   边路传中: ["4-4-2", "4-3-3"],
 };
 
@@ -175,6 +215,45 @@ function coachFormationCode(coach) {
 
 function formationSpec(coachOrCode) {
   return FORMATIONS_MAP[coachFormationCode(coachOrCode)] || FORMATIONS_MAP["4-3-3"];
+}
+
+// 仅在开档或聘任新帅时拍下偏好池快照，读取旧档或预览首发不写回偏好。
+function freezeCoachFormations(coach) {
+  if (!coach || coach.formationPool) return;
+  const code = coachFormationCode(coach);
+  coach.formation = code;
+  coach.formationPool = [...new Set([code, ...(TACTIC_FORMATION_POOL[coach.tactic] || [])])];
+}
+
+// 红牌保留门将与防线。用槽位本身区分 AM/CM 和 WM/W，避免共用的 key 丢失角色。
+function formationVacancy(code: string, vacant: number[] = []): number {
+  const form = formationSpec(code);
+  const live = form.rows.flatMap(row => row.indices).filter(idx => !vacant.includes(idx));
+  const rightmost = (role: keyof typeof SLOT_BASE, minimum: number = 1) => {
+    const indices = live.filter(idx => form.slots[idx] === SLOT_BASE[role]);
+    if (indices.length >= minimum) return indices[indices.length - 1];
+  };
+  return rightmost("AM") ?? rightmost("W") ?? rightmost("WM") ??
+    rightmost("ST", 2) ?? rightmost("CM", 3) ??
+    // 连续减员时继续从中前场压缩。
+    rightmost("CM") ?? rightmost("ST") ?? rightmost("DM") ?? -1;
+}
+
+// x 自本方球门朝对方递增，y 为场地宽度比例。原槽保留 null，不让少人的一行偏向边线。
+function formationAnchors(code: string, vacant: number[] = []) {
+  const { rows, slots } = formationSpec(code);
+  const anchors: ({ x: number; y: number } | null)[] = new Array(slots.length).fill(null);
+  const width = vacant.length ? 0.9 : 1;
+  rows.forEach((row, depth) => {
+    const live = row.indices.filter(i => !vacant.includes(i));
+    const x = depth === rows.length - 1 ? 0.076 : 0.55 - 0.32 * depth / (rows.length - 2);
+    live.forEach((slot, i) => {
+      const offset = (i + 0.5) / live.length - 0.5;
+      const spread = row.style === "l-wb" ? 1.5 : 0.82;
+      anchors[slot] = { x, y: 0.5 + offset * width * spread };
+    });
+  });
+  return anchors;
 }
 
 const MIN_GUEST_PROFICIENCY = 10;
@@ -243,9 +322,7 @@ function secondaryProficiencies(p): { pos: string; prof: number; label: string }
   return out.sort((a, b) => b.prof - a.prof);
 }
 
-function bestFitFormation(s, tactic?) {
-  const pool =
-    (tactic && TACTIC_FORMATION_POOL[tactic]) || Object.keys(FORMATIONS_MAP);
+function bestFitFormation(s, tactic?, pool = TACTIC_FORMATION_POOL[tactic] || Object.keys(FORMATIONS_MAP)) {
   let best = pool[0] || "4-3-3";
   let bestScore = -1e9;
   for (const code of pool) {
@@ -268,13 +345,30 @@ function bestFitFormation(s, tactic?) {
   return best;
 }
 
+// 只有解决路线分歧时才改首选。未保存偏好池的旧帅仅可在原有七套里妥协。
+function chooseCoachAlternative(s): string | null {
+  const coach = s.coach;
+  if (!coach) return null;
+  const legacy = ["4-3-3", "4-2-3-1", "4-1-4-1", "4-4-2", "3-5-2", "3-4-3", "5-3-2"];
+  const pool = coach.formationPool ??
+    (TACTIC_FORMATION_POOL[coach.tactic] || []).filter(code => legacy.includes(code));
+  const alternatives = pool.filter(code => code !== coachFormationCode(coach));
+  return alternatives.length ? bestFitFormation(s, coach.tactic, alternatives) : null;
+}
+
 function xiCandidateScore(p, pos?: string) {
   // 绝对核心仅作小幅战术权重；能力差距明显时依然由状态/能力竞争首发。
   const eff = pos ? effectiveAbilityAt(p, pos) : p.ability;
   return eff + (p.role_promise === "绝对核心" ? 2 : 0);
 }
 
-function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, weights?: Map<any, number>) {
+function selectBestXI(
+  s,
+  leagueOrCoach: boolean | any = true,
+  coachOverride?,
+  weights?: Map<any, number>,
+  redCards = 0,
+) {
   const league = typeof leagueOrCoach === "boolean" ? leagueOrCoach : true;
   const coachArg =
     typeof leagueOrCoach === "boolean"
@@ -285,21 +379,38 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
   const form = formationSpec(coachArg);
   const rawAll = league ? currentRoster(s) : s.squad;
   const all = Array.isArray(rawAll) ? rawAll : [];
+  const pool = all.filter(p => !isPlayerOut(s, p)).sort(byAbilityDesc);
+  const vacant: number[] = [];
+  for (let i = 0; i < redCards; i++) {
+    const idx = formationVacancy(form.code, vacant);
+    if (idx < 0) break;
+    vacant.push(idx);
+  }
+
+  const preferred = selectFormationXI(s, form, pool, weights, vacant);
+  // 比赛减员、指定阵型试排及未冻结偏好的旧帅不自动换阵，避免首选被预览写穿。
+  if (vacant.length || !coachArg?.formationPool?.length || !preferred.poolSize)
+    return preferred;
+  const penalty = xiPowerParts(s, preferred).posPenalty;
+  if (!preferred.missingCount && penalty > -4.5) return preferred;
+
+  // 备选必须至少少扣 2 分且不扩大缺编。优先凑齐首发，再比较客串损失。
+  let best = preferred;
+  let bestPenalty = penalty;
+  for (const code of coachArg.formationPool) {
+    if (code === form.code) continue;
+    const candidate = selectFormationXI(s, formationSpec(code), pool, weights, vacant);
+    const improved = xiPowerParts(s, candidate).posPenalty;
+    if (improved - penalty < 2 || candidate.missingCount > best.missingCount) continue;
+    if (candidate.missingCount === best.missingCount && improved <= bestPenalty) continue;
+    best = candidate;
+    bestPenalty = improved;
+  }
+  return best;
+}
+
+function selectFormationXI(s, form, pool: any[], weights: Map<any, number> | undefined, vacant: number[]) {
   const limits = squadRules(s.league);
-  if (!all.length)
-    return {
-      xi: [],
-      bench: [],
-      slots: [],
-      outOfPositionCount: 0,
-      guestCount: 0,
-      missingCount: 0,
-      gkMissing: true,
-      poolSize: 0,
-      formation: { code: form.code, name: form.name, rows: form.rows },
-    };
-  const healthy = all.filter((p) => !isPlayerOut(s, p));
-  const pool = healthy.sort(byAbilityDesc);
   const remaining = pool.slice();
   const assigned: any[] = new Array(form.slots.length).fill(null);
   let foreignStarts = 0;
@@ -312,7 +423,7 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
     const candidates = new Map<string, any[]>();
     for (let i = 0; i < form.slots.length; i++) {
       const pos = form.slots[i].scoutPos;
-      if (assigned[i] || candidates.has(pos)) continue;
+      if (assigned[i] || vacant.includes(i) || candidates.has(pos)) continue;
       candidates.set(pos, remaining.filter((p) => positionProficiency(p, pos) >= minProf));
     }
     let restricted = false;
@@ -326,7 +437,7 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
       let bestSlotIdx = -1;
       let bestCount = Infinity;
       for (let i = 0; i < form.slots.length; i++) {
-        if (assigned[i]) continue;
+        if (assigned[i] || vacant.includes(i)) continue;
         const pos = form.slots[i].scoutPos;
         const cnt = candidates.get(pos).length;
         if (cnt === 0) continue;
@@ -408,6 +519,7 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
         key: spec.key,
         label: spec.label,
         scoutPos: spec.scoutPos,
+        player: hit.player,
         playerId: hit.player.player_id,
         exact: hit.exact,
         kind: hit.kind,
@@ -423,19 +535,22 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
         else outOfPositionCount++;
       }
     } else {
+      const sentOff = vacant.includes(i);
       slots.push({
         key: spec.key,
         label: spec.label,
         scoutPos: spec.scoutPos,
+        player: null,
         playerId: null,
         exact: false,
-        kind: "missing",
+        kind: sentOff ? "red" : "missing",
         proficiency: 0,
-        profLabel: "空缺",
+        profLabel: sentOff ? "红牌" : "空缺",
         rawAbility: 0,
         effectiveAbility: 0,
         abilityPenalty: 0,
       });
+      if (sentOff) continue;
       missingCount++;
       if (spec.key === "GK") gkMissing = true;
       else outOfPositionCount++;
@@ -477,6 +592,7 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
         dmSlots.forEach((slotIdx, k) => {
           const pl = dmFilled[k];
           if (pl) {
+            slots[slotIdx].player = pl;
             slots[slotIdx].playerId = pl.player_id;
             slots[slotIdx].proficiency = positionProficiency(pl, "后腰");
             slots[slotIdx].rawAbility = pl.ability;
@@ -486,6 +602,7 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
         otherSlots.forEach((slotIdx, k) => {
           const pl = rest[k];
           if (pl) {
+            slots[slotIdx].player = pl;
             slots[slotIdx].playerId = pl.player_id;
             slots[slotIdx].proficiency = positionProficiency(pl, "中场");
             slots[slotIdx].rawAbility = pl.ability;
@@ -500,6 +617,7 @@ function selectBestXI(s, leagueOrCoach: boolean | any = true, coachOverride?, we
     xi,
     bench: remaining.slice().sort(byAbilityDesc),
     slots,
+    vacant,
     outOfPositionCount,
     guestCount,
     missingCount,
@@ -526,7 +644,7 @@ function xiPowerParts(s, sel?) {
     : 0;
   // 门将空缺最严重，中轴线的客串和缺人也比边路更难弥补。
   const lost = picked.slots.reduce((sum, slot) => {
-    if (slot.exact) return sum;
+    if (slot.exact || slot.kind === "red") return sum;
     if (slot.key === "GK") return sum + 6;
     return sum + (["中卫", "后腰"].includes(slot.scoutPos) ? 2.5 : 1.5);
   }, 0);
@@ -538,6 +656,73 @@ function xiPowerParts(s, sel?) {
     benchBonus,
     posPenalty,
   };
+}
+
+// 位置契合衡量首发能否胜任槽位，与 tacticFit 统计全队战术标签分开。
+// 对外只展示十个百分点一档的区间，体检才显示精确值和实际位置扣分。
+function coachLineupPreview(s, coach = s.coach, selection?) {
+  // 候选人统一用首选阵型比较；现任主帅展示已考虑临时变阵的实战名单。
+  const sel = selection || selectBestXI(s, coach === s.coach ? coach : coachFormationCode(coach));
+  let coverage = 0;
+  const weaknesses = new Map<string, number>();
+  const short = new Set<string>();
+  for (const slot of sel.slots) {
+    coverage += slot.exact ? 1 : slot.proficiency / 20;
+    if (!slot.exact) short.add(slot.label);
+    // 空缺优先于客串。齐整时按首发有效能力给出相对薄弱环节，避免凭空报缺人。
+    const severity = !slot.playerId ? 300 : !slot.exact ? 200 - slot.proficiency : 100 - slot.effectiveAbility;
+    weaknesses.set(slot.label, Math.max(weaknesses.get(slot.label) ?? -Infinity, severity));
+  }
+  const fitPct = Math.round(coverage * 100 / 11);
+  const rating = fitPct >= 85 ? "高" : fitPct >= 65 ? "中" : "低";
+  const floor = Math.min(90, Math.floor(fitPct / 10) * 10);
+  const gaps = [...weaknesses.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, short.size >= 3 ? 3 : 2)
+    .map(([position]) => position);
+  // 两侧同位置都缺人时，只把该位置标成缺口，不能把另一个正常位置也报缺。
+  const need = short.size === 1
+    ? `缺${gaps[0]} · 薄弱${gaps[1]}`
+    : (short.size ? "缺" : "薄弱") + gaps.join("/");
+  const label = `班底契合：${rating}（约 ${floor}%–${floor + 10}%）· ${need}`;
+  return {
+    code: sel.formation.code,
+    label,
+    rating,
+    gaps,
+    fitPct,
+    posPenalty: xiPowerParts(s, sel).posPenalty,
+  };
+}
+
+function lineupSeasonTotals(s) {
+  return {
+    lineups: s.director.seasonLineupKeys?.length ?? 0,
+    formations: s.director.seasonFormations?.length ?? 0,
+  };
+}
+
+// 仅在联赛或杯赛正式结算后写入。只认开球 11 人，互换站位、替补或重播不产生新组合。
+function recordSeasonLineup(s, team: BroadcastSide) {
+  const director = s.director;
+  const keys = director.seasonLineupKeys ??= [];
+  const formations = director.seasonFormations ??= [];
+  if (team.starters === 11) {
+    const key = team.players.slice(0, team.starters).map(p => p.key).sort().join("|");
+    if (!keys.includes(key)) keys.push(key);
+  }
+  const code = team.formation;
+  if (!code) return;
+  if (!formations.includes(code)) formations.push(code);
+  const preferred = coachFormationCode(s.coach);
+  if (code !== preferred && code !== director.lastFormation) {
+    addNews(
+      s, "coach", "变阵简报", `主帅临场改用 ${code}`,
+      `首选 ${preferred} 出现缺编或多处客串，主帅从备选中调整站位，减少位置损失。`,
+      "info",
+    );
+  }
+  director.lastFormation = code;
 }
 
 function teamPower(s) {
@@ -1167,23 +1352,21 @@ function simulateWindow(s) {
       match.finish();
       let revenge = [];
       if (group) {
-        // 玩家出场和射手沿用原实际记录，不再抽取或重复计算个人条款。
-        const left =
-          hid === "player"
-            ? managedGoals(s, fixture)
-            : domesticGoals(host, gh, scorers);
-        const right = aid === "player" ? managedGoals(s, fixture) : domesticGoals(visitor, gA, scorers);
-        if (managed) {
-          const rival = hid === "player" ? right : left;
-          const rivalPlan = hid === "player" ? match.right : match.left;
-          const subs = [...rivalPlan.swaps.values()];
-          Object.assign(rival, {
-            players: [...rival.players, ...subs],
-            lineup: [...rival.lineup, ...subs.map(worldPersonKey)],
+        // 详细比赛的双方都从时间轴登记实际出场和射手，后台场次才需要抽取归属。
+        const appearances = (side, index: number, goals: number) => {
+          if (!managed) return domesticGoals(side, goals, scorers);
+          if (index === match.timeline.managed) return managedGoals(s, fixture);
+          const plan = index === 0 ? match.left : match.right;
+          const subs = [...plan.swaps.values()];
+          return {
+            players: [...side.players, ...subs],
+            lineup: [...side.lineup, ...subs.map(worldPersonKey)],
             subs: subs.length,
-            scorers: matchScorers(match.timeline, hid === "player" ? 1 : 0, false),
-          });
-        }
+            scorers: matchScorers(match.timeline, index, false),
+          };
+        };
+        const left = appearances(host, 0, gh);
+        const right = appearances(visitor, 1, gA);
         revenge = domesticFixture(
           s,
           group,

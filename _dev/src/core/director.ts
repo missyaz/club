@@ -26,6 +26,10 @@ function ensureDirector(s) {
   };
   // 老档首次计票前也要有看台基线，避免空值进入上座率与现金计算。
   s.director.fans ??= 60;
+  // 这些统计按本任本季累计，不回推没有逐场记录的旧档。
+  s.director.seasonLineupKeys ??= [];
+  s.director.seasonFormations ??= [];
+  s.director.tacticalDivergence ??= 0;
   // v2 的改选事件只在个人档案上留痕，升级后同步到阵容和反制入口。
   if (s.director.version === 2) {
     const captain =
@@ -516,11 +520,14 @@ function deliverSeniorReports(s) {
           0,
           25 - Math.round(Math.abs(effectivePlayerRenown(t) - clubRep) / 100),
         );
+        const sTier = sellerProtectionTier(s, t);
+        const sellableBonus = sTier.tier === "T3" ? 45 : sTier.tier === "T2" ? 20 : -35;
         const score =
           (priority ? 400 : 0) +
           (fit ? 200 : 0) +
           gapBonus +
           renownFit +
+          sellableBonus +
           parseInt(scoutPreview(s, t).ability);
         pool.push({ t, score });
         excluded.add(key);
@@ -529,7 +536,49 @@ function deliverSeniorReports(s) {
     pool.sort(
       (a, b) => b.score - a.score || a.t.player_id.localeCompare(b.t.player_id),
     );
-    const ids = pool.slice(0, 3).map(({ t }) => publishTarget(s, t));
+    // 扩大至最多 6 人并按预算与定位分层推荐，避免每次只探出 3 名买不起的超巨
+    const budget = Math.max(8, usableCash(s));
+    const picked: any[] = [];
+    const pickedIds = new Set<string>();
+    const clubCounts = new Map<string, number>();
+    const tryPick = (item: any, maxPerClub = 2) => {
+      if (!item || picked.length >= 6 || pickedIds.has(item.t.player_id)) return false;
+      const cname = item.t.source_club_name || "";
+      if (cname && (clubCounts.get(cname) || 0) >= maxPerClub) return false;
+      picked.push(item);
+      pickedIds.add(item.t.player_id);
+      if (cname) clubCounts.set(cname, (clubCounts.get(cname) || 0) + 1);
+      return true;
+    };
+    const openPool = pool.filter((x) => sellerProtectionTier(s, x.t).tier !== "T1");
+    const usePool = openPool.length >= 3 ? openPool : pool;
+    const affordable = usePool.filter((x) => effectiveAskingFee(s, x.t) <= budget * 0.8);
+    const prospects = usePool.filter(
+      (x) => (x.t.age || 25) <= 23 && effectiveAskingFee(s, x.t) <= budget * 1.15,
+    );
+    const primeFits = usePool.filter(
+      (x) =>
+        effectiveAskingFee(s, x.t) > budget * 0.45 &&
+        effectiveAskingFee(s, x.t) <= budget * 1.2,
+    );
+    // 2 名预算内高性价比 + 2 名即战力 + 1 名潜力新星 + 其余按综合分补满 6 人
+    for (const item of affordable) {
+      if (picked.length >= 2) break;
+      tryPick(item, 1);
+    }
+    for (const item of primeFits) {
+      if (picked.length >= 4) break;
+      tryPick(item, 1);
+    }
+    for (const item of prospects) {
+      if (picked.length >= 5) break;
+      tryPick(item, 1);
+    }
+    for (const item of pool) {
+      if (picked.length >= 6) break;
+      tryPick(item, 2);
+    }
+    const ids = picked.map(({ t }) => publishTarget(s, t));
     d.reports.unshift({ q, ids, skippedRefuse, turn: absTurn(s) });
     const skipNote = skippedRefuse
       ? `（已自动略过 ${skippedRefuse} 名声望落差过大球星）`

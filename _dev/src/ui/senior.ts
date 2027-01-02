@@ -180,7 +180,8 @@ function renderTour(s) {
                     (c) =>
                       `<button class="choice-btn" data-act="pre-coach" data-id="${esc(c.coach_id)}">
                         聘用 ${esc(c.name)} · €${round1(c.asking_wage_m_year + (s.coach.release_clause_m || 0))}M
-                        <small>${Engine.tacticalFamily(c.tactic)} · 阵型 ${esc(Engine.coachFormationCode(c))} · 适配 ${Math.round(Engine.tacticFit({ ...s, coach: c }) * 100)}% · 夺权倾向 ${c.initial_power >= 55 ? "强" : c.initial_power >= 35 ? "中" : "弱"}</small>
+                        <small>${Engine.tacticalFamily(c.tactic)} · 阵型 ${esc(Engine.coachFormationCode(c))} · 夺权倾向 ${c.initial_power >= 55 ? "强" : c.initial_power >= 35 ? "中" : "弱"}</small>
+                        <small>${esc(Engine.coachLineupPreview(s, c).label)}</small>
                       </button>`,
                   )
                   .join("")}
@@ -441,7 +442,7 @@ function seniorFilter(s, entry: "ap" | "market") {
         <div>
           <button type="button" class="mini-btn${willingOnly ? "" : " warn"}" data-act="senior-toggle-willing">${willingOnly ? "✓ 仅看有意加盟" : "含婉拒球星"}</button>
           <button type="button" class="mini-btn${contractYearOnly ? " pri" : ""}" data-act="senior-toggle-contract">${contractYearOnly ? "✓ 仅合同年" : "仅看合同年"}</button>
-          <span>含未挂牌 · 下回合最多 3 人</span>
+          <span>含未挂牌 · 下回合最多 6 人</span>
           <button type="button" data-act="senior-reset" ${hasFilter ? "" : "hidden"}>重置条件</button>
         </div>
         <button type="submit" data-act="senior-dispatch" ${block || error ? "disabled" : ""}>

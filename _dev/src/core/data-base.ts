@@ -3,6 +3,44 @@
  * 核心底库来自 clubs_database.json（构建时原样内嵌，不改动原数据）。
  * 补充 4 大球探区元数据、联赛分区常量、AP 行动元数据。
  * ============================================================ */
+// 底库解包早于 NEWGEN 初始化，三条估价路径在这里共享同一条无封顶曲线。
+const valueAnchors = [
+  [50, 0.35], [60, 1.6], [70, 8], [75, 17], [80, 33],
+  [85, 59], [90, 101], [94, 143], [96, 175], [97, 192], [99, 234],
+];
+const positionValues: Record<string, number> = {
+  前锋: 1.12, 边锋: 1.12, 中场: 1.05, 后腰: 0.95,
+  中卫: 0.95, 边后卫: 0.95, 门将: 0.78,
+};
+
+function realisticDbMarketValue(
+  age: number,
+  ability: number,
+  potential: number = ability,
+  position?: string,
+  years?: number,
+  honorPct = 0,
+): number {
+  // 锚点间按比例增长，最后一段向外延伸，避免顶级球员挤在同一价格。
+  let i = 1;
+  while (i < valueAnchors.length - 1 && ability > valueAnchors[i][0]) i++;
+  const [low, floor] = valueAnchors[i - 1];
+  const [high, ceiling] = valueAnchors[i];
+  const base = floor * (ceiling / floor) ** ((ability - low) / (high - low));
+  const upside = Math.min(1, Math.max(0, potential - ability) / 12);
+  const promise = 0.035 * Math.max(0, potential - 74) ** 2 +
+    0.56 * Math.max(0, potential - 88) ** 2;
+  const youth = Math.max(0, Math.min(1, (25 - age) / 4));
+  const premium = youth * Math.min(0.12, Math.max(0, potential - 80) * 0.01);
+  const ageFactor = age <= 27 ? 1 + premium : age <= 30 ? 1 - (age - 27) * 0.09
+    : age <= 32 ? 0.54 : 0.32;
+  // 自由身保留资产参考值，零转会费只在报价端处理。
+  const contract = years === 1 ? 0.58 : years === 2 ? 0.88 : 1;
+  const value = (base + promise * upside * youth) * ageFactor *
+    (positionValues[position] ?? 1) * contract * (1 + honorPct / 100);
+  return Math.round(Math.max(0.3, value) * 10) / 10;
+}
+
 function unpackClubsDb(raw: any): GameDatabase {
   if (!raw || !raw.__packed) return raw;
   const d = raw.dict;
@@ -16,16 +54,18 @@ function unpackClubsDb(raw: any): GameDatabase {
     const traits = (t[12] || [])
       .map((idx: number) => d.trait[idx])
       .filter(Boolean);
+    const position = t[3] >= 0 ? d.pos[t[3]] : "中场";
+    const mv = realisticDbMarketValue(t[4], t[5], t[6], position, t[9]);
     const base: any = {
       player_id: (isVeteran ? "free_" : "real_") + uid,
       source_uid: uid,
       source_club_name: t[1] >= 0 ? d.club[t[1]] : null,
       name: t[2],
-      position: t[3] >= 0 ? d.pos[t[3]] : "中场",
+      position,
       age: t[4],
       ability: t[5],
       potential: t[6],
-      market_value_m: t[7],
+      market_value_m: mv,
       wage_k: t[8],
       contract_years: t[9],
       role_promise: t[10] >= 0 ? d.role[t[10]] : "轮换奇兵",
@@ -38,8 +78,7 @@ function unpackClubsDb(raw: any): GameDatabase {
     }
     if (isVeteran) {
       base.offer_wage_k = t[13] ?? 30;
-      base.free_agent_note =
-        "自由身球员，数据库没有现行合同周薪；offer_wage_k 是游戏内一年期报价。";
+      base.free_agent_note = "免转会费，期望周薪按一年期合同估算。";
     }
     return base;
   };
@@ -58,7 +97,20 @@ function unpackClubsDb(raw: any): GameDatabase {
         unpackPlayer(t, false),
       ),
     })),
-    transfer_market_pool: raw.transfer_market_pool || [],
+    transfer_market_pool: (raw.transfer_market_pool || []).map((t: any) => {
+      const oldFair = Math.max(0.5, Number(t.fair_value_m) || Number(t.asking_fee_m) || 10);
+      const oldAsk = Math.max(oldFair, Number(t.asking_fee_m) || oldFair);
+      const ratio = Math.min(1.45, Math.max(1, oldAsk / oldFair));
+      const newFair = realisticDbMarketValue(
+        t.age, t.true_ability ?? t.ability, t.potential, t.position, t.contract_years,
+      );
+      return {
+        ...t,
+        fair_value_m: newFair,
+        market_value_m: newFair,
+        asking_fee_m: t.contract_years === 0 ? 0 : Math.round(Math.max(1, newFair * ratio) * 10) / 10,
+      };
+    }),
     free_agent_coaches: raw.free_agent_coaches || [],
     prospect_pool: Object.fromEntries(
       Object.entries(raw.prospect_pool || {}).map(
